@@ -56,6 +56,7 @@ set(AC6RECOMP_SOURCES
     src/ac6_d3d_census.cpp
     src/ac6_native_state.cpp
     src/ac6_native_surfaces.cpp
+    src/vk/ac6_vk.cpp
     src/ac6_native_graphics.cpp
     src/ac6_native_graphics_overlay.cpp
     src/ac6_backend_fixes/ac6_backend_capture_bridge.cpp

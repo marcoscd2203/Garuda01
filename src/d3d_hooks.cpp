@@ -7,6 +7,7 @@
 #include "ac6_backend_fixes/ac6_fullres_effects.h"
 #include "ac6_d3d_census.h"
 #include "ac6_native_state.h"
+#include "vk/ac6_vk.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -389,6 +390,7 @@ PPC_FUNC_IMPL(rex_sub_821DEF18) {
     ac6::d3dcensus::OnDraw(1, census_device, census_prim, index_count, base);
     ac6::native::OnGuestDraw(census_device, census_prim, true, start, index_count, base);
     ac6::native::ShadowOnDraw(census_device, base);
+    ac6::vk::OnDraw(census_device, base);
 }
 
 // D3DDevice_DrawIndexedVertices_Shared (0x821DF300)
@@ -415,6 +417,7 @@ PPC_FUNC_IMPL(rex_sub_821DF300) {
     ac6::d3dcensus::OnDraw(2, census_device, census_prim, index_count, base);
     ac6::native::OnGuestDraw(census_device, census_prim, true, start, index_count, base);
     ac6::native::ShadowOnDraw(census_device, base);
+    ac6::vk::OnDraw(census_device, base);
 }
 
 // D3DDevice_SetTexture (0x821DD0A8)
@@ -573,6 +576,7 @@ PPC_FUNC_IMPL(rex_sub_821E2BB8) {
     __imp__rex_sub_821E2BB8(ctx, base);
     ac6::native::OnGuestResolve(resolve_device, resolve_flags, resolve_dest, base);
     ac6::native::ShadowOnResolve(resolve_device, resolve_flags, base);
+    ac6::vk::OnResolve(resolve_device, resolve_flags, resolve_dest, base);
 }
 
 // D3DDevice_DrawPrimitive (0x821DEA48)
@@ -601,6 +605,7 @@ PPC_FUNC_IMPL(rex_sub_821DEA48) {
     ac6::d3dcensus::OnDraw(3, census_device, census_prim, vertex_count, base);
     ac6::native::OnGuestDraw(census_device, census_prim, false, 0, vertex_count, base);
     ac6::native::ShadowOnDraw(census_device, base);
+    ac6::vk::OnDraw(census_device, base);
 }
 
 // D3DDevice_SetStreamSource (0x821DC538)
@@ -788,6 +793,8 @@ PPC_FUNC_IMPL(rex_sub_821E2380) {
     }
 
     ac6::native::ShadowOnClear(ctx.r3.u32, ctx.r4.u32, ctx.r6.u32, base);
+    ac6::vk::OnClear(ctx.r3.u32, ctx.r4.u32, ctx.r6.u32, ctx.r7.u32, static_cast<float>(ctx.f1.f64),
+                     ctx.r8.u32, base);
     __imp__rex_sub_821E2380(ctx, base);
 }
 

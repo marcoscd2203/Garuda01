@@ -19,6 +19,8 @@
 #include <rex/filesystem.h>
 #include "render_hooks.h"
 #include "ac6_autotest.h"
+#include "vk/ac6_vk.h"
+#include <rex/graphics/graphics_system.h>
 #include "generated/ac6recomp_config.h"
 
 REXCVAR_DECLARE(std::string, ac6_graphics_backend);
@@ -87,7 +89,10 @@ class Ac6recompApp : public rex::ReXApp {
     if (graphics_sys) {
         graphics_sys->SetFrameBoundaryCallback([](rex::memory::Memory* memory) {
             ::ac6::graphics::OnFrameBoundary(memory);
+            ::ac6::vk::OnFrameEnd();
         });
+        // AC6 Vulkan: renderer propio (ac6_vk_renderer; documentos/PLAN-VULKAN.md).
+        ::ac6::vk::Initialize(dynamic_cast<rex::graphics::GraphicsSystem*>(graphics_sys));
         REXLOG_INFO("Ac6recompApp: Native frame boundary callback registered");
         // AC6Recomp: capturas periódicas para las pruebas (ac6_screenshot_dir).
         ::ac6::autotest::StartScreenshotThread(graphics_sys->presenter());
@@ -122,6 +127,7 @@ class Ac6recompApp : public rex::ReXApp {
   // desengancha del drawer al destruirse, así que debe irse antes: si esperaba al destructor
   // de la app, usaba un drawer ya liberado (crash al cerrar en ImGui::IsAnyMouseDown).
   void OnShutdown() override {
+    ::ac6::vk::Shutdown();
     ::ac6::autotest::StopScreenshotThread();
     settings_menu_.reset();
     native_graphics_status_dialog_.reset();
