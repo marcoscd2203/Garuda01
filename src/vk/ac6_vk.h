@@ -25,7 +25,7 @@ bool Active();
 
 // Hilo del juego.
 void OnDraw(uint32_t device, const uint8_t* base);
-// D3DDevice_Clear: flags de Xbox 360 (deducidas: 0x1-0x8 TARGET0-3, 0x10 STENCIL, 0x20 ZBUFFER),
+// D3DDevice_Clear: flags de Xbox 360 (1 << n = color n, 0x10 profundidad, 0x20 stencil),
 // color D3DCOLOR (ARGB), z y stencil tal como los pasa el juego.
 void OnClear(uint32_t device, uint32_t rect_count, uint32_t flags, uint32_t color, float z,
              uint32_t stencil, const uint8_t* base);

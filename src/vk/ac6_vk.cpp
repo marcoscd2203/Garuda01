@@ -394,8 +394,8 @@ void Process(Renderer& r, const Cmd& c) {
         if (((c.mask >> i) & 1) && ((c.flags >> i) & 1))
           if (Image* img = Lookup(r, c.keys[i])) ClearImage(r, *img, c, VK_IMAGE_ASPECT_COLOR_BIT);
       VkImageAspectFlags aspect = 0;
-      if (c.flags & 0x20) aspect |= VK_IMAGE_ASPECT_DEPTH_BIT;
-      if (c.flags & 0x10) aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
+      if (c.flags & 0x10) aspect |= VK_IMAGE_ASPECT_DEPTH_BIT;
+      if (c.flags & 0x20) aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
       if (aspect && (c.mask & 0x10))
         if (Image* img = Lookup(r, c.keys[4])) ClearImage(r, *img, c, aspect);
       break;
