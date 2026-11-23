@@ -110,7 +110,11 @@ enum StateWord : uint32_t {
 };
 constexpr uint32_t kStateRegs = kStateHeaderWords;  // registros de contexto (kRegBlocks)
 constexpr uint32_t kStateFetch = kStateRegs + native::kBlockRegisterCount;  // 0x4800-0x48BF
-constexpr uint32_t kStateWords = kStateFetch + native::kFetchConstants.count;
+// Paso 11: constantes bool (8 palabras) y loop (32) del dispositivo, en +0x2780 (sonda del
+// 23/11/2026: el registro 0x4927 está en +0x281C en el 100 % de los draws).
+constexpr uint32_t kDevBoolLoop = 0x2780, kBoolLoopWords = 40;
+constexpr uint32_t kStateBoolLoop = kStateFetch + native::kFetchConstants.count;
+constexpr uint32_t kStateWords = kStateBoolLoop + kBoolLoopWords;
 constexpr uint32_t kConstWords = native::kAluConstants.count;  // 0x4000-0x47FF, big-endian
 
 struct Cmd {
@@ -136,7 +140,8 @@ static_assert(std::is_trivially_copyable_v<Cmd>);
 // Formato de captura (.ac6vk): cabecera, memoria física (si la hay) y los Cmd tal cual.
 struct CaptureHeader {
   char magic[8] = {'A', 'C', '6', 'V', 'K', 'C', 'A', 'P'};
-  uint32_t version = 4;  // 2: tipos del paso 7; 3: colores de borrado (paso 8); 4: estado (paso 9)
+  uint32_t version = 5;  // 2: tipos del paso 7; 3: colores de borrado (paso 8); 4: estado (paso 9);
+                         // 5: bool y loop en la instantánea (paso 11)
   uint32_t cmd_size = sizeof(Cmd);
   uint32_t frames = 0;
   uint32_t has_memory = 0;
@@ -267,6 +272,21 @@ struct FrameSlot {
   std::unique_ptr<plume::RenderCommandFence> fence;
   std::unique_ptr<plume::RenderQueryPool> queries;
   bool submitted = false;
+  // Paso 11: anillo de constantes del cuadro (búfer de subida con dirección de dispositivo; los
+  // shaders lo leen con vk::RawBufferLoad desde las constantes push).
+  std::unique_ptr<plume::RenderBuffer> consts;
+  uint8_t* consts_map = nullptr;
+  uint64_t consts_addr = 0;
+  uint32_t consts_used = 0;
+};
+
+// Paso 11: bloques por draw. VS c0-c255 (4096 B), PS c0-c223 (3584 B; XenosRecomp no pasa de
+// 224) y compartidas (1024 B: índices de textura y sampler por ranura, y desde +512 g_Booleans,
+// g_SwappedTexcoords, g_HalfPixelOffset y g_AlphaThreshold; ver shader_common.h).
+constexpr uint32_t kConstRing = 16u << 20, kConstAlign = 256;
+constexpr uint32_t kVsConstBytes = 256 * 16, kPsConstBytes = 224 * 16, kSharedBytes = 1024;
+struct DrawConstants {
+  uint64_t vs = 0, ps = 0, shared = 0;  // direcciones de dispositivo (las constantes push)
 };
 
 struct Renderer {
@@ -304,6 +324,13 @@ struct Renderer {
   uint64_t state_draws = 0, const_uploads = 0, draws_without_consts = 0, draws_no_shader = 0;
   uint64_t indexed_draws = 0, draw_primitives = 0;
   std::unordered_set<uint64_t> shader_pairs;
+  // Paso 11: direcciones vigentes de las constantes y si hay que subirlas de nuevo.
+  DrawConstants draw_consts;
+  std::array<uint32_t, kVsConstBytes / 4> last_vs{};  // copia de lo último subido
+  std::array<uint32_t, kPsConstBytes / 4> last_ps{};
+  bool alu_dirty = true, shared_dirty = true;
+  std::array<uint32_t, kBoolLoopWords> bool_loop{};
+  uint64_t const_bytes = 0, shared_uploads = 0, ring_overflows = 0;
   bool lost = false;          // dispositivo perdido: no se graba nada más
   std::chrono::steady_clock::time_point last_report = std::chrono::steady_clock::now();
 
@@ -450,6 +477,9 @@ void BeginFrame(Renderer& r) {
   r.crumbs.Begin(s.list.get(), r.slot, "cuadro");
   s.list->resetQueryPool(s.queries.get(), 0, 2);
   s.list->writeTimestamp(s.queries.get(), 0);
+  s.consts_used = 0;
+  r.draw_consts = DrawConstants{};
+  r.alu_dirty = r.shared_dirty = true;  // el anillo es por cuadro: el primer draw sube todo
   r.recording = true;
 }
 
@@ -510,6 +540,59 @@ void ClearImage(Renderer& r, Image& img, const Cmd& c, bool clear_depth, bool cl
   else img.pending_clear = true;  // un borrado parcial no evita traer el resto
 }
 
+// Paso 11: reserva en el anillo del cuadro (alineado); 0 si no cabe.
+uint64_t RingAlloc(Renderer& r, uint32_t bytes, uint8_t*& out) {
+  FrameSlot& s = r.slots[r.slot];
+  const uint32_t at = (s.consts_used + kConstAlign - 1) & ~(kConstAlign - 1);
+  if (!s.consts_map || at + bytes > kConstRing) {
+    ++r.ring_overflows;
+    return 0;
+  }
+  s.consts_used = at + bytes;
+  out = s.consts_map + at;
+  r.const_bytes += bytes;
+  return s.consts_addr + at;
+}
+
+// Paso 11: sube las constantes que cambiaron y deja sus direcciones en r.draw_consts.
+void UploadConstants(Renderer& r) {
+  if (!r.recording) return;
+  uint8_t* p = nullptr;
+  if (r.alu_dirty && r.have_consts) {
+    // Cada mitad solo si cambió desde la última subida del cuadro (o al empezarlo).
+    // (se compara con una copia en la CPU: leer la memoria de subida es lento).
+    const auto changed = [&](uint64_t addr, const uint32_t* last, uint32_t word, uint32_t bytes) {
+      return !addr || std::memcmp(last, &r.consts[word], bytes) != 0;
+    };
+    if (changed(r.draw_consts.vs, r.last_vs.data(), 0, kVsConstBytes))
+      if (const uint64_t a = RingAlloc(r, kVsConstBytes, p)) {
+        std::memcpy(p, &r.consts[0], kVsConstBytes);  // VS: registros 0x4000-0x43FF
+        std::memcpy(r.last_vs.data(), &r.consts[0], kVsConstBytes);
+        r.draw_consts.vs = a;
+      }
+    if (changed(r.draw_consts.ps, r.last_ps.data(), 1024, kPsConstBytes))
+      if (const uint64_t a = RingAlloc(r, kPsConstBytes, p)) {
+        std::memcpy(p, &r.consts[1024], kPsConstBytes);  // PS: desde 0x4400
+        std::memcpy(r.last_ps.data(), &r.consts[1024], kPsConstBytes);
+        r.draw_consts.ps = a;
+      }
+    r.alu_dirty = false;
+  }
+  if (r.shared_dirty) {
+    if (const uint64_t a = RingAlloc(r, kSharedBytes, p)) {
+      std::memset(p, 0, kSharedBytes);  // índices de textura y sampler: paso 13
+      // XenosRecomp: bit i = bool i del VS, bit 16 + i = bool i del PS (bools 0-127 del VS en
+      // las palabras 0-3 y del PS, 128-255, en las 4-7).
+      const uint32_t booleans = (r.bool_loop[0] & 0xFFFFu) | ((r.bool_loop[4] & 0xFFFFu) << 16);
+      std::memcpy(p + 512, &booleans, 4);
+      // +516 g_SwappedTexcoords, +520 g_HalfPixelOffset, +528 g_AlphaThreshold: pasos 13-14.
+      r.draw_consts.shared = a;
+      ++r.shared_uploads;
+    }
+    r.shared_dirty = false;
+  }
+}
+
 // Paso 9: toma la instantánea del draw. Más adelante (pasos 10-14) aquí se graba el draw.
 void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
   ++r.state_draws;
@@ -525,6 +608,12 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
     r.have_consts = true;
     ++r.const_uploads;
   }
+  if (c.const_payload != kNoPayload) r.alu_dirty = true;
+  if (!std::equal(r.bool_loop.begin(), r.bool_loop.end(), r.state.begin() + kStateBoolLoop)) {
+    std::copy_n(r.state.begin() + kStateBoolLoop, kBoolLoopWords, r.bool_loop.begin());
+    r.shared_dirty = true;
+  }
+  UploadConstants(r);
   if (!r.have_consts) ++r.draws_without_consts;
   if (!r.state[kStateVertexShader] || !r.state[kStatePixelShader]) ++r.draws_no_shader;
   if (r.shader_pairs.size() < 65536)
@@ -534,9 +623,11 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
 std::string StateSummary(const Renderer& r, double f) {
   return fmt::format(
       "{:.1f} draws ({:.1f} con índices, {:.0f} vértices/índices), constantes ALU subidas {:.1f} "
-      "veces, {} draws sin constantes, {} sin shader, {} pares VS/PS distintos",
+      "veces, {:.1f} draws sin constantes, {:.1f} sin shader, {} pares VS/PS distintos; anillo de "
+      "constantes {:.1f} KB por cuadro, compartidas subidas {:.1f} veces, {} sin sitio",
       r.state_draws / f, r.indexed_draws / f, r.draw_primitives / f, r.const_uploads / f,
-      r.draws_without_consts, r.draws_no_shader, r.shader_pairs.size());
+      r.draws_without_consts / f, r.draws_no_shader / f, r.shader_pairs.size(),
+      r.const_bytes / f / 1024.0, r.shared_uploads / f, r.ring_overflows);
 }
 
 void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
@@ -652,6 +743,7 @@ void MaybeReport(Renderer& r) {
       r.rect_clears = r.resolves = r.resolve_clears = r.gpu_samples = 0;
   r.gpu_ms_sum = r.gpu_ms_max = 0;
   r.state_draws = r.indexed_draws = r.draw_primitives = r.const_uploads = 0;
+  r.draws_without_consts = r.draws_no_shader = r.const_bytes = r.shared_uploads = r.ring_overflows = 0;
 }
 
 void ThreadMain() {
@@ -894,7 +986,13 @@ std::unique_ptr<Renderer> CreateRenderer() {
     s.list = r->queue->createCommandList();
     s.fence = r->device->createCommandFence();
     s.queries = r->device->createQueryPool(2);
-    if (!s.list || !s.fence || !s.queries) {
+    s.consts = r->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(
+        kConstRing, plume::RenderBufferFlag::DEVICE_ADDRESSABLE));
+    if (s.consts) {
+      s.consts_map = static_cast<uint8_t*>(s.consts->map());
+      s.consts_addr = s.consts->getDeviceAddress();
+    }
+    if (!s.list || !s.fence || !s.queries || !s.consts_map || !s.consts_addr) {
       REXLOG_ERROR("AC6 VK: no se pudieron crear los recursos del renderer");
       Destroy(*r);
       return nullptr;
@@ -1027,6 +1125,7 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
   }
   std::memcpy(&state[kStateFetch], base + device + native::kFetchConstants.offset,
               4 * native::kFetchConstants.count);
+  std::memcpy(&state[kStateBoolLoop], base + device + kDevBoolLoop, 4 * kBoolLoopWords);
   std::array<uint32_t, kConstWords> consts;
   std::memcpy(consts.data(), base + device + native::kAluConstants.offset, 4 * kConstWords);
   ApplyLiterals(base, vs, native::kVsHeader, native::kVsLiteralBase, consts.data());
