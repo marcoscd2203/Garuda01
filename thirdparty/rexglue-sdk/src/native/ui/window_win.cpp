@@ -143,7 +143,13 @@ bool Win32Window::OpenImpl() {
     wcex.cbWndExtra = 0;
     wcex.hInstance = hinstance;
     wcex.hIcon = LoadIconW(hinstance, L"MAINICON");
-    wcex.hIconSm = nullptr;  // LoadIconW(hinstance, L"MAINICON");
+    LPCWSTR icon_name = L"MAINICON";
+    if (!wcex.hIcon) {
+      icon_name = L"IDI_ICON1";
+      wcex.hIcon = LoadIconW(hinstance, icon_name);
+    }
+    wcex.hIconSm = static_cast<HICON>(LoadImageW(hinstance, icon_name, IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
     wcex.hCursor = arrow_cursor_;
     // Matches the black background color of the presenter's painting.
     wcex.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);

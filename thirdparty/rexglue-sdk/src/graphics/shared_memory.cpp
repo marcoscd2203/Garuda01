@@ -433,7 +433,9 @@ bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, si
   }
 
   // Some texture or buffer is empty, for example - safe to draw in this case.
-  std::vector<std::pair<uint32_t, uint32_t>> merged_ranges;
+  // AC6Recomp: reutiliza el vector (se llama en cada draw; evita una reserva de memoria).
+  thread_local std::vector<std::pair<uint32_t, uint32_t>> merged_ranges;
+  merged_ranges.clear();
   merged_ranges.reserve(count);
   for (size_t i = 0; i < count; ++i) {
     uint32_t start = ranges[i].first;

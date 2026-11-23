@@ -20,6 +20,17 @@ if(NOT DEFINED REXSDK_DIR OR REXSDK_DIR STREQUAL "")
     endif()
 endif()
 
+if(WIN32)
+    set(REXGLUE_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/packaging/ac6/garuda.ico")
+endif()
+
+# AC6Recomp: AMD FidelityFX (CAS, FSR 1 y FSR 3.1) con la DLL firmada de AMD (v1.1.4).
+if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/fidelityfx-sdk/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
+    set(REXGLUE_ENABLE_FIDELITYFX ON CACHE BOOL "" FORCE)
+    set(REXGLUE_FIDELITYFX_PREBUILT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/fidelityfx-sdk"
+        CACHE PATH "" FORCE)
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/rexglue.cmake")
     include(generated/rexglue.cmake)
 else()
@@ -29,12 +40,22 @@ endif()
 # Sources
 set(AC6RECOMP_SOURCES
     src/main.cpp
+    src/ac6_autotest.cpp
+    src/ac6_issue_log.cpp
+    src/ac6_optimizations.cpp
+    src/ac6_pad_cheats.cpp
+    src/ac6_ammo.cpp
     src/ac6_pac_decode_dump.cpp
     src/ac6_pac_decoder_probe.cpp
     src/ac6_pac_index.cpp
     src/d3d_hooks.cpp
     src/render_hooks.cpp
     src/ac6_texture_overrides.cpp
+    src/ac6_translation.cpp
+    src/ac6_menu.cpp
+    src/ac6_d3d_census.cpp
+    src/ac6_native_state.cpp
+    src/ac6_native_surfaces.cpp
     src/ac6_native_graphics.cpp
     src/ac6_native_graphics_overlay.cpp
     src/ac6_backend_fixes/ac6_backend_capture_bridge.cpp
@@ -45,17 +66,34 @@ set(AC6RECOMP_SOURCES
     src/ac6_backend_fixes/ac6_fps_physics_fix.cpp
     src/ac6_backend_fixes/ac6_fullres_effects.cpp
     src/ac6_backend_fixes/ac6_kbm_input.cpp
+    src/ac6_backend_fixes/ac6_skip_intro.cpp
+    src/ac6_backend_fixes/ac6_crash_guards.cpp
+    src/ac6_backend_fixes/ac6_frame_handoff.cpp
+    src/ac6_backend_fixes/ac6_draw_distance.cpp
+    src/ac6_backend_fixes/ac6_hangar.cpp
+    src/ac6_backend_fixes/ac6_disc_language.cpp
     src/ac6_backend_fixes/ac6_storage_submit_order_fix.cpp
     src/ac6_backend_fixes/ac6_widescreen.cpp
 )
 
 if(WIN32)
     add_executable(ac6recomp WIN32 ${AC6RECOMP_SOURCES})
+    set_target_properties(ac6recomp PROPERTIES OUTPUT_NAME Garuda PDB_NAME Garuda)
+    target_link_options(ac6recomp PRIVATE "LINKER:/MANIFESTUAC:level='asInvoker'")
 else()
     add_executable(ac6recomp ${AC6RECOMP_SOURCES})
 endif()
 
 rexglue_setup_target(ac6recomp)
+
+if(TARGET amd_fidelityfx_dx12)
+    # La DLL se carga al primer uso: sin ella el juego arranca y solo falta FSR 3.1.
+    target_link_options(ac6recomp PRIVATE "LINKER:/DELAYLOAD:amd_fidelityfx_dx12.dll")
+    target_link_libraries(ac6recomp PRIVATE delayimp)
+    add_custom_command(TARGET ac6recomp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:amd_fidelityfx_dx12>" "$<TARGET_FILE_DIR:ac6recomp>")
+endif()
 
 # Link libmspack for AC6 PAC LZX decompression in the runtime dump path.
 target_link_libraries(ac6recomp PRIVATE mspack)

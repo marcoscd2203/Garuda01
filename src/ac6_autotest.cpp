@@ -1,0 +1,535 @@
+// AC6Recomp - pruebas automáticas (ver ac6_autotest.h).
+//
+// ac6_pad_script: lista de pasos separados por ';'. Cada paso es
+//     <inicio>[-<fin>/<cada>]:<acción>[*<duración>]
+//   inicio/fin/cada/duración: cuadros ("300") o segundos ("12s", "2.5s"),
+//   contados desde el primer cuadro presentado. Los "cuadros" son fronteras
+//   de cuadro del runtime (unas dos por imagen); mejor usar segundos.
+//   acción: un botón (A B X Y START BACK UP DOWN LEFT RIGHT LB RB LS RS),
+//   un eje con porcentaje (LX=-100 LY=100 RX=.. RY=..) o un gatillo
+//   (LT=100 RT=50). Varias acciones a la vez con '+': "RT=100+LY=-60".
+//   Sin duración, un botón se pulsa 6 cuadros. "10s-60s:LB+RB" mantiene todo el rango.
+//   Un paso que empieza por '?' solo se aplica fuera del vuelo (menús,
+//   cinemáticas), y por '!' solo en vuelo.
+//   Ejemplo: "?8s-120s/1.5s:A; 45s:START; !0s-600s/1s:RT=100*0.5s"
+//
+// ac6_perf_log: escribe cada ac6_perf_log_seconds una línea
+//   "AC6 perf: fps=.. frames=.. worst_ms=.. flight=.." (nivel error, para
+//   que sobreviva a ac6_performance_mode).
+//
+// La detección de vuelo escribe "AC6 autotest: flight started/stopped" una
+// vez por transición, también al nivel error.
+
+#include "ac6_autotest.h"
+#include "ac6_ammo.h"
+#include "render_hooks.h"
+#include "ac6_issue_log.h"
+
+#include <rex/cvar.h>
+#include <sstream>
+#include <rex/graphics/graphics_system.h>
+#include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <rex/ui/presenter.h>
+
+#include <cstdio>
+#include <filesystem>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdlib>
+#include <mutex>
+#include <thread>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
+REXCVAR_DEFINE_STRING(ac6_pad_script, "", "AC6/Testing",
+                      "Scripted pad input for automated tests (see ac6_autotest.cpp)");
+REXCVAR_DEFINE_STRING(ac6_cvar_script, "", "AC6/Testing",
+                      "Cambios de cvars por tiempo para las pruebas: \"108s:nombre=valor; 116s:nombre=valor\" "
+                      "(segundos desde el primer cuadro presentado)");
+REXCVAR_DEFINE_BOOL(ac6_perf_log, false, "AC6/Testing",
+                    "Log fps / worst frame time periodically ('AC6 perf:' lines)");
+REXCVAR_DEFINE_BOOL(hidden, false, "AC6/Testing",
+                    "Keep the game window hidden (automated tests; --hidden)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_STRING(ac6_screenshot_dir, "", "AC6/Testing",
+                      "Folder for periodic screenshots of the game image (empty = off)");
+REXCVAR_DEFINE_DOUBLE(ac6_screenshot_seconds, 10.0, "AC6/Testing",
+                      "Interval between ac6_screenshot_dir captures, in seconds (0 = off)");
+REXCVAR_DEFINE_INT32(ac6_perf_log_seconds, 5, "AC6/Testing",
+                     "Interval of the ac6_perf_log lines, in seconds");
+
+namespace ac6::autotest {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+struct Time {
+  double value = 0;
+  bool seconds = false;
+};
+
+struct Action {
+  uint16_t buttons = 0;
+  int8_t axis[4] = {0, 0, 0, 0};  // LX LY RX RY, porcentaje
+  bool axis_set[4] = {false, false, false, false};
+  uint8_t lt = 0, rt = 0;         // porcentaje
+};
+
+struct Step {
+  Time start, end, every, duration;
+  bool repeat = false;
+  bool has_duration = false;
+  int when_flying = -1;  // -1 siempre, 0 solo fuera del vuelo, 1 solo en vuelo
+  Action action;
+};
+
+std::once_flag g_parse_once;
+std::vector<Step> g_steps;
+bool g_script_ok = false;
+
+std::atomic<uint64_t> g_frames{0};
+std::atomic<int64_t> g_first_frame_us{0};
+std::atomic<int64_t> g_last_flight_ms{0};
+std::atomic<bool> g_flying{false};
+
+int64_t NowUs() {
+  return std::chrono::duration_cast<std::chrono::microseconds>(
+             Clock::now().time_since_epoch())
+      .count();
+}
+
+std::string Trim(std::string s) {
+  auto ws = [](unsigned char c) { return std::isspace(c) != 0; };
+  s.erase(s.begin(), std::find_if_not(s.begin(), s.end(), ws));
+  s.erase(std::find_if_not(s.rbegin(), s.rend(), ws).base(), s.end());
+  return s;
+}
+
+std::string Upper(std::string s) {
+  for (auto& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  return s;
+}
+
+bool ParseTime(const std::string& in, Time& out) {
+  std::string s = Trim(in);
+  if (s.empty()) return false;
+  out.seconds = (s.back() == 's' || s.back() == 'S');
+  if (out.seconds) s.pop_back();
+  char* end = nullptr;
+  out.value = std::strtod(s.c_str(), &end);
+  return end && *end == '\0' && out.value >= 0;
+}
+
+bool ParseAction(const std::string& in, Action& a) {
+  static const struct { const char* name; uint16_t bit; } kButtons[] = {
+      {"UP", 0x0001},    {"DOWN", 0x0002}, {"LEFT", 0x0004}, {"RIGHT", 0x0008},
+      {"START", 0x0010}, {"BACK", 0x0020}, {"LS", 0x0040},   {"RS", 0x0080},
+      {"LB", 0x0100},    {"RB", 0x0200},   {"A", 0x1000},    {"B", 0x2000},
+      {"X", 0x4000},     {"Y", 0x8000},
+  };
+  static const char* kAxes[4] = {"LX", "LY", "RX", "RY"};
+  size_t pos = 0;
+  const std::string s = Upper(in);
+  while (pos <= s.size()) {
+    size_t plus = s.find('+', pos);
+    std::string part = Trim(s.substr(pos, plus == std::string::npos ? std::string::npos : plus - pos));
+    pos = plus == std::string::npos ? s.size() + 1 : plus + 1;
+    if (part.empty()) return false;
+    size_t eq = part.find('=');
+    if (eq == std::string::npos) {
+      bool found = false;
+      for (const auto& b : kButtons) {
+        if (part == b.name) {
+          a.buttons |= b.bit;
+          found = true;
+        }
+      }
+      if (!found) return false;
+      continue;
+    }
+    std::string name = Trim(part.substr(0, eq));
+    int v = std::atoi(part.substr(eq + 1).c_str());
+    v = std::clamp(v, -100, 100);
+    bool found = false;
+    for (int i = 0; i < 4; ++i) {
+      if (name == kAxes[i]) {
+        a.axis[i] = static_cast<int8_t>(v);
+        a.axis_set[i] = true;
+        found = true;
+      }
+    }
+    if (name == "LT") { a.lt = static_cast<uint8_t>(std::max(v, 0)); found = true; }
+    if (name == "RT") { a.rt = static_cast<uint8_t>(std::max(v, 0)); found = true; }
+    if (!found) return false;
+  }
+  return true;
+}
+
+void ParseScript() {
+  const std::string script = REXCVAR_GET(ac6_pad_script);
+  if (Trim(script).empty()) return;
+  size_t pos = 0;
+  int index = 0;
+  while (pos < script.size()) {
+    size_t semi = script.find(';', pos);
+    std::string item = Trim(script.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos));
+    pos = semi == std::string::npos ? script.size() : semi + 1;
+    ++index;
+    if (item.empty()) continue;
+    Step st;
+    if (item[0] == '?' || item[0] == '!') {
+      st.when_flying = item[0] == '!' ? 1 : 0;
+      item = Trim(item.substr(1));
+    }
+    size_t colon = item.find(':');
+    bool ok = colon != std::string::npos;
+    if (ok) {
+      std::string when = item.substr(0, colon);
+      std::string what = item.substr(colon + 1);
+      size_t star = what.find('*');
+      if (star != std::string::npos) {
+        st.has_duration = ParseTime(what.substr(star + 1), st.duration);
+        ok = st.has_duration;
+        what = what.substr(0, star);
+      }
+      size_t dash = when.find('-');
+      if (ok && dash != std::string::npos) {
+        size_t slash = when.find('/', dash);
+        if (slash != std::string::npos) {
+          st.repeat = true;
+          ok = ParseTime(when.substr(0, dash), st.start) &&
+               ParseTime(when.substr(dash + 1, slash - dash - 1), st.end) &&
+               ParseTime(when.substr(slash + 1), st.every) && st.every.value > 0;
+        } else {
+          // Rango continuo "inicio-fin": se mantiene todo el rango (misma unidad).
+          ok = ParseTime(when.substr(0, dash), st.start) &&
+               ParseTime(when.substr(dash + 1), st.end) && st.end.seconds == st.start.seconds &&
+               st.end.value > st.start.value && !st.has_duration;
+          st.has_duration = ok;
+          st.duration = Time{st.end.value - st.start.value, st.start.seconds};
+        }
+      } else if (ok) {
+        ok = ParseTime(when, st.start);
+      }
+      ok = ok && ParseAction(what, st.action);
+    }
+    if (!ok) {
+      REXLOG_ERROR("AC6 autotest: paso {} del guion no válido: '{}'", index, item);
+      continue;
+    }
+    g_steps.push_back(st);
+  }
+  g_script_ok = !g_steps.empty();
+  REXLOG_ERROR("AC6 autotest: guion de mando con {} paso(s)", g_steps.size());
+}
+
+// Convierte una marca a la unidad del momento actual (cuadros o segundos).
+double In(const Time& t, double frame_rate_hint, bool want_seconds) {
+  if (t.seconds == want_seconds) return t.value;
+  return want_seconds ? t.value / frame_rate_hint : t.value * frame_rate_hint;
+}
+
+bool StepHeld(const Step& st, double frames, double secs) {
+  // Se evalúa en la unidad de la marca de inicio.
+  const bool sec = st.start.seconds;
+  const double now = sec ? secs : frames;
+  const double dur = st.has_duration ? In(st.duration, 60.0, sec)
+                                     : In(Time{6, false}, 60.0, sec);
+  double start = st.start.value;
+  if (st.repeat) {
+    const double end = In(st.end, 60.0, sec);
+    const double every = In(st.every, 60.0, sec);
+    if (now < start || now > end + dur) return false;
+    const double k = std::floor((now - start) / every);
+    start += k * every;
+    if (start > end) start -= every;
+  }
+  return now >= start && now < start + dur;
+}
+
+}  // namespace
+
+void OnFrameBoundary() {
+  const int64_t now = NowUs();
+  int64_t expected = 0;
+  g_first_frame_us.compare_exchange_strong(expected, now, std::memory_order_relaxed);
+
+  // Guion de cvars (ac6_cvar_script).
+  {
+    struct CvarStep { double t; std::string name, value; bool done = false; };
+    static std::vector<CvarStep> steps = [] {
+      std::vector<CvarStep> out;
+      std::stringstream ss(REXCVAR_GET(ac6_cvar_script));
+      std::string item;
+      while (std::getline(ss, item, ';')) {
+        const auto colon = item.find(':'), eq = item.find('=');
+        if (colon == std::string::npos || eq == std::string::npos || eq < colon) continue;
+        auto trim = [](std::string v) {
+          v.erase(0, v.find_first_not_of(" 	"));
+          v.erase(v.find_last_not_of(" 	") + 1);
+          return v;
+        };
+        CvarStep st;
+        st.t = std::strtod(trim(item.substr(0, colon)).c_str(), nullptr);
+        st.name = trim(item.substr(colon + 1, eq - colon - 1));
+        st.value = trim(item.substr(eq + 1));
+        out.push_back(st);
+      }
+      return out;
+    }();
+    const double t = (now - g_first_frame_us.load(std::memory_order_relaxed)) / 1e6;
+    for (auto& st : steps) {
+      if (st.done || t < st.t) continue;
+      st.done = true;
+      const bool ok = rex::cvar::SetFlagByName(st.name, st.value);
+      REXLOG_ERROR("AC6 autotest: {:.1f} s cvar {} = {}{}", t, st.name, st.value,
+                   ok ? "" : " (rechazado)");
+    }
+  }
+  const uint64_t frame = g_frames.fetch_add(1, std::memory_order_relaxed) + 1;
+
+  // Transiciones de vuelo.
+  static bool s_flying = false;
+  const int64_t last_flight = g_last_flight_ms.load(std::memory_order_relaxed);
+  const bool flying = last_flight != 0 && now / 1000 - last_flight < 500;
+  if (flying != s_flying) {
+    s_flying = flying;
+    g_flying.store(flying, std::memory_order_relaxed);
+    REXLOG_ERROR("AC6 autotest: flight {} at frame {} ({:.1f} s)", flying ? "started" : "stopped",
+                 frame, (now - g_first_frame_us.load(std::memory_order_relaxed)) / 1e6);
+  }
+
+  ac6::issues::OnFrameBoundary(
+      (now - g_first_frame_us.load(std::memory_order_relaxed)) / 1e6, flying);
+
+  if (!REXCVAR_GET(ac6_perf_log)) return;
+  // Imágenes del juego (el contador del overlay F3), no fronteras de cuadro:
+  // la frontera se dispara más de una vez por imagen.
+  const ::ac6::FrameStats fs = ::ac6::GetFrameStats();
+  static int64_t s_window_start = 0;
+  static uint64_t s_window_frames0 = 0;
+  static uint64_t s_window_presents0 = 0;
+  static double s_worst = 0;
+  if (s_window_start == 0) {
+    s_window_start = now;
+    s_window_frames0 = fs.frame_count;
+    s_window_presents0 = rex::graphics::GraphicsSystem::GetGuestPresentCount();
+    return;
+  }
+  s_worst = std::max(s_worst, fs.frame_time_ms);
+  const int64_t window_us =
+      static_cast<int64_t>(std::max(1, REXCVAR_GET(ac6_perf_log_seconds))) * 1000000;
+  if (now - s_window_start >= window_us) {
+    const double secs = (now - s_window_start) / 1e6;
+    const uint64_t n = fs.frame_count - s_window_frames0;
+    const uint64_t presents = rex::graphics::GraphicsSystem::GetGuestPresentCount();
+    REXLOG_ERROR("AC6 perf: fps={:.2f} frames={} worst_ms={:.1f} flight={} t={:.0f}s",
+                 n / secs, n, s_worst, flying ? 1 : 0,
+                 (now - g_first_frame_us.load(std::memory_order_relaxed)) / 1e6);
+    if (presents != 0) {
+      REXLOG_ERROR("AC6 autotest: GPU delivery {:.2f} FPS ({} frames)",
+                   (presents - s_window_presents0) / secs,
+                   presents - s_window_presents0);
+    }
+    s_window_start = now;
+    s_window_frames0 = fs.frame_count;
+    s_window_presents0 = presents;
+    s_worst = 0;
+  }
+}
+
+void NotifyFlightStep() {
+  g_last_flight_ms.store(NowUs() / 1000, std::memory_order_relaxed);
+}
+
+bool IsInFlight() {
+  return g_flying.load(std::memory_order_relaxed);
+}
+
+bool PadScriptActive() {
+  std::call_once(g_parse_once, ParseScript);
+  return g_script_ok;
+}
+
+void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
+  if (!PadScriptActive() || state_ptr == 0) return;
+  if (ret == 0x48F) {  // ERROR_DEVICE_NOT_CONNECTED: mando sintético neutro
+    static uint32_t s_packet = 0;
+    for (uint32_t i = 0; i < 16; ++i) *(base + state_ptr + i) = 0;
+    rex::memory::store_and_swap<uint32_t>(base + state_ptr, ++s_packet);
+    ret = 0;
+  }
+  if (ret != 0) return;
+
+  const int64_t first = g_first_frame_us.load(std::memory_order_relaxed);
+  if (first == 0) return;
+  const double secs = (NowUs() - first) / 1e6;
+  const double frames = static_cast<double>(g_frames.load(std::memory_order_relaxed));
+
+  uint16_t buttons = 0;
+  int lt = -1, rt = -1;
+  int axis[4] = {0, 0, 0, 0};
+  bool axis_set[4] = {false, false, false, false};
+  const int flying = g_flying.load(std::memory_order_relaxed) ? 1 : 0;
+  for (const Step& st : g_steps) {
+    if (st.when_flying >= 0 && st.when_flying != flying) continue;
+    if (!StepHeld(st, frames, secs)) continue;
+    buttons |= st.action.buttons;
+    if (st.action.lt) lt = std::max(lt, int(st.action.lt));
+    if (st.action.rt) rt = std::max(rt, int(st.action.rt));
+    for (int i = 0; i < 4; ++i) {
+      if (st.action.axis_set[i]) {
+        axis[i] = st.action.axis[i];
+        axis_set[i] = true;
+      }
+    }
+  }
+  // Un paquete distinto cada vez que cambia el estado, como un mando real.
+  static uint32_t s_last_sig = 0, s_packet_bump = 0;
+  const uint32_t sig = buttons ^ (uint32_t(lt + 1) << 16) ^ (uint32_t(rt + 1) << 24) ^
+                       (axis[0] * 7) ^ (axis[1] * 131) ^ (axis[2] * 1031) ^ (axis[3] * 8191);
+  if (sig != s_last_sig) {
+    s_last_sig = sig;
+    ++s_packet_bump;
+    // Cada cambio del guion queda en el registro (p. ej. autopiloto = botones 0x0300).
+    static int s_lines = 0;
+    if (s_lines < 400) {
+      ++s_lines;
+      REXLOG_ERROR("AC6 autotest: mando botones=0x{:04X} LT={} RT={} LX={} LY={} vuelo={} t={:.1f}s",
+                   buttons, std::max(lt, 0), std::max(rt, 0), axis[0], axis[1], flying, secs);
+    }
+  }
+  const uint32_t packet = rex::memory::load_and_swap<uint32_t>(base + state_ptr);
+  rex::memory::store_and_swap<uint32_t>(base + state_ptr, packet + s_packet_bump);
+
+  const uint16_t cur = rex::memory::load_and_swap<uint16_t>(base + state_ptr + 4);
+  rex::memory::store_and_swap<uint16_t>(base + state_ptr + 4, static_cast<uint16_t>(cur | buttons));
+  if (lt >= 0) *(base + state_ptr + 6) = static_cast<uint8_t>(lt * 255 / 100);
+  if (rt >= 0) *(base + state_ptr + 7) = static_cast<uint8_t>(rt * 255 / 100);
+  for (int i = 0; i < 4; ++i) {
+    if (!axis_set[i]) continue;
+    // XInput: Y positivo = arriba.
+    const int v = std::clamp(axis[i] * 32767 / 100, -32767, 32767);
+    rex::memory::store_and_swap<int16_t>(base + state_ptr + 8 + 2 * i, static_cast<int16_t>(v));
+  }
+}
+
+namespace {
+
+// BMP de 24 bits, reducido por un factor entero hasta <= 960 px de ancho.
+bool WriteBmp(const std::filesystem::path& path, const rex::ui::RawImage& img) {
+  uint32_t f = 1;
+  while (img.width / f > 960) ++f;
+  const uint32_t w = img.width / f, h = img.height / f;
+  if (!w || !h) return false;
+  const uint32_t row = (w * 3 + 3) & ~3u;
+  const uint32_t size = 54 + row * h;
+  std::vector<uint8_t> out(size, 0);
+  auto put32 = [&](size_t o, uint32_t v) {
+    for (int i = 0; i < 4; ++i) out[o + i] = uint8_t(v >> (8 * i));
+  };
+  out[0] = 'B'; out[1] = 'M';
+  put32(2, size); put32(10, 54); put32(14, 40); put32(18, w); put32(22, h);
+  out[26] = 1; out[28] = 24; put32(34, row * h);
+  for (uint32_t y = 0; y < h; ++y) {
+    const uint8_t* src = img.data.data() + size_t(y * f) * img.stride;
+    uint8_t* dst = out.data() + 54 + size_t(h - 1 - y) * row;  // BMP va de abajo arriba
+    for (uint32_t x = 0; x < w; ++x) {
+      const uint8_t* p = src + size_t(x * f) * 4;  // R G B X
+      dst[x * 3 + 0] = p[2];
+      dst[x * 3 + 1] = p[1];
+      dst[x * 3 + 2] = p[0];
+    }
+  }
+  FILE* fp = std::fopen(path.string().c_str(), "wb");
+  if (!fp) return false;
+  std::fwrite(out.data(), 1, out.size(), fp);
+  std::fclose(fp);
+  return true;
+}
+
+std::jthread g_screenshot_thread;
+
+}  // namespace
+
+void StartScreenshotThread(rex::ui::Presenter* presenter) {
+  const std::string dir = REXCVAR_GET(ac6_screenshot_dir);
+  const double seconds = REXCVAR_GET(ac6_screenshot_seconds);
+  if (dir.empty() || !presenter || seconds <= 0) return;
+  const double every = std::max(1.0, seconds);
+  g_screenshot_thread = std::jthread([presenter, dir, every](std::stop_token stop) {
+    const std::filesystem::path root = std::filesystem::u8path(dir);
+    std::error_code ec;
+    std::filesystem::create_directories(root, ec);
+    std::mutex mutex;
+    std::condition_variable_any wake;
+    std::unique_lock lock(mutex);
+    while (!stop.stop_requested()) {
+      wake.wait_for(lock, stop, std::chrono::duration<double>(every), [] { return false; });
+      if (stop.stop_requested()) break;
+      const int64_t first = g_first_frame_us.load(std::memory_order_relaxed);
+      if (first == 0) continue;
+      const double t = (NowUs() - first) / 1e6;
+      rex::ui::RawImage img;
+      if (!presenter->CaptureGuestOutput(img)) continue;
+      char name[64];
+      std::snprintf(name, sizeof(name), "t%05.0fs%s.bmp", t,
+                    g_flying.load(std::memory_order_relaxed) ? "-vuelo" : "");
+      if (IsInFlight()) {
+        ac6::ammo::DrawAircraftBars([&](float left, float top, float right, float bottom, uint32_t rgb) {
+          for (uint32_t y = uint32_t(top * img.height); y < uint32_t(bottom * img.height); ++y) {
+            for (uint32_t x = uint32_t(left * img.width); x < uint32_t(right * img.width); ++x) {
+              auto* pixel = img.data.data() + size_t(y) * img.stride + size_t(x) * 4;
+              pixel[0] = uint8_t(rgb >> 16);
+              pixel[1] = uint8_t(rgb >> 8);
+              pixel[2] = uint8_t(rgb);
+            }
+          }
+        });
+      }
+      WriteBmp(root / name, img);
+    }
+  });
+  REXLOG_ERROR("AC6 autotest: capturas cada {:.0f} s en {}", every, dir);
+}
+
+void StopScreenshotThread() {
+  g_screenshot_thread = std::jthread{};
+}
+
+void StartHiddenWindowWatcher() {
+#if defined(_WIN32)
+  if (!REXCVAR_GET(hidden)) return;
+  REXLOG_ERROR("AC6 autotest: ventana oculta (--hidden)");
+  std::thread([] {
+    const DWORD pid = GetCurrentProcessId();
+    for (int i = 0;; ++i) {
+      EnumWindows(
+          [](HWND hwnd, LPARAM lp) -> BOOL {
+            DWORD owner = 0;
+            GetWindowThreadProcessId(hwnd, &owner);
+            if (owner == static_cast<DWORD>(lp) && IsWindowVisible(hwnd)) {
+              ShowWindow(hwnd, SW_HIDE);
+            }
+            return TRUE;
+          },
+          static_cast<LPARAM>(pid));
+      // Rápido al principio (la ventana se abre durante el arranque), luego cada 0,5 s.
+      std::this_thread::sleep_for(std::chrono::milliseconds(i < 1500 ? 10 : 500));
+    }
+  }).detach();
+#endif
+}
+
+}  // namespace ac6::autotest

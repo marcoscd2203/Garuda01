@@ -30,6 +30,10 @@
 #include <rex/ui/d3d12/d3d12_api.h>
 #include <rex/ui/d3d12/d3d12_provider.h>
 
+namespace ac6::textures {
+struct DdsImageData;
+}  // namespace ac6::textures
+
 namespace rex::graphics::d3d12 {
 
 class D3D12CommandProcessor;
@@ -102,6 +106,9 @@ class D3D12TextureCache final : public TextureCache {
   // current bindings and host shader binding layout. Both keys and
   // host_shader_bindings must have host_shader_binding_count elements
   // (otherwise they are incompatible - like if this function returned false).
+  // AC6Recomp: cambia cada vez que una textura recibe un recurso nuevo con la misma clave
+  // (remasterización); quien guarde índices de descriptores debe reescribirlos.
+  uint64_t srv_descriptor_generation() const { return srv_descriptor_generation_; }
   bool AreActiveTextureSRVKeysUpToDate(const TextureSRVKey* keys,
                                        const D3D12Shader::TextureBinding* host_shader_bindings,
                                        size_t host_shader_binding_count) const;
@@ -144,6 +151,14 @@ class D3D12TextureCache final : public TextureCache {
   uint64_t GetCurrentScaledResolveRangeLengthScaled() const {
     return scaled_resolve_current_range_length_scaled_;
   }
+  // AC6Recomp: si existe una textura 2D RGBA8 escalada, solo con nivel base, que corresponde
+  // exactamente a este resolve, copia en ella la región del render target (ya en
+  // COPY_SOURCE) y la marca al día, sin recargarla desde el búfer escalado.
+  bool Ac6CopyResolveToTexture(uint32_t dest_base, uint32_t width, uint32_t height,
+                               uint32_t pitch_div_32, uint32_t endian, bool swap_red_blue, bool fill_half_pixel,
+                               ID3D12Resource* source,
+                               uint32_t source_width_scaled, uint32_t source_height_scaled);
+
   ID3D12Resource* GetCurrentScaledResolveBufferResource() {
     return GetCurrentScaledResolveBuffer().resource();
   }
@@ -270,9 +285,22 @@ class D3D12TextureCache final : public TextureCache {
       srv_descriptors_.emplace(descriptor_key, descriptor_index);
     }
 
+    // AC6Recomp: remasterización (clave de contenido y escala del recurso del host).
+    const std::string& content_key() const { return content_key_; }
+    void set_content_key(std::string content_key) { content_key_ = std::move(content_key); }
+    uint32_t host_scale() const { return host_scale_; }
+    // Pone otro recurso (de otro tamaño). Devuelve el anterior y deja en descriptors_out los
+    // descriptores viejos: el llamador los libera cuando la GPU ya no los use.
+    Microsoft::WRL::ComPtr<ID3D12Resource> SwapResource(ID3D12Resource* resource,
+                                                        D3D12_RESOURCE_STATES resource_state,
+                                                        uint32_t host_scale,
+                                                        std::vector<uint32_t>& descriptors_out);
+
    private:
     Microsoft::WRL::ComPtr<ID3D12Resource> resource_;
     D3D12_RESOURCE_STATES resource_state_;
+    std::string content_key_;
+    uint32_t host_scale_ = 1;
     std::unique_ptr<D3D12Texture> texture_3d_as_2d_;
 
     // For bindful - indices in the non-shader-visible descriptor cache for
@@ -409,6 +437,12 @@ class D3D12TextureCache final : public TextureCache {
   void ProcessCompletedTextureTransfers();
   bool ScheduleTextureDump(D3D12Texture& texture, DXGI_FORMAT dump_format);
   bool ApplyTextureReplacement(D3D12Texture& texture, DXGI_FORMAT replacement_format);
+  // AC6Recomp: remasterización por contenido (ver ac6_texture_overrides.h).
+  void UpdateTextureContentKey(D3D12Texture& texture);
+  bool ApplyRemasterTexture(D3D12Texture& texture, DXGI_FORMAT format);
+  bool SetTextureHostScale(D3D12Texture& texture, uint32_t host_scale);
+  bool UploadImageToTexture(D3D12Texture& texture, const ac6::textures::DdsImageData& image,
+                            const std::string& key_for_log);
 
   struct PendingTextureDump {
     uint64_t submission_index = 0;
@@ -499,6 +533,7 @@ class D3D12TextureCache final : public TextureCache {
   bool bindless_resources_used_;
 
   Microsoft::WRL::ComPtr<ID3D12RootSignature> load_root_signature_;
+  Microsoft::WRL::ComPtr<ID3D12PipelineState> ac6_resolve_to_texture_pipeline_;
   std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kLoadShaderCount> load_pipelines_;
   // Load pipelines for resolution-scaled resolve targets.
   std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kLoadShaderCount> load_pipelines_scaled_;
@@ -534,6 +569,9 @@ class D3D12TextureCache final : public TextureCache {
   std::unordered_set<std::string> replacement_warning_keys_;
   std::vector<PendingTextureDump> pending_texture_dumps_;
   std::vector<PendingUploadResource> pending_upload_resources_;
+  // AC6Recomp: descriptores de recursos sustituidos, liberados cuando acabe su envío.
+  std::vector<std::pair<uint64_t, uint32_t>> deferred_descriptor_releases_;
+  uint64_t srv_descriptor_generation_ = 0;
 
   // The tiled buffer for resolved data with resolution scaling.
   // Because on Direct3D 12 (at least on Windows 10 2004) typed SRV or UAV

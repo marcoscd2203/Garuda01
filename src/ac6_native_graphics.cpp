@@ -1,4 +1,5 @@
 #include "ac6_native_graphics.h"
+#include "ac6_autotest.h"
 
 #include <algorithm>
 #include <atomic>
@@ -107,6 +108,7 @@ void OnFrameBoundary(rex::memory::Memory* memory) {
     }
   } frame_boundary_scope;
 
+  ac6::autotest::OnFrameBoundary();
   SyncRuntimeFlags();
   g_captured_memory.store(memory, std::memory_order_release);
 

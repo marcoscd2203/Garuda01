@@ -15,7 +15,10 @@
 
 #include "ac6_native_graphics.h"
 #include "ac6_native_graphics_overlay.h"
+#include "ac6_menu.h"
+#include <rex/filesystem.h>
 #include "render_hooks.h"
+#include "ac6_autotest.h"
 #include "generated/ac6recomp_config.h"
 
 REXCVAR_DECLARE(std::string, ac6_graphics_backend);
@@ -86,14 +89,22 @@ class Ac6recompApp : public rex::ReXApp {
             ::ac6::graphics::OnFrameBoundary(memory);
         });
         REXLOG_INFO("Ac6recompApp: Native frame boundary callback registered");
+        // AC6Recomp: capturas periódicas para las pruebas (ac6_screenshot_dir).
+        ::ac6::autotest::StartScreenshotThread(graphics_sys->presenter());
     }
   }
+
+  void OnSetupFonts(ImFontAtlas* atlas) override { ::ac6::menu::SetupFonts(atlas); }
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
     REXLOG_INFO("Ac6recompApp::OnCreateDialogs");
     native_graphics_status_dialog_ =
         std::make_unique<ac6::graphics::NativeGraphicsStatusDialog>(drawer);
     native_graphics_status_dialog_->Show();
+
+    // AC6Recomp: menú de ajustes dentro del juego (F4 / LS + RS).
+    settings_menu_ = std::make_unique<ac6::menu::SettingsMenu>(
+        drawer, rex::filesystem::GetExecutableFolder() / "ac6recomp.toml");
 
     // Feed the F3 debug overlay the game's own frame stats so its guest
     // frametime graph and counter reflect the real sim cadence (SDK cannot
@@ -107,7 +118,17 @@ class Ac6recompApp : public rex::ReXApp {
     });
   }
 
+  // ReXApp::OnDestroy destruye el ImGuiDrawer justo después de OnShutdown. El diálogo se
+  // desengancha del drawer al destruirse, así que debe irse antes: si esperaba al destructor
+  // de la app, usaba un drawer ya liberado (crash al cerrar en ImGui::IsAnyMouseDown).
+  void OnShutdown() override {
+    ::ac6::autotest::StopScreenshotThread();
+    settings_menu_.reset();
+    native_graphics_status_dialog_.reset();
+  }
+
  private:
   std::unique_ptr<ac6::graphics::NativeGraphicsStatusDialog> native_graphics_status_dialog_;
+  std::unique_ptr<ac6::menu::SettingsMenu> settings_menu_;
 };
 

@@ -13,7 +13,8 @@
                 "CMAKE_C_FLAGS": "-march=x86-64-v3 -w",
                 "CMAKE_CXX_FLAGS": "-march=x86-64-v3 -w",
                 "PYTHON_EXECUTABLE": "python",
-                "REXSDK_DIR": "${sourceDir}/thirdparty/rexglue-sdk"
+                "REXSDK_DIR": "${sourceDir}/thirdparty/rexglue-sdk",
+                "REXGLUE_USE_VULKAN": "ON"
             },
             "condition": {
                 "type": "equals",

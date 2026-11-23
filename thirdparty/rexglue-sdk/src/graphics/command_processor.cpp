@@ -13,6 +13,7 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
+#include <set>
 #include <string_view>
 
 #include <fmt/format.h>
@@ -21,6 +22,7 @@
 #include <rex/dbg.h>
 #include <rex/graphics/command_processor.h>
 #include <rex/graphics/flags.h>
+#include <rex/graphics/gpu_progress.h>
 #include <rex/graphics/graphics_system.h>
 #include <rex/graphics/pipeline/texture/info.h>
 #include <rex/graphics/sampler_info.h>
@@ -34,6 +36,29 @@
 #include <rex/system/user_module.h>
 
 REXCVAR_DEFINE_BOOL(vsync, true, "GPU", "Enable vertical sync");
+
+REXCVAR_DEFINE_BOOL(ac6_cp_literal_probe, false, "AC6/Testing",
+                    "Registra qué paquetes cargan las constantes c240-c255 de VS y PS");
+
+namespace {
+// Sonda AC6: origen de las constantes literales de los shaders (c240-c255).
+uint32_t g_ac6_vs_addr = 0, g_ac6_ps_addr = 0;
+void Ac6LiteralProbe(const char* what, uint32_t index, uint32_t count, uint32_t address) {
+  if (!REXCVAR_GET(ac6_cp_literal_probe)) return;
+  const auto hits = [&](uint32_t lo) { return index < lo + 64 && index + count > lo; };
+  if (!hits(0x3C0) && !hits(0x7C0)) return;
+  static std::set<uint64_t> seen;
+  if (seen.size() >= 1500 ||
+      !seen.insert((uint64_t(index) << 48) ^ (uint64_t(count) << 36) ^ address).second)
+    return;
+  REXLOG_WARN("AC6 literales: {} índice 0x{:03X} x{} dir 0x{:08X} VS 0x{:08X} PS 0x{:08X}", what,
+              index, count, address, g_ac6_vs_addr, g_ac6_ps_addr);
+}
+}  // namespace
+
+REXCVAR_DEFINE_INT32(gpu_idle_spin_count, 500, "GPU",
+                     "AC6Recomp: times the command processor yields while idle before it "
+                     "sleeps on the write-pointer event (lower = less CPU)");
 
 REXCVAR_DEFINE_BOOL(clear_memory_page_state, true, "GPU",
                     "Refresh page-valid state from GPU-written memory at frame end. "
@@ -296,7 +321,7 @@ void CommandProcessor::WorkerThreadMain() {
       uint32_t loop_count = 0;
       do {
         // If we spin around too much, revert to a "low-power" state.
-        if (loop_count > 500) {
+        if (loop_count > uint32_t(std::max(0, REXCVAR_GET(gpu_idle_spin_count)))) {
           const int wait_time_ms = 5;
           rex::thread::Wait(write_ptr_index_event_.get(), true,
                             std::chrono::milliseconds(wait_time_ms));
@@ -323,6 +348,7 @@ void CommandProcessor::WorkerThreadMain() {
       memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(read_ptr_writeback_ptr_),
                                        read_ptr_index_);
     }
+    gpu_progress::Notify();
 
     // FIXME: We're supposed to process the WAIT_UNTIL register at this point,
     // but no games seem to actually use it.
@@ -443,6 +469,7 @@ void CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
       uint32_t scratch_addr = regs.values[XE_GPU_REG_SCRATCH_ADDR];
       uint32_t mem_addr = scratch_addr + (scratch_reg * 4);
       memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(mem_addr), value);
+      gpu_progress::Notify();
     }
   } else {
     switch (index) {
@@ -891,9 +918,11 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, uint32_t p
       break;
     case PM4_INTERRUPT:
       result = ExecutePacketType3_INTERRUPT(reader, packet, count);
+      gpu_progress::Notify();
       break;
     case PM4_XE_SWAP:
       result = ExecutePacketType3_XE_SWAP(reader, packet, count);
+      gpu_progress::Notify();
       break;
     case PM4_INDIRECT_BUFFER:
     case PM4_INDIRECT_BUFFER_PFD:
@@ -907,24 +936,31 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, uint32_t p
       break;
     case PM4_REG_TO_MEM:
       result = ExecutePacketType3_REG_TO_MEM(reader, packet, count);
+      gpu_progress::Notify();
       break;
     case PM4_MEM_WRITE:
       result = ExecutePacketType3_MEM_WRITE(reader, packet, count);
+      gpu_progress::Notify();
       break;
     case PM4_COND_WRITE:
       result = ExecutePacketType3_COND_WRITE(reader, packet, count);
+      gpu_progress::Notify();
       break;
     case PM4_EVENT_WRITE:
       result = ExecutePacketType3_EVENT_WRITE(reader, packet, count);
+      gpu_progress::Notify();
       break;
     case PM4_EVENT_WRITE_SHD:
       result = ExecutePacketType3_EVENT_WRITE_SHD(reader, packet, count);
+      gpu_progress::Notify();
       break;
     case PM4_EVENT_WRITE_EXT:
       result = ExecutePacketType3_EVENT_WRITE_EXT(reader, packet, count);
+      gpu_progress::Notify();
       break;
     case PM4_EVENT_WRITE_ZPD:
       result = ExecutePacketType3_EVENT_WRITE_ZPD(reader, packet, count);
+      gpu_progress::Notify();
       break;
     case PM4_DRAW_INDX:
       result = ExecutePacketType3_DRAW_INDX(reader, packet, count);
@@ -955,6 +991,7 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, uint32_t p
       break;
     case PM4_VIZ_QUERY:
       result = ExecutePacketType3_VIZ_QUERY(reader, packet, count);
+      gpu_progress::Notify();
       break;
 
     case PM4_SET_BIN_MASK_LO: {
@@ -1581,6 +1618,7 @@ bool CommandProcessor::ExecutePacketType3_SET_CONSTANT(memory::RingBuffer* reade
   uint32_t count_registers = count - 1;
   switch (type) {
     case 0:  // ALU
+      Ac6LiteralProbe("SET_CONSTANT", index, count_registers, 0);
       WriteALURangeFromRing(reader, index, count_registers);
       break;
     case 1:  // FETCH
@@ -1607,6 +1645,7 @@ bool CommandProcessor::ExecutePacketType3_SET_CONSTANT2(memory::RingBuffer* read
                                                         uint32_t count) {
   uint32_t offset_type = reader->ReadAndSwap<uint32_t>();
   uint32_t index = offset_type & 0xFFFF;
+  if (index >= 0x4000) Ac6LiteralProbe("SET_CONSTANT2", index - 0x4000, count - 1, 0);
   WriteRegisterRangeFromRing(reader, index, count - 1);
   return true;
 }
@@ -1624,6 +1663,7 @@ bool CommandProcessor::ExecutePacketType3_LOAD_ALU_CONSTANT(memory::RingBuffer* 
   uint32_t* xlat_address = memory_->TranslatePhysical<uint32_t*>(address);
   switch (type) {
     case 0:  // ALU
+      Ac6LiteralProbe("LOAD_ALU_CONSTANT", index, size_dwords, address);
       trace_writer_.WriteMemoryRead(CpuToGpu(address), size_dwords * 4);
       WriteALURangeFromMem(index, xlat_address, size_dwords);
       break;
@@ -1654,6 +1694,7 @@ bool CommandProcessor::ExecutePacketType3_SET_SHADER_CONSTANTS(memory::RingBuffe
                                                                uint32_t packet, uint32_t count) {
   uint32_t offset_type = reader->ReadAndSwap<uint32_t>();
   uint32_t index = offset_type & 0xFFFF;
+  if (index >= 0x4000) Ac6LiteralProbe("SET_SHADER_CONSTANTS", index - 0x4000, count - 1, 0);
   WriteRegisterRangeFromRing(reader, index, count - 1);
   return true;
 }
@@ -1672,6 +1713,7 @@ bool CommandProcessor::ExecutePacketType3_IM_LOAD(memory::RingBuffer* reader, ui
   assert_true(start == 0);
 
   trace_writer_.WriteMemoryRead(CpuToGpu(addr), size_dwords * 4);
+  (shader_type == xenos::ShaderType::kVertex ? g_ac6_vs_addr : g_ac6_ps_addr) = addr;
   auto shader =
       LoadShader(shader_type, addr, memory_->TranslatePhysical<uint32_t*>(addr), size_dwords);
   switch (shader_type) {

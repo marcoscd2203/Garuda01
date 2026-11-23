@@ -268,6 +268,11 @@ void DeferredCommandList::Execute(ID3D12GraphicsCommandList* command_list,
             reinterpret_cast<const uint8_t*>(stream) + sizeof(DebugMarkerHeader));
         command_list->SetMarker(1, label_name, static_cast<UINT>(args.label_length + 1));
       } break;
+      case Command::kAc6Callback: {
+        auto args = reinterpret_cast<void* const*>(stream);
+        reinterpret_cast<void (*)(ID3D12GraphicsCommandList*, void*)>(args[0])(command_list,
+                                                                         args[1]);
+      } break;
       default:
         assert_unhandled_case(header.command);
         break;

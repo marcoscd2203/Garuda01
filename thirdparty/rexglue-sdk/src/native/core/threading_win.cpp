@@ -101,6 +101,37 @@ void Sleep(std::chrono::microseconds duration) {
   }
 }
 
+void HighResolutionSleep(std::chrono::microseconds duration) {
+  if (duration.count() <= 0) {
+    return;
+  }
+  // One timer per thread; CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (Windows 10 1803+) falls
+  // back to a plain timer and finally to Sleep on older systems.
+  struct TimerHandle {
+    HANDLE handle = nullptr;
+    TimerHandle() {
+      handle = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /*HIGH_RESOLUTION*/,
+                                      TIMER_ALL_ACCESS);
+      if (!handle) {
+        handle = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+      }
+    }
+    ~TimerHandle() {
+      if (handle) CloseHandle(handle);
+    }
+  };
+  thread_local TimerHandle timer;
+  if (timer.handle) {
+    LARGE_INTEGER due;
+    due.QuadPart = -static_cast<LONGLONG>(duration.count()) * 10;  // relative, 100 ns units
+    if (SetWaitableTimerEx(timer.handle, &due, 0, nullptr, nullptr, nullptr, 0) &&
+        WaitForSingleObject(timer.handle, INFINITE) == WAIT_OBJECT_0) {
+      return;
+    }
+  }
+  ::Sleep(static_cast<DWORD>((duration.count() + 999) / 1000));
+}
+
 SleepResult AlertableSleep(std::chrono::microseconds duration) {
   if (SleepEx(static_cast<DWORD>(duration.count() / 1000), TRUE) == WAIT_IO_COMPLETION) {
     return SleepResult::kAlerted;

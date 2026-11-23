@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
@@ -11,6 +12,11 @@
 #include <system_error>
 #include <unordered_map>
 #include <utility>
+
+#include <unordered_set>
+
+#include "ac6_autotest.h"
+#include "ac6_translation.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -33,6 +39,18 @@ REXCVAR_DEFINE_STRING(ac6_texture_swaps_override_dir, "override/textures", "AC6/
                       "User-data subdirectory that stores loose replacement texture DDS files");
 REXCVAR_DEFINE_STRING(ac6_texture_swaps_mods_dir, "mods", "AC6/TextureSwaps",
                       "User-data subdirectory containing mod folders with texture overrides");
+REXCVAR_DEFINE_BOOL(ac6_remaster, true, "AC6/Remaster",
+                    "Usa las texturas remasterizadas (menús en alta resolución) de la carpeta "
+                    "ac6_remaster_dir si existen");
+REXCVAR_DEFINE_STRING(ac6_remaster_dir, "remaster", "AC6/Remaster",
+                      "Carpeta de texturas remasterizadas (relativa al ejecutable); cada .dds se "
+                      "llama como la clave de contenido de la textura original");
+REXCVAR_DEFINE_BOOL(ac6_remaster_dump, false, "AC6/Remaster",
+                    "Con el volcado de texturas activo, vuelca solo las texturas cargadas desde "
+                    "datos del juego, con su clave de contenido (para preparar la remasterización)");
+REXCVAR_DEFINE_STRING(ac6_remaster_flight_list, "", "AC6/Remaster",
+                      "Archivo donde anotar las claves de contenido de las texturas usadas en "
+                      "vuelo (vacío = no se anota)");
 
 namespace ac6::textures {
 namespace {
@@ -730,13 +748,16 @@ std::string BuildTextureStableKey(uint64_t texture_key_hash, uint32_t base_page,
                                   uint32_t depth_or_array_size, uint32_t mip_count,
                                   uint32_t guest_format, uint32_t endianness, bool tiled,
                                   bool packed_mips, bool signed_separate, bool scaled_resolve) {
-  std::ostringstream stream;
-  stream << "tex_" << HexU64(texture_key_hash) << "_bp" << HexU32(base_page) << "_mp"
-         << HexU32(mip_page) << "_" << DimensionTag(dimension) << "_" << width << "x" << height
-         << "x" << depth_or_array_size << "_m" << mip_count << "_fmt" << guest_format << "_e"
-         << endianness << "_t" << (tiled ? 1 : 0) << "_p" << (packed_mips ? 1 : 0) << "_s"
-         << (signed_separate ? 1 : 0) << "_r" << (scaled_resolve ? 1 : 0);
-  return stream.str();
+  // AC6Recomp: snprintf en lugar de ostringstream (se llama en cada carga de textura y los
+  // flujos consultan el locale cada vez). Mismo texto que antes.
+  char buffer[192];
+  const int length = std::snprintf(
+      buffer, sizeof(buffer), "tex_%016llX_bp%08X_mp%08X_%s_%ux%ux%u_m%u_fmt%u_e%u_t%d_p%d_s%d_r%d",
+      static_cast<unsigned long long>(texture_key_hash), base_page, mip_page,
+      DimensionTag(dimension), width, height, depth_or_array_size, mip_count, guest_format,
+      endianness, tiled ? 1 : 0, packed_mips ? 1 : 0, signed_separate ? 1 : 0,
+      scaled_resolve ? 1 : 0);
+  return std::string(buffer, length > 0 ? std::min<size_t>(size_t(length), sizeof(buffer) - 1) : 0);
 }
 
 std::filesystem::path GetTextureDumpDdsPath(std::string_view stable_key) {
@@ -824,10 +845,8 @@ bool MirrorDumpToCurrentSession(std::string_view stable_key, std::string* error_
          copy_if_needed(source_json, dest_json, "metadata");
 }
 
-std::optional<std::filesystem::path> ResolveReplacementDdsPath(std::string_view stable_key) {
-  if (!TextureReplacementEnabled()) {
-    return std::nullopt;
-  }
+namespace {
+std::optional<std::filesystem::path> ResolveReplacementDdsPathUncached(std::string_view stable_key) {
 
   const std::filesystem::path user_root = GetUserDataRoot();
   std::error_code ec;
@@ -862,6 +881,170 @@ std::optional<std::filesystem::path> ResolveReplacementDdsPath(std::string_view 
     }
   }
   return resolved;
+}
+}  // namespace
+
+// AC6Recomp: la búsqueda de un reemplazo consulta el disco varias veces (archivo exacto,
+// manifiesto, carpeta de mods). Se hace en cada carga de textura (≈88 por cuadro en vuelo,
+// por las texturas de render a textura), así que el resultado se guarda por clave y la
+// caché se vacía cada 2 s: los reemplazos nuevos siguen apareciendo sin reiniciar.
+std::optional<std::filesystem::path> ResolveReplacementDdsPath(std::string_view stable_key) {
+  if (!TextureReplacementEnabled()) {
+    return std::nullopt;
+  }
+  static std::mutex s_mutex;
+  static std::unordered_map<std::string, std::optional<std::filesystem::path>> s_cache;
+  static std::chrono::steady_clock::time_point s_cache_start{};
+  const auto now = std::chrono::steady_clock::now();
+  {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    if (now - s_cache_start > std::chrono::seconds(2)) {
+      s_cache.clear();
+      s_cache_start = now;
+    }
+    auto it = s_cache.find(std::string(stable_key));
+    if (it != s_cache.end()) {
+      return it->second;
+    }
+  }
+  std::optional<std::filesystem::path> resolved = ResolveReplacementDdsPathUncached(stable_key);
+  std::lock_guard<std::mutex> lock(s_mutex);
+  s_cache.insert_or_assign(std::string(stable_key), resolved);
+  return resolved;
+}
+
+namespace {
+
+std::filesystem::path RemasterExeDir() {
+#if defined(_WIN32)
+  wchar_t buffer[MAX_PATH * 2] = {};
+  const DWORD len = GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(std::size(buffer)));
+  if (len > 0 && len < std::size(buffer)) {
+    return std::filesystem::path(buffer).parent_path();
+  }
+#endif
+  std::error_code ec;
+  return std::filesystem::current_path(ec);
+}
+
+struct RemasterIndex {
+  std::unordered_map<std::string, std::filesystem::path> paths;
+  std::mutex mutex;
+  std::unordered_map<std::string, std::shared_ptr<const DdsImageData>> loaded;
+  std::unordered_map<std::string, bool> failed;
+};
+
+// El índice se arma una sola vez (al primer uso): recorre la carpeta y anota clave -> archivo.
+// Así la carga de una textura no toca el disco salvo que tenga reemplazo.
+RemasterIndex& GetRemasterIndex() {
+  static RemasterIndex index;
+  static std::once_flag once;
+  std::call_once(once, [] {
+    if (!REXCVAR_GET(ac6_remaster)) {
+      return;
+    }
+    std::filesystem::path root = std::filesystem::u8path(REXCVAR_GET(ac6_remaster_dir));
+    if (root.is_relative()) {
+      root = RemasterExeDir() / root;
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root, ec)) {
+      return;
+    }
+    // La subcarpeta es-419 tiene imágenes con texto en español (p. ej. el aviso ESRB): solo se
+    // usan con la traducción propia activa, y entonces tienen prioridad sobre las generales.
+    const std::filesystem::path localized = root / "es-419";
+    auto scan = [&](const std::filesystem::path& dir, bool skip_localized) {
+      std::error_code scan_ec;
+      for (auto it = std::filesystem::recursive_directory_iterator(dir, scan_ec);
+           !scan_ec && it != std::filesystem::recursive_directory_iterator(); it.increment(scan_ec)) {
+        if (skip_localized && it->is_directory(scan_ec) &&
+            EqualsIgnoreAsciiCase(it->path().filename().string(), "es-419")) {
+          it.disable_recursion_pending();
+          continue;
+        }
+        if (!it->is_regular_file(scan_ec) ||
+            !EqualsIgnoreAsciiCase(it->path().extension().string(), ".dds")) {
+          continue;
+        }
+        index.paths.insert_or_assign(it->path().stem().string(), it->path());
+      }
+    };
+    scan(root, true);
+    if (ac6::translation::Active() && std::filesystem::is_directory(localized, ec)) {
+      scan(localized, false);
+    }
+    // Como error para que salga en el resumen de las pruebas (igual que el aviso del idioma).
+    REXLOG_ERROR("AC6 remaster: {} texturas en {}", index.paths.size(), root.string());
+  });
+  return index;
+}
+
+}  // namespace
+
+bool RemasterActive() {
+  return REXCVAR_GET(ac6_remaster) && !GetRemasterIndex().paths.empty();
+}
+
+bool RemasterDumpOnly() {
+  return REXCVAR_GET(ac6_remaster_dump);
+}
+
+bool FlightListEnabled() {
+  return !REXCVAR_GET(ac6_remaster_flight_list).empty();
+}
+
+void NoteTextureBound(const std::string& content_key) {
+  if (content_key.empty() || !FlightListEnabled() || !ac6::autotest::IsInFlight()) {
+    return;
+  }
+  static std::mutex mutex;
+  static std::unordered_set<std::string> seen;
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!seen.insert(content_key).second) {
+    return;
+  }
+  std::ofstream file(std::filesystem::u8path(REXCVAR_GET(ac6_remaster_flight_list)),
+                     std::ios::app);
+  file << content_key << '\n';
+}
+
+std::string BuildContentKey(uint64_t content_hash, uint32_t width, uint32_t height,
+                            uint32_t mip_count, uint32_t guest_format) {
+  char buffer[80];
+  const int length = std::snprintf(buffer, sizeof(buffer), "c%016llX_%ux%u_m%u_f%u",
+                                   static_cast<unsigned long long>(content_hash), width, height,
+                                   mip_count, guest_format);
+  return std::string(buffer, length > 0 ? std::min<size_t>(size_t(length), sizeof(buffer) - 1) : 0);
+}
+
+std::shared_ptr<const DdsImageData> FindRemasterTexture(const std::string& content_key) {
+  RemasterIndex& index = GetRemasterIndex();
+  auto path_it = index.paths.find(content_key);
+  if (path_it == index.paths.end()) {
+    return nullptr;
+  }
+  {
+    std::lock_guard<std::mutex> lock(index.mutex);
+    auto it = index.loaded.find(content_key);
+    if (it != index.loaded.end()) {
+      return it->second;
+    }
+    if (index.failed.contains(content_key)) {
+      return nullptr;
+    }
+  }
+  auto image = std::make_shared<DdsImageData>();
+  std::string error;
+  const bool ok = LoadDdsFromFile(path_it->second, *image, &error);
+  std::lock_guard<std::mutex> lock(index.mutex);
+  if (!ok) {
+    REXLOG_WARN("AC6 remaster: no se pudo leer {} ({})", path_it->second.string(), error);
+    index.failed[content_key] = true;
+    return nullptr;
+  }
+  index.loaded[content_key] = image;
+  return image;
 }
 
 bool LoadDdsFromFile(const std::filesystem::path& path, DdsImageData& out, std::string* error_out) {

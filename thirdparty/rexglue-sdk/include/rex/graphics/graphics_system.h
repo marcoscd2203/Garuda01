@@ -125,6 +125,7 @@ class GraphicsSystem : public system::IGraphicsSystem {
   // Called by the command processor whenever a guest frame is actually
   // delivered to the presenter (guest output refreshed for a swap).
   static void NotifyGuestPresent();
+  static uint64_t GetGuestPresentCount();
 
   bool Save(::rex::stream::ByteStream* stream);
   bool Restore(::rex::stream::ByteStream* stream);

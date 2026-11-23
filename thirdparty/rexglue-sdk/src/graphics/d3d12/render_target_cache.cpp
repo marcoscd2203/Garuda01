@@ -12,6 +12,11 @@
 #include "thirdparty/dxbc/DXBCChecksum.h"
 
 #include <algorithm>
+#include <map>
+#include <mutex>
+#include <set>
+#include <string>
+#include <cstdio>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -26,6 +31,7 @@
 #include <rex/graphics/d3d12/command_processor.h>
 #include <rex/graphics/d3d12/deferred_command_list.h>
 #include <rex/graphics/d3d12/render_target_cache.h>
+#include <rex/graphics/d3d12/ac6_fsr.h>
 #include <rex/graphics/d3d12/texture_cache.h>
 #include <rex/graphics/flags.h>
 #include <rex/graphics/format/dxbc.h>
@@ -39,6 +45,11 @@
 #include <rex/ui/d3d12/d3d12_provider.h>
 #include <rex/ui/d3d12/d3d12_util.h>
 
+REXCVAR_DECLARE(bool, ac6_fsr3_log);
+
+REXCVAR_DEFINE_BOOL(ac6_resolve_to_texture, true, "GPU/D3D12",
+                    "AC6Recomp: copia los resolves RGBA8 completos directamente a la textura que "
+                    "los lee, sin recargarla desde el búfer escalado");
 REXCVAR_DEFINE_BOOL(native_stencil_value_output_d3d12_intel, false, "GPU/D3D12",
                     "Native stencil value output for Intel D3D12");
 
@@ -1319,6 +1330,15 @@ bool D3D12RenderTargetCache::Resolve(const memory::Memory& memory, D3D12SharedMe
           // Invalidate textures and mark the range as scaled if needed.
           texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
                                             resolve_info.copy_dest_extent_length);
+          // AC6Recomp (FSR 3.1): profundidad y color de escena.
+          if (GetPath() == Path::kHostRenderTargets) {
+            Ac6FsrCapture(resolve_info);
+          }
+          // AC6Recomp: atajo resolve → textura (sin recarga desde el búfer escalado).
+          if (draw_resolution_scaled && GetPath() == Path::kHostRenderTargets &&
+              REXCVAR_GET(ac6_resolve_to_texture)) {
+            Ac6TryResolveToTexture(resolve_info, texture_cache);
+          }
           written_address_out = resolve_info.copy_dest_extent_start;
           written_length_out = resolve_info.copy_dest_extent_length;
           copied = true;
@@ -3963,6 +3983,50 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
   uint64_t current_submission = command_processor_.GetCurrentSubmission();
   DeferredCommandList& command_list = command_processor_.GetDeferredCommandList();
 
+  if (command_processor_.Ac6GpuProfileActive()) {
+    // AC6Recomp: etiqueta las transferencias por destino y orígenes.
+    uint64_t key = UINT64_C(0x5452414E00000000);
+    char name[256];
+    int len = std::snprintf(name, sizeof(name), "transfer");
+    for (uint32_t i = 0; i < render_target_count; ++i) {
+      if (!render_targets[i] || render_target_transfers[i].empty()) {
+        continue;
+      }
+      RenderTargetKey d = render_targets[i]->key();
+      key = key * 31 + d.key;
+      uint32_t tiles = 0;
+      for (const Transfer& t : render_target_transfers[i]) {
+        tiles += t.end_tiles - t.start_tiles;
+      }
+      if (len < int(sizeof(name)) - 80) {
+        len += std::snprintf(name + len, sizeof(name) - len,
+                             " | dst base %u pitch %u msaa %u %s fmt %u <-",
+                             unsigned(d.base_tiles), unsigned(d.pitch_tiles_at_32bpp),
+                             1u << unsigned(d.msaa_samples), d.is_depth ? "Z" : "C",
+                             unsigned(d.resource_format));
+      }
+      for (const Transfer& t : render_target_transfers[i]) {
+        RenderTargetKey sk = t.source->key();
+        key = key * 131 + sk.key;
+        if (len < int(sizeof(name)) - 60) {
+          len += std::snprintf(name + len, sizeof(name) - len, " [pitch %u msaa %u %s fmt %u]",
+                               unsigned(sk.pitch_tiles_at_32bpp), 1u << unsigned(sk.msaa_samples),
+                               sk.is_depth ? "Z" : "C", unsigned(sk.resource_format));
+        }
+      }
+      if (len < int(sizeof(name)) - 20) {
+        len += std::snprintf(name + len, sizeof(name) - len, " %u tiles", tiles);
+      }
+    }
+    if (resolve_clear_rectangle && render_target_resolve_clear_values) {
+      key ^= 0xC1EA;
+      if (len < int(sizeof(name)) - 16) {
+        std::snprintf(name + len, sizeof(name) - len, " +clear");
+      }
+    }
+    command_processor_.Ac6GpuProfileMark(key, name);
+  }
+
   bool resolve_clear_needed = render_target_resolve_clear_values && resolve_clear_rectangle;
   D3D12_RECT clear_rect;
   if (resolve_clear_needed) {
@@ -4695,9 +4759,15 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
 
         // Draw the transfer rectangles.
         command_processor_.SubmitBarriers();
+        const uint32_t stencil_bits_to_transfer =
+            Ac6StencilBitsToTransfer(dest_rt_key.base_tiles, dest_rt_key.pitch_tiles_at_32bpp);
         for (uint32_t j = 0; j <= uint32_t(is_stencil_bit) * 7; ++j) {
           if (is_stencil_bit) {
             uint32_t transfer_stencil_bit = uint32_t(1) << j;
+            // AC6Recomp: un bit que ningún draw lee ni escribe no cambia la imagen.
+            if (!(stencil_bits_to_transfer & transfer_stencil_bit)) {
+              continue;
+            }
             command_list.D3DSetGraphicsRoot32BitConstants(
                 rex::bit_count(transfer_root_parameters_used &
                                (kTransferUsedRootParameterStencilMaskConstantBit - 1)),
@@ -5689,6 +5759,123 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDirectResolvePipeline(
   }
   direct_resolve_pipelines_.emplace(key, pipeline);
   return pipeline;
+}
+
+static void Ac6ResolveReject(const draw_util::ResolveInfo& ri, const char* why, uint32_t detail) {
+  static std::mutex m;
+  static std::set<std::string> seen;
+  char key[128];
+  std::snprintf(key, sizeof(key), "%s %ux%u %08X", why, ri.coordinate_info.width_div_8 * 8,
+                ri.height_div_8 * 8, detail);
+  std::lock_guard<std::mutex> lock(m);
+  if (seen.insert(key).second) REXLOG_WARN("AC6 resolve a textura rechazado: {}", key);
+}
+
+void D3D12RenderTargetCache::Ac6TryResolveToTexture(const draw_util::ResolveInfo& ri,
+                                                    D3D12TextureCache& texture_cache) {
+  const reg::RB_COPY_DEST_INFO di = ri.copy_dest_info;
+  const draw_util::ResolveEdramInfo ei = ri.color_edram_info;
+  const draw_util::ResolveCopyDestCoordinateInfo dc = ri.copy_dest_coordinate_info;
+  if (ri.IsCopyingDepth() || ei.msaa_samples != xenos::MsaaSamples::k1X ||
+      ei.format != uint32_t(xenos::ColorRenderTargetFormat::k_8_8_8_8) ||
+      ri.coordinate_info.edram_offset_x_div_8 ||
+      ri.coordinate_info.edram_offset_y_div_8 || dc.offset_x_div_8 || dc.offset_y_div_8 ||
+      di.copy_dest_format != xenos::ColorFormat::k_8_8_8_8 || di.copy_dest_exp_bias ||
+      di.copy_dest_array || uint32_t(di.copy_dest_number)) {
+    Ac6ResolveReject(ri, "estado",
+                     (uint32_t(ei.msaa_samples) << 28) | (uint32_t(ei.format) << 24) |
+                         (uint32_t(di.copy_dest_format) << 16) |
+                         (uint32_t(di.copy_dest_number) << 12) |
+                         (uint32_t(ri.coordinate_info.edram_offset_x_div_8) << 8) |
+                         (uint32_t(dc.offset_x_div_8) << 4) | (di.copy_dest_swap << 2) |
+                         (uint32_t(di.copy_dest_exp_bias != 0) << 1) | ei.fill_half_pixel_offset);
+    return;
+  }
+  uint32_t base, row_length, rows, pitch;
+  ri.GetCopyEdramTileSpan(base, row_length, rows, pitch);
+  std::vector<ResolveCopyDumpRectangle> rects;
+  GetResolveCopyRectanglesToDump(base, row_length, rows, pitch, rects);
+  if (rects.size() != 1 || rects[0].row_first || rects[0].rows != rows) {
+    Ac6ResolveReject(ri, "rectangulos", uint32_t(rects.size()));
+    return;
+  }
+  auto& rt = *static_cast<D3D12RenderTarget*>(rects[0].render_target);
+  const RenderTargetKey key = rt.key();
+  if (key.is_depth || key.base_tiles != base || key.pitch_tiles_at_32bpp != pitch ||
+      key.msaa_samples != xenos::MsaaSamples::k1X ||
+      key.resource_format != uint32_t(xenos::ColorRenderTargetFormat::k_8_8_8_8)) {
+    Ac6ResolveReject(ri, "render_target",
+                     (uint32_t(key.base_tiles) << 16) | (uint32_t(key.resource_format) << 8) |
+                         uint32_t(key.msaa_samples));
+    return;
+  }
+  const D3D12_RESOURCE_DESC sd = rt.resource()->GetDesc();
+  command_processor_.PushTransitionBarrier(
+      rt.resource(), rt.SetResourceState(D3D12_RESOURCE_STATE_COPY_SOURCE),
+      D3D12_RESOURCE_STATE_COPY_SOURCE);
+  const bool ok = texture_cache.Ac6CopyResolveToTexture(
+      ri.copy_dest_base, ri.coordinate_info.width_div_8 * 8, ri.height_div_8 * 8,
+      dc.pitch_aligned_div_32, uint32_t(di.copy_dest_endian), di.copy_dest_swap != 0, ei.fill_half_pixel_offset != 0, rt.resource(), uint32_t(sd.Width),
+      sd.Height);
+  if (!ok) Ac6ResolveReject(ri, "textura", dc.pitch_aligned_div_32 | (uint32_t(di.copy_dest_endian) << 16));
+  static std::atomic<uint32_t> n_ok{0};
+  if (ok && (n_ok.fetch_add(1) & 1023) == 0) {
+    REXLOG_WARN("AC6 resolve directo a textura: {} ({}x{} en {:08X})", n_ok.load(),
+                ri.coordinate_info.width_div_8 * 8, ri.height_div_8 * 8, ri.copy_dest_base);
+  }
+}
+
+void D3D12RenderTargetCache::Ac6FsrCapture(const draw_util::ResolveInfo& ri) {
+  if (!rex::graphics::ac6fsr::Active()) return;
+  const uint32_t w = ri.coordinate_info.width_div_8 * 8, h = ri.height_div_8 * 8;
+  if (w < 640 || h < 360) return;
+  const bool depth = ri.IsCopyingDepth();
+  uint32_t base, row_length, rows, pitch;
+  ri.GetCopyEdramTileSpan(base, row_length, rows, pitch);
+  std::vector<ResolveCopyDumpRectangle> rects;
+  GetResolveCopyRectanglesToDump(base, row_length, rows, pitch, rects);
+  const draw_util::ResolveCopyDestCoordinateInfo dc = ri.copy_dest_coordinate_info;
+  const uint32_t sx = draw_resolution_scale_x(), sy = draw_resolution_scale_y();
+  // Registro: las 3 primeras de cada destino (color o profundidad, dirección y tamaño).
+  static std::map<uint64_t, uint32_t> logged;
+  const uint64_t log_key = (uint64_t(depth) << 63) | (uint64_t(ri.copy_dest_base) << 24) |
+                           (uint64_t(w) << 12) | h;
+  if (REXCVAR_GET(ac6_fsr3_log) && logged.size() < 64 && logged[log_key]++ < 3) {
+    const D3D12RenderTarget* rt0 =
+        rects.empty() ? nullptr : static_cast<const D3D12RenderTarget*>(rects[0].render_target);
+    REXLOG_WARN(
+        "AC6 FSR 3.1 resolve: {} dst={:08X} {}x{} edram_off=({},{}) dst_off=({},{}) pitch32={} "
+        "rects={} rt b{} p{} m{} {}x{} row_first={} rows={}",
+        depth ? "Z" : "C", ri.copy_dest_base, w, h,
+        ri.coordinate_info.edram_offset_x_div_8 * 8, ri.coordinate_info.edram_offset_y_div_8 * 8,
+        dc.offset_x_div_8 * 8, dc.offset_y_div_8 * 8, dc.pitch_aligned_div_32 * 32, rects.size(),
+        rt0 ? rt0->key().base_tiles : 0, rt0 ? rt0->key().pitch_tiles_at_32bpp : 0,
+        rt0 ? (1u << uint32_t(rt0->key().msaa_samples)) : 0,
+        rt0 ? uint32_t(rt0->resource()->GetDesc().Width) : 0,
+        rt0 ? rt0->resource()->GetDesc().Height : 0, rects.empty() ? 0 : rects[0].row_first,
+        rects.empty() ? 0 : rects[0].rows);
+  }
+  if (rects.size() != 1) return;
+  auto& rt = *static_cast<D3D12RenderTarget*>(rects[0].render_target);
+  if (rt.key().is_depth != depth) return;
+  command_processor_.PushTransitionBarrier(
+      rt.resource(), rt.SetResourceState(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+      D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  const uint32_t full_w = dc.pitch_aligned_div_32 * 32;
+  const uint32_t src_x = ri.coordinate_info.edram_offset_x_div_8 * 8 * sx;
+  const uint32_t src_y = ri.coordinate_info.edram_offset_y_div_8 * 8 * sy;
+  const uint32_t dst_x = dc.offset_x_div_8 * 8 * sx, dst_y = dc.offset_y_div_8 * 8 * sy;
+  if (depth) {
+    const uint32_t full_h = std::max<uint32_t>(h + dc.offset_y_div_8 * 8, 720);
+    d3d12::ac6fsr::CaptureDepth(command_processor_, rt.descriptor_srv().GetHandle(),
+                                rt.key().msaa_samples != xenos::MsaaSamples::k1X, src_x, src_y,
+                                dst_x, dst_y, w * sx, h * sy, full_w * sx, full_h * sy);
+  } else if (rt.key().msaa_samples == xenos::MsaaSamples::k1X &&
+             rt.key().resource_format == uint32_t(xenos::ColorRenderTargetFormat::k_8_8_8_8) &&
+             !src_x && !src_y && !dst_x && !dst_y) {
+    d3d12::ac6fsr::CaptureColor(command_processor_, rt.resource(), ri.copy_dest_base, w * sx,
+                                h * sy);
+  }
 }
 
 bool D3D12RenderTargetCache::TryResolveCopyDirectly(const draw_util::ResolveInfo& resolve_info,

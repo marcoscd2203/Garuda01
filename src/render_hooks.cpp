@@ -1,5 +1,6 @@
 #include "render_hooks.h"
 #include "d3d_hooks.h"
+#include "ac6_backend_fixes/ac6_widescreen.h"
 #include "ac6_native_graphics.h"
 
 #include <atomic>
@@ -31,6 +32,8 @@ REXCVAR_DEFINE_BOOL(ac6_cutscene_clamp, true, "AC6",
 REXCVAR_DEFINE_BOOL(ac6_dynamic_vblank, true, "AC6/Enhancements",
                     "Pace menus and cutscenes at the native 60Hz vblank while "
                     "gameplay runs at the target rate.");
+REXCVAR_DEFINE_BOOL(ac6_smooth_pause, true, "AC6/Enhancements",
+                    "Refresh the campaign pause interface at 60 FPS with the FPS unlock.");
 REXCVAR_DEFINE_DOUBLE(ac6_fps_target, 60.0, "AC6/Enhancements",
                       "Target framerate under the FPS unlock. 0 = auto: the highest "
                       "rate up to ac6_max_sim_fps that evenly divides your monitor's "
@@ -148,6 +151,13 @@ bool AreTimingHooksActive() {
     return REXCVAR_GET(ac6_unlock_fps) &&
            !ac6::IsCinematicActive() &&
            (!REXCVAR_GET(ac6_dynamic_vblank) || IsWorldRenderActive());
+}
+
+bool WantsSmoothCampaignPause() {
+  return REXCVAR_GET(ac6_smooth_pause) && REXCVAR_GET(ac6_unlock_fps) &&
+         REXCVAR_GET(ac6_dynamic_vblank) && !ac6::IsCinematicActive() &&
+         !IsWorldRenderActive() &&
+         ac6::IsCampaignMissionMode(ac6::graphics::GetCapturedMemory());
 }
 
 }  // namespace
@@ -307,7 +317,8 @@ void ac6PresentTimingHook(PPCRegister& /*r31*/) {
   double override_hz = 0.0;
   double pacing_target_hz = 0.0;
   if (dynamic_pacing && !free_running) {
-    override_hz = 60.0;
+    // The paused campaign consumes two guest vblanks per UI frame.
+    override_hz = WantsSmoothCampaignPause() ? 120.0 : 60.0;
   } else if (free_running) {
     // Force the guest vblank to free-run (non-gating) during gameplay so
     // PaceGuestPresent is the SOLE gate, regardless of the vsync /

@@ -10,15 +10,28 @@
 #include <rex/version.h>
 #include <imgui.h>
 
+#include <chrono>
+#include <cstdio>
+
 REXCVAR_DEFINE_BOOL(show_build_stamp, true, "UI",
                     "Draw the build-stamp watermark (short git commit hash) in the "
                     "lower-left corner. On by default; set false to hide it.");
+// AC6Recomp: contador de FPS pequeño.
+REXCVAR_DEFINE_BOOL(show_fps, false, "UI",
+                    "Muestra un contador pequeño de FPS (cuadros presentados por segundo y "
+                    "milisegundos por cuadro) en una esquina de la pantalla.");
+REXCVAR_DEFINE_INT32(show_fps_corner, 1, "UI",
+                     "Esquina del contador de FPS: 0 arriba a la izquierda, 1 arriba a la "
+                     "derecha, 2 abajo a la izquierda, 3 abajo a la derecha.");
 
 namespace rex::ui {
 
 BuildStampOverlay::BuildStampOverlay(ImGuiDrawer* imgui_drawer) : ImGuiDialog(imgui_drawer) {}
 
 void BuildStampOverlay::OnDraw(ImGuiIO& io) {
+  if (REXCVAR_GET(show_fps)) {
+    DrawFps(io);
+  }
   if (!REXCVAR_GET(show_build_stamp))
     return;
 
@@ -35,6 +48,51 @@ void BuildStampOverlay::OnDraw(ImGuiIO& io) {
   }
   ImGui::End();
   ImGui::PopStyleColor();
+}
+
+void BuildStampOverlay::DrawFps(ImGuiIO& io) {
+  // Media de los cuadros presentados en el último medio segundo.
+  using clock = std::chrono::steady_clock;
+  const auto now = clock::now();
+  ++fps_frames_;
+  if (fps_window_start_ == clock::time_point()) {
+    fps_window_start_ = now;
+  }
+  const double elapsed = std::chrono::duration<double>(now - fps_window_start_).count();
+  if (elapsed >= 0.5) {
+    fps_value_ = double(fps_frames_) / elapsed;
+    fps_ms_ = fps_frames_ ? 1000.0 * elapsed / double(fps_frames_) : 0.0;
+    fps_frames_ = 0;
+    fps_window_start_ = now;
+  }
+  char text[48];
+  std::snprintf(text, sizeof(text), "%.0f FPS  %.1f ms", fps_value_, fps_ms_);
+  const float margin = io.DisplaySize.y * 0.015f;
+  const ImVec2 size = ImGui::CalcTextSize(text);
+  const ImVec2 pad(6.0f, 3.0f);
+  const int corner = REXCVAR_GET(show_fps_corner) & 3;
+  const float w = size.x + pad.x * 2.0f, h = size.y + pad.y * 2.0f;
+  const float x = (corner & 1) ? io.DisplaySize.x - w - margin : margin;
+  const float y = (corner & 2) ? io.DisplaySize.y - h - margin : margin;
+  ImGui::SetNextWindowPos(ImVec2(x, y));
+  ImGui::SetNextWindowSize(ImVec2(0, 0));
+  ImGui::SetNextWindowBgAlpha(0.45f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, pad);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f);
+  const ImVec4 color = fps_value_ >= 57.0 ? ImVec4(0.55f, 1.0f, 0.55f, 0.95f)
+                       : fps_value_ >= 45.0 ? ImVec4(1.0f, 0.85f, 0.35f, 0.95f)
+                                            : ImVec4(1.0f, 0.45f, 0.4f, 0.95f);
+  ImGui::PushStyleColor(ImGuiCol_Text, color);
+  if (ImGui::Begin("##ac6fps", nullptr,
+                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings |
+                       ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing)) {
+    ImGui::TextUnformatted(text);
+  }
+  ImGui::End();
+  ImGui::PopStyleColor();
+  ImGui::PopStyleVar(3);
 }
 
 }  // namespace rex::ui

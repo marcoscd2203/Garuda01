@@ -22,6 +22,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include <rex/graphics/stall_stats.h>
 #include <rex/assert.h>
 #include <rex/dbg.h>
 #include <rex/graphics/d3d12/command_processor.h>
@@ -42,6 +43,7 @@
 #include "../../../../../src/ac6_texture_overrides.h"
 
 REXCVAR_DECLARE(bool, ac6_widescreen);
+REXCVAR_DECLARE(bool, ac6_resolve_to_texture);
 
 namespace rex::graphics::d3d12 {
 
@@ -50,7 +52,9 @@ REXCVAR_DEFINE_BOOL(d3d12_log_bc1_diagnostics, false, "GPU/D3D12",
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 // Generated with `xb buildshaders`.
+
 namespace shaders {
+#include "../shaders/bytecode/d3d12_5_1/ac6_resolve_to_texture_cs.h"
 #include "../shaders/bytecode/d3d12_5_1/texture_load_128bpb_cs.h"
 #include "../shaders/bytecode/d3d12_5_1/texture_load_128bpb_scaled_cs.h"
 #include "../shaders/bytecode/d3d12_5_1/texture_load_16bpb_cs.h"
@@ -760,6 +764,11 @@ bool D3D12TextureCache::Initialize() {
   }
 
   // Create the loading pipelines.
+  // AC6Recomp: atajo resolve → textura (misma firma raíz que la carga).
+  *(ac6_resolve_to_texture_pipeline_.ReleaseAndGetAddressOf()) =
+      ui::d3d12::util::CreateComputePipeline(device, shaders::ac6_resolve_to_texture_cs,
+                                             sizeof(shaders::ac6_resolve_to_texture_cs),
+                                             load_root_signature_.Get());
   for (size_t i = 0; i < kLoadShaderCount; ++i) {
     const D3D12_SHADER_BYTECODE& current_load_shader_code = load_shader_code[i];
     if (!current_load_shader_code.pShaderBytecode) {
@@ -1656,6 +1665,24 @@ D3D12TextureCache::D3D12Texture::D3D12Texture(D3D12TextureCache& texture_cache,
   SetHostMemoryUsage(device->GetResourceAllocationInfo(0, 1, &resource_desc).SizeInBytes);
 }
 
+Microsoft::WRL::ComPtr<ID3D12Resource> D3D12TextureCache::D3D12Texture::SwapResource(
+    ID3D12Resource* resource, D3D12_RESOURCE_STATES resource_state, uint32_t host_scale,
+    std::vector<uint32_t>& descriptors_out) {
+  Microsoft::WRL::ComPtr<ID3D12Resource> old_resource = std::move(resource_);
+  resource_ = resource;
+  resource_state_ = resource_state;
+  host_scale_ = host_scale;
+  for (const auto& descriptor_pair : srv_descriptors_) {
+    descriptors_out.push_back(descriptor_pair.second);
+  }
+  srv_descriptors_.clear();
+  auto& d3d12_texture_cache = static_cast<D3D12TextureCache&>(texture_cache());
+  ID3D12Device* device = d3d12_texture_cache.command_processor_.GetD3D12Provider().GetDevice();
+  D3D12_RESOURCE_DESC resource_desc = resource_->GetDesc();
+  SetHostMemoryUsage(device->GetResourceAllocationInfo(0, 1, &resource_desc).SizeInBytes);
+  return old_resource;
+}
+
 D3D12TextureCache::D3D12Texture::~D3D12Texture() {
   auto& d3d12_texture_cache = static_cast<D3D12TextureCache&>(texture_cache());
   for (const auto& descriptor_pair : srv_descriptors_) {
@@ -1769,6 +1796,12 @@ std::unique_ptr<TextureCache::Texture> D3D12TextureCache::CreateTexture(TextureK
   // Untiling through a buffer instead of using unordered access because copying
   // is not done that often.
   desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+  // AC6Recomp: el atajo resolve → textura escribe estas texturas con un compute shader.
+  if (key.scaled_resolve && key.format == xenos::TextureFormat::k_8_8_8_8 &&
+      key.dimension == xenos::DataDimension::k2DOrStacked && !key.mip_max_level &&
+      REXCVAR_GET(ac6_resolve_to_texture)) {
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  }
   const ui::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
   ID3D12Device* device = provider.GetDevice();
   // Assuming untiling will be the next operation.
@@ -1782,10 +1815,102 @@ std::unique_ptr<TextureCache::Texture> D3D12TextureCache::CreateTexture(TextureK
   return std::unique_ptr<Texture>(new D3D12Texture(*this, key, resource.Get(), resource_state));
 }
 
+bool D3D12TextureCache::Ac6CopyResolveToTexture(uint32_t dest_base, uint32_t width,
+                                                 uint32_t height, uint32_t pitch_div_32,
+                                                 uint32_t endian, bool swap_red_blue, bool fill_half_pixel,
+                                                 ID3D12Resource* source,
+                                                 uint32_t source_width_scaled,
+                                                 uint32_t source_height_scaled) {
+  if ((dest_base & 0xFFF) || !ac6_resolve_to_texture_pipeline_) return false;
+  auto is_rgba8 = [](DXGI_FORMAT f) {
+    return f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_R8G8B8A8_TYPELESS;
+  };
+  if (!is_rgba8(source->GetDesc().Format)) return false;
+  const uint32_t sx = draw_resolution_scale_x(), sy = draw_resolution_scale_y();
+  // El relleno del medio píxel solo está comprobado con escalas pares (hueco = escala / 2).
+  if (fill_half_pixel && ((sx | sy) & 1)) return false;
+  if (width * sx > source_width_scaled || height * sy > source_height_scaled) return false;
+
+  auto lock = Ac6AcquireGlobalLock();
+  bool copied = false;
+  Ac6ForEachTexture([&](Texture& texture) {
+    const TextureKey& k = texture.key();
+    if (k.base_page != (dest_base >> 12) || !k.scaled_resolve || !k.tiled ||
+        k.dimension != xenos::DataDimension::k2DOrStacked || k.depth_or_array_size_minus_1 ||
+        k.format != xenos::TextureFormat::k_8_8_8_8 || k.signed_separate ||
+        k.width_minus_1 + 1 != width || k.height_minus_1 + 1 != height ||
+        k.pitch != pitch_div_32 || uint32_t(k.endianness) != endian || k.mip_max_level) {
+      return true;
+    }
+    auto& t = static_cast<D3D12Texture&>(texture);
+    ID3D12Resource* dest = t.resource();
+    const D3D12_RESOURCE_DESC dd = dest->GetDesc();
+    if (t.host_scale() != 1 || !is_rgba8(dd.Format) || dd.MipLevels != 1 ||
+        !(dd.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) ||
+        dd.Width != uint64_t(width) * sx || dd.Height != height * sy) {
+      return true;
+    }
+    ui::d3d12::util::DescriptorCpuGpuHandlePair descriptors[2];
+    if (!command_processor_.RequestOneUseSingleViewDescriptors(2, descriptors)) {
+      return false;
+    }
+    ID3D12Device* device = command_processor_.GetD3D12Provider().GetDevice();
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
+    srv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv.Texture2D.MipLevels = 1;
+    device->CreateShaderResourceView(source, &srv, descriptors[0].first);
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
+    uav.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    device->CreateUnorderedAccessView(dest, nullptr, &uav, descriptors[1].first);
+    command_processor_.PushTransitionBarrier(
+        dest, t.SetResourceState(D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    DeferredCommandList& cl = command_processor_.GetDeferredCommandList();
+    command_processor_.SetExternalPipeline(ac6_resolve_to_texture_pipeline_.Get());
+    cl.D3DSetComputeRootSignature(load_root_signature_.Get());
+    // Empaquetado del cbuffer: ac6_fill_half_pixel empieza en el 5.º valor (16 bytes).
+    const uint32_t constants[6] = {width * sx, height * sy, uint32_t(swap_red_blue), 0,
+                                   fill_half_pixel ? sx / 2 : 0, fill_half_pixel ? sy / 2 : 0};
+    cl.D3DSetComputeRoot32BitConstants(0, 6, constants, 0);
+    cl.D3DSetComputeRootDescriptorTable(1, descriptors[0].second);
+    cl.D3DSetComputeRootDescriptorTable(2, descriptors[1].second);
+    command_processor_.SubmitBarriers();
+    cl.D3DDispatch((width * sx + 7) / 8, (height * sy + 7) / 8, 1);
+    texture.MakeUpToDateAndWatch(lock);
+    texture.LogAction("AC6 resolve directo");
+    copied = true;
+    return true;
+  });
+  return copied;
+}
+
 bool D3D12TextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture, bool load_base,
                                                               bool load_mips) {
   D3D12Texture& d3d12_texture = static_cast<D3D12Texture&>(texture);
   TextureKey texture_key = d3d12_texture.key();
+  stall_stats::textures_loaded.fetch_add(1, std::memory_order_relaxed);
+
+  // AC6Recomp: tiempo de GPU de cada tipo de carga en el perfil (gpu-pases.csv).
+  struct ProfScope {
+    D3D12CommandProcessor& cp;
+    ~ProfScope() { cp.Ac6GpuProfileMark(2, nullptr); }
+  } prof_scope{command_processor_};
+  if (command_processor_.Ac6GpuProfileActive()) {
+    char name[96];
+    std::snprintf(name, sizeof(name), "carga textura %ux%u fmt %u esc %u base %d mips %d",
+                  texture_key.width_minus_1 + 1u, texture_key.height_minus_1 + 1u,
+                  unsigned(texture_key.format), unsigned(texture_key.scaled_resolve),
+                  int(load_base), int(load_mips));
+    const uint64_t key = 0x7E00000000000000ull | (uint64_t(texture_key.width_minus_1) << 32) |
+                         (uint64_t(texture_key.height_minus_1) << 16) |
+                         (uint64_t(texture_key.format) << 4) |
+                         (uint64_t(texture_key.scaled_resolve) << 2) |
+                         (uint64_t(load_base) << 1) | uint64_t(load_mips);
+    command_processor_.Ac6GpuProfileMark(key, name);
+  }
 
   DeferredCommandList& command_list = command_processor_.GetDeferredCommandList();
   ID3D12Device* device = command_processor_.GetD3D12Provider().GetDevice();
@@ -1800,6 +1925,16 @@ bool D3D12TextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture, 
   DXGI_FORMAT host_sample_format = host_format_is_signed
                                        ? host_formats_[uint32_t(texture_key.format)].dxgi_format_signed
                                        : GetDXGIUnormFormat(texture_key);
+
+  // AC6Recomp: remasterización. Si hay una versión en alta resolución de este contenido, se sube
+  // esa (con el recurso del host a su tamaño) en lugar de convertir los datos del juego.
+  UpdateTextureContentKey(d3d12_texture);
+  if (!host_format_is_signed && ac6::textures::RemasterActive()) {
+    if (ApplyRemasterTexture(d3d12_texture, host_sample_format)) {
+      return true;
+    }
+  }
+
   LoadShaderIndex load_shader_float_convert = kLoadShaderIndexUnknown;
   if (host_sample_format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
     switch (load_shader) {
@@ -2363,6 +2498,16 @@ void D3D12TextureCache::ProcessCompletedTextureTransfers() {
     it = pending_upload_resources_.erase(it);
   }
 
+  // AC6Recomp: descriptores de recursos sustituidos por la remasterización.
+  for (auto it = deferred_descriptor_releases_.begin(); it != deferred_descriptor_releases_.end();) {
+    if (it->first > completed_submission) {
+      ++it;
+      continue;
+    }
+    ReleaseTextureDescriptor(it->second);
+    it = deferred_descriptor_releases_.erase(it);
+  }
+
   for (auto it = pending_texture_dumps_.begin(); it != pending_texture_dumps_.end();) {
     if (it->submission_index > completed_submission) {
       ++it;
@@ -2504,11 +2649,19 @@ bool D3D12TextureCache::ScheduleTextureDump(D3D12Texture& texture, DXGI_FORMAT d
 
   const TextureKey& key = texture.key();
   const uint64_t texture_key_hash = XXH3_64bits(&key, sizeof(key));
-  const std::string stable_key = ac6::textures::BuildTextureStableKey(
-      texture_key_hash, key.base_page, key.mip_page, uint32_t(key.dimension), key.GetWidth(),
-      key.GetHeight(), key.GetDepthOrArraySize(), key.mip_max_level + 1, uint32_t(key.format),
-      uint32_t(key.endianness), key.tiled != 0, key.packed_mips != 0, key.signed_separate != 0,
-      key.scaled_resolve != 0);
+  // AC6Recomp: con clave de contenido, el volcado se nombra con ella (es la que usa la
+  // remasterización); en modo remasterización solo se vuelcan las que la tienen.
+  if (ac6::textures::RemasterDumpOnly() && texture.content_key().empty()) {
+    return false;
+  }
+  const std::string stable_key =
+      !texture.content_key().empty()
+          ? texture.content_key()
+          : ac6::textures::BuildTextureStableKey(
+                texture_key_hash, key.base_page, key.mip_page, uint32_t(key.dimension),
+                key.GetWidth(), key.GetHeight(), key.GetDepthOrArraySize(), key.mip_max_level + 1,
+                uint32_t(key.format), uint32_t(key.endianness), key.tiled != 0,
+                key.packed_mips != 0, key.signed_separate != 0, key.scaled_resolve != 0);
 
   if (dumped_texture_keys_.contains(stable_key) || ac6::textures::DumpExists(stable_key)) {
     std::string mirror_error;
@@ -2539,10 +2692,21 @@ bool D3D12TextureCache::ScheduleTextureDump(D3D12Texture& texture, DXGI_FORMAT d
   device->GetCopyableFootprints(&resource_desc, 0, subresource_count, 0, footprints.data(),
                                 row_counts.data(), row_sizes.data(), &total_size);
 
-  ID3D12Resource* readback_resource = command_processor_.RequestReadbackBuffer(uint32_t(total_size));
-  if (!readback_resource) {
-    return false;
+  // AC6Recomp: búfer propio por volcado. El de RequestReadbackBuffer es único y compartido: varios
+  // volcados en el mismo envío se pisaban (y al crecer se liberaba el anterior), así que los
+  // archivos acababan con la imagen de otra textura.
+  Microsoft::WRL::ComPtr<ID3D12Resource> readback_owned;
+  {
+    D3D12_RESOURCE_DESC buffer_desc;
+    ui::d3d12::util::FillBufferResourceDesc(buffer_desc, total_size, D3D12_RESOURCE_FLAG_NONE);
+    if (FAILED(device->CreateCommittedResource(
+            &ui::d3d12::util::kHeapPropertiesReadback,
+            command_processor_.GetD3D12Provider().GetHeapFlagCreateNotZeroed(), &buffer_desc,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback_owned)))) {
+      return false;
+    }
   }
+  ID3D12Resource* readback_resource = readback_owned.Get();
 
   const D3D12_RESOURCE_STATES previous_state = texture.SetResourceState(D3D12_RESOURCE_STATE_COPY_SOURCE);
   if (previous_state != D3D12_RESOURCE_STATE_COPY_SOURCE) {
@@ -2592,7 +2756,7 @@ bool D3D12TextureCache::ScheduleTextureDump(D3D12Texture& texture, DXGI_FORMAT d
   pending_dump.active_pixel_shader_hash = diagnostics.active_pixel_shader_hash;
   pending_dump.stable_key = stable_key;
   pending_dump.signature_tags = diagnostics.latest_signature_tags;
-  pending_dump.readback_buffer = readback_resource;
+  pending_dump.readback_buffer = std::move(readback_owned);
   pending_dump.footprints = std::move(footprints);
   pending_dump.row_counts.reserve(row_counts.size());
   for (UINT row_count : row_counts) {
@@ -2750,6 +2914,189 @@ bool D3D12TextureCache::ApplyTextureReplacement(D3D12Texture& texture, DXGI_FORM
   return true;
 }
 
+// AC6Recomp: clave de contenido de una textura cargada desde datos del juego (no escrita por la
+// GPU): huella de sus bytes en memoria (nivel base y mips) más tamaño, mips y formato.
+void D3D12TextureCache::UpdateTextureContentKey(D3D12Texture& texture) {
+  texture.set_content_key({});
+  if (!ac6::textures::RemasterActive() && !ac6::textures::TextureDumpEnabled() &&
+      !ac6::textures::FlightListEnabled()) {
+    return;
+  }
+  const TextureKey& key = texture.key();
+  if (key.scaled_resolve || key.dimension != xenos::DataDimension::k2DOrStacked ||
+      key.GetDepthOrArraySize() != 1) {
+    return;
+  }
+  const texture_util::TextureGuestLayout& layout = texture.guest_layout();
+  const uint32_t base_address = key.base_page << 12;
+  const uint32_t base_extent = key.base_page ? layout.base.level_data_extent_bytes : 0;
+  const uint32_t mip_address = key.mip_page << 12;
+  const uint32_t mip_extent = key.mip_page ? layout.mips_total_extent_bytes : 0;
+  if (!base_extent && !mip_extent) {
+    return;
+  }
+  // Las texturas que pinta la GPU (render a textura) cambian a cada rato: no se remasterizan.
+  if ((base_extent && shared_memory().IsAnyPageGpuWritten(base_address, base_extent)) ||
+      (mip_extent && shared_memory().IsAnyPageGpuWritten(mip_address, mip_extent))) {
+    return;
+  }
+  const memory::Memory& memory = shared_memory().guest_memory();
+  uint64_t hash = 0;
+  if (base_extent) {
+    hash = XXH3_64bits(memory.TranslatePhysical<const uint8_t*>(base_address), base_extent);
+  }
+  if (mip_extent) {
+    hash = XXH3_64bits_withSeed(memory.TranslatePhysical<const uint8_t*>(mip_address), mip_extent,
+                                hash);
+  }
+  texture.set_content_key(ac6::textures::BuildContentKey(
+      hash, key.GetWidth(), key.GetHeight(), key.mip_max_level + 1, uint32_t(key.format)));
+}
+
+bool D3D12TextureCache::ApplyRemasterTexture(D3D12Texture& texture, DXGI_FORMAT format) {
+  std::shared_ptr<const ac6::textures::DdsImageData> image;
+  uint32_t scale = 1;
+  if (!texture.content_key().empty()) {
+    image = ac6::textures::FindRemasterTexture(texture.content_key());
+  }
+  if (image) {
+    const TextureKey& key = texture.key();
+    const uint32_t width = key.GetWidth();
+    const uint32_t height = key.GetHeight();
+    scale = width ? image->width / width : 0;
+    if (image->is_cube || image->format != format ||
+        image->dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
+        image->depth_or_array_size != 1 || image->mip_count != key.mip_max_level + 1u ||
+        scale < 1 || scale > 8 || image->width != width * scale ||
+        image->height != height * scale) {
+      if (replacement_warning_keys_.insert(texture.content_key()).second) {
+        REXGPU_WARN("AC6 remaster {}: el reemplazo no cuadra ({} {}x{} mips={}; se espera {} "
+                    "{}x{} multiplicado y mips={})",
+                    texture.content_key(), ac6::textures::DescribeDxgiFormat(image->format),
+                    image->width, image->height, image->mip_count,
+                    ac6::textures::DescribeDxgiFormat(format), width, height,
+                    key.mip_max_level + 1);
+      }
+      image.reset();
+      scale = 1;
+    }
+  }
+  if (texture.host_scale() != scale && !SetTextureHostScale(texture, scale)) {
+    return false;
+  }
+  if (!image) {
+    return false;
+  }
+  return UploadImageToTexture(texture, *image, texture.content_key());
+}
+
+bool D3D12TextureCache::SetTextureHostScale(D3D12Texture& texture, uint32_t host_scale) {
+  const TextureKey& key = texture.key();
+  D3D12_RESOURCE_DESC desc = texture.resource()->GetDesc();
+  desc.Width = uint64_t(key.GetWidth()) * host_scale;
+  desc.Height = key.GetHeight() * host_scale;
+  const ui::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
+  Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+  if (FAILED(provider.GetDevice()->CreateCommittedResource(
+          &ui::d3d12::util::kHeapPropertiesDefault, provider.GetHeapFlagCreateNotZeroed(), &desc,
+          D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&resource)))) {
+    REXGPU_WARN("AC6 remaster {}: no se pudo crear la textura de {}x{}", texture.content_key(),
+                uint32_t(desc.Width), desc.Height);
+    return false;
+  }
+  std::vector<uint32_t> old_descriptors;
+  Microsoft::WRL::ComPtr<ID3D12Resource> old_resource = texture.SwapResource(
+      resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, host_scale, old_descriptors);
+  // El recurso y los descriptores viejos pueden estar en uso en este envío: se sueltan al acabar.
+  const uint64_t submission = command_processor_.GetCurrentSubmission();
+  pending_upload_resources_.push_back(PendingUploadResource{submission, std::move(old_resource)});
+  for (uint32_t descriptor : old_descriptors) {
+    deferred_descriptor_releases_.emplace_back(submission, descriptor);
+  }
+  ++srv_descriptor_generation_;
+  RequestBindingsRecheck();
+  return true;
+}
+
+bool D3D12TextureCache::UploadImageToTexture(D3D12Texture& texture,
+                                             const ac6::textures::DdsImageData& image,
+                                             const std::string& key_for_log) {
+  ID3D12Resource* texture_resource = texture.resource();
+  const D3D12_RESOURCE_DESC resource_desc = texture_resource->GetDesc();
+  const uint32_t subresource_count = resource_desc.MipLevels * resource_desc.DepthOrArraySize;
+  if (image.subresources.size() != subresource_count) {
+    return false;
+  }
+  ID3D12Device* device = command_processor_.GetD3D12Provider().GetDevice();
+  std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(subresource_count);
+  std::vector<UINT> row_counts(subresource_count);
+  std::vector<UINT64> row_sizes(subresource_count);
+  UINT64 upload_size = 0;
+  device->GetCopyableFootprints(&resource_desc, 0, subresource_count, 0, footprints.data(),
+                                row_counts.data(), row_sizes.data(), &upload_size);
+
+  D3D12_RESOURCE_DESC upload_desc = {};
+  upload_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  upload_desc.Width = upload_size;
+  upload_desc.Height = 1;
+  upload_desc.DepthOrArraySize = 1;
+  upload_desc.MipLevels = 1;
+  upload_desc.Format = DXGI_FORMAT_UNKNOWN;
+  upload_desc.SampleDesc.Count = 1;
+  upload_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  Microsoft::WRL::ComPtr<ID3D12Resource> upload_buffer;
+  if (FAILED(device->CreateCommittedResource(
+          &ui::d3d12::util::kHeapPropertiesUpload,
+          command_processor_.GetD3D12Provider().GetHeapFlagCreateNotZeroed(), &upload_desc,
+          D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&upload_buffer)))) {
+    REXGPU_WARN("AC6 remaster {}: no se pudo crear el búfer de subida", key_for_log);
+    return false;
+  }
+  D3D12_RANGE no_read_range = {};
+  void* mapped_upload = nullptr;
+  if (FAILED(upload_buffer->Map(0, &no_read_range, &mapped_upload))) {
+    return false;
+  }
+  for (uint32_t i = 0; i < subresource_count; ++i) {
+    const ac6::textures::DdsSubresource& subresource = image.subresources[i];
+    const uint32_t dest_row_pitch = footprints[i].Footprint.RowPitch;
+    const size_t row_bytes = std::min<size_t>(subresource.row_pitch, size_t(row_sizes[i]));
+    uint8_t* dest = static_cast<uint8_t*>(mapped_upload) + footprints[i].Offset;
+    for (uint32_t row = 0; row < row_counts[i]; ++row) {
+      const size_t source_offset = size_t(row) * subresource.row_pitch;
+      if (source_offset + row_bytes > subresource.data.size()) {
+        break;
+      }
+      std::memcpy(dest + size_t(row) * dest_row_pitch, subresource.data.data() + source_offset,
+                  row_bytes);
+    }
+  }
+  upload_buffer->Unmap(0, nullptr);
+
+  const D3D12_RESOURCE_STATES previous_state =
+      texture.SetResourceState(D3D12_RESOURCE_STATE_COPY_DEST);
+  if (previous_state != D3D12_RESOURCE_STATE_COPY_DEST) {
+    command_processor_.PushTransitionBarrier(texture_resource, previous_state,
+                                             D3D12_RESOURCE_STATE_COPY_DEST);
+    command_processor_.SubmitBarriers();
+  }
+  DeferredCommandList& command_list = command_processor_.GetDeferredCommandList();
+  for (uint32_t i = 0; i < subresource_count; ++i) {
+    D3D12_TEXTURE_COPY_LOCATION source = {};
+    source.pResource = upload_buffer.Get();
+    source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    source.PlacedFootprint = footprints[i];
+    D3D12_TEXTURE_COPY_LOCATION dest = {};
+    dest.pResource = texture_resource;
+    dest.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    dest.SubresourceIndex = i;
+    command_list.D3DCopyTextureRegion(&dest, 0, 0, 0, &source, nullptr);
+  }
+  pending_upload_resources_.push_back(
+      PendingUploadResource{command_processor_.GetCurrentSubmission(), upload_buffer});
+  return true;
+}
+
 void D3D12TextureCache::UpdateTextureBindingsImpl(uint32_t fetch_constant_mask) {
   uint32_t bindings_remaining = fetch_constant_mask;
   uint32_t binding_index;
@@ -2775,6 +3122,7 @@ void D3D12TextureCache::UpdateTextureBindingsImpl(uint32_t fetch_constant_mask) 
     } else {
       D3D12Texture* texture = static_cast<D3D12Texture*>(binding->texture);
       if (texture) {
+        ac6::textures::NoteTextureBound(texture->content_key());
         if (texture_util::IsAnySignNotSigned(binding->swizzled_signs)) {
           d3d12_binding.descriptor_index = FindOrCreateTextureDescriptor(
               *texture, binding->key.dimension, false, binding->host_swizzle);

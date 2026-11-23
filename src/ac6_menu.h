@@ -1,0 +1,33 @@
+#pragma once
+// Menú de ajustes dentro del juego (F4, o LS + RS en el mando). Trabajo propio.
+
+#include <cstdint>
+#include <filesystem>
+
+#include <rex/ui/imgui_dialog.h>
+
+struct ImFont;
+struct ImFontAtlas;
+
+namespace ac6::menu {
+
+// Fuente del menú; se añade al atlas de ImGui cuando el SDK lo construye.
+void SetupFonts(ImFontAtlas* atlas);
+
+// Sondeo del mando 0 (XINPUT_STATE del juego, memoria invitada). Abre/cierra el
+// menú con LS + RS y, con el menú abierto, se queda el mando: el juego lo recibe
+// en reposo. Se llama desde el gancho de XInputGetState.
+void OnPadPoll(uint8_t* xinput_state);
+
+class SettingsMenu : public rex::ui::ImGuiDialog {
+ public:
+  SettingsMenu(rex::ui::ImGuiDrawer* drawer, std::filesystem::path config_path);
+  ~SettingsMenu();
+
+  bool IsVisible() const override;
+
+ protected:
+  void OnDraw(ImGuiIO& io) override;
+};
+
+}  // namespace ac6::menu

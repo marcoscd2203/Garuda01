@@ -68,6 +68,10 @@ class D3D12CommandProcessor : public CommandProcessor {
 
   // Returns the deferred drawing command list for the currently open
   // submission.
+  // AC6Recomp: marca del medidor de GPU por pase (no hace nada si está apagado).
+  bool Ac6GpuProfileActive() const;
+  void Ac6GpuProfileMark(uint64_t key, const char* name);
+
   DeferredCommandList& GetDeferredCommandList() {
     assert_true(submission_open_);
     return deferred_command_list_;
@@ -192,6 +196,11 @@ class D3D12CommandProcessor : public CommandProcessor {
   // Sets the current cached values to external ones. This is for cache
   // invalidation primarily. A submission must be open.
   void SetExternalPipeline(ID3D12PipelineState* pipeline);
+
+  // AC6Recomp (FSR 3.1): utilidades para comandos grabados fuera del procesador.
+  void Ac6InvalidateStateAfterExternalCommands();
+  void ReleaseResourceLater(ID3D12Resource* resource);
+  bool Ac6AwaitGpuIdle() { return AwaitAllQueueOperationsCompletion(); }
   void SetExternalGraphicsRootSignature(ID3D12RootSignature* root_signature);
   void SetViewport(const D3D12_VIEWPORT& viewport);
   void SetScissorRect(const D3D12_RECT& scissor_rect);
@@ -765,6 +774,8 @@ class D3D12CommandProcessor : public CommandProcessor {
   // current view descriptor heap.
   bool bindful_textures_written_vertex_;
   bool bindful_textures_written_pixel_;
+  // AC6Recomp: última generación de descriptores de textura vista (ver srv_descriptor_generation).
+  uint64_t current_srv_descriptor_generation_ = 0;
   bool bindful_samplers_written_vertex_;
   bool bindful_samplers_written_pixel_;
   // Layout UIDs and last texture and sampler bindings written to the current

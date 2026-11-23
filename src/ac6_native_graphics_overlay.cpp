@@ -4,6 +4,8 @@
 #include <rex/cvar.h>
 
 #include "ac6_native_graphics.h"
+#include "ac6_ammo.h"
+#include "ac6_autotest.h"
 
 REXCVAR_DECLARE(bool, ac6_performance_mode);
 
@@ -21,7 +23,14 @@ bool NativeGraphicsStatusDialog::IsVisible() const {
 }
 
 void NativeGraphicsStatusDialog::OnDraw(ImGuiIO& io) {
-  (void)io;
+  if (ac6::autotest::IsInFlight()) {
+    ac6::ammo::DrawAircraftBars([&](float left, float top, float right, float bottom, uint32_t rgb) {
+      ImGui::GetForegroundDrawList()->AddRectFilled(
+          ImVec2(left * io.DisplaySize.x, top * io.DisplaySize.y),
+          ImVec2(right * io.DisplaySize.x, bottom * io.DisplaySize.y),
+          IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255));
+    });
+  }
 
   ApplyAc6PerformanceModeOverridesPublic();
 

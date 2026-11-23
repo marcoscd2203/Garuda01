@@ -55,13 +55,13 @@ See [Important console variables](#important-console-variables).
 
 1. **Get a build.** Either download from release, or build from source (see [How to build](#how-to-build)).
 
-2. **Provide the game data.** Put *one* of the following next to `ac6recomp.exe`:
+2. **Provide the game data.** Put *one* of the following next to `Garuda.exe`:
    - the game's `.iso` disc image **or**
    - an `assets/` folder containing the extracted game files.
 
 4. **(Optional) Add DLC.** Extracted DLC packages can be placed next to the executable, inside a folder named `dlc/`.
 
-5. **Run `ac6recomp.exe`.** On first run it creates `ac6recomp.toml` beside the executable, which contains the game settings.
+5. **Run `Garuda.exe`.** On first run it creates `ac6recomp.toml` beside the executable, which contains the game settings.
 
 6. **In-game keys:**
    - `F3` - toggle FPS overlay
@@ -163,10 +163,10 @@ The automated build script handles environment setup, ISO extraction, and the mu
 2. Run `setup_and_build.bat`. The script locates Visual Studio, extracts the assets, runs codegen, and builds the runtime using the MSVC backend.
 3. Copy the compiled executable and default config to the root directory to run:
    ```powershell
-   Copy-Item out/build/win-amd64-relwithdebinfo/ac6recomp.exe . -Force
+   Copy-Item out/build/win-amd64-relwithdebinfo/Garuda.exe . -Force
    Copy-Item out/build/win-amd64-relwithdebinfo/ac6recomp.toml . -Force
    ```
-4. Run `ac6recomp.exe` directly from the root directory.
+4. Run `Garuda.exe` directly from the root directory.
 5. Optionally create a shortcut to the executable.
 
 ### Option B: Manual build
@@ -178,7 +178,7 @@ cmake --preset win-amd64-relwithdebinfo
 cmake --build --preset win-amd64-relwithdebinfo
 ```
 
-The executable is placed at `out/build/win-amd64-relwithdebinfo/ac6recomp.exe`.
+The executable is placed at `out/build/win-amd64-relwithdebinfo/Garuda.exe`.
 
 On Windows, use the preset commands above rather than plain `cmake -L` in the repo root. If you previously configured from an `x86` Visual Studio prompt or with the wrong compiler on `PATH`, delete `out/build/win-amd64-relwithdebinfo` and re-run the preset from a normal 64-bit PowerShell/CMD window or an x64 Native Tools prompt.
 

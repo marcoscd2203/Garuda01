@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <bit>
+#include <cmath>
 #include <cstdint>
 
 #include <rex/assert.h>
@@ -258,6 +260,266 @@ uint32_t DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
   return (uint32_t(std::max(int32_t(0), max_y_24p8)) +
           ((rb_surface_info.msaa_samples == xenos::MsaaSamples::k1X) ? 127 : 255)) >>
          8;
+}
+
+void DrawExtentEstimator::PositionExportSink::Export(ucode::ExportRegister export_register,
+                                                     const float* value, uint32_t value_mask) {
+  if (export_register == ucode::ExportRegister::kVSPosition) {
+    for (uint32_t i = 0; i < 4; ++i) {
+      if (value_mask & (uint32_t(1) << i)) {
+        position_[i] = value[i];
+      }
+    }
+    position_mask_ |= value_mask & 0b1111;
+  } else if (export_register == ucode::ExportRegister::kVSPointSizeEdgeFlagKillVertex) {
+    if ((value_mask & 0b0100) &&
+        (rex::memory::Reinterpret<uint32_t>(value[2]) & ~(UINT32_C(1) << 31))) {
+      vertex_kill_ = true;
+    }
+  }
+}
+
+bool DrawExtentEstimator::EstimateCoveredRectangle(const Shader& vertex_shader,
+                                                   float rect_out[4]) {
+  const RegisterFile& regs = register_file_;
+
+  auto vgt_draw_initiator = regs.Get<reg::VGT_DRAW_INITIATOR>();
+  uint32_t num_indices = vgt_draw_initiator.num_indices;
+  if (!num_indices || num_indices > 6) {
+    return false;
+  }
+  xenos::PrimitiveType prim_type = vgt_draw_initiator.prim_type;
+  switch (prim_type) {
+    case xenos::PrimitiveType::kRectangleList:
+    case xenos::PrimitiveType::kTriangleList:
+      if (num_indices % 3) {
+        return false;
+      }
+      break;
+    case xenos::PrimitiveType::kTriangleStrip:
+      if (num_indices < 3) {
+        return false;
+      }
+      break;
+    case xenos::PrimitiveType::kQuadList:
+      if (num_indices != 4) {
+        return false;
+      }
+      break;
+    default:
+      return false;
+  }
+  if (vgt_draw_initiator.source_select != xenos::SourceSelect::kDMA &&
+      vgt_draw_initiator.source_select != xenos::SourceSelect::kAutoIndex) {
+    return false;
+  }
+  if (xenos::IsMajorModeExplicit(vgt_draw_initiator.major_mode, prim_type) &&
+      regs.Get<reg::VGT_OUTPUT_PATH_CNTL>().path_select ==
+          xenos::VGTOutputPath::kTessellationEnable) {
+    return false;
+  }
+  auto pa_cl_clip_cntl = regs.Get<reg::PA_CL_CLIP_CNTL>();
+  if (pa_cl_clip_cntl.ucp_ena) {
+    return false;
+  }
+  if (vertex_shader.type() != xenos::ShaderType::kVertex || !vertex_shader.is_ucode_analyzed() ||
+      !ShaderInterpreter::CanInterpretShader(vertex_shader)) {
+    return false;
+  }
+
+  auto vgt_dma_size = regs.Get<reg::VGT_DMA_SIZE>();
+  const uint16_t* index_buffer_16 = nullptr;
+  const uint32_t* index_buffer_32 = nullptr;
+  xenos::Endian index_endian = vgt_dma_size.swap_mode;
+  if (vgt_draw_initiator.source_select == xenos::SourceSelect::kDMA) {
+    if (vgt_dma_size.num_words < num_indices) {
+      return false;
+    }
+    uint32_t index_buffer_base = regs[XE_GPU_REG_VGT_DMA_BASE];
+    if (vgt_draw_initiator.index_size == xenos::IndexFormat::kInt16) {
+      if (index_endian == xenos::Endian::k8in32) {
+        index_endian = xenos::Endian::k8in16;
+      } else if (index_endian == xenos::Endian::k16in32) {
+        index_endian = xenos::Endian::kNone;
+      }
+      index_buffer_16 = reinterpret_cast<const uint16_t*>(
+          memory_.TranslatePhysical(index_buffer_base & ~uint32_t(sizeof(uint16_t) - 1)));
+    } else {
+      index_buffer_32 = reinterpret_cast<const uint32_t*>(
+          memory_.TranslatePhysical(index_buffer_base & ~uint32_t(sizeof(uint32_t) - 1)));
+    }
+  }
+  auto pa_su_sc_mode_cntl = regs.Get<reg::PA_SU_SC_MODE_CNTL>();
+  uint32_t reset_index = regs.Get<reg::VGT_MULTI_PRIM_IB_RESET_INDX>().reset_indx;
+  uint32_t index_offset = regs.Get<reg::VGT_INDX_OFFSET>().indx_offset;
+  uint32_t min_index = regs.Get<reg::VGT_MIN_VTX_INDX>().min_indx;
+  uint32_t max_index = regs.Get<reg::VGT_MAX_VTX_INDX>().max_indx;
+
+  auto pa_cl_vte_cntl = regs.Get<reg::PA_CL_VTE_CNTL>();
+  float vp_scale[2], vp_offset[2];
+  vp_scale[0] =
+      pa_cl_vte_cntl.vport_x_scale_ena ? regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_XSCALE) : 1.0f;
+  vp_offset[0] =
+      pa_cl_vte_cntl.vport_x_offset_ena ? regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_XOFFSET) : 0.0f;
+  vp_scale[1] =
+      pa_cl_vte_cntl.vport_y_scale_ena ? regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_YSCALE) : 1.0f;
+  vp_offset[1] =
+      pa_cl_vte_cntl.vport_y_offset_ena ? regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_YOFFSET) : 0.0f;
+  // Integer / half-integer offsets applied after the viewport transform.
+  float post_offset[2] = {0.0f, 0.0f};
+  if (regs.Get<reg::PA_SU_VTX_CNTL>().pix_center == xenos::PixelCenter::kD3DZero) {
+    post_offset[0] += 0.5f;
+    post_offset[1] += 0.5f;
+  }
+  if (pa_su_sc_mode_cntl.vtx_window_offset_enable) {
+    auto pa_sc_window_offset = regs.Get<reg::PA_SC_WINDOW_OFFSET>();
+    post_offset[0] += float(pa_sc_window_offset.window_x_offset);
+    post_offset[1] += float(pa_sc_window_offset.window_y_offset);
+  }
+
+  shader_interpreter_.SetShader(vertex_shader);
+  PositionExportSink sink;
+  shader_interpreter_.SetExportSink(&sink);
+  float xs[6], ys[6];
+  bool ok = true;
+  for (uint32_t i = 0; i < num_indices; ++i) {
+    uint32_t vertex_index;
+    if (vgt_draw_initiator.source_select == xenos::SourceSelect::kDMA) {
+      vertex_index = index_buffer_16 ? uint32_t(index_buffer_16[i]) : index_buffer_32[i];
+      vertex_index = xenos::GpuSwap(vertex_index, index_endian) & 0xFFFFFF;
+      if (pa_su_sc_mode_cntl.multi_prim_ib_ena && vertex_index == reset_index) {
+        ok = false;
+        break;
+      }
+    } else {
+      vertex_index = i;
+    }
+    vertex_index =
+        std::min(max_index, std::max(min_index, (vertex_index + index_offset) & 0xFFFFFF));
+    sink.Reset();
+    shader_interpreter_.temp_registers()[0] = float(vertex_index);
+    shader_interpreter_.Execute();
+    if (sink.vertex_kill_ || (sink.position_mask_ & 0b1111) != 0b1111) {
+      ok = false;
+      break;
+    }
+    float x = sink.position_[0], y = sink.position_[1], z = sink.position_[2],
+          w = sink.position_[3];
+    // Only positive W and Z inside the clip volume, so neither W / depth
+    // clipping nor clamping can drop samples.
+    if (!(w > 0.0f) || !std::isfinite(w)) {
+      ok = false;
+      break;
+    }
+    if (!pa_cl_vte_cntl.vtx_xy_fmt) {
+      x /= w;
+      y /= w;
+    }
+    float z_ndc = pa_cl_vte_cntl.vtx_z_fmt ? z : z / w;
+    if (!(z_ndc >= 0.0f && z_ndc <= 1.0f)) {
+      ok = false;
+      break;
+    }
+    xs[i] = (x * vp_scale[0] + vp_offset[0]) + post_offset[0];
+    ys[i] = (y * vp_scale[1] + vp_offset[1]) + post_offset[1];
+    if (!std::isfinite(xs[i]) || !std::isfinite(ys[i])) {
+      ok = false;
+      break;
+    }
+  }
+  shader_interpreter_.SetExportSink(nullptr);
+  if (!ok) {
+    return false;
+  }
+
+  // Every vertex must be a corner of one rectangle.
+  float x0 = xs[0], x1 = xs[0], y0 = ys[0], y1 = ys[0];
+  for (uint32_t i = 1; i < num_indices; ++i) {
+    x0 = std::min(x0, xs[i]);
+    x1 = std::max(x1, xs[i]);
+    y0 = std::min(y0, ys[i]);
+    y1 = std::max(y1, ys[i]);
+  }
+  if (!(x0 < x1) || !(y0 < y1)) {
+    return false;
+  }
+  // Corner index: 0 = (x0, y0), 1 = (x1, y0), 2 = (x1, y1), 3 = (x0, y1).
+  uint32_t corners[6];
+  for (uint32_t i = 0; i < num_indices; ++i) {
+    bool right = xs[i] == x1, bottom = ys[i] == y1;
+    if ((!right && xs[i] != x0) || (!bottom && ys[i] != y0)) {
+      return false;
+    }
+    corners[i] = bottom ? (right ? 2 : 3) : (right ? 1 : 0);
+  }
+  // A triangle on three distinct corners covers exactly the half of the
+  // rectangle not containing the missing corner; two halves with opposite
+  // missing corners (sharing the same diagonal) cover the whole rectangle.
+  bool covered = false;
+  uint32_t missing_corners = 0;
+  auto corner_mask = [&](uint32_t a, uint32_t b, uint32_t c) {
+    return (uint32_t(1) << corners[a]) | (uint32_t(1) << corners[b]) |
+           (uint32_t(1) << corners[c]);
+  };
+  auto add_triangle = [&](uint32_t a, uint32_t b, uint32_t c) {
+    uint32_t mask = corner_mask(a, b, c);
+    if (std::popcount(mask) == 3) {
+      missing_corners |= ~mask & 0b1111;
+    }
+  };
+  switch (prim_type) {
+    case xenos::PrimitiveType::kRectangleList:
+      // Each rectangle is defined by 3 of its corners - with them being 3
+      // distinct corners of the bounding rectangle, it's the bounding rectangle.
+      for (uint32_t i = 0; i < num_indices; i += 3) {
+        if (std::popcount(corner_mask(i, i + 1, i + 2)) == 3) {
+          covered = true;
+        }
+      }
+      break;
+    case xenos::PrimitiveType::kTriangleList:
+      for (uint32_t i = 0; i < num_indices; i += 3) {
+        add_triangle(i, i + 1, i + 2);
+      }
+      break;
+    case xenos::PrimitiveType::kTriangleStrip:
+      for (uint32_t i = 2; i < num_indices; ++i) {
+        add_triangle(i - 2, i - 1, i);
+      }
+      break;
+    case xenos::PrimitiveType::kQuadList:
+      add_triangle(0, 1, 2);
+      add_triangle(0, 2, 3);
+      break;
+    default:
+      return false;
+  }
+  if ((missing_corners & 0b0101) == 0b0101 || (missing_corners & 0b1010) == 0b1010) {
+    covered = true;
+  }
+  if (!covered) {
+    return false;
+  }
+
+  if (!pa_cl_clip_cntl.clip_disable) {
+    // Clipped to the viewport (conservatively, ignoring the guard band).
+    float x_lo = vp_offset[0] - std::abs(vp_scale[0]) + post_offset[0];
+    float x_hi = vp_offset[0] + std::abs(vp_scale[0]) + post_offset[0];
+    float y_lo = vp_offset[1] - std::abs(vp_scale[1]) + post_offset[1];
+    float y_hi = vp_offset[1] + std::abs(vp_scale[1]) + post_offset[1];
+    x0 = std::max(x0, x_lo);
+    x1 = std::min(x1, x_hi);
+    y0 = std::max(y0, y_lo);
+    y1 = std::min(y1, y_hi);
+    if (!(x0 < x1) || !(y0 < y1)) {
+      return false;
+    }
+  }
+  rect_out[0] = x0;
+  rect_out[1] = y0;
+  rect_out[2] = x1;
+  rect_out[3] = y1;
+  return true;
 }
 
 uint32_t DrawExtentEstimator::EstimateMaxY(bool try_to_estimate_vertex_max_y,

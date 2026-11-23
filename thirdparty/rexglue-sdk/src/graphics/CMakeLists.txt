@@ -18,6 +18,8 @@ set(REXGRAPHICS_CORE_SOURCES
 set(REXGRAPHICS_SYSTEM_SOURCES
     graphics_system.cpp
     command_processor.cpp
+    gpu_progress.cpp
+    rt_trace.cpp
     trace_writer.cpp
     pipeline/texture/extent.cpp
     pipeline/texture/util.cpp
@@ -86,6 +88,7 @@ if(REXGLUE_USE_D3D12)
         d3d12/texture_cache.cpp
         d3d12/deferred_command_list.cpp
         d3d12/pipeline_cache.cpp
+        d3d12/ac6_fsr.cpp
     )
 endif()
 
@@ -105,6 +108,13 @@ endif()
 
 add_library(rexgraphics STATIC ${REXGRAPHICS_SOURCES})
 add_library(rex::graphics ALIAS rexgraphics)
+
+# AC6Recomp: FSR 3.1 temporal en el procesador de comandos D3D12.
+if(REXGLUE_USE_D3D12 AND TARGET amd_fidelityfx_dx12 AND REXGLUE_FIDELITYFX_SOURCE_DIR)
+    target_include_directories(rexgraphics PRIVATE "${REXGLUE_FIDELITYFX_SOURCE_DIR}/ffx-api/include")
+    target_link_libraries(rexgraphics PRIVATE amd_fidelityfx_dx12)
+    target_compile_definitions(rexgraphics PRIVATE REX_AC6_FSR3=1)
+endif()
 
 target_include_directories(rexgraphics PUBLIC
     $<BUILD_INTERFACE:${REXGLUE_ROOT}/include>
@@ -144,6 +154,7 @@ if(REXGLUE_USE_D3D12)
         d3d12
         dxgi
         dxguid
+        Synchronization
     )
     target_compile_definitions(rexgraphics PUBLIC REX_HAS_D3D12=1)
 endif()

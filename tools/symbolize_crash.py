@@ -11,7 +11,7 @@ and rewrites each host frame as:
 
 Usage:
     python tools/symbolize_crash.py <crash-....txt>
-        [--exe out/build/win-amd64-relwithdebinfo/ac6recomp.exe]
+        [--exe out/build/win-amd64-relwithdebinfo/Garuda.exe]
         [--generated generated] [--force]
 
 Requires llvm-symbolizer (and llvm-readobj for the PDB match check) on PATH
@@ -143,7 +143,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("crash", help="crash-....txt written by the game")
-    parser.add_argument("--exe", default="out/build/win-amd64-relwithdebinfo/ac6recomp.exe")
+    parser.add_argument("--exe", default="out/build/win-amd64-relwithdebinfo/Garuda.exe")
     parser.add_argument("--pdb", default=None, help="default: next to the exe")
     parser.add_argument("--generated", default="generated")
     parser.add_argument("--force", action="store_true",

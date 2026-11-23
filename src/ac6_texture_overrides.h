@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -90,6 +91,20 @@ bool DumpExists(std::string_view stable_key);
 bool MirrorDumpToCurrentSession(std::string_view stable_key, std::string* error_out = nullptr);
 
 std::optional<std::filesystem::path> ResolveReplacementDdsPath(std::string_view stable_key);
+
+// AC6Recomp: remasterización. Las texturas se identifican por su contenido (huella de los datos
+// del juego), no por su dirección: la misma imagen tiene la misma clave aunque el juego la cargue
+// en otro sitio. Un reemplazo puede ser N veces más grande que el original (mismo formato y número
+// de mips); el port crea entonces la textura del host a ese tamaño.
+bool RemasterActive();
+bool RemasterDumpOnly();
+std::string BuildContentKey(uint64_t content_hash, uint32_t width, uint32_t height,
+                            uint32_t mip_count, uint32_t guest_format);
+std::shared_ptr<const DdsImageData> FindRemasterTexture(const std::string& content_key);
+// Si ac6_remaster_flight_list tiene una ruta, se anotan ahí las claves usadas en vuelo (para no
+// remasterizar texturas del mundo 3D, solo las de los menús).
+bool FlightListEnabled();
+void NoteTextureBound(const std::string& content_key);
 
 bool LoadDdsFromFile(const std::filesystem::path& path, DdsImageData& out,
                      std::string* error_out = nullptr);

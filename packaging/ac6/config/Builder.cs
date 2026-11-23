@@ -1,0 +1,619 @@
+// Compilador por PC de AC6Recomp (basado en el de AC5Recomp / Blaze).
+//
+// "Compilar para esta PC" (pestaña Compilación de Configurar AC6) compila Garuda.exe para el
+// procesador de este equipo (-march=native) desde el código del port, en una carpeta de
+// compilación propia, y lo instala junto al juego (el anterior queda como
+// Garuda.anterior.exe). Una marca (ac6_build.stamp) guarda para qué procesador, herramientas y
+// código se compiló, y la pestaña avisa cuando conviene recompilar.
+//
+// Código: Source del port, junto al juego (AC6Recomp-desarrollo\Source) o en source\ dentro de
+// la carpeta del juego. Necesita Visual Studio con C++ (o sus Build Tools), LLVM (clang), CMake
+// y Python; si falta alguno, ofrece instalarlo con winget. El código recompilado (generated\)
+// se genera desde el default.xex del disco si aún no existe.
+//
+// C# 5 / .NET Framework 4.x: lo compila build-config.ps1 junto con Config.cs.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+static class Builder
+{
+    // Subir cuando cambie la receta: cada PC recompila una vez.
+    public const int RecipeVersion = 2;
+    public const string BuildDirName = "garuda-pc";
+    public const string Flags = "-march=native -mtune=native -w";
+
+    public static string Root, Src;
+
+    public static void Init(string root)
+    {
+        Root = root.TrimEnd('\\');
+        Src = null;
+        foreach (string cand in new[] {
+                     Path.Combine(Root, "source"),
+                     Path.Combine(Path.GetDirectoryName(Root) ?? Root, "AC6Recomp-desarrollo", "Source") })
+            if (File.Exists(Path.Combine(cand, "CMakeLists.txt")) && File.Exists(Path.Combine(cand, "ac6recomp_config.toml")))
+            {
+                Src = cand;
+                break;
+            }
+    }
+
+    public static bool SourceAvailable { get { return Src != null; } }
+    public static string BuildDir { get { return Path.Combine(Src, "out", "build", BuildDirName); } }
+    public static string GameExe { get { return Path.Combine(Root, "Garuda.exe"); } }
+    public static string StampPath { get { return Path.Combine(Root, "ac6_build.stamp"); } }
+    public static string LogsDir { get { return Path.Combine(Root, "registro-compilacion"); } }
+    public static bool NeedsGenerate { get { return !File.Exists(Path.Combine(Src, "generated", "sources.cmake")); } }
+    public static string Xex { get { return Path.Combine(Src, "assets", "default.xex"); } }
+
+    // ------------------------------------------------------------ herramientas
+
+    public class Tool
+    {
+        public string Name, WingetId, Path, Note;
+        public bool Found { get { return Path != null; } }
+    }
+
+    static string Which(string exe)
+    {
+        foreach (string d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+        {
+            try
+            {
+                if (d.Length == 0) continue;
+                string p = System.IO.Path.Combine(d.Trim('"'), exe);
+                if (File.Exists(p)) return p;
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    static string FirstExisting(params string[] paths)
+    {
+        foreach (string p in paths) if (p != null && File.Exists(p)) return p;
+        return null;
+    }
+
+    public static string VsWhere
+    {
+        get
+        {
+            return FirstExisting(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                                                        @"Microsoft Visual Studio\Installer\vswhere.exe"));
+        }
+    }
+
+    // Carpeta de Visual Studio con las herramientas de C++ (x64).
+    public static string VsPath()
+    {
+        string vw = VsWhere;
+        if (vw == null) return null;
+        string o = RunCapture(vw, "-latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath", null);
+        string p = (o ?? "").Trim().Split('\n').FirstOrDefault();
+        p = p == null ? null : p.Trim();
+        return !string.IsNullOrEmpty(p) && Directory.Exists(p) ? p : null;
+    }
+
+    public static List<Tool> Tools()
+    {
+        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string vs = VsPath();
+        var list = new List<Tool>();
+        list.Add(new Tool {
+            Name = "Visual Studio C++ (Build Tools)", WingetId = "Microsoft.VisualStudio.2022.BuildTools",
+            Path = vs != null ? FirstExisting(System.IO.Path.Combine(vs, @"VC\Auxiliary\Build\vcvars64.bat")) : null,
+            Note = "compilador de Windows, SDK y enlazador" });
+        list.Add(new Tool {
+            Name = "LLVM (clang)", WingetId = "LLVM.LLVM",
+            Path = FirstExisting(System.IO.Path.Combine(pf, @"LLVM\bin\clang++.exe")) ?? Which("clang++.exe") });
+        string vsCmake = vs != null ? System.IO.Path.Combine(vs, @"Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe") : null;
+        list.Add(new Tool {
+            Name = "CMake", WingetId = "Kitware.CMake",
+            Path = Which("cmake.exe") ?? FirstExisting(System.IO.Path.Combine(pf, @"CMake\bin\cmake.exe"), vsCmake) });
+        string vsNinja = vs != null ? System.IO.Path.Combine(vs, @"Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe") : null;
+        list.Add(new Tool {
+            Name = "Ninja", WingetId = "Ninja-build.Ninja",
+            Path = Which("ninja.exe") ?? FirstExisting(vsNinja) });
+        list.Add(new Tool { Name = "Python 3", WingetId = "Python.Python.3.12", Path = PythonPath() });
+        return list;
+    }
+
+    // Ruta real de python.exe. El de WindowsApps puede ser el gestor de Python (vale) o el
+    // acceso de la tienda, que no ejecuta nada: se pregunta al propio Python dónde está.
+    static string pythonCache;
+    static string PythonPath()
+    {
+        if (pythonCache != null && File.Exists(pythonCache)) return pythonCache;
+        foreach (string cand in new[] { "python.exe", "py.exe" })
+        {
+            string exe = Which(cand);
+            if (exe == null) continue;
+            string o = RunCapture(exe, (cand == "py.exe" ? "-3 " : "") + "-c \"import sys;print(sys.executable)\"", null);
+            string p = (o ?? "").Trim();
+            if (p.Length > 0 && File.Exists(p)) return pythonCache = p;
+        }
+        return null;
+    }
+
+    public static List<Tool> MissingTools() { return Tools().Where(t => !t.Found).ToList(); }
+
+    // ------------------------------------------------------------ huella
+
+    public static SortedDictionary<string, string> Fingerprint()
+    {
+        var fp = new SortedDictionary<string, string>();
+        fp["recipe"] = RecipeVersion.ToString();
+        fp["cpu"] = CpuId();
+        fp["gpu"] = GpuId();
+        fp["toolchain"] = ToolchainId();
+        fp["source"] = SourceHash();
+        return fp;
+    }
+
+    public static string CpuId()
+    {
+        try
+        {
+            using (var k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0"))
+                if (k != null)
+                    return string.Format("{0} | {1} | {2} hilos", ((k.GetValue("ProcessorNameString") ?? "") + "").Trim(),
+                                         k.GetValue("Identifier"), Environment.ProcessorCount);
+        }
+        catch { }
+        return "desconocido | " + Environment.ProcessorCount;
+    }
+
+    // Tarjeta gráfica principal: nombre, memoria y versión del controlador (registro de Windows).
+    public static string GpuId()
+    {
+        string best = null;
+        long bestMem = -1;
+        try
+        {
+            using (var cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
+                if (cls != null)
+                    foreach (string n in cls.GetSubKeyNames())
+                    {
+                        if (n.Length != 4) continue;
+                        try
+                        {
+                            using (var k = cls.OpenSubKey(n))
+                            {
+                                if (k == null) continue;
+                                string name = (k.GetValue("DriverDesc") ?? "") + "";
+                                if (name.Length == 0 || name.IndexOf("Basic", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                                long mem = 0;
+                                object m = k.GetValue("HardwareInformation.qwMemorySize") ?? k.GetValue("HardwareInformation.MemorySize");
+                                if (m is long) mem = (long)m;
+                                else if (m is int) mem = (uint)(int)m;
+                                else if (m is byte[] && ((byte[])m).Length >= 4) mem = BitConverter.ToUInt32((byte[])m, 0);
+                                if (mem > bestMem)
+                                {
+                                    bestMem = mem;
+                                    best = string.Format("{0} | {1} MB | {2}", name.Trim(), mem / 1048576, k.GetValue("DriverVersion"));
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+        }
+        catch { }
+        return best ?? "desconocida";
+    }
+
+    // Memoria de vídeo de la tarjeta principal en MB (0 si no se sabe).
+    public static int GpuMemoryMB()
+    {
+        var parts = GpuId().Split('|');
+        int mb;
+        return parts.Length > 1 && int.TryParse(parts[1].Replace("MB", "").Trim(), out mb) ? mb : 0;
+    }
+
+    static string ToolchainId()
+    {
+        var clang = Tools()[1];
+        if (!clang.Found) return "falta clang";
+        string v = RunCapture(clang.Path, "--version", null) ?? "";
+        return v.Split('\n')[0].Trim();
+    }
+
+    // Todo lo que entra en Garuda.exe: ruta, tamaño y fecha de los archivos del port.
+    static string SourceHash()
+    {
+        var files = new List<string>();
+        foreach (string f in new[] { "CMakeLists.txt", "CMakePresets.json", "ac6recomp_config.toml",
+                                     Path.Combine("generated", "sources.cmake") })
+            if (File.Exists(Path.Combine(Src, f))) files.Add(Path.Combine(Src, f));
+        foreach (string d in new[] { "src", Path.Combine("thirdparty", "rexglue-sdk", "src"),
+                                     Path.Combine("thirdparty", "rexglue-sdk", "include") })
+        {
+            string full = Path.Combine(Src, d);
+            if (Directory.Exists(full)) files.AddRange(Directory.GetFiles(full, "*", SearchOption.AllDirectories));
+        }
+        files.Sort(StringComparer.OrdinalIgnoreCase);
+        using (var sha = SHA1.Create())
+        {
+            var sb = new StringBuilder();
+            foreach (string f in files)
+            {
+                var fi = new FileInfo(f);
+                sb.Append(f.Substring(Src.Length)).Append('|').Append(fi.Length).Append('|')
+                  .Append(fi.LastWriteTimeUtc.Ticks).Append('\n');
+            }
+            byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString()));
+            return files.Count + " archivos " + BitConverter.ToString(h).Replace("-", "").ToLowerInvariant();
+        }
+    }
+
+    public static Dictionary<string, string> ReadStamp()
+    {
+        var d = new Dictionary<string, string>();
+        try
+        {
+            foreach (string line in File.ReadAllLines(StampPath))
+            {
+                int i = line.IndexOf('=');
+                if (i > 0 && !line.StartsWith("#")) d[line.Substring(0, i)] = line.Substring(i + 1);
+            }
+        }
+        catch { }
+        return d;
+    }
+
+    public static void WriteStamp()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("# AC6Recomp: para qué se compiló Garuda.exe (Configurar AC6 > Compilación).");
+        foreach (var kv in Fingerprint()) sb.Append(kv.Key).Append('=').AppendLine(kv.Value);
+        sb.Append("built=").AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+        File.WriteAllText(StampPath, sb.ToString(), new UTF8Encoding(false));
+    }
+
+    // null si Garuda.exe ya está compilado en esta PC para este procesador, herramientas y código.
+    public static string RebuildReason()
+    {
+        if (!SourceAvailable) return null;
+        var old = ReadStamp();
+        if (old.Count == 0) return "Garuda.exe es la versión genérica: compilarlo para este procesador puede darle algo más de rendimiento.";
+        var now = Fingerprint();
+        string v;
+        if (!old.TryGetValue("cpu", out v) || v != now["cpu"]) return "Cambió el procesador desde la última compilación.";
+        if (!old.TryGetValue("gpu", out v) || v.Split('|')[0] != now["gpu"].Split('|')[0]) return "Cambió la tarjeta gráfica desde la última compilación.";
+        if (!old.TryGetValue("recipe", out v) || v != now["recipe"]) return "Hay una receta de compilación nueva.";
+        if (!old.TryGetValue("toolchain", out v) || v != now["toolchain"]) return "Cambió la versión de clang.";
+        if (!old.TryGetValue("source", out v) || v != now["source"]) return "El código del port cambió desde la última compilación.";
+        return null;
+    }
+
+    // ------------------------------------------------------------ procesos
+
+    public static string RunCapture(string exe, string args, Dictionary<string, string> env)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(exe, args) {
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8 };
+            if (env != null) foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+            using (var p = Process.Start(psi))
+            {
+                string o = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(60000);
+                return o;
+            }
+        }
+        catch { return null; }
+    }
+
+    // Entorno de vcvars64.bat (rutas del compilador, del SDK de Windows y del enlazador).
+    public static Dictionary<string, string> VsEnvironment()
+    {
+        var vc = Tools()[0];
+        if (!vc.Found) return null;
+        // vcvars64.bat llama a vswhere: su carpeta en el PATH.
+        var pre = new Dictionary<string, string>();
+        if (VsWhere != null)
+            pre["PATH"] = Path.GetDirectoryName(VsWhere) + ";" + Environment.GetEnvironmentVariable("PATH");
+        string o = RunCapture("cmd.exe", "/s /c \"\"" + vc.Path + "\" >nul && set\"", pre);
+        if (o == null) return null;
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string line in o.Split('\n'))
+        {
+            int i = line.IndexOf('=');
+            if (i > 0) env[line.Substring(0, i)] = line.Substring(i + 1).TrimEnd('\r');
+        }
+        // clang, cmake, ninja y python delante en el PATH
+        var extra = new List<string>();
+        foreach (var t in Tools().Skip(1)) if (t.Found) extra.Add(Path.GetDirectoryName(t.Path));
+        string path;
+        env.TryGetValue("PATH", out path);
+        env["PATH"] = string.Join(";", extra.Distinct()) + ";" + (path ?? "");
+        return env;
+    }
+}
+
+// ======================================================================== trabajo
+
+class BuildJob
+{
+    public Action<double, string> Progress;   // fracción 0..1, fase
+    public Action<string> Line;
+    public volatile bool Cancel;
+    public string LogPath;
+    StreamWriter log;
+    Process current;
+    readonly object procLock = new object();
+    Dictionary<string, string> env;
+
+    void Log(string s)
+    {
+        if (log != null) lock (log) log.WriteLine(s);
+        if (Line != null) Line(s);
+    }
+
+    public void Abort()
+    {
+        Cancel = true;
+        lock (procLock)
+        {
+            if (current != null)
+                try { Process.Start(new ProcessStartInfo("taskkill", "/T /F /PID " + current.Id) { CreateNoWindow = true, UseShellExecute = false }); }
+                catch { }
+        }
+    }
+
+    // Ejecuta un proceso con el entorno de compilación; onLine recibe cada línea.
+    int Exec(string exe, string args, Action<string> onLine)
+    {
+        Log("> " + exe + " " + args);
+        var psi = new ProcessStartInfo(exe, args) {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Builder.Src,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+        if (env != null) foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+        using (var p = new Process { StartInfo = psi })
+        {
+            DataReceivedEventHandler h = (o, e) =>
+            {
+                if (e.Data == null) return;
+                Log(e.Data);
+                if (onLine != null) onLine(e.Data);
+            };
+            p.OutputDataReceived += h;
+            p.ErrorDataReceived += h;
+            lock (procLock) { p.Start(); current = p; }
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            p.WaitForExit();
+            lock (procLock) current = null;
+            if (Cancel) throw new OperationCanceledException();
+            return p.ExitCode;
+        }
+    }
+
+    void Must(int code, string what)
+    {
+        if (code != 0) throw new Exception(what + " terminó con el código " + code + ". Detalles en " + LogPath);
+    }
+
+    string Q(string p) { return "\"" + p + "\""; }
+    string Fwd(string p) { return p.Replace('\\', '/'); }
+
+    public void Run()
+    {
+        Directory.CreateDirectory(Builder.LogsDir);
+        LogPath = Path.Combine(Builder.LogsDir, "compilacion-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+        log = new StreamWriter(LogPath, false, new UTF8Encoding(false)) { AutoFlush = true };
+        try
+        {
+            Log("AC6Recomp: compilación para esta PC, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            Log("Código: " + Builder.Src);
+            foreach (var kv in Builder.Fingerprint()) Log("  " + kv.Key + ": " + kv.Value);
+
+            Report(0.01, "Preparando el entorno de compilación");
+            env = Builder.VsEnvironment();
+            if (env == null) throw new Exception("No se pudo cargar el entorno de Visual Studio (vcvars64.bat).");
+            var tools = Builder.Tools();
+            string cmake = tools[2].Path, ninja = tools[3].Path;
+            string clang = Path.Combine(Path.GetDirectoryName(tools[1].Path), "clang.exe");
+            string clangxx = tools[1].Path;
+            string sdk = Path.Combine(Builder.Src, "thirdparty", "rexglue-sdk");
+            string dir = Builder.BuildDir;
+            string cfg = "-S " + Q(Builder.Src) + " -B " + Q(dir) + " -G Ninja" +
+                         " -DCMAKE_BUILD_TYPE=RelWithDebInfo" +
+                         " -DCMAKE_MAKE_PROGRAM=" + Q(Fwd(ninja)) +
+                         " -DCMAKE_C_COMPILER=" + Q(Fwd(clang)) + " -DCMAKE_CXX_COMPILER=" + Q(Fwd(clangxx)) +
+                         " \"-DCMAKE_C_FLAGS=" + Builder.Flags + "\" \"-DCMAKE_CXX_FLAGS=" + Builder.Flags + "\"" +
+                         " -DPYTHON_EXECUTABLE=" + Q(Fwd(tools[4].Path)) + " -DREXSDK_DIR=" + Q(Fwd(sdk));
+
+            if (Builder.NeedsGenerate)
+            {
+                // Copia del xex del disco que deja herramientas\xiso.py en AC6Recomp-desarrollo\disco.
+                string copy = Path.Combine(Path.GetDirectoryName(Builder.Src), "disco", "default.xex");
+                if (!File.Exists(Builder.Xex) && File.Exists(copy))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(Builder.Xex));
+                    File.Copy(copy, Builder.Xex);
+                }
+                if (!File.Exists(Builder.Xex))
+                    throw new Exception("Falta el código del juego (Source\\generated) y no está " + Builder.Xex +
+                                        " para generarlo. Sácalo del disco con herramientas\\xiso.py.");
+                Report(0.02, "Configurando");
+                Must(Exec(cmake, cfg, null), "La configuración");
+                Report(0.04, "Generando el código del juego desde tu disco");
+                Must(Exec(cmake, "--build " + Q(dir) + " --target ac6recomp_codegen", null), "La generación del código");
+            }
+            Report(0.08, "Configurando para este procesador");
+            Must(Exec(cmake, cfg, null), "La configuración");
+
+            Report(0.10, "Compilando el juego");
+            var rx = new Regex(@"^\[(\d+)/(\d+)\]");
+            Must(Exec(cmake, "--build " + Q(dir), line =>
+            {
+                var m = rx.Match(line);
+                if (m.Success)
+                {
+                    double n = double.Parse(m.Groups[1].Value), t = double.Parse(m.Groups[2].Value);
+                    if (t > 0) Report(0.10 + 0.85 * n / t, "Compilando el juego (" + m.Groups[1].Value + " de " + m.Groups[2].Value + ")");
+                }
+            }), "La compilación");
+
+            Report(0.96, "Instalando");
+            string built = Directory.GetFiles(dir, "Garuda.exe", SearchOption.AllDirectories).FirstOrDefault();
+            if (built == null) throw new Exception("La compilación no dejó Garuda.exe en " + dir);
+            if (Process.GetProcessesByName("Garuda").Any(p => { try { return string.Equals(p.MainModule.FileName, Builder.GameExe, StringComparison.OrdinalIgnoreCase); } catch { return false; } }))
+                throw new Exception("El juego está abierto: ciérralo y vuelve a compilar.");
+            if (File.Exists(Builder.GameExe))
+                File.Copy(Builder.GameExe, Path.Combine(Builder.Root, "Garuda.anterior.exe"), true);
+            File.Copy(built, Builder.GameExe, true);
+            string pdb = Path.ChangeExtension(built, ".pdb");
+            if (File.Exists(pdb)) File.Copy(pdb, Path.Combine(Builder.Root, "Garuda.pdb"), true);
+            Builder.WriteStamp();
+            Log("Instalado: " + Builder.GameExe);
+            Report(1, "Listo");
+        }
+        finally
+        {
+            if (log != null) { log.Dispose(); log = null; }
+        }
+    }
+
+    void Report(double f, string phase) { if (Progress != null) Progress(f, phase); }
+}
+
+// ======================================================================== ventana
+
+class BuildForm : Form
+{
+    public bool Ok;
+    readonly BuildJob job = new BuildJob();
+    readonly ProgressBar bar = new ProgressBar { Minimum = 0, Maximum = 1000, Style = ProgressBarStyle.Continuous };
+    readonly Label phase = new Label { AutoSize = false, Height = 26 };
+    readonly Label time = new Label { AutoSize = false, Height = 20 };
+    readonly TextBox tail = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = false };
+    readonly Button cancel;
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 500 };
+    double fraction;
+    bool done;
+
+    public BuildForm(string reason)
+    {
+        Text = "Compilar AC6 para esta PC";
+        StartPosition = FormStartPosition.CenterParent;
+        ClientSize = new Size(860, 500);
+        MinimizeBox = true;
+        MaximizeBox = false;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        var title = new Label { Text = "Compilando Garuda.exe para este procesador", Font = Theme.Section, AutoSize = false, Height = 28 };
+        var why = new Label { Text = reason, AutoSize = false, Height = 40 };
+        cancel = Theme.MakeButton("Cancelar", false, 120);
+        var top = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(16) };
+        foreach (Control c in new Control[] { title, why, phase, bar, time, tail })
+        {
+            c.Dock = DockStyle.Fill;
+            top.Controls.Add(c);
+        }
+        bar.Height = 22;
+        tail.Font = new Font("Consolas", 8.5f);
+        top.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        top.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        top.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        top.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        top.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        top.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 48, Padding = new Padding(12, 8, 12, 8) };
+        bottom.Controls.Add(cancel);
+        // Fondo: la misma imagen que el configurador, con el velo oscuro detrás del texto.
+        var art = new ConfigBackgroundPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 18, 18, 0) };
+        top.Padding = new Padding(16);
+        art.Controls.Add(top);
+        Controls.Add(art);
+        Controls.Add(bottom);
+        Theme.Style(this);
+        Theme.StyleDialog(this);
+        top.BackColor = Color.FromArgb(205, 12, 17, 27);
+        bottom.BackColor = Color.FromArgb(205, 12, 17, 27);
+        foreach (Control c in new Control[] { title, why, phase, time }) c.BackColor = Color.Transparent;
+
+        cancel.Click += delegate
+        {
+            if (done) { Close(); return; }
+            if (MessageBox.Show(this, "¿Cancelar la compilación? El juego instalado no cambia.", Text,
+                                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                job.Abort();
+        };
+        FormClosing += (o, e) => { if (!done) { e.Cancel = true; cancel.PerformClick(); } };
+        job.Progress = (f, ph) => BeginInvoke((Action)delegate
+        {
+            if (f > fraction) fraction = f;
+            bar.Value = (int)Math.Round(Math.Min(1, fraction) * 1000);
+            phase.Text = ph;
+        });
+        job.Line = line => BeginInvoke((Action)delegate
+        {
+            if (string.IsNullOrWhiteSpace(line)) return;
+            tail.AppendText((line.Length > 200 ? line.Substring(0, 200) : line) + Environment.NewLine);
+            if (tail.Lines.Length > 400) tail.Lines = tail.Lines.Skip(200).ToArray();
+        });
+        tick.Tick += delegate
+        {
+            double el = clock.Elapsed.TotalSeconds;
+            string eta = fraction > 0.12 && fraction < 1 ? ", quedan unos " + Fmt(el * (1 - fraction) / fraction) : "";
+            time.Text = string.Format("{0:0} %  ·  {1}{2}", fraction * 100, Fmt(el), eta);
+        };
+        Shown += delegate
+        {
+            tick.Start();
+            var th = new Thread(() =>
+            {
+                string error = null;
+                bool cancelled = false;
+                try { job.Run(); }
+                catch (OperationCanceledException) { cancelled = true; }
+                catch (Exception ex) { error = ex.Message; }
+                BeginInvoke((Action)delegate { Finish(error, cancelled); });
+            }) { IsBackground = true };
+            th.Start();
+        };
+    }
+
+    void Finish(string error, bool cancelled)
+    {
+        done = true;
+        tick.Stop();
+        cancel.Text = "Cerrar";
+        Ok = error == null && !cancelled;
+        if (Ok)
+        {
+            phase.Text = "Listo: Garuda.exe compilado para esta PC e instalado (" + Fmt(clock.Elapsed.TotalSeconds) + ").";
+            bar.Value = 1000;
+        }
+        else if (cancelled)
+            phase.Text = "Compilación cancelada. El juego instalado no ha cambiado.";
+        else
+        {
+            phase.Text = "La compilación falló. El juego instalado no ha cambiado.";
+            MessageBox.Show(this, error, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    static string Fmt(double secs)
+    {
+        var t = TimeSpan.FromSeconds(Math.Max(0, secs));
+        return t.TotalHours >= 1 ? string.Format("{0}:{1:00}:{2:00}", (int)t.TotalHours, t.Minutes, t.Seconds)
+                                 : string.Format("{0}:{1:00}", t.Minutes, t.Seconds);
+    }
+}

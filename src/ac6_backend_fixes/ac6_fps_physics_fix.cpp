@@ -90,6 +90,9 @@
 #include <rex/ppc.h>
 
 #include "../render_hooks.h"
+#include "../ac6_ammo.h"
+
+REXCVAR_DECLARE(bool, ac6_speed_bar);
 
 namespace {
 
@@ -264,6 +267,9 @@ PPC_FUNC_IMPL(rex_sub_82305278) {
 static void MasterUpdateEnter(uint8_t* base, uint32_t self) {
   if (self != 0 && self == PlayerFlightModel(base)) {
     ac6KbmNotifyFlightStep();
+    if (REXCVAR_GET(ac6_speed_bar)) {
+      ac6::ammo::SampleSpeedBar(base, self);
+    }
   }
 }
 

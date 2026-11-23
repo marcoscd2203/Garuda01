@@ -659,6 +659,11 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
 
   ID3D12PipelineState* GetOrCreateDumpPipeline(DumpPipelineKey key);
   ID3D12PipelineState* GetOrCreateDirectResolvePipeline(DirectResolvePipelineKey key);
+  // AC6Recomp: atajo resolve → textura (ac6_resolve_to_texture).
+  // AC6Recomp (FSR 3.1): copia profundidad y color de escena en los resolves.
+  void Ac6FsrCapture(const draw_util::ResolveInfo& resolve_info);
+  void Ac6TryResolveToTexture(const draw_util::ResolveInfo& resolve_info,
+                              D3D12TextureCache& texture_cache);
   bool TryResolveCopyDirectly(const draw_util::ResolveInfo& resolve_info,
                               draw_util::ResolveCopyShaderIndex copy_shader,
                               bool draw_resolution_scaled);

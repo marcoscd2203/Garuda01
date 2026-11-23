@@ -29,6 +29,8 @@
 #include <rex/ui/window_listener.h>
 #include <rex/ui/windowed_app.h>
 
+struct ImFontAtlas;
+
 namespace rex {
 
 class LogCaptureSink;
@@ -103,6 +105,10 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
 
   /// Called after ImGui drawer is created. Add custom dialogs here.
   virtual void OnCreateDialogs(ui::ImGuiDrawer* drawer) { (void)drawer; }
+
+  /// AC6Recomp: called while the ImGui drawer builds its font atlas, after the
+  /// default fonts, so the app can add its own (e.g. a larger UI font).
+  virtual void OnSetupFonts(ImFontAtlas* atlas) { (void)atlas; }
 
   /// Called before cleanup begins. Release custom resources here.
   virtual void OnShutdown() {}

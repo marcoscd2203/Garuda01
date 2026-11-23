@@ -10,6 +10,7 @@
  */
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -21,11 +22,15 @@
 #include <rex/cvar.h>
 #include <rex/graphics/flags.h>
 #include <rex/graphics/pipeline/render_target/cache.h>
+#include <rex/graphics/rt_trace.h>
+#include <rex/graphics/d3d12/ac6_fsr.h>
 #include <rex/graphics/register_file.h>
 #include <rex/graphics/registers.h>
 #include <rex/graphics/util/draw.h>
 #include <rex/graphics/xenos.h>
 #include <rex/logging.h>
+#include <chrono>
+#include <atomic>
 #include <rex/math.h>
 
 REXCVAR_DEFINE_BOOL(mrt_edram_used_range_clamp_to_min, true, "GPU",
@@ -41,7 +46,56 @@ REXCVAR_DEFINE_BOOL(direct_host_resolve, true, "GPU",
                     "Resolve from host render targets directly to shared memory when possible")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
+REXCVAR_DEFINE_BOOL(ac6_skip_overwritten_transfers, true, "GPU",
+                    "Skip EDRAM ownership transfers into ranges that the draw provably "
+                    "overwrites completely (full-screen clear quads)");
+
+REXCVAR_DEFINE_UINT32(ac6_native_surfaces_mask, 0, "GPU",
+                      "AC6Recomp (experimental): EDRAM ownership transfers to skip, by kind "
+                      "(bits): 1 color->color same format and MSAA, 2 color->color to more MSAA "
+                      "samples, 4 color->color other format, 8 depth->depth, 16 color->depth, "
+                      "32 depth->color, 64 color->color to fewer MSAA samples. 0 = all "
+                      "transfers (default)");
+REXCVAR_DEFINE_BOOL(ac6_stencil_used_bits_only, false, "GPU",
+                    "AC6Recomp: when copying depth between render targets without native "
+                    "stencil output, copy only the stencil bits that the game's draws have read "
+                    "or written so far (each bit is one extra full pass)");
+REXCVAR_DEFINE_BOOL(ac6_skip_overwritten_partial_width, true, "GPU",
+                    "AC6Recomp: also skip transfers into rows that a full "
+                    "overwrite draw covers from the left edge without reaching the right "
+                    "edge of the pitch (at least half of it)");
+REXCVAR_DEFINE_UINT32(ac6_stencil_transfer_mask, 0xFF, "GPU",
+                      "AC6Recomp (depuración): bits de stencil que se copian en las "
+                      "transferencias de profundidad sin salida de stencil nativa");
+REXCVAR_DEFINE_BOOL(ac6_stencil_bits_per_surface, true, "GPU",
+                    "AC6Recomp: en las transferencias de profundidad, copiar "
+                    "solo los bits de stencil que han usado los draws de esa superficie");
+REXCVAR_DEFINE_STRING(ac6_dump_vs_constants, "", "GPU",
+                      "AC6Recomp (investigación): hash hex del vertex shader cuyas constantes "
+                      "c0-c31 se registran una vez por segundo");
+REXCVAR_DEFINE_BOOL(ac6_transfer_census, false, "GPU",
+                    "AC6Recomp: log the EDRAM ownership transfers by kind every 5 s");
+
 namespace rex::graphics {
+
+// AC6Recomp: bits de stencil que han leído o escrito los draws del juego (para
+// no copiar bits que nunca se usan en las transferencias de profundidad).
+static std::atomic<uint32_t> g_ac6_stencil_bits_used{0};
+// Bits de stencil usados por superficie: índice = base (12 bits) | pitch (8 bits) << 12.
+static std::atomic<uint8_t> g_ac6_stencil_bits_by_surface[1u << 20];
+static uint32_t Ac6SurfaceIndex(uint32_t base_tiles, uint32_t pitch_tiles) {
+  return (base_tiles & 0xFFF) | ((pitch_tiles & 0xFF) << 12);
+}
+uint32_t Ac6StencilBitsToTransfer(uint32_t base_tiles, uint32_t pitch_tiles) {
+  uint32_t bits = REXCVAR_GET(ac6_stencil_used_bits_only)
+                      ? g_ac6_stencil_bits_used.load(std::memory_order_relaxed)
+                      : 0xFFu;
+  if (base_tiles != UINT32_MAX && REXCVAR_GET(ac6_stencil_bits_per_surface)) {
+    bits &= g_ac6_stencil_bits_by_surface[Ac6SurfaceIndex(base_tiles, pitch_tiles)].load(
+        std::memory_order_relaxed);
+  }
+  return bits & REXCVAR_GET(ac6_stencil_transfer_mask);
+}
 
 void RenderTargetCache::GetPSIColorFormatInfo(xenos::ColorRenderTargetFormat format,
                                               uint32_t write_mask, float& clamp_rgb_low,
@@ -402,6 +456,8 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
                                uint32_t normalized_color_mask, const Shader& vertex_shader) {
   const RegisterFile& regs = register_file();
   bool interlock_barrier_only = GetPath() == Path::kPixelShaderInterlock;
+  const bool ps_may_discard = next_draw_ps_may_discard_;
+  next_draw_ps_may_discard_ = true;
 
   auto rb_surface_info = regs.Get<reg::RB_SURFACE_INFO>();
   xenos::MsaaSamples msaa_samples = rb_surface_info.msaa_samples;
@@ -683,13 +739,304 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
   // draw with whatever contents currently are in the render target in this
   // case).
 
+  // AC6Recomp: bits de stencil que influyen en la imagen (Ac6StencilBitsToTransfer):
+  // los que lee la prueba de stencil (función distinta de ALWAYS / NEVER). Incrementar
+  // y decrementar arrastran acarreo entre bits: entonces cuentan todos los que escriben.
+  if (normalized_depth_control.stencil_enable) {
+    const reg::RB_DEPTHCONTROL& dc = normalized_depth_control;
+    auto bits_of = [](xenos::CompareFunction func, xenos::StencilOp fail, xenos::StencilOp zpass,
+                      xenos::StencilOp zfail, reg::RB_STENCILREFMASK m) {
+      uint32_t bits = 0;
+      if (func != xenos::CompareFunction::kAlways && func != xenos::CompareFunction::kNever)
+        bits |= m.stencilmask;
+      auto carries = [](xenos::StencilOp op) {
+        return op == xenos::StencilOp::kIncrementClamp || op == xenos::StencilOp::kDecrementClamp ||
+               op == xenos::StencilOp::kIncrementWrap || op == xenos::StencilOp::kDecrementWrap;
+      };
+      if (carries(fail) || carries(zpass) || carries(zfail)) bits |= m.stencilwritemask;
+      return bits;
+    };
+    uint32_t bits = bits_of(dc.stencilfunc, dc.stencilfail, dc.stencilzpass, dc.stencilzfail,
+                            regs.Get<reg::RB_STENCILREFMASK>());
+    if (dc.backface_enable) {
+      bits |= bits_of(dc.stencilfunc_bf, dc.stencilfail_bf, dc.stencilzpass_bf,
+                      dc.stencilzfail_bf,
+                      regs.Get<reg::RB_STENCILREFMASK>(XE_GPU_REG_RB_STENCILREFMASK_BF));
+    }
+    if (depth_and_color_rts_used_bits & 1) {
+      const uint32_t sb = rt_keys[0].base_tiles, sp = rt_keys[0].pitch_tiles_at_32bpp;
+      auto& slot = g_ac6_stencil_bits_by_surface[Ac6SurfaceIndex(sb, sp)];
+      const uint8_t old_s = slot.load(std::memory_order_relaxed);
+      if ((old_s | bits) != old_s) {
+        const uint32_t now_s = slot.fetch_or(uint8_t(bits)) | bits;
+        REXLOG_WARN("AC6: stencil superficie b{} p{} bits 0x{:02X}", sb, sp, now_s);
+      }
+    }
+    const uint32_t old_bits = g_ac6_stencil_bits_used.load(std::memory_order_relaxed);
+    if ((old_bits | bits) != old_bits) {
+      const uint32_t now = g_ac6_stencil_bits_used.fetch_or(bits) | bits;
+      REXLOG_WARN("AC6: bits de stencil en uso 0x{:02X}", now);
+    }
+  }
+
+  // AC6Recomp: the previous contents of the EDRAM rows that this draw
+  // provably overwrites completely (every sample of every bound render target
+  // written unconditionally, like the full-screen clear quads of Direct3D 9)
+  // don't need to be copied from the render targets that owned them.
+  uint32_t overwritten_start[1 + xenos::kMaxColorRenderTargets] = {};
+  uint32_t overwritten_tiles[1 + xenos::kMaxColorRenderTargets] = {};
+  // Why the overwrite check failed (only for the trace).
+  char skip_reason[96] = "off";
+  const bool trace_reason = rt_trace::Active();
+  if (!interlock_barrier_only && !ps_may_discard &&
+      REXCVAR_GET(ac6_skip_overwritten_transfers)) {
+    if (trace_reason) std::snprintf(skip_reason, sizeof(skip_reason), "state_sc%08X_cc%08X_mc%08X",
+                  regs.values[XE_GPU_REG_PA_SU_SC_MODE_CNTL], regs.values[XE_GPU_REG_RB_COLORCONTROL],
+                  regs.values[XE_GPU_REG_RB_MODECONTROL]);
+    auto pa_su_sc_mode_cntl = regs.Get<reg::PA_SU_SC_MODE_CNTL>();
+    auto rb_colorcontrol = regs.Get<reg::RB_COLORCONTROL>();
+    bool state_ok = !pa_su_sc_mode_cntl.cull_front && !pa_su_sc_mode_cntl.cull_back &&
+                    pa_su_sc_mode_cntl.poly_mode != xenos::PolygonModeEnable::kDualMode &&
+                    (!rb_colorcontrol.alpha_test_enable ||
+                     rb_colorcontrol.alpha_func == xenos::CompareFunction::kAlways) &&
+                    !rb_colorcontrol.alpha_to_mask_enable &&
+                    (regs.Get<reg::RB_MODECONTROL>().edram_mode == xenos::EdramMode::kColorDepth ||
+                     regs.Get<reg::RB_MODECONTROL>().edram_mode == xenos::EdramMode::kDepthOnly);
+    uint32_t overwritten_bits = 0;
+    for (uint32_t i = 0; state_ok && i < edram_bases_sorted_count; ++i) {
+      uint32_t rt_bit_index = edram_bases_sorted[i].second;
+      bool full_write;
+      if (!rt_bit_index) {
+        const reg::RB_DEPTHCONTROL& dc = normalized_depth_control;
+        auto refmask = regs.Get<reg::RB_STENCILREFMASK>();
+        auto refmask_bf = regs.Get<reg::RB_STENCILREFMASK>(XE_GPU_REG_RB_STENCILREFMASK_BF);
+        full_write = dc.z_enable && dc.z_write_enable &&
+                     dc.zfunc == xenos::CompareFunction::kAlways && dc.stencil_enable &&
+                     dc.stencilfunc == xenos::CompareFunction::kAlways &&
+                     dc.stencilzpass == xenos::StencilOp::kReplace &&
+                     refmask.stencilwritemask == 0xFF &&
+                     (!dc.backface_enable ||
+                      (dc.stencilfunc_bf == xenos::CompareFunction::kAlways &&
+                       dc.stencilzpass_bf == xenos::StencilOp::kReplace &&
+                       refmask_bf.stencilwritemask == 0xFF));
+      } else {
+        uint32_t blend = regs.values[reg::RB_BLENDCONTROL::rt_register_indices[rt_bit_index - 1]];
+        // ONE * src + ZERO * dest for both color and alpha.
+        full_write = ((normalized_color_mask >> (4 * (rt_bit_index - 1))) & 0b1111) == 0b1111 &&
+                     (blend & 0x1FFF1FFF) == 0x00010001;
+      }
+      if (!full_write) {
+        if (trace_reason) std::snprintf(skip_reason, sizeof(skip_reason), "rt%u_dc%08X_rm%08X_bf%08X", rt_bit_index,
+                      normalized_depth_control.value, regs.values[XE_GPU_REG_RB_STENCILREFMASK],
+                      regs.values[XE_GPU_REG_RB_STENCILREFMASK_BF]);
+        // Only if all bound render targets are written - otherwise the draw
+        // may still depend on the unwritten ones (depth / stencil test).
+        overwritten_bits = 0;
+        break;
+      }
+      overwritten_bits |= uint32_t(1) << rt_bit_index;
+    }
+    float rect[4];
+    if (overwritten_bits) {
+      if (trace_reason) std::snprintf(skip_reason, sizeof(skip_reason), "rect");
+    }
+    if (overwritten_bits && draw_extent_estimator_.EstimateCoveredRectangle(vertex_shader, rect)) {
+      draw_util::Scissor scissor;
+      draw_util::GetScissor(regs, scissor);
+      float left = std::max(rect[0], float(scissor.offset[0]));
+      float top = std::max(rect[1], float(scissor.offset[1]));
+      float right = std::min(rect[2], float(scissor.offset[0] + scissor.extent[0]));
+      float bottom = std::min(rect[3], float(scissor.offset[1] + scissor.extent[1]));
+      uint32_t width_pixels =
+          (pitch_tiles_at_32bpp * xenos::kEdramTileWidthSamples) >> msaa_samples_x_log2;
+      uint32_t tile_height_pixels =
+          xenos::kEdramTileHeightSamples >> uint32_t(msaa_samples >= xenos::MsaaSamples::k2X);
+      if (trace_reason) std::snprintf(skip_reason, sizeof(skip_reason), "cov[%g,%g,%g,%g]sc[%u,%u,%u,%u]w%u",
+                    rect[0], rect[1], rect[2], rect[3], scissor.offset[0], scissor.offset[1],
+                    scissor.extent[0], scissor.extent[1], width_pixels);
+      // AC6Recomp: ac6_skip_overwritten_partial_width acepta borrados que no llegan
+      // al borde derecho del pitch (pase pequeño: 160 px de 200); las columnas de
+      // relleno de la derecha quedan sin copiar.
+      const bool partial_ok = REXCVAR_GET(ac6_skip_overwritten_partial_width) &&
+                              right >= 0.5f * float(width_pixels);
+      if (left <= 0.0f && (right >= float(width_pixels) || partial_ok) && bottom > top) {
+        // Whole tile rows inside [top, bottom).
+        uint32_t first_row =
+            top <= 0.0f ? 0 : (uint32_t(std::ceil(top)) + tile_height_pixels - 1) / tile_height_pixels;
+        uint32_t end_row = uint32_t(bottom) / tile_height_pixels;
+        if (end_row > first_row) {
+          for (uint32_t i = 0; i < edram_bases_sorted_count; ++i) {
+            uint32_t rt_bit_index = edram_bases_sorted[i].second;
+            uint32_t row_tiles = pitch_tiles_at_32bpp << ((rts_are_64bpp >> rt_bit_index) & 1);
+            uint32_t start = std::min(rt_lengths_tiles[i], first_row * row_tiles);
+            uint32_t end = std::min(rt_lengths_tiles[i], end_row * row_tiles);
+            overwritten_start[rt_bit_index] = start;
+            overwritten_tiles[rt_bit_index] = end - start;
+          }
+        }
+      }
+    }
+  }
+
   for (uint32_t i = 0; i < edram_bases_sorted_count; ++i) {
     const std::pair<uint32_t, uint32_t>& rt_base_index = edram_bases_sorted[i];
     uint32_t rt_bit_index = rt_base_index.second;
-    ChangeOwnership(rt_keys[rt_bit_index], 0, rt_lengths_tiles[i],
-                    interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index]);
+    std::vector<Transfer>* transfers =
+        interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index];
+    uint32_t skip_start = overwritten_start[rt_bit_index];
+    uint32_t skip_end = skip_start + overwritten_tiles[rt_bit_index];
+    if (skip_end == skip_start) {
+      ChangeOwnership(rt_keys[rt_bit_index], 0, rt_lengths_tiles[i], transfers);
+    } else {
+      // Transfers are appended in EDRAM order.
+      if (skip_start) {
+        ChangeOwnership(rt_keys[rt_bit_index], 0, skip_start, transfers);
+      }
+      ChangeOwnership(rt_keys[rt_bit_index], skip_start, skip_end - skip_start, nullptr);
+      if (skip_end < rt_lengths_tiles[i]) {
+        ChangeOwnership(rt_keys[rt_bit_index], skip_end, rt_lengths_tiles[i] - skip_end, transfers);
+      }
+    }
   }
 
+  // AC6Recomp: censo y filtro de transferencias por tipo (ac6_native_surfaces_mask).
+  if (!interlock_barrier_only) {
+    const uint32_t skip_mask = REXCVAR_GET(ac6_native_surfaces_mask);
+    const bool census = REXCVAR_GET(ac6_transfer_census);
+    if (skip_mask || census) {
+      static std::atomic<uint64_t> counts[7][2];  // [tipo][transferencias, tiles]
+      for (uint32_t i = 0; i < edram_bases_sorted_count; ++i) {
+        uint32_t bit = edram_bases_sorted[i].second;
+        const RenderTargetKey& dst = rt_keys[bit];
+        auto& list = last_update_transfers_[bit];
+        list.erase(std::remove_if(list.begin(), list.end(),
+                                  [&](const Transfer& t) {
+                                    const RenderTargetKey src = t.source->key();
+                                    uint32_t kind;
+                                    if (!src.is_depth && !dst.is_depth) {
+                                      kind = src.msaa_samples < dst.msaa_samples   ? 1
+                                             : src.msaa_samples > dst.msaa_samples ? 6
+                                             : src.resource_format != dst.resource_format ? 2
+                                                                                          : 0;
+                                    } else if (src.is_depth && dst.is_depth) {
+                                      kind = 3;
+                                    } else {
+                                      kind = src.is_depth ? 5 : 4;
+                                    }
+                                    if (census) {
+                                      counts[kind][0].fetch_add(1, std::memory_order_relaxed);
+                                      counts[kind][1].fetch_add(t.end_tiles - t.start_tiles,
+                                                                std::memory_order_relaxed);
+                                    }
+                                    return (skip_mask >> kind) & 1;
+                                  }),
+                   list.end());
+      }
+      if (census) {
+        static std::atomic<int64_t> last_ms{0};
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count();
+        int64_t prev = last_ms.load();
+        if (prev == 0) last_ms.compare_exchange_strong(prev, now);
+        else if (now - prev >= 5000 && last_ms.compare_exchange_strong(prev, now)) {
+          uint64_t c[7][2];
+          for (int k = 0; k < 7; ++k)
+            for (int j = 0; j < 2; ++j) c[k][j] = counts[k][j].exchange(0);
+          REXLOG_WARN(
+              "AC6 transferencias 5 s (n/tiles): CC={}/{} CC-msaa+={}/{} CC-fmt={}/{} ZZ={}/{} "
+              "CZ={}/{} ZC={}/{} CC-msaa-={}/{}",
+              c[0][0], c[0][1], c[1][0], c[1][1], c[2][0], c[2][1], c[3][0], c[3][1], c[4][0],
+              c[4][1], c[5][0], c[5][1], c[6][0], c[6][1]);
+        }
+      }
+    }
+  }
+
+  // AC6Recomp (FSR 3.1): matriz c218-c221 de los draws de escena que escriben profundidad,
+  // para obtener el movimiento de cámara entre cuadros.
+  if (!interlock_barrier_only && normalized_depth_control.z_enable &&
+      normalized_depth_control.z_write_enable && ac6fsr::Active()) {
+    const auto& crm = vertex_shader.constant_register_map();
+    bool has_matrix = true;
+    for (uint32_t c = 218; c <= 221; ++c) {
+      has_matrix &= (crm.float_bitmap[c >> 6] & (uint64_t(1) << (c & 63))) != 0;
+    }
+    if (has_matrix) {
+      const float* m = reinterpret_cast<const float*>(
+          &regs.values[XE_GPU_REG_SHADER_CONSTANT_000_X + 4 * 218]);
+      uint64_t key = vertex_shader.ucode_data_hash();
+      key ^= uint64_t(regs.values[XE_GPU_REG_VGT_DMA_BASE]) * 0x9E3779B97F4A7C15ull;
+      key ^= uint64_t(regs.values[XE_GPU_REG_VGT_DRAW_INITIATOR]) << 21;
+      ac6fsr::RecordDraw(key, m);
+    }
+  }
+
+  // AC6Recomp (investigación de FSR 3.1): constantes float del VS indicado, una vez por segundo.
+  if (!interlock_barrier_only) {
+    static const uint64_t dump_vs = std::strtoull(
+        std::string(REXCVAR_GET(ac6_dump_vs_constants)).c_str(), nullptr, 16);
+    static const bool dump_all = std::string(REXCVAR_GET(ac6_dump_vs_constants)) == "*";
+    if ((dump_vs && vertex_shader.ucode_data_hash() == dump_vs) || dump_all) {
+      static auto last = std::chrono::steady_clock::time_point();
+      static int burst = 0;
+      const auto now = std::chrono::steady_clock::now();
+      if (now - last >= std::chrono::seconds(dump_all ? 8 : 1)) {
+        last = now;
+        burst = dump_all ? 400 : 3;
+      }
+      if (burst > 0) {
+        --burst;
+        std::string s;
+        const auto& crm = vertex_shader.constant_register_map();
+        for (uint32_t c = 0; c < 256; ++c) {
+          if (!(crm.float_bitmap[c >> 6] & (uint64_t(1) << (c & 63)))) {
+            continue;
+          }
+          char b[96];
+          const float* v = reinterpret_cast<const float*>(
+              &regs.values[XE_GPU_REG_SHADER_CONSTANT_000_X + 4 * c]);
+          std::snprintf(b, sizeof(b), " c%u=(%.4g,%.4g,%.4g,%.4g)", c, v[0], v[1], v[2], v[3]);
+          s += b;
+        }
+        REXLOG_WARN("AC6 constantes VS {:016X}:{}", vertex_shader.ucode_data_hash(), s);
+      }
+    }
+  }
+
+  if (rt_trace::Active() && !interlock_barrier_only) {
+    // AC6Recomp: traza por draw (rt_trace.h).
+    char line[1024];
+    if (ps_may_discard) {
+      std::snprintf(skip_reason, sizeof(skip_reason), "psdiscard");
+    }
+    int n = std::snprintf(line, sizeof(line), "D vs=%016llX h=%u ze=%d zw=%d zf=%u se=%d cm=%08X why=%s",
+                          static_cast<unsigned long long>(vertex_shader.ucode_data_hash()),
+                          height_used, int(normalized_depth_control.z_enable),
+                          int(normalized_depth_control.z_write_enable),
+                          unsigned(normalized_depth_control.zfunc),
+                          int(normalized_depth_control.stencil_enable), normalized_color_mask,
+                          skip_reason);
+    for (uint32_t i = 0; i < edram_bases_sorted_count && n > 0 && n < int(sizeof(line)); ++i) {
+      uint32_t bit = edram_bases_sorted[i].second;
+      const RenderTargetKey& k = rt_keys[bit];
+      uint32_t blend = bit ? regs.values[reg::RB_BLENDCONTROL::rt_register_indices[bit - 1]] : 0;
+      n += std::snprintf(line + n, sizeof(line) - n,
+                         " | %c%u b%u p%u m%u f%u len%u bl%08X skip%u", k.is_depth ? 'Z' : 'C',
+                         bit ? bit - 1 : 0, k.base_tiles, k.pitch_tiles_at_32bpp,
+                         1u << uint32_t(k.msaa_samples), k.resource_format, rt_lengths_tiles[i],
+                         blend, overwritten_tiles[bit]);
+      for (const Transfer& t : last_update_transfers_[bit]) {
+        if (n <= 0 || n >= int(sizeof(line))) break;
+        const RenderTargetKey sk = t.source->key();
+        n += std::snprintf(line + n, sizeof(line) - n, " X[%u-%u)<%c b%u p%u m%u f%u",
+                           t.start_tiles, t.end_tiles, sk.is_depth ? 'Z' : 'C', sk.base_tiles,
+                           sk.pitch_tiles_at_32bpp, 1u << uint32_t(sk.msaa_samples),
+                           sk.resource_format);
+      }
+    }
+    rt_trace::Printf("%s", line);
+  }
   if (interlock_barrier_only) {
     // No copying transfers or render target bindings - only needed the barrier.
     return true;

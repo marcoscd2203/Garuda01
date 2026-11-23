@@ -8,6 +8,9 @@ class Memory;
 
 namespace ac6 {
 
+// The mode task stays active throughout a campaign mission, including pause.
+bool IsCampaignMissionMode(rex::memory::Memory* memory);
+
 // AC6 enhancement: arbitrary aspect ratio (ultrawide), in-mission only.
 // Called once from the D3D12 command processor's SetupContext; applies the
 // one-switch config preset (this runs after the toml is loaded, unlike app

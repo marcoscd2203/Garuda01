@@ -414,6 +414,13 @@ class DeferredCommandList {
     arg = pipeline_state;
   }
 
+  // AC6Recomp: llama a fn con la lista de comandos real al reproducir (FidelityFX).
+  void Ac6Callback(void (*fn)(ID3D12GraphicsCommandList* command_list, void* user), void* user) {
+    auto args = reinterpret_cast<void**>(WriteCommand(Command::kAc6Callback, 2 * sizeof(void*)));
+    args[0] = reinterpret_cast<void*>(fn);
+    args[1] = user;
+  }
+
   void SetPipelineStateHandle(void* pipeline_state_handle) {
     auto& arg =
         *reinterpret_cast<void**>(WriteCommand(Command::kSetPipelineStateHandle, sizeof(void*)));
@@ -494,6 +501,7 @@ class DeferredCommandList {
     kBeginDebugMarker,
     kEndDebugMarker,
     kInsertDebugMarker,
+    kAc6Callback,
   };
 
   struct CommandHeader {

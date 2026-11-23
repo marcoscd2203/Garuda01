@@ -71,6 +71,8 @@ REXCVAR_DEFINE_BOOL(dlc_containers, true, "Runtime",
                     "Mount DLC content containers (STFS/LIVE packages) directly from the dlc "
                     "folder and the content root, no extraction needed. Containers take "
                     "priority over extracted package folders of the same name.");
+REXCVAR_DEFINE_STRING(shader_cache_root, "", "Runtime",
+                      "Shader/pipeline disk cache folder. Empty = 'cache' next to the executable.");
 REXCVAR_DEFINE_STRING(dlc_dir, "", "Runtime",
                       "Override the DLC container folder. Empty = 'dlc' next to the "
                       "executable.");
@@ -584,7 +586,8 @@ bool ReXApp::OnInitialize() {
       immediate_drawer_ = provider->CreateImmediateDrawer();
       if (immediate_drawer_) {
         immediate_drawer_->SetPresenter(presenter);
-        imgui_drawer_ = std::make_unique<rex::ui::ImGuiDrawer>(window_.get(), 64);
+        imgui_drawer_ = std::make_unique<rex::ui::ImGuiDrawer>(
+            window_.get(), 64, [this](ImFontAtlas* atlas) { OnSetupFonts(atlas); });
         imgui_drawer_->SetPresenterAndImmediateDrawer(presenter, immediate_drawer_.get());
         // Built-in overlays
         debug_overlay_ = std::make_unique<ui::DebugOverlayDialog>(imgui_drawer_.get());
@@ -635,7 +638,39 @@ bool ReXApp::OnInitialize() {
         runtime_->kernel_state()) {
       uint32_t shader_cache_title_id = runtime_->kernel_state()->title_id();
       if (shader_cache_title_id != 0) {
-        std::filesystem::path cache_root = std::filesystem::current_path() / "cache";
+        // AC6Recomp: junto al exe (o shader_cache_root), no en la carpeta de
+        // trabajo: lanzar el juego desde un acceso directo o un lanzador con otra
+        // carpeta de inicio dejaba la caché vacía y volvían los tirones.
+        std::filesystem::path cache_root =
+            REXCVAR_GET(shader_cache_root).empty()
+                ? rex::filesystem::GetExecutableFolder() / "cache"
+                : rex::to_path(REXCVAR_GET(shader_cache_root));
+        if (shader_cache_title_id == 0x4E4D07D1) {
+          const auto seed = rex::filesystem::GetExecutableFolder() / "cache-seed";
+          const auto shaders = seed / "4E4D07D1.xsh";
+          const auto pipelines = seed / "4E4D07D1.rtv.d3d12.xpso";
+          const auto destination = cache_root / "shaders" / "shareable";
+          std::error_code error;
+          if (std::filesystem::is_regular_file(shaders, error) &&
+              std::filesystem::is_regular_file(pipelines, error)) {
+            std::filesystem::create_directories(destination, error);
+            if (!error) {
+              for (const auto& file : {shaders, pipelines}) {
+                if (std::filesystem::copy_file(file, destination / file.filename(),
+                                               std::filesystem::copy_options::skip_existing,
+                                               error)) {
+                  REXLOG_INFO("Shader disk cache: seeded {}", rex::path_to_utf8(file.filename()));
+                } else if (error) {
+                  REXLOG_WARN("Shader disk cache: could not seed {}: {}",
+                              rex::path_to_utf8(file.filename()), error.message());
+                }
+              }
+            } else {
+              REXLOG_WARN("Shader disk cache: could not create seed destination: {}",
+                          error.message());
+            }
+          }
+        }
         REXLOG_INFO("Shader disk cache: initializing for title {:08X} at {}",
                     shader_cache_title_id, rex::path_to_utf8(cache_root));
         // graphics_system() returns the IGraphicsSystem interface; InitializeShaderStorage

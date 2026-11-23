@@ -30,6 +30,11 @@
 
 namespace rex::graphics {
 
+// AC6Recomp: bits de stencil que hay que copiar en las transferencias de profundidad.
+// Con ac6_stencil_bits_per_surface, solo los que han usado los draws de esa superficie
+// (base y pitch de la EDRAM, sin contar el MSAA).
+uint32_t Ac6StencilBitsToTransfer(uint32_t base_tiles = UINT32_MAX, uint32_t pitch_tiles = 0);
+
 class RenderTargetCache {
  public:
   // High-level emulation logic implementation path.
@@ -173,6 +178,13 @@ class RenderTargetCache {
 
   virtual bool Update(bool is_rasterization_done, reg::RB_DEPTHCONTROL normalized_depth_control,
                       uint32_t normalized_color_mask, const Shader& vertex_shader);
+
+  // AC6Recomp: whether the pixel shader of the next Update may discard pixels
+  // (or is unknown). Reset to true by every Update; only when false may
+  // ownership transfers into ranges the draw fully overwrites be skipped.
+  void SetNextDrawPixelShaderMayDiscard(bool may_discard) {
+    next_draw_ps_may_discard_ = may_discard;
+  }
 
   // Returns bits where 0 is whether a depth render target is currently bound on
   // the host and 1... are whether the same applies to color render targets, and
@@ -565,6 +577,7 @@ class RenderTargetCache {
   uint32_t draw_resolution_scale_y_;
 
   DrawExtentEstimator draw_extent_estimator_;
+  bool next_draw_ps_may_discard_ = true;
 
   // For host render targets.
 

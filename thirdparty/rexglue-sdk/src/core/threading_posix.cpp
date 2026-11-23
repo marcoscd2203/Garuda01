@@ -157,6 +157,10 @@ void SyncMemory() {
   __sync_synchronize();
 }
 
+void HighResolutionSleep(std::chrono::microseconds duration) {
+  Sleep(duration);
+}
+
 void Sleep(std::chrono::microseconds duration) {
   timespec rqtp = DurationToTimeSpec(duration);
   timespec rmtp = {};

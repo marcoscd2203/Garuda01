@@ -10,6 +10,8 @@
  */
 
 #include <rex/graphics/graphics_system.h>
+#include <rex/graphics/stall_stats.h>
+#include <rex/graphics/gpu_progress.h>
 
 #include <algorithm>
 #include <cctype>
@@ -244,7 +246,19 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
             MarkVblank();
             last_frame_time += interval_ticks;
           }
-          rex::thread::Sleep(std::chrono::milliseconds(1));
+          // AC6Recomp: sleep exactly until the next vblank. A plain Sleep(1) rounds up to the
+          // process timer resolution, so 60 Hz vblanks (menus, hangar, cutscenes) landed
+          // 1-4 ms late and the game's frames came out uneven (p99 ~20 ms at a 60 FPS mean).
+          // Capped at 2 ms so a changed override rate is picked up quickly.
+          const uint64_t now_ticks = chrono::Clock::QueryGuestTickCount();
+          const uint64_t next_ticks = last_frame_time + interval_ticks;
+          int64_t wait_us = 0;
+          if (next_ticks > now_ticks) {
+            wait_us = int64_t(double(next_ticks - now_ticks) * 1000000.0 /
+                              double(guest_tick_frequency));
+          }
+          wait_us = std::clamp<int64_t>(wait_us, 50, 2000);
+          rex::thread::HighResolutionSleep(std::chrono::microseconds(wait_us));
         }
         return 0;
       }));
@@ -429,6 +443,8 @@ void GraphicsSystem::DispatchInterruptCallback(uint32_t source, uint32_t cpu) {
   uint64_t args[] = {source, interrupt_callback_data_};
   function_dispatcher_->ExecuteInterrupt(thread->thread_state(), interrupt_callback_, args,
                                          rex::countof(args));
+  // AC6Recomp: el callback del juego actualiza contadores que su driver puede estar esperando.
+  gpu_progress::Notify();
 }
 
 namespace {
@@ -455,6 +471,10 @@ void GraphicsSystem::NotifyGuestPresent() {
   g_present_pacing_cv.notify_all();
 }
 
+uint64_t GraphicsSystem::GetGuestPresentCount() {
+  return g_guest_present_count.load(std::memory_order_relaxed);
+}
+
 void GraphicsSystem::PaceGuestPresent() {
   const double target_hz = g_present_pacing_target_hz.load(std::memory_order_relaxed);
   if (target_hz <= 0.0) {
@@ -466,6 +486,7 @@ void GraphicsSystem::PaceGuestPresent() {
   // latency 1). This is what paces the game to the real GPU rate when it
   // cannot hold target_hz - uniformly, with no vblank grid to alias against.
   const uint64_t issued = g_guest_swaps_issued.load(std::memory_order_relaxed);
+  const auto wait_start = std::chrono::steady_clock::now();
   {
     std::unique_lock<std::mutex> lock(g_present_pacing_mutex);
     const auto pred = [&] {
@@ -493,6 +514,10 @@ void GraphicsSystem::PaceGuestPresent() {
     }
   }
   g_guest_swaps_issued.fetch_add(1, std::memory_order_relaxed);
+  stall_stats::last_present_wait_ms.store(
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_start)
+          .count(),
+      std::memory_order_relaxed);
 
   // 2) Ceiling: absolute-deadline limiter at target_hz. Deadlines advance by
   // exactly one interval while the game keeps up (drift-free target rate) and
@@ -510,18 +535,18 @@ void GraphicsSystem::PaceGuestPresent() {
     wake = g_present_pacing_deadline;
     g_present_pacing_deadline = wake + interval;
   }
-  // Coarse sleep to ~2ms short of the deadline, then spin the remainder for
-  // precision (OS sleep granularity is ~1ms and can overshoot).
+  // High-resolution sleep to ~0.3 ms short of the deadline, then yield the remainder for
+  // precision. (AC6Recomp: a plain Sleep rounds up to the timer resolution and could
+  // overshoot the 2 ms spin margin.)
   while (true) {
     now = std::chrono::steady_clock::now();
     if (now >= wake) {
       break;
     }
-    const auto remaining = wake - now;
-    if (remaining > std::chrono::milliseconds(2)) {
-      rex::thread::Sleep(
-          std::chrono::duration_cast<std::chrono::milliseconds>(remaining) -
-          std::chrono::milliseconds(2));
+    const auto remaining =
+        std::chrono::duration_cast<std::chrono::microseconds>(wake - now);
+    if (remaining > std::chrono::microseconds(600)) {
+      rex::thread::HighResolutionSleep(remaining - std::chrono::microseconds(300));
     } else {
       std::this_thread::yield();
     }

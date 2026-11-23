@@ -5,6 +5,8 @@
 #include <unordered_set>
 
 #include "ac6_backend_fixes/ac6_fullres_effects.h"
+#include "ac6_d3d_census.h"
+#include "ac6_native_state.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -382,7 +384,11 @@ PPC_FUNC_IMPL(rex_sub_821DEF18) {
             ctx.r4.u32, ctx.r5.u32, index_count);
     }
 
+    const uint32_t census_device = ctx.r3.u32, census_prim = ctx.r4.u32, start = ctx.r5.u32;
     __imp__rex_sub_821DEF18(ctx, base);
+    ac6::d3dcensus::OnDraw(1, census_device, census_prim, index_count, base);
+    ac6::native::OnGuestDraw(census_device, census_prim, true, start, index_count, base);
+    ac6::native::ShadowOnDraw(census_device, base);
 }
 
 // D3DDevice_DrawIndexedVertices_Shared (0x821DF300)
@@ -404,7 +410,11 @@ PPC_FUNC_IMPL(rex_sub_821DF300) {
             ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, index_count);
     }
 
+    const uint32_t census_device = ctx.r3.u32, census_prim = ctx.r4.u32, start = ctx.r6.u32;
     __imp__rex_sub_821DF300(ctx, base);
+    ac6::d3dcensus::OnDraw(2, census_device, census_prim, index_count, base);
+    ac6::native::OnGuestDraw(census_device, census_prim, true, start, index_count, base);
+    ac6::native::ShadowOnDraw(census_device, base);
 }
 
 // D3DDevice_SetTexture (0x821DD0A8)
@@ -430,7 +440,10 @@ PPC_FUNC_IMPL(rex_sub_821DD0A8) {
     __imp__rex_sub_821DD0A8(ctx, base);
 }
 
-// D3DDevice_SetRenderTarget (0x821D95C8)
+// 0x821D95C8, llamada «SetRenderTarget» por herencia, NO lo es (fase 3, 23/11/2026): solo recibe
+// el dispositivo (r3), compara +0x40A0 con +0x548C y una cola en +0x5484/+0x5488 y devuelve 1/0
+// (parece la consulta de una valla o query). r4/r5 no son índice ni superficie: lo que se guarda
+// aquí es basura. ac6_fullres_effects lo combina con la lectura buena del slot del dispositivo.
 PPC_FUNC_IMPL(rex_sub_821D95C8) {
     PPC_FUNC_PROLOGUE();
 
@@ -555,7 +568,11 @@ PPC_FUNC_IMPL(rex_sub_821E2BB8) {
         REXLOG_CAT_TRACE(kLogGPU, "Resolve");
     }
 
+    const uint32_t resolve_device = ctx.r3.u32, resolve_flags = ctx.r4.u32,
+                   resolve_dest = ctx.r6.u32;
     __imp__rex_sub_821E2BB8(ctx, base);
+    ac6::native::OnGuestResolve(resolve_device, resolve_flags, resolve_dest, base);
+    ac6::native::ShadowOnResolve(resolve_device, resolve_flags, base);
 }
 
 // D3DDevice_DrawPrimitive (0x821DEA48)
@@ -579,7 +596,11 @@ PPC_FUNC_IMPL(rex_sub_821DEA48) {
             prim_type, vertex_count);
     }
 
+    const uint32_t census_device = ctx.r3.u32, census_prim = prim_type;
     __imp__rex_sub_821DEA48(ctx, base);
+    ac6::d3dcensus::OnDraw(3, census_device, census_prim, vertex_count, base);
+    ac6::native::OnGuestDraw(census_device, census_prim, false, 0, vertex_count, base);
+    ac6::native::ShadowOnDraw(census_device, base);
 }
 
 // D3DDevice_SetStreamSource (0x821DC538)
@@ -766,6 +787,7 @@ PPC_FUNC_IMPL(rex_sub_821E2380) {
             ctx.r4.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
     }
 
+    ac6::native::ShadowOnClear(ctx.r3.u32, ctx.r4.u32, ctx.r6.u32, base);
     __imp__rex_sub_821E2380(ctx, base);
 }
 

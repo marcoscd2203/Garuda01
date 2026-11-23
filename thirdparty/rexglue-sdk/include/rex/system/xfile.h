@@ -137,4 +137,11 @@ class XFile : public XObject {
   bool is_synchronous_ = false;
 };
 
+// Lectura sustituible (AC6: paquete de traducción). Si la función atiende la lectura
+// devuelve true y rellena bytes_read y result; para leer del archivo real usa file.
+using XFileReadOverride = bool (*)(const std::string& path, rex::filesystem::File* file,
+                                   uint8_t* dst, size_t length, uint64_t offset,
+                                   size_t* bytes_read, X_STATUS* result);
+void SetXFileReadOverride(XFileReadOverride fn);
+
 }  // namespace rex::system

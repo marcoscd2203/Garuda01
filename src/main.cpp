@@ -3,6 +3,9 @@
 //
 // This file is yours to edit. 'rexglue migrate' will NOT overwrite it.
 
+#include "ac6_translation.h"
+#include "ac6_issue_log.h"
+#include "ac6_autotest.h"
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
@@ -114,6 +117,11 @@ void ApplyAc6DefaultSettings() {
     rex::cvar::SetSessionDefault("d3d12_max_frame_latency", "1");
 #endif
     rex::cvar::SetSessionDefault("vfetch_index_rounding_bias", "true");
+    // AC6Recomp: estima en la CPU la altura de los draws sin recorte (pantalla
+    // completa, limpiezas). Sin esto se suponía la EDRAM entera y se copiaban
+    // 2048 tiles entre render targets varias veces por cuadro. Medido en vuelo a
+    // 2x: 13,4 -> 10,5 ms de GPU por cuadro, misma imagen. (Xenia lo trae activado.)
+    rex::cvar::SetSessionDefault("execute_unclipped_draw_vs_on_cpu", "true");
     rex::cvar::SetSessionDefault("direct_host_resolve", "false");
     rex::cvar::SetSessionDefault("video_mode_width", "1920");
     rex::cvar::SetSessionDefault("video_mode_height", "1080");
@@ -155,7 +163,9 @@ void EnforceAc6PerformanceModeOverrides() {
     if (!REXCVAR_GET(ac6_performance_mode)) {
         return;
     }
-    REXCVAR_SET(log_level, "error");
+    // AC6Recomp: el registro de problemas necesita los avisos.
+    const char* issue_level = ac6::issues::RequiredLogLevel();
+    REXCVAR_SET(log_level, issue_level ? issue_level : "error");
     REXCVAR_SET(ac6_d3d_trace, false);
     REXCVAR_SET(ac6_render_capture, false);
     REXCVAR_SET(ac6_backend_debug_swap, false);
@@ -224,6 +234,7 @@ void ApplyAc6ConfigPresets() {
     ApplyAc6HybridStartupSafetyOverrides();
     ApplyAc6FixDefaults();
     ApplyAc6PerformanceModeOverrides();
+    ac6::autotest::StartHiddenWindowWatcher();
     // Runtime enforcement of performance mode stays the pre-existing
     // per-frame re-assert from the graphics overlay (see
     // ApplyAc6PerformanceModeOverridesPublic).
@@ -240,6 +251,8 @@ void ApplyAc6PerformanceModeOverridesPublic() {
 // This is the support line: it shows whether a master switch genuinely
 // disengaged its payload.
 void LogAc6ConfigPresetSummary() {
+    ac6::issues::Init();
+    ac6::translation::Init();
     REXLOG_ERROR("AC6 config: graphics mode={} capture={}", REXCVAR_GET(ac6_graphics_mode),
                  REXCVAR_GET(ac6_render_capture) ? "true" : "false");
     REXLOG_ERROR("AC6 fixes: scaling={} deswizzle={} dof={} water_line={} perf_mode={} "

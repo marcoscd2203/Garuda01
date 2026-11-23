@@ -10,6 +10,11 @@
  */
 
 #include <algorithm>
+#include <chrono>
+#include <map>
+#include <mutex>
+#include <tuple>
+#include <vector>
 #include <cstdint>
 #include <utility>
 
@@ -22,10 +27,13 @@
 #include <rex/graphics/pipeline/texture/info.h>
 #include <rex/graphics/pipeline/texture/util.h>
 #include <rex/graphics/register_file.h>
+#include <rex/graphics/rt_trace.h>
 #include <rex/graphics/xenos.h>
 #include <rex/logging.h>
 #include <rex/math.h>
 
+REXCVAR_DEFINE_BOOL(ac6_texture_load_census, false, "GPU",
+                    "AC6Recomp: cada 5 s, cargas de texturas por tipo y las más repetidas");
 REXCVAR_DEFINE_INT32(texture_cache_memory_limit_render_to_texture, 24, "GPU",
                      "Texture cache memory limit for render-to-texture (MB)")
     .range(1, 256)
@@ -439,6 +447,38 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
   // not up to date anymore.
   texture.MakeUpToDateAndWatch(global_critical_region_.Acquire());
   texture.LogAction("Loaded");
+
+  rt_trace::Printf("L %08X %ux%u fmt %u esc %u base %d mips %d", texture_key.base_page << 12,
+                   texture_key.width_minus_1 + 1u, texture_key.height_minus_1 + 1u,
+                   unsigned(texture_key.format), unsigned(texture_key.scaled_resolve),
+                   int(pending_load.load_base), int(pending_load.load_mips));
+  // AC6Recomp: censo de cargas (ac6_texture_load_census).
+  if (REXCVAR_GET(ac6_texture_load_census)) {
+    static std::mutex m;
+    static std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>, uint32_t> hits;
+    static uint64_t n_scaled = 0, n_plain = 0, bytes = 0;
+    static auto last = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(m);
+    (texture_key.scaled_resolve ? n_scaled : n_plain)++;
+    bytes += pending_load.load_base ? texture.GetGuestBaseSize() : 0;
+    hits[{texture_key.base_page << 12, texture_key.width_minus_1 + 1u, texture_key.height_minus_1 + 1u,
+          uint32_t(texture_key.format), uint32_t(texture_key.scaled_resolve)}]++;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last >= std::chrono::seconds(5)) {
+      last = now;
+      std::vector<std::pair<uint32_t, std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>>> v;
+      for (auto& [k, c] : hits) v.push_back({c, k});
+      std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.first > b.first; });
+      REXLOG_WARN("AC6 cargas de texturas 5 s: escaladas {} normales {} base {} MB distintas {}",
+                  n_scaled, n_plain, bytes >> 20, v.size());
+      for (size_t i = 0; i < v.size() && i < 12; ++i) {
+        auto [a, w, h, f, s] = v[i].second;
+        REXLOG_WARN("  {}x {:08X} {}x{} fmt {} escalada {}", v[i].first, a, w, h, f, s);
+      }
+      hits.clear();
+      n_scaled = n_plain = bytes = 0;
+    }
+  }
 
   return true;
 }

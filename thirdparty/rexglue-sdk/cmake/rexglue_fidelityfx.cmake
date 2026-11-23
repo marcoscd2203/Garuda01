@@ -8,6 +8,28 @@ if(NOT REXGLUE_ENABLE_FIDELITYFX)
     return()
 endif()
 
+# AC6Recomp: SDK de AMD ya descargado (cabeceras ffx-api y DLL firmada de PrebuiltSignedDLL),
+# sin compilar FidelityFX ni requerir el SDK de Vulkan. Solo D3D12.
+set(REXGLUE_FIDELITYFX_PREBUILT_DIR "" CACHE PATH
+    "AC6Recomp: carpeta del FidelityFX SDK con ffx-api/include y PrebuiltSignedDLL")
+if(REXGLUE_FIDELITYFX_PREBUILT_DIR)
+    set(_ffx "${REXGLUE_FIDELITYFX_PREBUILT_DIR}")
+    if(NOT EXISTS "${_ffx}/ffx-api/include/ffx_api/ffx_upscale.h" OR
+       NOT EXISTS "${_ffx}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
+        message(FATAL_ERROR "FidelityFX precompilado incompleto en ${_ffx}")
+    endif()
+    add_library(amd_fidelityfx_dx12 SHARED IMPORTED GLOBAL)
+    set_target_properties(amd_fidelityfx_dx12 PROPERTIES
+        IMPORTED_LOCATION "${_ffx}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll"
+        IMPORTED_IMPLIB "${_ffx}/PrebuiltSignedDLL/amd_fidelityfx_dx12.lib")
+    # Los CMakeLists de ui buscan <raíz>/sdk/include y <raíz>/ffx-api/include.
+    file(MAKE_DIRECTORY "${_ffx}/sdk/include")
+    set(REXGLUE_FIDELITYFX_SOURCE_DIR "${_ffx}" CACHE INTERNAL
+        "Root of the FidelityFX SDK source tree")
+    message(STATUS "FidelityFX: precompilado firmado de ${_ffx}")
+    return()
+endif()
+
 # ── Dependency validation ────────────────────────────────────────────────
 if(NOT WIN32)
     find_package(Vulkan QUIET)

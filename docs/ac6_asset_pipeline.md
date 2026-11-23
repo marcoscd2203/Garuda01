@@ -52,7 +52,7 @@ To collect runtime dumps in future runs:
 
 ```powershell
 $env:AC6_DUMP_PAC_DECODED='1'
-& 'C:\ext\New folder\AC6_recomp\out\build\win-amd64-relwithdebinfo\ac6recomp.exe'
+& 'C:\ext\New folder\AC6_recomp\out\build\win-amd64-relwithdebinfo\Garuda.exe'
 ```
 
 Or use the launcher helper:
@@ -61,7 +61,7 @@ Or use the launcher helper:
 powershell -ExecutionPolicy Bypass -File .\tools\launch_ac6_with_pac_dump.ps1
 ```
 
-That script sets `AC6_DUMP_PAC_DECODED=1` and launches `ac6recomp.exe` for you.
+That script sets `AC6_DUMP_PAC_DECODED=1` and launches `Garuda.exe` for you.
 
 ## One-Command Usage
 

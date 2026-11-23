@@ -7,6 +7,9 @@
  * @license     BSD 3-Clause License
  */
 #pragma once
+
+#include <chrono>
+#include <cstdint>
 #include <rex/ui/imgui_dialog.h>
 
 namespace rex::ui {
@@ -28,6 +31,14 @@ class BuildStampOverlay : public ImGuiDialog {
 
  protected:
   void OnDraw(ImGuiIO& io) override;
+
+ private:
+  // AC6Recomp: contador de FPS (show_fps).
+  void DrawFps(ImGuiIO& io);
+  std::chrono::steady_clock::time_point fps_window_start_{};
+  uint32_t fps_frames_ = 0;
+  double fps_value_ = 0.0;
+  double fps_ms_ = 0.0;
 };
 
 }  // namespace rex::ui

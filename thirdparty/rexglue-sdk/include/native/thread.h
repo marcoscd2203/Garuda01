@@ -92,6 +92,11 @@ void Sleep(std::chrono::duration<Rep, Period> duration) {
   Sleep(std::chrono::duration_cast<std::chrono::microseconds>(duration));
 }
 
+// AC6Recomp: sleeps with sub-millisecond precision (Windows: high-resolution waitable timer,
+// independent of the process timer resolution, where Sleep rounds up to 1-15.6 ms). For
+// frame pacing; may still wake a fraction of a millisecond late.
+void HighResolutionSleep(std::chrono::microseconds duration);
+
 enum class SleepResult {
   kSuccess,
   kAlerted,

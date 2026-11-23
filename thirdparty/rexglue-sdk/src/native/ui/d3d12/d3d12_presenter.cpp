@@ -9,12 +9,15 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <rex/graphics/stall_stats.h>
 #include <algorithm>
 #include <chrono>
 #include <climits>
 #include <cmath>
 #include <memory>
+#include <string>
 #include <utility>
+
 
 #include <rex/assert.h>
 #include <rex/cvar.h>
@@ -26,6 +29,9 @@
 #include <native/ui/d3d12/d3d12_util.h>
 #include <rex/ui/surface_win.h>
 
+#include <dwmapi.h>
+#pragma comment(lib, "dwmapi.lib")
+
 #if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
 #include <ffx_api/dx12/ffx_api_dx12.h>
 #include <ffx_api/ffx_api.h>
@@ -36,6 +42,14 @@ REXCVAR_DEFINE_BOOL(d3d12_allow_variable_refresh_rate_and_tearing, true, "UI/D3D
                     "Allow variable refresh rate and tearing");
 REXCVAR_DEFINE_BOOL(d3d12_low_latency_swap_chain, true, "UI/D3D12",
                     "Use DXGI frame-latency waitable objects to reduce queued presentation");
+// AC6Recomp: modo de sincronización vertical de la presentación.
+REXCVAR_DEFINE_STRING(present_sync, "inmediato", "UI/D3D12",
+                      "Sincronización vertical: inmediato (sin esperar; tearing si el "
+                      "monitor no tiene G-Sync/FreeSync), mailbox (sin tearing, muestra el "
+                      "último cuadro en cada refresco), fifo (VSync clásico, espera al "
+                      "refresco) o adaptativo (VSync mientras llega a tiempo; tearing solo "
+                      "en los cuadros que llegan tarde)")
+    .allowed({"inmediato", "mailbox", "fifo", "adaptativo"});
 REXCVAR_DEFINE_INT32(d3d12_max_frame_latency, 1, "UI/D3D12",
                      "Maximum queued DXGI frames for D3D12 presentation")
     .range(1, 3);
@@ -130,7 +144,7 @@ bool D3D12Presenter::EnsureTemporalUpscalerContext(uint32_t render_width, uint32
     ffxContext* context = reinterpret_cast<ffxContext*>(&temporal_upscaler_context_);
     if (ffxQuery(context, &provider_version.header) == FFX_API_RETURN_OK &&
         provider_version.versionName) {
-      REXLOG_INFO("D3D12Presenter: FidelityFX upscaler provider {}", provider_version.versionName);
+      REXLOG_WARN("D3D12Presenter: FidelityFX upscaler provider {} ({}x{} -> {}x{})", provider_version.versionName, render_width, render_height, output_width, output_height);
     }
     temporal_upscaler_provider_logged_ = true;
   }
@@ -836,9 +850,9 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
           view_heap->GetGPUDescriptorHandleForHeapStart();
       bool temporal_effect_selected = false;
 #if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
-      temporal_effect_selected =
-          guest_output_paint_config.GetEffect() == GuestOutputPaintConfig::Effect::kFsr2 ||
-          guest_output_paint_config.GetEffect() == GuestOutputPaintConfig::Effect::kFsr3;
+      // AC6Recomp: FSR 3.1 temporal corre en el procesador de comandos (ac6_fsr.cpp) con
+      // profundidad, vectores y jitter reales; aquí solo queda el ajuste espacial residual.
+      temporal_effect_selected = false;
 #endif
       auto is_temporal_easu_effect = [&]([[maybe_unused]] size_t effect_index) {
 #if defined(REX_HAS_FIDELITYFX_SDK)
@@ -1200,9 +1214,77 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
   // fullscreen is ever used in, the allow tearing flag must not be passed in
   // fullscreen, but DXGI fullscreen is largely unneeded with the flip
   // presentation model used in Direct3D 12).
+  // AC6Recomp: present_sync elige el modo (por defecto, el comportamiento de
+  // siempre: inmediato).
+  UINT present_interval = 0;
+  UINT present_flags = DXGI_PRESENT_RESTART;
+  bool present_tear = paint_context_.SwapChainAllowsTearing();
+  {
+    const std::string& sync_mode = REXCVAR_GET(present_sync);
+    if (sync_mode == "fifo") {
+      present_interval = 1;
+      present_flags = 0;
+      present_tear = false;
+    } else if (sync_mode == "mailbox") {
+      present_tear = false;
+    } else if (sync_mode == "adaptativo") {
+      // VSync salvo cuando el cuadro llega tarde respecto al refresco del
+      // monitor: entonces se presenta ya (con tearing si se permite) en lugar
+      // de esperar otro refresco entero.
+      static LARGE_INTEGER qpc_freq = {};
+      static int64_t last_present_qpc = 0;
+      static int64_t refresh_qpc = 0;
+      static int64_t refresh_checked_qpc = 0;
+      if (!qpc_freq.QuadPart) {
+        QueryPerformanceFrequency(&qpc_freq);
+      }
+      LARGE_INTEGER now;
+      QueryPerformanceCounter(&now);
+      if (!refresh_qpc || now.QuadPart - refresh_checked_qpc > qpc_freq.QuadPart) {
+        refresh_checked_qpc = now.QuadPart;
+        DWM_TIMING_INFO timing = {};
+        timing.cbSize = sizeof(timing);
+        if (SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &timing)) &&
+            timing.qpcRefreshPeriod > 0) {
+          refresh_qpc = int64_t(timing.qpcRefreshPeriod);
+        } else if (!refresh_qpc) {
+          refresh_qpc = qpc_freq.QuadPart / 60;
+        }
+      }
+      bool late = last_present_qpc && (now.QuadPart - last_present_qpc) > refresh_qpc * 5 / 4;
+      last_present_qpc = now.QuadPart;
+      if (late) {
+        present_interval = 0;
+      } else {
+        present_interval = 1;
+        present_flags = 0;
+        present_tear = false;
+      }
+    }
+  }
   HRESULT present_result = paint_context_.swap_chain->Present(
-      0, DXGI_PRESENT_RESTART |
-             (paint_context_.SwapChainAllowsTearing() ? DXGI_PRESENT_ALLOW_TEARING : 0));
+      present_interval, present_flags | (present_tear ? DXGI_PRESENT_ALLOW_TEARING : 0));
+  {
+    // AC6Recomp: ritmo real de presentación para el registro de rendimiento.
+    namespace ss = rex::graphics::stall_stats;
+    static std::chrono::steady_clock::time_point s_last_present{};
+    const auto present_now = std::chrono::steady_clock::now();
+    if (s_last_present.time_since_epoch().count() != 0) {
+      const uint32_t gap_us = uint32_t(std::min<int64_t>(
+          std::chrono::duration_cast<std::chrono::microseconds>(present_now - s_last_present)
+              .count(),
+          INT32_MAX));
+      uint32_t prev = ss::host_present_max_gap_us.load(std::memory_order_relaxed);
+      while (gap_us > prev && !ss::host_present_max_gap_us.compare_exchange_weak(
+                                  prev, gap_us, std::memory_order_relaxed)) {
+      }
+      if (gap_us > 25000) {
+        ss::host_present_slow.fetch_add(1, std::memory_order_relaxed);
+      }
+    }
+    s_last_present = present_now;
+    ss::host_presents.fetch_add(1, std::memory_order_relaxed);
+  }
   // Even if presentation has failed, work might have been enqueued anyway
   // internally before the failure according to Jesse Natalie from the DirectX
   // Discord server.

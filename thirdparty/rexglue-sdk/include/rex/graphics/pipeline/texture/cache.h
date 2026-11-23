@@ -537,6 +537,10 @@ class TextureCache {
   // there was an error.
   void ResetTextureBindings(bool from_destructor = false);
 
+  // AC6Recomp: el recurso del host de una textura ha cambiado (remasterización): en la próxima
+  // petición se recalculan todos los enlaces, como cuando una textura queda desactualizada.
+  void RequestBindingsRecheck() { texture_became_outdated_.store(true, std::memory_order_release); }
+
   const TextureBinding* GetValidTextureBinding(uint32_t fetch_constant_index) const {
     const TextureBinding& binding = texture_bindings_[fetch_constant_index];
     return binding.key.is_valid ? &binding : nullptr;
@@ -606,6 +610,18 @@ class TextureCache {
   uint64_t current_submission_time_ = 0;
 
   std::unordered_map<TextureKey, std::unique_ptr<Texture>, TextureKey::Hasher> textures_;
+
+ protected:
+  // AC6Recomp: atajo resolve → textura (ac6_resolve_to_texture).
+  template <typename Fn>
+  void Ac6ForEachTexture(Fn&& fn) {
+    for (auto& [key, texture] : textures_) {
+      if (!fn(*texture)) break;
+    }
+  }
+  std::unique_lock<std::recursive_mutex> Ac6AcquireGlobalLock() {
+    return global_critical_region_.Acquire();
+  }
 
   uint64_t textures_total_host_memory_usage_ = 0;
 

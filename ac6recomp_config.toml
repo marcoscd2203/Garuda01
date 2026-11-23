@@ -10875,3 +10875,26 @@ registers = ["r5"]
 address = 0x821C5A78
 name = "ac6StorageOrderHookVar"
 registers = ["r5", "r29"]
+
+# Hangar a cuadro completo (src/ac6_backend_fixes/ac6_hangar.cpp). La actualización de la
+# escena del hangar (0x82146D58) solo corre cuando el conmutador [mgr+0x1D6FC] vale 0, cada
+# dos cuadros; tras sus dos `lwz r11` del conmutador se fuerza 0 para que corra en cada cuadro
+# con el tiempo de ese cuadro.
+[[midasm_hook]]
+address = 0x82146EC8
+name = "ac6HangarUpdateHookA"
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82146F48
+name = "ac6HangarUpdateHookB"
+registers = ["r11"]
+after_instruction = true
+
+# En la primera de las dos pasadas del dibujo del hangar (0x821498B8) se salta el final que
+# muestra la imagen anterior: de 0x82149E60 al epílogo 0x82149F58.
+[[midasm_hook]]
+address = 0x82149E60
+name = "ac6HangarDrawTailHook"
+jump_address_on_true = 0x82149F58

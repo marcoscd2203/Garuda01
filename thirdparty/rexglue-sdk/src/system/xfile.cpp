@@ -12,9 +12,16 @@
 #include <rex/system/xfile.h>
 #include <rex/thread/mutex.h>
 
+#include <atomic>
 #include <span>
 
 namespace rex::system {
+
+namespace {
+std::atomic<XFileReadOverride> g_read_override{nullptr};
+}  // namespace
+
+void SetXFileReadOverride(XFileReadOverride fn) { g_read_override.store(fn); }
 
 XFile::XFile(KernelState* kernel_state, rex::filesystem::File* file, bool synchronous)
     : XObject(kernel_state, kObjectType), file_(file), is_synchronous_(synchronous) {
@@ -148,14 +155,18 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
                                         memory::PageAccess::kReadWrite) {
           result = X_STATUS_ACCESS_VIOLATION;
         } else {
-          result = file_->ReadSync(
-              std::span<uint8_t>(
-                  buffer_physical_heap
-                      ? memory()->TranslatePhysical(
-                            buffer_physical_heap->GetPhysicalAddress(buffer_guest_address))
-                      : memory()->TranslateVirtual(buffer_guest_address),
-                  buffer_length),
-              size_t(byte_offset), &bytes_read);
+          uint8_t* host_dst =
+              buffer_physical_heap
+                  ? memory()->TranslatePhysical(
+                        buffer_physical_heap->GetPhysicalAddress(buffer_guest_address))
+                  : memory()->TranslateVirtual(buffer_guest_address);
+          XFileReadOverride read_override = g_read_override.load();
+          if (!read_override ||
+              !read_override(path(), file_, host_dst, buffer_length, byte_offset, &bytes_read,
+                             &result)) {
+            result = file_->ReadSync(std::span<uint8_t>(host_dst, buffer_length),
+                                     size_t(byte_offset), &bytes_read);
+          }
           if (XSUCCEEDED(result)) {
             if (buffer_physical_heap) {
               buffer_physical_heap->TriggerCallbacks(

@@ -102,6 +102,10 @@ class SharedMemory {
   // GPU-written pages was composed by the CPU (FMV frames, loading images).
   bool IsAnyPageGpuWritten(uint32_t start, uint32_t length);
 
+  // AC6Recomp: público para que la caché de texturas lea los datos del juego (clave de
+  // contenido de la remasterización).
+  memory::Memory& guest_memory() const { return memory_; }
+
  protected:
   SharedMemory(memory::Memory& memory);
   // Call in implementation-specific initialization.

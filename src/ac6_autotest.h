@@ -1,0 +1,37 @@
+// AC6Recomp - pruebas automáticas: guion de mando, registro de rendimiento y
+// detección de vuelo. Todo inactivo salvo que se pidan sus cvars.
+#pragma once
+
+#include <cstdint>
+
+namespace rex::ui {
+class Presenter;
+}
+
+namespace ac6::autotest {
+
+// Llamado en cada frontera de cuadro del juego (hilo de la GPU).
+void OnFrameBoundary();
+
+// Llamado en cada paso de física del jugador (hilo del juego).
+void NotifyFlightStep();
+
+// True si hay un guion de mando cargado (ac6_pad_script no vacío).
+bool PadScriptActive();
+bool IsInFlight();
+
+// Aplica el guion sobre un XINPUT_STATE del juego (big-endian, en memoria
+// invitada) tras el sondeo de user 0. `ret` es el código que devolvió el
+// sondeo: si no había mando (0x48F) y hay guion, se sintetiza uno.
+void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret);
+
+// Con --hidden (cvar `hidden`), mantiene oculta la ventana del juego.
+// Se llama al cargar la configuración, antes de abrir la ventana.
+void StartHiddenWindowWatcher();
+
+// Con ac6_screenshot_dir, guarda cada ac6_screenshot_seconds una captura BMP de
+// la imagen del juego (antes de presentarla, así que funciona con --hidden).
+void StartScreenshotThread(rex::ui::Presenter* presenter);
+void StopScreenshotThread();
+
+}  // namespace ac6::autotest

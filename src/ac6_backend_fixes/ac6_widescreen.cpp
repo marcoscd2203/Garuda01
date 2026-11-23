@@ -90,8 +90,9 @@ constexpr uint32_t kModeTaskSlotOffset = 0x8;
 // To add another mode, read its id from the "[AC6-WIDE] mode task 0x..."
 // line (logged at error level on every transition) while that mode is on
 // screen, and list it below.
+constexpr uint32_t kCampaignMissionVtable = 0x820642F4;
 constexpr uint32_t kModeTaskWideVtables[] = {
-    0x820642F4,
+    kCampaignMissionVtable,
     0x8206474C,
     0x820646EC,
     0x82066BC4,
@@ -579,6 +580,10 @@ DWORD WINAPI WidescreenThread(LPVOID) {
 }  // namespace
 
 namespace ac6 {
+
+bool IsCampaignMissionMode(rex::memory::Memory* memory) {
+  return memory && ReadCurrentScreenId(memory) == kCampaignMissionVtable;
+}
 
 void WidescreenInit(rex::memory::Memory* memory) {
   if (!memory) {

@@ -49,6 +49,10 @@
 #include <fmt/ranges.h>
 #include <toml++/toml.hpp>
 
+#include "ac6_autotest.h"
+#include "ac6_pad_cheats.h"
+#include "ac6_menu.h"
+
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
@@ -1235,6 +1239,27 @@ PPC_FUNC_IMPL(rex_sub_82390CE0) {
     CursorIdleHideTick();
   }
 
+  // AC6Recomp: opciones del mando (zona muerta, sensibilidad, invertir,
+  // reasignar) sobre el mando real, y cheats (ac6_pad_cheats.cpp).
+  // AC6Recomp: menú de ajustes (LS + RS); abierto, se queda el mando.
+  if (state_ptr != 0 && ctx.r3.u32 == 0 && user == 0) {
+    ac6::menu::OnPadPoll(base + state_ptr);
+  }
+  if (state_ptr != 0 && ctx.r3.u32 == 0) {
+    ac6::padcheats::ApplyPadOptions(base, state_ptr);
+  }
+  if (user == 0) {
+    ac6::padcheats::CheatsTick(base);
+  }
+
+
+  // AC6Recomp: guion de mando de las pruebas automáticas (ac6_autotest.cpp).
+  if (user == 0 && ac6::autotest::PadScriptActive()) {
+    uint32_t ret = ctx.r3.u32;
+    ac6::autotest::ApplyPadScript(base, state_ptr, ret);
+    ctx.r3.u64 = ret;
+  }
+
   // Pad-less operation: when no controller is connected (0x48F), present a
   // neutral synthetic pad on slot 0; the injection below then supplies the
   // keyboard/mouse state exactly as if a pad were plugged in.
@@ -1408,6 +1433,7 @@ PPC_FUNC_IMPL(rex_sub_82390CE0) {
 // test), so it stays only as a secondary signal.
 void ac6KbmNotifyFlightStep() {
   g_last_flight_ms.store(NowMs(), std::memory_order_relaxed);
+  ac6::autotest::NotifyFlightStep();
 }
 
 PPC_EXTERN_FUNC(__imp__sub_82390CD8);  // guest XamInputGetCapabilities wrapper
@@ -1419,8 +1445,9 @@ PPC_FUNC_IMPL(sub_82390CD8) {
   const uint32_t user = ctx.r3.u32;
   const uint32_t caps = ctx.r5.u32;
   __imp__sub_82390CD8(ctx, base);
-  if (REXCVAR_GET(ac6_kbm_enabled) && REXCVAR_GET(ac6_kbm_padless) && user == 0 && caps != 0 &&
-      ctx.r3.u32 != 0) {
+  if (((REXCVAR_GET(ac6_kbm_enabled) && REXCVAR_GET(ac6_kbm_padless)) ||
+       ac6::autotest::PadScriptActive()) &&
+      user == 0 && caps != 0 && ctx.r3.u32 != 0) {
     *(base + caps + 0) = 1;  // XINPUT_DEVTYPE_GAMEPAD
     *(base + caps + 1) = 1;  // XINPUT_DEVSUBTYPE_GAMEPAD
     rex::memory::store_and_swap<uint16_t>(base + caps + 2, 0);
@@ -1446,8 +1473,9 @@ PPC_FUNC_IMPL(rex_sub_82390CF0) {
   PPC_FUNC_PROLOGUE();
   const uint32_t user = ctx.r3.u32;
   __imp__rex_sub_82390CF0(ctx, base);
-  if (REXCVAR_GET(ac6_kbm_enabled) && REXCVAR_GET(ac6_kbm_padless) && user == 0 &&
-      ctx.r3.u32 != 0) {
+  if (((REXCVAR_GET(ac6_kbm_enabled) && REXCVAR_GET(ac6_kbm_padless)) ||
+       ac6::autotest::PadScriptActive()) &&
+      user == 0 && ctx.r3.u32 != 0) {
     ctx.r3.u64 = 0;
   }
 }

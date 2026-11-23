@@ -14,13 +14,20 @@
 #include <cstdarg>
 #include <cstring>
 #include <sstream>
+#include <chrono>
+#include <cstdio>
+#include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include <utility>
 
 #include <rex/assert.h>
 #include <rex/cvar.h>
 #include <rex/dbg.h>
 #include <rex/graphics/d3d12/command_processor.h>
+#include <rex/graphics/gpu_progress.h>
+#include <rex/graphics/rt_trace.h>
 #include <rex/graphics/d3d12/graphics_system.h>
 #include <rex/graphics/d3d12/shader.h>
 #include <rex/graphics/flags.h>
@@ -31,12 +38,14 @@
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/ui/d3d12/d3d12_presenter.h>
+#include <rex/graphics/d3d12/ac6_fsr.h>
 #include <rex/ui/d3d12/d3d12_util.h>
 
 #include "../../../../../src/ac6_backend_fixes/ac6_backend_hooks.h"
 #include "../../../../../src/ac6_backend_fixes/ac6_fullres_effects.h"
 #include "../../../../../src/ac6_backend_fixes/ac6_widescreen.h"
 #include "../../../../../src/ac6_native_graphics.h"
+#include "../../../../../src/ac6_native_state.h"
 #include "../../../../../src/render_hooks.h"
 
 REXCVAR_DEFINE_BOOL(d3d12_bindless, true, "GPU/D3D12", "Use bindless resources where available")
@@ -54,9 +63,216 @@ REXCVAR_DEFINE_BOOL(d3d12_submit_on_primary_buffer_end, true, "GPU/D3D12",
                     "Submit command list when PM4 primary buffer ends")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
+// AC6Recomp: medidor de GPU por pase (marcas de tiempo D3D12 entre draws).
+REXCVAR_DEFINE_STRING(ac6_gpu_profile_file, "", "AC6/Performance",
+                      "Si no está vacío, mide el tiempo de GPU de cada draw, copia y "
+                      "transferencia de render targets, agrupado por shader, y escribe "
+                      "un CSV en este archivo cada ac6_gpu_profile_seconds");
+REXCVAR_DEFINE_DOUBLE(ac6_gpu_profile_seconds, 10.0, "AC6/Performance",
+                      "Segundos de cada ventana del medidor de GPU por pase");
+REXCVAR_DEFINE_BOOL(ac6_gpu_profile_detail, true, "AC6/Performance",
+                    "Medidor de GPU: true = una marca por draw (desglose, con algo de coste "
+                    "propio); false = solo el tiempo total de GPU por submission");
+
 namespace rex::graphics::d3d12 {
 
 namespace {
+
+// ---------------------------------------------------------------------------
+// AC6Recomp: medidor de GPU por pase. Cada marca escribe una marca de tiempo
+// en la lista diferida; el tramo hasta la marca siguiente se suma a la
+// etiqueta de la marca. Al completarse la submission se leen los valores.
+// ---------------------------------------------------------------------------
+struct Ac6GpuProfiler {
+  static constexpr uint32_t kPerSlot = 8192;
+  static constexpr uint32_t kSlots = 8;
+  struct Slot {
+    uint64_t submission = 0;  // 0 = libre
+    uint32_t count = 0;
+    std::vector<uint64_t> labels;
+  };
+  struct Stat {
+    double ms = 0.0;
+    uint64_t count = 0;
+  };
+  bool initialized = false;
+  bool failed = false;
+  Microsoft::WRL::ComPtr<ID3D12QueryHeap> heap;
+  Microsoft::WRL::ComPtr<ID3D12Resource> readback;
+  double ms_per_tick = 0.0;
+  std::array<Slot, kSlots> slots;
+  uint32_t current = 0;
+  bool current_usable = false;
+  std::unordered_map<uint64_t, Stat> stats;
+  std::unordered_map<uint64_t, std::string> names;
+  uint64_t frames = 0;
+  uint64_t dropped = 0;
+  std::unordered_map<std::string, uint64_t> counters;
+  void Count(const std::string& name, uint64_t n = 1) { counters[name] += n; }
+  std::chrono::steady_clock::time_point window_start;
+  std::string file;
+
+  bool Enabled() const { return !failed && !REXCVAR_GET(ac6_gpu_profile_file).empty(); }
+
+  bool Init(ID3D12Device* device, ID3D12CommandQueue* queue) {
+    if (initialized) return !failed;
+    initialized = true;
+    D3D12_QUERY_HEAP_DESC hd = {};
+    hd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    hd.Count = kPerSlot * kSlots;
+    UINT64 freq = 0;
+    D3D12_HEAP_PROPERTIES hp = {};
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC rd = {};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = uint64_t(kPerSlot) * kSlots * sizeof(uint64_t);
+    rd.Height = 1;
+    rd.DepthOrArraySize = 1;
+    rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    if (FAILED(device->CreateQueryHeap(&hd, IID_PPV_ARGS(&heap))) ||
+        FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd,
+                                               D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                               IID_PPV_ARGS(&readback))) ||
+        FAILED(queue->GetTimestampFrequency(&freq)) || !freq) {
+      REXGPU_ERROR("AC6 gpu profile: no se pudieron crear las consultas de tiempo");
+      failed = true;
+      return false;
+    }
+    ms_per_tick = 1000.0 / double(freq);
+    names[1] = "rt_update (transferencias EDRAM / cambio de render target)";
+    names[2] = "texturas (carga y detilado)";
+    names[3] = "preparacion (bindings, subidas, pipeline)";
+    names[4] = "entre draws";
+    names[5] = "resolve (copia EDRAM a textura)";
+    names[6] = "swap (copia al presentador)";
+    names[7] = "fin de submission";
+    for (Slot& s : slots) s.labels.reserve(kPerSlot);
+    window_start = std::chrono::steady_clock::now();
+    file = REXCVAR_GET(ac6_gpu_profile_file);
+    return true;
+  }
+
+  // Al abrir una submission: elige un hueco libre (si no, no mide esa submission).
+  void BeginSubmission() {
+    current_usable = false;
+    for (uint32_t i = 0; i < kSlots; ++i) {
+      uint32_t idx = (current + i) % kSlots;
+      if (!slots[idx].submission && !slots[idx].count) {
+        current = idx;
+        current_usable = true;
+        return;
+      }
+    }
+    ++dropped;
+  }
+
+  void MarkDetail(DeferredCommandList& list, uint64_t label) {
+    if (REXCVAR_GET(ac6_gpu_profile_detail)) Mark(list, label);
+  }
+
+  void Mark(DeferredCommandList& list, uint64_t label) {
+    if (!current_usable) return;
+    Slot& s = slots[current];
+    if (s.count >= kPerSlot) return;
+    list.D3DEndQuery(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, current * kPerSlot + s.count);
+    s.labels.push_back(label);
+    ++s.count;
+  }
+
+  void EndSubmission(DeferredCommandList& list, uint64_t submission) {
+    if (!current_usable) return;
+    Slot& s = slots[current];
+    current_usable = false;
+    if (s.count < 2) {
+      s.count = 0;
+      s.labels.clear();
+      return;
+    }
+    list.D3DResolveQueryData(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, current * kPerSlot, s.count,
+                             readback.Get(), uint64_t(current) * kPerSlot * sizeof(uint64_t));
+    s.submission = submission;
+    current = (current + 1) % kSlots;
+  }
+
+  void Completed(uint64_t completed) {
+    for (uint32_t idx = 0; idx < kSlots; ++idx) {
+      Slot& s = slots[idx];
+      if (!s.submission || s.submission > completed) continue;
+      D3D12_RANGE range = {size_t(idx) * kPerSlot * sizeof(uint64_t),
+                           (size_t(idx) * kPerSlot + s.count) * sizeof(uint64_t)};
+      void* mapped = nullptr;
+      if (SUCCEEDED(readback->Map(0, &range, &mapped))) {
+        const uint64_t* t = static_cast<const uint64_t*>(mapped) + size_t(idx) * kPerSlot;
+        for (uint32_t i = 0; i + 1 < s.count; ++i) {
+          if (t[i + 1] < t[i]) continue;
+          Stat& st = stats[s.labels[i]];
+          st.ms += double(t[i + 1] - t[i]) * ms_per_tick;
+          ++st.count;
+        }
+        D3D12_RANGE none = {0, 0};
+        readback->Unmap(0, &none);
+      }
+      s.submission = 0;
+      s.count = 0;
+      s.labels.clear();
+    }
+  }
+
+  void Name(uint64_t label, const std::string& name) {
+    if (names.find(label) == names.end()) names.emplace(label, name);
+  }
+
+  void FrameEnd() {
+    ++frames;
+    double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - window_start).count();
+    if (secs < REXCVAR_GET(ac6_gpu_profile_seconds) || !frames) return;
+    std::vector<std::pair<uint64_t, Stat>> rows(stats.begin(), stats.end());
+    std::sort(rows.begin(), rows.end(),
+              [](const auto& a, const auto& b) { return a.second.ms > b.second.ms; });
+    double total = 0.0;
+    for (const auto& r : rows) total += r.second.ms;
+    FILE* f = std::fopen(file.c_str(), "ab");
+    if (f) {
+      std::fprintf(f, "# ventana t=%.1fs cuadros=%llu gpu_ms_por_cuadro=%.3f sin_medir=%llu\n", secs,
+                   (unsigned long long)frames, total / double(frames),
+                   (unsigned long long)dropped);
+      std::vector<std::pair<std::string, uint64_t>> cs(counters.begin(), counters.end());
+      std::sort(cs.begin(), cs.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+      for (const auto& c : cs) {
+        std::fprintf(f, "#c %.2f por cuadro: %s\n", double(c.second) / double(frames), c.first.c_str());
+      }
+      int n = 0;
+      for (const auto& r : rows) {
+        if (++n > 60) break;
+        auto it = names.find(r.first);
+        std::fprintf(f, "%.4f,%.1f,%.1f,%s\n", r.second.ms / double(frames),
+                     100.0 * r.second.ms / (total > 0 ? total : 1),
+                     double(r.second.count) / double(frames),
+                     it != names.end() ? it->second.c_str() : "?");
+      }
+      std::fclose(f);
+    }
+    stats.clear();
+    counters.clear();
+    frames = 0;
+    dropped = 0;
+    window_start = std::chrono::steady_clock::now();
+  }
+};
+
+Ac6GpuProfiler g_ac6_gpu_profiler;
+
+enum : uint64_t {
+  kAc6ProfRtUpdate = 1,
+  kAc6ProfTextures,
+  kAc6ProfSetup,
+  kAc6ProfBetween,
+  kAc6ProfResolve,
+  kAc6ProfSwap,
+  kAc6ProfEnd,
+};
 
 constexpr size_t kSuspiciousSpriteStateHistorySize = 16;
 
@@ -428,6 +644,21 @@ void D3D12CommandProcessor::PushUAVBarrier(ID3D12Resource* resource) {
 
 void D3D12CommandProcessor::SubmitBarriers() {
   UINT barrier_count = UINT(barriers_.size());
+  if (barrier_count != 0 && Ac6GpuProfileActive()) {
+    g_ac6_gpu_profiler.Count("lotes de barreras");
+    for (const D3D12_RESOURCE_BARRIER& b : barriers_) {
+      if (b.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION) {
+        char n[96];
+        std::snprintf(n, sizeof(n), "barrera transicion %X -> %X",
+                      unsigned(b.Transition.StateBefore), unsigned(b.Transition.StateAfter));
+        g_ac6_gpu_profiler.Count(n);
+      } else if (b.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV) {
+        g_ac6_gpu_profiler.Count("barrera UAV");
+      } else {
+        g_ac6_gpu_profiler.Count("barrera aliasing");
+      }
+    }
+  }
   if (barrier_count != 0) {
     deferred_command_list_.D3DResourceBarrier(barrier_count, barriers_.data());
     barriers_.clear();
@@ -950,6 +1181,28 @@ void D3D12CommandProcessor::SetExternalPipeline(ID3D12PipelineState* pipeline) {
   }
 }
 
+void D3D12CommandProcessor::Ac6InvalidateStateAfterExternalCommands() {
+  // FidelityFX cambia montones de descriptores, firma raíz y pipeline en la lista real.
+  viewport_cache_valid_ = false;
+  current_guest_pipeline_ = nullptr;
+  current_external_pipeline_ = nullptr;
+  current_graphics_root_signature_ = nullptr;
+  current_graphics_root_up_to_date_ = 0;
+  if (bindless_resources_used_) {
+    deferred_command_list_.SetDescriptorHeaps(view_bindless_heap_, sampler_bindless_heap_current_);
+  } else {
+    view_bindful_heap_current_ = nullptr;
+    sampler_bindful_heap_current_ = nullptr;
+  }
+  primitive_topology_ = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
+}
+
+void D3D12CommandProcessor::ReleaseResourceLater(ID3D12Resource* resource) {
+  if (!resource) return;
+  resource->AddRef();
+  resources_for_deletion_.emplace_back(submission_current_, resource);
+}
+
 void D3D12CommandProcessor::SetExternalGraphicsRootSignature(ID3D12RootSignature* root_signature) {
   if (current_graphics_root_signature_ != root_signature) {
     current_graphics_root_signature_ = root_signature;
@@ -1059,6 +1312,7 @@ bool D3D12CommandProcessor::PresentDirectSwapOnWorkerThread(
       memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(read_ptr_writeback_ptr_),
                                        read_ptr_index_);
     }
+    gpu_progress::Notify();
     if (read_ptr_index_ != target_write_ptr) {
       REXGPU_ERROR(
           "PresentDirectSwap: command processor failed to drain to the VdSwap "
@@ -2146,6 +2400,7 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
                                               uint32_t frontbuffer_width,
                                               uint32_t frontbuffer_height) {
   SCOPE_profile_cpu_f("gpu");
+  rt_trace::FrameBoundary();
   vertex_buffers_in_sync_[0] = 0;
   vertex_buffers_in_sync_[1] = 0;
 
@@ -2159,6 +2414,9 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   if (!BeginSubmission(true)) {
     REXGPU_ERROR("IssueSwap: BeginSubmission failed");
     return false;
+  }
+  if (g_ac6_gpu_profiler.initialized && !g_ac6_gpu_profiler.failed) {
+    g_ac6_gpu_profiler.Mark(deferred_command_list_, kAc6ProfSwap);
   }
 
   // Let AC6 consume the frame-boundary callback on the GPU thread before
@@ -2306,15 +2564,26 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   uint32_t display_width = std::max(uint32_t(1), uint32_t(video_mode.display_width));
   uint32_t display_height = std::max(uint32_t(1), uint32_t(video_mode.display_height));
 
+  // AC6Recomp (FSR 3.1): con el reescalado temporal, la salida al presentador ya va a
+  // resolución de pantalla.
+  uint32_t ac6_fsr_width = 0, ac6_fsr_height = 0;
+  const bool ac6_fsr = ac6fsr::PlanOutput(guest_output_width, guest_output_height,
+                                          ac6_fsr_width, ac6_fsr_height);
+
   bool refreshed = presenter->RefreshGuestOutput(
-      guest_output_width, guest_output_height, display_width, display_height,
+      ac6_fsr ? ac6_fsr_width : guest_output_width,
+      ac6_fsr ? ac6_fsr_height : guest_output_height, display_width, display_height,
       [this, &swap_texture_srv_desc, frontbuffer_format, swap_texture_resource,
-       using_native_swap_texture, guest_output_width,
-       guest_output_height](ui::Presenter::GuestOutputRefreshContext& context) -> bool {
+       using_native_swap_texture, guest_output_width, guest_output_height, ac6_fsr,
+       ac6_fsr_width, ac6_fsr_height,
+       frontbuffer_ptr](ui::Presenter::GuestOutputRefreshContext& context) -> bool {
         const ui::d3d12::D3D12Provider& provider = GetD3D12Provider();
         ID3D12Device* device = provider.GetDevice();
 
         SwapPostEffect swap_post_effect = GetActualSwapPostEffect();
+        if (ac6_fsr) {
+          swap_post_effect = SwapPostEffect::kNone;  // FSR 3.1 ya suaviza los bordes
+        }
         bool use_fxaa = swap_post_effect == SwapPostEffect::kFxaa ||
                         swap_post_effect == SwapPostEffect::kFxaaExtreme;
         if (use_fxaa) {
@@ -2460,6 +2729,14 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
         D3D12_RESOURCE_STATES apply_gamma_dest_initial_state =
             use_fxaa ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
                      : ui::d3d12::D3D12Presenter::kGuestOutputInternalState;
+        ID3D12Resource* ac6_fsr_color =
+            ac6_fsr ? ac6fsr::ColorTarget(*this, guest_output_width, guest_output_height,
+                                          ui::d3d12::D3D12Presenter::kGuestOutputFormat)
+                    : nullptr;
+        if (ac6_fsr_color) {
+          apply_gamma_dest = ac6_fsr_color;
+          apply_gamma_dest_initial_state = ac6fsr::ColorTargetInitialState();
+        }
         static_cast<ui::d3d12::D3D12Presenter::D3D12GuestOutputRefreshContext&>(context)
             .resource_uav_capable();
         PushTransitionBarrier(apply_gamma_dest, apply_gamma_dest_initial_state,
@@ -2616,6 +2893,25 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
                                 apply_gamma_dest_initial_state);
         }
 
+        // AC6Recomp (FSR 3.1): reescalado temporal a la textura del presentador.
+        if (ac6_fsr_color) {
+          PushTransitionBarrier(guest_output_resource,
+                                ui::d3d12::D3D12Presenter::kGuestOutputInternalState,
+                                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+          SubmitBarriers();
+          if (!ac6fsr::Dispatch(*this, swap_texture_resource, swap_texture_srv_desc,
+                                frontbuffer_ptr, guest_output_resource, ac6_fsr_width,
+                                ac6_fsr_height, guest_output_width, guest_output_height)) {
+            static bool ac6_fsr_failed_logged = false;
+            if (!ac6_fsr_failed_logged) {
+              ac6_fsr_failed_logged = true;
+              REXGPU_ERROR("AC6 FSR 3.1: no se pudo reescalar el cuadro");
+            }
+          }
+          PushTransitionBarrier(guest_output_resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                ui::d3d12::D3D12Presenter::kGuestOutputInternalState);
+        }
+
         // Need to submit all the commands before giving the image back to the
         // presenter so it can submit its own commands for displaying it to the
         // queue.
@@ -2631,6 +2927,8 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
         REXGPU_DEBUG("RefreshGuestOutput: checkpoint 8 (return true)");
         return true;
       });
+
+  ac6fsr::EndFrame();
 
   if (refreshed) {
     // A guest frame was actually delivered to the presenter - feed the
@@ -2658,6 +2956,69 @@ Shader* D3D12CommandProcessor::LoadShader(xenos::ShaderType shader_type, uint32_
   return pipeline_cache_->LoadShader(shader_type, host_address, dword_count);
 }
 
+// AC6 (fase 3 del renderer nativo): censo de registros por draw. Durante ac6_cp_census_ms ms
+// escribe, por cada draw, los registros 0x2000-0x48FF que cambiaron desde el anterior (el primero
+// lleva todos). Registro: "CPD1", u32 secuencia, u32 primitiva, u32 cantidad, u32 modo EDRAM,
+// u64 microsegundos, u32 n, n pares (u32 registro, u32 valor). Lo lee herramientas/mapa_d3d.py.
+REXCVAR_DEFINE_STRING(ac6_cp_census_file, "", "AC6/Testing",
+                      "Censo de registros por draw del procesador de comandos (archivo)");
+REXCVAR_DEFINE_INT32(ac6_cp_census_ms, 150, "AC6/Testing",
+                     "Censo de registros por draw: milisegundos que dura");
+namespace {
+constexpr uint32_t kAc6CensusFirst = 0x2000, kAc6CensusEnd = 0x4900;
+FILE* g_ac6_cp_census = nullptr;
+bool g_ac6_cp_census_done = false;
+int64_t g_ac6_cp_census_start = 0;
+uint32_t g_ac6_cp_census_seq = 0;
+std::vector<uint32_t> g_ac6_cp_census_prev;
+std::vector<uint32_t> g_ac6_cp_census_buf;
+
+void Ac6CpCensus(const RegisterFile& regs, uint32_t prim, uint32_t count, uint32_t edram_mode) {
+  if (g_ac6_cp_census_done) return;
+  const std::string& path = REXCVAR_GET(ac6_cp_census_file);
+  if (path.empty()) return;
+  const int64_t now = std::chrono::duration_cast<std::chrono::microseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch())
+                          .count();
+  if (!g_ac6_cp_census) {
+    g_ac6_cp_census = std::fopen(path.c_str(), "wb");
+    if (!g_ac6_cp_census) {
+      g_ac6_cp_census_done = true;
+      return;
+    }
+    g_ac6_cp_census_start = now;
+    g_ac6_cp_census_prev.assign(kAc6CensusEnd - kAc6CensusFirst, 0);
+    REXLOG_WARN("AC6 censo CP: grabando {} ms en {}", REXCVAR_GET(ac6_cp_census_ms), path);
+  }
+  if (now - g_ac6_cp_census_start > int64_t(REXCVAR_GET(ac6_cp_census_ms)) * 1000) {
+    std::fclose(g_ac6_cp_census);
+    g_ac6_cp_census = nullptr;
+    g_ac6_cp_census_done = true;
+    REXLOG_WARN("AC6 censo CP: {} draws", g_ac6_cp_census_seq);
+    return;
+  }
+  const bool first = g_ac6_cp_census_seq == 0;
+  g_ac6_cp_census_buf.clear();
+  for (uint32_t r = kAc6CensusFirst; r < kAc6CensusEnd; ++r) {
+    const uint32_t v = regs.values[r];
+    uint32_t& old = g_ac6_cp_census_prev[r - kAc6CensusFirst];
+    if (first || v != old) {
+      g_ac6_cp_census_buf.push_back(r);
+      g_ac6_cp_census_buf.push_back(v);
+      old = v;
+    }
+  }
+  const uint32_t header[5] = {0x31445043u /* CPD1 */, g_ac6_cp_census_seq++, prim, count,
+                              edram_mode};
+  std::fwrite(header, sizeof(header), 1, g_ac6_cp_census);
+  const uint64_t t = uint64_t(now);
+  std::fwrite(&t, sizeof(t), 1, g_ac6_cp_census);
+  const uint32_t n = uint32_t(g_ac6_cp_census_buf.size() / 2);
+  std::fwrite(&n, sizeof(n), 1, g_ac6_cp_census);
+  if (n) std::fwrite(g_ac6_cp_census_buf.data(), sizeof(uint32_t), n * 2, g_ac6_cp_census);
+}
+}  // namespace
+
 bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint32_t index_count,
                                       IndexBufferInfo* index_buffer_info,
                                       bool major_mode_explicit) {
@@ -2669,10 +3030,16 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
   const RegisterFile& regs = *register_file_;
 
   xenos::EdramMode edram_mode = regs.Get<reg::RB_MODECONTROL>().edram_mode;
+  Ac6CpCensus(regs, uint32_t(primitive_type), index_count, uint32_t(edram_mode));
   if (edram_mode == xenos::EdramMode::kCopy) {
     // Special copy handling.
+    ac6::native::OnCpCopy(regs.values);
     return IssueCopy();
   }
+  ac6::native::OnCpDraw(
+      uint32_t(primitive_type), index_count, index_buffer_info ? index_buffer_info->guest_base : 0,
+      index_buffer_info && index_buffer_info->format == xenos::IndexFormat::kInt32 ? 4 : 2,
+      regs.values, bin_select_);
 
   bool surface_pitch_is_zero = regs.Get<reg::RB_SURFACE_INFO>().surface_pitch == 0;
 
@@ -2977,9 +3344,17 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
       REXGPU_INFO("{}", FormatSuspiciousSpriteStateHistory());
     }
   }
+  const bool ac6_prof = g_ac6_gpu_profiler.initialized && !g_ac6_gpu_profiler.failed;
+  if (ac6_prof) {
+    g_ac6_gpu_profiler.MarkDetail(deferred_command_list_, kAc6ProfRtUpdate);
+  }
+  render_target_cache_->SetNextDrawPixelShaderMayDiscard(pixel_shader && pixel_shader->kills_pixels());
   if (!render_target_cache_->Update(is_rasterization_done, normalized_depth_control,
                                     normalized_color_mask, *vertex_shader)) {
     return false;
+  }
+  if (ac6_prof) {
+    g_ac6_gpu_profiler.MarkDetail(deferred_command_list_, kAc6ProfSetup);
   }
 
   // Create the pipeline (for this, need the actually used render target formats
@@ -3049,7 +3424,13 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
   uint32_t used_texture_mask =
       vertex_shader->GetUsedTextureMaskAfterTranslation() |
       (pixel_shader != nullptr ? pixel_shader->GetUsedTextureMaskAfterTranslation() : 0);
+  if (ac6_prof) {
+    g_ac6_gpu_profiler.MarkDetail(deferred_command_list_, kAc6ProfTextures);
+  }
   texture_cache_->RequestTextures(used_texture_mask);
+  if (ac6_prof) {
+    g_ac6_gpu_profiler.MarkDetail(deferred_command_list_, kAc6ProfSetup);
+  }
 
   // Bind the pipeline after configuring it and doing everything that may bind
   // other pipelines.
@@ -3092,6 +3473,17 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
     previous_viewport_key_ = viewport_key;
     previous_viewport_info_ = viewport_info;
     viewport_cache_valid_ = true;
+  }
+  // AC6Recomp (FSR 3.1): jitter subpíxel solo en los draws 3D de escena (prueba de
+  // profundidad y clipping activos); los pases a pantalla completa y el HUD no lo llevan.
+  {
+    float ac6_jx, ac6_jy;
+    if (normalized_depth_control.z_enable &&
+        !regs.Get<reg::PA_CL_CLIP_CNTL>().clip_disable && viewport_info.xy_extent[0] &&
+        viewport_info.xy_extent[1] && rex::graphics::ac6fsr::GetJitter(ac6_jx, ac6_jy)) {
+      viewport_info.ndc_offset[0] += 2.0f * ac6_jx / float(viewport_info.xy_extent[0]);
+      viewport_info.ndc_offset[1] -= 2.0f * ac6_jy / float(viewport_info.xy_extent[1]);
+    }
   }
 
   draw_util::Scissor scissor;
@@ -3280,6 +3672,25 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
   SetPrimitiveTopology(primitive_topology);
   // Must not call anything that may change the primitive topology from now on!
 
+  uint64_t ac6_prof_key = 0;
+  if (ac6_prof) {
+    g_ac6_gpu_profiler.Count("draws");
+    auto si = regs.Get<reg::RB_SURFACE_INFO>();
+    uint64_t vsh = vertex_shader->ucode_data_hash();
+    uint64_t psh = pixel_shader ? pixel_shader->ucode_data_hash() : 0;
+    ac6_prof_key = (vsh * UINT64_C(0x9E3779B97F4A7C15)) ^ (psh + UINT64_C(0x7F4A7C159E3779B9)) ^
+                   (uint64_t(si.surface_pitch) << 3) ^ (uint64_t(si.msaa_samples) << 19) ^
+                   (uint64_t(primitive_type) << 23) ^
+                   (uint64_t(edram_mode) << 29);
+    ac6_prof_key |= UINT64_C(1) << 63;
+    char name[160];
+    std::snprintf(name, sizeof(name), "draw VS %016llX PS %016llX prim %u pitch %u msaa %u verts %u",
+                  (unsigned long long)vsh, (unsigned long long)psh, unsigned(primitive_type),
+                  unsigned(si.surface_pitch), 1u << unsigned(si.msaa_samples),
+                  unsigned(primitive_processing_result.host_draw_vertex_count));
+    g_ac6_gpu_profiler.Name(ac6_prof_key, name);
+  }
+
   // Draw.
   if (primitive_processing_result.index_buffer_type ==
       PrimitiveProcessor::ProcessedIndexBufferType::kNone) {
@@ -3289,6 +3700,9 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
       shared_memory_->UseForReading();
     }
     SubmitBarriers();
+    if (ac6_prof) {
+      g_ac6_gpu_profiler.MarkDetail(deferred_command_list_, ac6_prof_key);
+    }
     deferred_command_list_.D3DDrawInstanced(primitive_processing_result.host_draw_vertex_count, 1,
                                             0, 0);
   } else {
@@ -3346,11 +3760,17 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
       shared_memory_->UseForReading();
     }
     SubmitBarriers();
+    if (ac6_prof) {
+      g_ac6_gpu_profiler.MarkDetail(deferred_command_list_, ac6_prof_key);
+    }
     deferred_command_list_.D3DDrawIndexedInstanced(
         primitive_processing_result.host_draw_vertex_count, 1, 0, 0, 0);
     if (scratch_index_buffer != nullptr) {
       ReleaseScratchGPUBuffer(scratch_index_buffer, D3D12_RESOURCE_STATE_INDEX_BUFFER);
     }
+  }
+  if (ac6_prof) {
+    g_ac6_gpu_profiler.MarkDetail(deferred_command_list_, kAc6ProfBetween);
   }
 
   if (memexport_used) {
@@ -3558,8 +3978,51 @@ bool D3D12CommandProcessor::IssueCopy() {
   ReadbackResolveMode readback_mode = GetReadbackResolveMode(REXCVAR_GET(d3d12_readback_resolve));
   if (readback_mode == ReadbackResolveMode::kDisabled) {
     uint32_t written_address, written_length;
-    return render_target_cache_->Resolve(*memory_, *shared_memory_, *texture_cache_,
-                                         written_address, written_length);
+    const bool ac6_prof = g_ac6_gpu_profiler.initialized && !g_ac6_gpu_profiler.failed;
+    if (ac6_prof) {
+      g_ac6_gpu_profiler.Count("resolves");
+      const RegisterFile& rregs = *register_file_;
+      auto cc = rregs.Get<reg::RB_COPY_CONTROL>();
+      auto dp = rregs.Get<reg::RB_COPY_DEST_PITCH>();
+      auto di = rregs.Get<reg::RB_COPY_DEST_INFO>();
+      auto si = rregs.Get<reg::RB_SURFACE_INFO>();
+      uint64_t rkey = UINT64_C(0x5245534F00000000) ^ (uint64_t(dp.value) << 1) ^
+                      (uint64_t(cc.value & 0x3FF) << 33) ^ (uint64_t(di.copy_dest_format) << 45) ^
+                      (uint64_t(si.msaa_samples) << 52) ^ (uint64_t(si.surface_pitch) << 20);
+      char rname[160];
+      std::snprintf(rname, sizeof(rname),
+                    "resolve %ux%u fmt %u src %s msaa %u pitch %u cmd %u%s%s",
+                    unsigned(dp.copy_dest_pitch), unsigned(dp.copy_dest_height),
+                    unsigned(di.copy_dest_format), cc.copy_src_select >= 4 ? "Z" : "C",
+                    1u << unsigned(si.msaa_samples), unsigned(si.surface_pitch),
+                    unsigned(cc.copy_command), cc.color_clear_enable ? " +clearC" : "",
+                    cc.depth_clear_enable ? " +clearZ" : "");
+      g_ac6_gpu_profiler.Name(rkey, rname);
+      g_ac6_gpu_profiler.MarkDetail(deferred_command_list_, rkey);
+    }
+    if (rt_trace::Active()) {
+      const RegisterFile& tregs = *register_file_;
+      auto cc = tregs.Get<reg::RB_COPY_CONTROL>();
+      auto dp = tregs.Get<reg::RB_COPY_DEST_PITCH>();
+      auto si = tregs.Get<reg::RB_SURFACE_INFO>();
+      uint32_t base = cc.copy_src_select >= 4
+                          ? tregs.Get<reg::RB_DEPTH_INFO>().depth_base
+                          : tregs.Get<reg::RB_COLOR_INFO>(
+                                    reg::RB_COLOR_INFO::rt_register_indices[cc.copy_src_select & 3])
+                                .color_base;
+      rt_trace::Printf("R dst=%08X src=%c b%u pitch%u m%u size %ux%u cmd%u clearC=%d clearZ=%d zbase%u", tregs.values[XE_GPU_REG_RB_COPY_DEST_BASE],
+                       cc.copy_src_select >= 4 ? 'Z' : 'C', base, unsigned(si.surface_pitch),
+                       1u << unsigned(si.msaa_samples), unsigned(dp.copy_dest_pitch),
+                       unsigned(dp.copy_dest_height), unsigned(cc.copy_command),
+                       int(cc.color_clear_enable), int(cc.depth_clear_enable),
+                       unsigned(tregs.Get<reg::RB_DEPTH_INFO>().depth_base));
+    }
+    bool resolved = render_target_cache_->Resolve(*memory_, *shared_memory_, *texture_cache_,
+                                                  written_address, written_length);
+    if (ac6_prof) {
+      g_ac6_gpu_profiler.MarkDetail(deferred_command_list_, kAc6ProfBetween);
+    }
+    return resolved;
   }
   return IssueCopy_ReadbackResolvePath();
 }
@@ -3825,6 +4288,10 @@ void D3D12CommandProcessor::CheckSubmissionFence(uint64_t await_submission) {
     return;
   }
 
+  if (g_ac6_gpu_profiler.initialized) {
+    g_ac6_gpu_profiler.Completed(submission_completed_);
+  }
+
   // Reclaim command allocators.
   while (command_allocator_submitted_first_) {
     if (command_allocator_submitted_first_->last_usage_submission > submission_completed_) {
@@ -3923,6 +4390,21 @@ void D3D12CommandProcessor::LogDeviceRemovalDiagnostics(ID3D12Device* device, HR
   }
 }
 
+bool D3D12CommandProcessor::Ac6GpuProfileActive() const {
+  return g_ac6_gpu_profiler.initialized && !g_ac6_gpu_profiler.failed;
+}
+
+void D3D12CommandProcessor::Ac6GpuProfileMark(uint64_t key, const char* name) {
+  if (!Ac6GpuProfileActive()) {
+    return;
+  }
+  if (name) {
+    g_ac6_gpu_profiler.Name(key, name);
+    g_ac6_gpu_profiler.Count(std::string(name).substr(0, 8) == "transfer" ? "transferencias de render target" : "marcas externas");
+  }
+  g_ac6_gpu_profiler.MarkDetail(deferred_command_list_, key);
+}
+
 bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
 #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
   SCOPE_profile_cpu_f("gpu");
@@ -3976,6 +4458,12 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
     // end of the submission (when async pipeline creation requests are
     // fulfilled).
     deferred_command_list_.Reset();
+
+    if (g_ac6_gpu_profiler.Enabled() &&
+        g_ac6_gpu_profiler.Init(device, GetD3D12Provider().GetDirectQueue())) {
+      g_ac6_gpu_profiler.BeginSubmission();
+      g_ac6_gpu_profiler.Mark(deferred_command_list_, kAc6ProfBetween);
+    }
 
     // Reset cached state of the command list.
     ff_viewport_update_needed_ = true;
@@ -4100,6 +4588,11 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
     // destroyed between frames.
     SubmitBarriers();
 
+    if (g_ac6_gpu_profiler.initialized) {
+      g_ac6_gpu_profiler.Mark(deferred_command_list_, kAc6ProfEnd);
+      g_ac6_gpu_profiler.EndSubmission(deferred_command_list_, submission_current_);
+    }
+
     ID3D12CommandQueue* direct_queue = provider.GetDirectQueue();
 
     // Submit the deferred command list.
@@ -4150,6 +4643,9 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
       pix_capturing_ = false;
     }
     frame_open_ = false;
+    if (g_ac6_gpu_profiler.initialized && !g_ac6_gpu_profiler.failed) {
+      g_ac6_gpu_profiler.FrameEnd();
+    }
     // Submission already closed now, so minus 1.
     closed_frame_submissions_[(frame_current_++) % kQueueFrames] = submission_current_ - 1;
 
@@ -5006,6 +5502,17 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
   }
 
   assert_true(sampler_count_vertex + sampler_count_pixel <= kSamplerHeapSize);
+
+  // AC6Recomp: la remasterización cambia el recurso (y sus descriptores) de una textura sin cambiar
+  // su clave; las claves de SRV no lo detectan, así que se fuerza a reescribir los descriptores.
+  const uint64_t srv_descriptor_generation = texture_cache_->srv_descriptor_generation();
+  if (srv_descriptor_generation != current_srv_descriptor_generation_) {
+    current_srv_descriptor_generation_ = srv_descriptor_generation;
+    cbuffer_binding_descriptor_indices_vertex_.up_to_date = false;
+    cbuffer_binding_descriptor_indices_pixel_.up_to_date = false;
+    bindful_textures_written_vertex_ = false;
+    bindful_textures_written_pixel_ = false;
+  }
 
   if (bindless_resources_used_) {
     //
