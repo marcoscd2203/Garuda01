@@ -95,6 +95,14 @@ static constexpr DeclUsageLocation USAGE_LOCATIONS[] =
     { DeclUsage::TexCoord, 6, 14 },
     { DeclUsage::TexCoord, 7, 15 },
     { DeclUsage::Position, 1, 15 },
+    // AC6Recomp: entradas que el original no tenía (sin ubicación, DXC no compila).
+    { DeclUsage::Normal, 1, 16 },
+    { DeclUsage::Tangent, 1, 17 },
+    { DeclUsage::Binormal, 1, 18 },
+    { DeclUsage::Color, 2, 19 },
+    { DeclUsage::Color, 3, 20 },
+    { DeclUsage::BlendIndices, 1, 21 },
+    { DeclUsage::BlendWeight, 1, 22 },
 };
 
 static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
@@ -645,9 +653,11 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
 
             default:
             {
+                // AC6Recomp: exportaciones sin interpolador en la tabla (tamaño de punto, etc.)
+                // van a una variable local; antes se leía un iterador inválido.
                 auto findResult = interpolators.find(instr.vectorDest);
-                assert(findResult != interpolators.end());
-                exportRegister = findResult->second;
+                exportRegister = findResult != interpolators.end() ? std::string_view(findResult->second)
+                                                                   : std::string_view("oUnused");
                 break;
             }
             }
@@ -1134,6 +1144,17 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     constantTableData = reinterpret_cast<const uint8_t*>(&constantTableContainer->constantTable);
 
     out += "#ifdef __spirv__\n\n";
+    // AC6Recomp: los fetch sin nombre en la tabla (p. ej. texturas de vértices en s16-s31) usan sN.
+    // 32 ranuras por dimensión (128 bytes); constantes compartidas desde +512.
+    for (uint32_t slot = 0; slot < 32; slot++)
+    {
+        for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
+            println("#define s{}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
+                slot, TEXTURE_DIMENSIONS[j], j * 128 + slot * 4);
+        println("#define s{}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
+            slot, std::size(TEXTURE_DIMENSIONS) * 128 + slot * 4);
+    }
+    out += "\n";
 
 #ifdef UNLEASHED_RECOMP
     bool isMetaInstancer = false;
@@ -1194,11 +1215,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
             {
                 println("#define {}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
-                    constantName, TEXTURE_DIMENSIONS[j], j * 64 + constantInfo->registerIndex * 4);
+                    constantName, TEXTURE_DIMENSIONS[j], j * 128 + constantInfo->registerIndex * 4);
             }
 
             println("#define {}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
-                constantName, std::size(TEXTURE_DIMENSIONS) * 64 + constantInfo->registerIndex * 4);
+                constantName, std::size(TEXTURE_DIMENSIONS) * 128 + constantInfo->registerIndex * 4);
 
             samplers.emplace(constantInfo->registerIndex, constantName);
             break;
@@ -1323,6 +1344,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     {
         auto vertexShader = reinterpret_cast<const VertexShader*>(shader);
         uint32_t declaredInputs[16]{};  // AC6Recomp: un bit por índice de uso ya declarado
+        uint32_t extraInputLocation = 23;  // AC6Recomp: ubicaciones fuera de USAGE_LOCATIONS
         for (uint32_t i = 0; i < vertexShader->vertexElementCount; i++)
         {
             union
@@ -1355,14 +1377,19 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
             out += '\t';
 
+            bool locationFound = false;
             for (auto& usageLocation : USAGE_LOCATIONS)
             {
                 if (usageLocation.usage == vertexElement.usage && usageLocation.usageIndex == vertexElement.usageIndex)
                 {
+                    locationFound = true;
                     print("[[vk::location({})]] ", usageLocation.location);
                     break;
                 }
             }
+            // AC6Recomp: cualquier otra entrada va después de la tabla, en orden de aparición.
+            if (!locationFound)
+                print("[[vk::location({})]] ", extraInputLocation++);
 
             println("in {0} i{1}{2} : {3}{2},", usageType, USAGE_VARIABLES[uint32_t(vertexElement.usage)],
                 uint32_t(vertexElement.usageIndex), USAGE_SEMANTICS[uint32_t(vertexElement.usage)]);
@@ -1386,6 +1413,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
     out += ")\n";
     out += "{\n";
+    out += "\tfloat4 oUnused = 0.0;\n";  // AC6Recomp: destino de exportaciones desconocidas
 
 #ifdef UNLEASHED_RECOMP
     if (hasMtxProjection)

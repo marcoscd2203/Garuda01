@@ -42,7 +42,7 @@ namespace {
 
 // Versión de nuestra copia del traductor: cambia el nombre de los ficheros de la caché cuando
 // cambia lo que se genera (2: interpolantes ampliados, entradas sin repetir, 64 registros).
-constexpr int kTranslatorVersion = 2;
+constexpr int kTranslatorVersion = 4;
 
 // shader_common.h de XenosRecomp como texto (lo genera CMake).
 constexpr const char kCommonInclude[] =
@@ -210,7 +210,9 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
     std::string errors;
     bool translated = false;
     try {
-      recompiler.recompile(job.blob.data(), kCommonInclude);
+      static const std::string vertex_include = std::string("#define AC6_VERTEX_STAGE\n") + kCommonInclude;
+      recompiler.recompile(job.blob.data(), job.pixel ? std::string_view(kCommonInclude)
+                                                      : std::string_view(vertex_include));
       translated = true;
     } catch (const std::exception& e) {
       errors = e.what();
