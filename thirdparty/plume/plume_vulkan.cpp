@@ -175,6 +175,10 @@ namespace plume {
             return VK_FORMAT_D32_SFLOAT;
         case RenderFormat::D32_FLOAT_S8_UINT:
             return VK_FORMAT_D32_SFLOAT_S8_UINT;
+        case RenderFormat::R10G10B10A2_UNORM:  // AC6Recomp
+            return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+        case RenderFormat::D24_UNORM_S8_UINT:  // AC6Recomp
+            return VK_FORMAT_D24_UNORM_S8_UINT;
         case RenderFormat::R32_FLOAT:
             return VK_FORMAT_R32_SFLOAT;
         case RenderFormat::R32_UINT:

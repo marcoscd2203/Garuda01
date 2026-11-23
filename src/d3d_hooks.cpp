@@ -793,7 +793,7 @@ PPC_FUNC_IMPL(rex_sub_821E2380) {
     }
 
     ac6::native::ShadowOnClear(ctx.r3.u32, ctx.r4.u32, ctx.r6.u32, base);
-    ac6::vk::OnClear(ctx.r3.u32, ctx.r4.u32, ctx.r6.u32, ctx.r7.u32, static_cast<float>(ctx.f1.f64),
+    ac6::vk::OnClear(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, static_cast<float>(ctx.f1.f64),
                      ctx.r8.u32, base);
     __imp__rex_sub_821E2380(ctx, base);
 }

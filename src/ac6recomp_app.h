@@ -92,7 +92,8 @@ class Ac6recompApp : public rex::ReXApp {
             ::ac6::vk::OnFrameEnd();
         });
         // AC6 Vulkan: renderer propio (ac6_vk_renderer; documentos/PLAN-VULKAN.md).
-        ::ac6::vk::Initialize(dynamic_cast<rex::graphics::GraphicsSystem*>(graphics_sys));
+        ::ac6::vk::Initialize(dynamic_cast<rex::graphics::GraphicsSystem*>(graphics_sys),
+                             runtime()->memory());
         REXLOG_INFO("Ac6recompApp: Native frame boundary callback registered");
         // AC6Recomp: capturas periódicas para las pruebas (ac6_screenshot_dir).
         ::ac6::autotest::StartScreenshotThread(graphics_sys->presenter());
