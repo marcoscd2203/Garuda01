@@ -226,6 +226,11 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
                                                                guest_tick_frequency]() {
         uint64_t last_frame_time = chrono::Clock::QueryGuestTickCount();
         while (vsync_worker_running_) {
+          // AC6Recomp: sin vblanks mientras el título termina (fallo al cerrar).
+          if (kernel_state_ && kernel_state_->title_terminating()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+          }
           uint64_t current_time = chrono::Clock::QueryGuestTickCount();
           uint64_t interval_ticks = REXCVAR_GET(guest_vblank_sync_to_refresh)
                                         ? vsync_interval_ticks
@@ -275,16 +280,18 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
 }
 
 void GraphicsSystem::Shutdown() {
-  if (command_processor_) {
-    EndTracing();
-    command_processor_->Shutdown();
-    command_processor_.reset();
-  }
-
+  // AC6Recomp: el hilo VSync usa command_processor_ (MarkVblank); se para antes de destruirlo.
+  // En el orden original fallaba al cerrar (acceso a un procesador de comandos ya liberado).
   if (vsync_worker_thread_) {
     vsync_worker_running_ = false;
     vsync_worker_thread_->Wait(0, 0, 0, nullptr);
     vsync_worker_thread_.reset();
+  }
+
+  if (command_processor_) {
+    EndTracing();
+    command_processor_->Shutdown();
+    command_processor_.reset();
   }
 
   if (presenter_) {
@@ -421,6 +428,10 @@ bool GraphicsSystem::GetLastSwapSubmission(system::GraphicsSwapSubmission* out_s
 
 void GraphicsSystem::DispatchInterruptCallback(uint32_t source, uint32_t cpu) {
   if (!interrupt_callback_) {
+    return;
+  }
+  // AC6Recomp: con el título terminando, el callback del juego ya no existe (fallo al cerrar).
+  if (kernel_state_ && kernel_state_->title_terminating()) {
     return;
   }
 

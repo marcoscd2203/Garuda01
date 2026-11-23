@@ -57,6 +57,7 @@ set(AC6RECOMP_SOURCES
     src/ac6_native_state.cpp
     src/ac6_native_surfaces.cpp
     src/vk/ac6_vk.cpp
+    src/vk/ac6_vk_base.cpp
     src/ac6_native_graphics.cpp
     src/ac6_native_graphics_overlay.cpp
     src/ac6_backend_fixes/ac6_backend_capture_bridge.cpp
@@ -86,6 +87,21 @@ else()
 endif()
 
 rexglue_setup_target(ac6recomp)
+
+# AC6 Vulkan (documentos/PLAN-VULKAN.md): bibliotecas MIT del renderer propio.
+# plume (renderbag): solo la parte Vulkan, con el volk y el VMA que ya compila el SDK.
+add_library(ac6_plume STATIC thirdparty/plume/plume_vulkan.cpp)
+target_include_directories(ac6_plume PUBLIC thirdparty/plume)
+target_compile_definitions(ac6_plume PUBLIC AC6_PLUME_SHARED_LOADERS PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(ac6_plume PUBLIC volk::volk GPUOpen::VulkanMemoryAllocator Vulkan::Headers)
+target_compile_options(ac6_plume PRIVATE -w)
+# XenosRecomp (hedge-dev): el traductor de microcódigo Xenos a HLSL, como biblioteca.
+add_library(ac6_xenosrecomp STATIC thirdparty/xenosrecomp/XenosRecomp/shader_recompiler.cpp)
+target_include_directories(ac6_xenosrecomp PUBLIC thirdparty/xenosrecomp/XenosRecomp)
+target_precompile_headers(ac6_xenosrecomp PRIVATE src/vk/xenos_pch.h)
+target_link_libraries(ac6_xenosrecomp PUBLIC fmt::fmt xxhash)
+target_compile_options(ac6_xenosrecomp PRIVATE -w -Wno-switch -fms-extensions)
+target_link_libraries(ac6recomp PRIVATE ac6_plume ac6_xenosrecomp)
 
 if(TARGET amd_fidelityfx_dx12)
     # La DLL se carga al primer uso: sin ella el juego arranca y solo falta FSR 3.1.

@@ -311,6 +311,13 @@ void CommandProcessor::WorkerThreadMain() {
       fn();
     }
 
+    // AC6Recomp: con el título terminando (TerminateTitle) no se ejecuta más PM4: sus hilos y objetos
+    // se están destruyendo y ejecutarlo fallaba al cerrar. Solo se atienden las llamadas pendientes.
+    if (kernel_state_ && kernel_state_->title_terminating()) {
+      rex::thread::Wait(write_ptr_index_event_.get(), true, std::chrono::milliseconds(5));
+      continue;
+    }
+
     uint32_t write_ptr_index = write_ptr_index_.load();
     if (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index) {
       SCOPE_profile_cpu_i("gpu", "rex::graphics::CommandProcessor::Stall");

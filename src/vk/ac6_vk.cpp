@@ -490,6 +490,7 @@ void Destroy(Renderer& r) {
 }  // namespace
 
 void Initialize(rex::graphics::GraphicsSystem* graphics_system) {
+  ProbeBase();
   const std::string mode = REXCVAR_GET(ac6_vk_renderer);
   if (mode == "off" || mode.empty()) return;
   if (mode != "sombra") {

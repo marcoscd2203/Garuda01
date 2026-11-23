@@ -22,6 +22,8 @@ void Initialize(rex::graphics::GraphicsSystem* graphics_system);
 // Antes de destruir el sistema gráfico (OnShutdown).
 void Shutdown();
 bool Active();
+// Paso 3: sonda de la base plume + XenosRecomp (cvar ac6_vk_probe; ac6_vk_base.cpp).
+void ProbeBase();
 
 // Hilo del juego.
 void OnDraw(uint32_t device, const uint8_t* base);

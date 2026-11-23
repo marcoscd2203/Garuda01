@@ -265,6 +265,9 @@ class KernelState {
   // Terminates a title: Unloads all modules, and kills all guest threads.
   // This DOES NOT RETURN if called from a guest thread!
   void TerminateTitle();
+  // AC6Recomp: true desde que empieza TerminateTitle. Los hilos del host (VSync) dejan entonces de
+  // llamar al código del juego, cuyos hilos y objetos se están destruyendo.
+  bool title_terminating() const { return title_terminating_.load(std::memory_order_acquire); }
 
   void RegisterThread(XThread* thread);
   void UnregisterThread(XThread* thread);
@@ -346,6 +349,7 @@ class KernelState {
   std::vector<object_ref<KernelModule>> kernel_modules_;
   std::vector<object_ref<UserModule>> user_modules_;
   std::vector<TerminateNotification> terminate_notifications_;
+  std::atomic<bool> title_terminating_{false};
 
   uint32_t kernel_guest_globals_ = 0;
 

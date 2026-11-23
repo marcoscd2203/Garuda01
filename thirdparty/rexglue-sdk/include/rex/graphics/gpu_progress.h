@@ -14,6 +14,10 @@ namespace rex::graphics::gpu_progress {
 
 inline std::atomic<uint32_t> sequence{0};
 inline std::atomic<uint32_t> waiters{0};
+// Desde TerminateTitle: nadie se registra para esperar ni se despierta a nadie. Hace falta porque
+// TerminateThread sobre un hilo dormido en WaitOnAddress deja su nodo (en su pila, ya liberada) en
+// la lista de espera de Windows, y el siguiente WakeByAddressAll fallaba en ntdll al cerrar.
+inline std::atomic<bool> stopping{false};
 
 // Estadísticas de la espera (las lee y pone a cero el registro del juego).
 inline std::atomic<uint64_t> waits{0};

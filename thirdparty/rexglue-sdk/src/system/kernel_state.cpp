@@ -22,6 +22,9 @@
 #include <rex/kernel/xboxkrnl/threading.h>
 #include <rex/system/kernel_module.h>
 #include <rex/system/kernel_state.h>
+#include <rex/graphics/gpu_progress.h>
+#include <chrono>
+#include <thread>
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/user_module.h>
 #include <rex/system/xevent.h>
@@ -672,6 +675,13 @@ void KernelState::UnloadUserModule(const object_ref<UserModule>& module, bool ca
 
 void KernelState::TerminateTitle() {
   REXSYS_DEBUG("KernelState::TerminateTitle");
+  title_terminating_.store(true, std::memory_order_release);
+  // AC6Recomp: antes de matar hilos, que ninguno quede dormido en WaitOnAddress (ver gpu_progress.h).
+  // Las esperas duran como mucho unos milisegundos; se dan hasta 100 ms para que salgan.
+  graphics::gpu_progress::stopping.store(true, std::memory_order_release);
+  for (int i = 0; i < 100 && graphics::gpu_progress::waiters.load(std::memory_order_acquire); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
   auto global_lock = global_critical_region_.Acquire();
 
   // Call terminate routines.
