@@ -363,6 +363,15 @@ PPC_EXTERN_FUNC(__imp__rex_sub_821DCB08);  // SetSamplerState_MipLevel
 PPC_EXTERN_FUNC(__imp__rex_sub_821DCB88);  // SetSamplerState_A
 PPC_EXTERN_FUNC(__imp__rex_sub_821DBAF8);  // SetShaderGPRAlloc
 PPC_EXTERN_FUNC(__imp__rex_sub_821E2380);  // Clear
+PPC_EXTERN_FUNC(__imp__rex_sub_821F03B0);  // Swap
+PPC_EXTERN_FUNC(__imp__rex_sub_821E4630);  // BeginTiling
+PPC_EXTERN_FUNC(__imp__rex_sub_821E4AD0);  // EndTiling
+PPC_EXTERN_FUNC(__imp__rex_sub_821E64A8);  // espera a la GPU
+PPC_EXTERN_FUNC(__imp__rex_sub_821EB8B8);  // gamma
+PPC_EXTERN_FUNC(__imp__rex_sub_821EB998);  // gamma PWL
+PPC_EXTERN_FUNC(__imp__rex_sub_821DE508);  // init VS
+PPC_EXTERN_FUNC(__imp__rex_sub_821DE2D0);  // init PS
+PPC_EXTERN_FUNC(__imp__rex_sub_821DEED0);  // quads en línea
 PPC_EXTERN_FUNC(__imp__rex_sub_821E10C8);  // SetTextureFetchConstant
 PPC_EXTERN_FUNC(__imp__rex_sub_821E2BB8);  // Resolve
 
@@ -390,7 +399,7 @@ PPC_FUNC_IMPL(rex_sub_821DEF18) {
     ac6::d3dcensus::OnDraw(1, census_device, census_prim, index_count, base);
     ac6::native::OnGuestDraw(census_device, census_prim, true, start, index_count, base);
     ac6::native::ShadowOnDraw(census_device, base);
-    ac6::vk::OnDraw(census_device, base);
+    ac6::vk::OnDraw(census_device, census_prim, true, start, index_count, base);
 }
 
 // D3DDevice_DrawIndexedVertices_Shared (0x821DF300)
@@ -417,7 +426,7 @@ PPC_FUNC_IMPL(rex_sub_821DF300) {
     ac6::d3dcensus::OnDraw(2, census_device, census_prim, index_count, base);
     ac6::native::OnGuestDraw(census_device, census_prim, true, start, index_count, base);
     ac6::native::ShadowOnDraw(census_device, base);
-    ac6::vk::OnDraw(census_device, base);
+    ac6::vk::OnDraw(census_device, census_prim, true, start, index_count, base);
 }
 
 // D3DDevice_SetTexture (0x821DD0A8)
@@ -572,11 +581,16 @@ PPC_FUNC_IMPL(rex_sub_821E2BB8) {
     }
 
     const uint32_t resolve_device = ctx.r3.u32, resolve_flags = ctx.r4.u32,
-                   resolve_dest = ctx.r6.u32;
+                   resolve_dest = ctx.r6.u32, resolve_rect = ctx.r5.u32,
+                   resolve_clear_color = ctx.r10.u32;
+    const float resolve_z = static_cast<float>(ctx.f1.f64);
+    // ClearStencil es el 9.º argumento entero: va en la pila del llamador (r1+0x5C).
+    const uint32_t resolve_stencil = PPC_LOAD_U32(ctx.r1.u32 + 0x5C);
     __imp__rex_sub_821E2BB8(ctx, base);
     ac6::native::OnGuestResolve(resolve_device, resolve_flags, resolve_dest, base);
     ac6::native::ShadowOnResolve(resolve_device, resolve_flags, base);
-    ac6::vk::OnResolve(resolve_device, resolve_flags, resolve_dest, base);
+    ac6::vk::OnResolve(resolve_device, resolve_flags, resolve_rect, resolve_dest,
+                       resolve_clear_color, resolve_z, resolve_stencil, base);
 }
 
 // D3DDevice_DrawPrimitive (0x821DEA48)
@@ -605,7 +619,7 @@ PPC_FUNC_IMPL(rex_sub_821DEA48) {
     ac6::d3dcensus::OnDraw(3, census_device, census_prim, vertex_count, base);
     ac6::native::OnGuestDraw(census_device, census_prim, false, 0, vertex_count, base);
     ac6::native::ShadowOnDraw(census_device, base);
-    ac6::vk::OnDraw(census_device, base);
+    ac6::vk::OnDraw(census_device, census_prim, false, 0, vertex_count, base);
 }
 
 // D3DDevice_SetStreamSource (0x821DC538)
@@ -797,6 +811,76 @@ PPC_FUNC_IMPL(rex_sub_821E2380) {
                      ctx.r8.u32, base);
     __imp__rex_sub_821E2380(ctx, base);
 }
+
+// ---------------------------------------------------------------------------------------------
+// AC6 Vulkan, paso 7 (PENDIENTES.md del entorno Vulkan): ganchos que faltaban para el renderer
+// propio. Solo avisan a ac6::vk y llaman a la función original.
+
+// D3DDevice_Swap: r3=pDevice, r4=pFrontBuffer, r5=parámetros del escalador.
+PPC_FUNC_IMPL(rex_sub_821F03B0) {
+    PPC_FUNC_PROLOGUE();
+    const uint32_t device = ctx.r3.u32, front = ctx.r4.u32;
+    __imp__rex_sub_821F03B0(ctx, base);
+    ac6::vk::OnSwap(device, front, base);
+}
+
+// D3DDevice_BeginTiling: r4=Flags, r5=Count, r6=pTileRects, r7=pClearColor, f1=ClearZ.
+PPC_FUNC_IMPL(rex_sub_821E4630) {
+    PPC_FUNC_PROLOGUE();
+    ac6::vk::OnBeginTiling(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32,
+                           static_cast<float>(ctx.f1.f64), base);
+    __imp__rex_sub_821E4630(ctx, base);
+}
+
+// D3DDevice_EndTiling: r4=ResolveFlags, r5=pResolveRects, r6=pDestTexture, r7=pClearColor, f1=ClearZ.
+PPC_FUNC_IMPL(rex_sub_821E4AD0) {
+    PPC_FUNC_PROLOGUE();
+    ac6::vk::OnEndTiling(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32,
+                         static_cast<float>(ctx.f1.f64), base);
+    __imp__rex_sub_821E4AD0(ctx, base);
+}
+
+// Espera de D3D a que la GPU vacíe su trabajo: r3=pDevice.
+PPC_FUNC_IMPL(rex_sub_821E64A8) {
+    PPC_FUNC_PROLOGUE();
+    ac6::vk::OnGpuWait(ctx.r3.u32);
+    __imp__rex_sub_821E64A8(ctx, base);
+}
+
+// Rampas de gamma: r3=pDevice, r4=rampa (0x821EB8B8 normal, 0x821EB998 PWL).
+PPC_FUNC_IMPL(rex_sub_821EB8B8) {
+    PPC_FUNC_PROLOGUE();
+    ac6::vk::OnGamma(ctx.r3.u32, false, ctx.r4.u32);
+    __imp__rex_sub_821EB8B8(ctx, base);
+}
+PPC_FUNC_IMPL(rex_sub_821EB998) {
+    PPC_FUNC_PROLOGUE();
+    ac6::vk::OnGamma(ctx.r3.u32, true, ctx.r4.u32);
+    __imp__rex_sub_821EB998(ctx, base);
+}
+
+// Inicialización de objetos shader: r3=objeto, r4=microcódigo (VS lo guarda en +32, PS en +24).
+PPC_FUNC_IMPL(rex_sub_821DE508) {
+    PPC_FUNC_PROLOGUE();
+    const uint32_t object = ctx.r3.u32, function = ctx.r4.u32;
+    __imp__rex_sub_821DE508(ctx, base);
+    ac6::vk::OnShaderCreate(false, object, function, base);
+}
+PPC_FUNC_IMPL(rex_sub_821DE2D0) {
+    PPC_FUNC_PROLOGUE();
+    const uint32_t object = ctx.r3.u32, function = ctx.r4.u32;
+    __imp__rex_sub_821DE2D0(ctx, base);
+    ac6::vk::OnShaderCreate(true, object, function, base);
+}
+
+// Quads en línea (menús): r3=pDevice, r5=número de vértices, r6=vértices de 20 bytes. Llama a
+// 0x821DEA48 (lista de quads) y copia los vértices al anillo.
+PPC_FUNC_IMPL(rex_sub_821DEED0) {
+    PPC_FUNC_PROLOGUE();
+    ac6::vk::OnInlineQuads(ctx.r3.u32, ctx.r5.u32, ctx.r6.u32);
+    __imp__rex_sub_821DEED0(ctx, base);
+}
+
 
 // D3DDevice_SetTextureFetchConstant (0x821E10C8)
 // r3=pDevice, r4=Register, r5=pTexture

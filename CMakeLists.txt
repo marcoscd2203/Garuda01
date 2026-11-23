@@ -58,6 +58,8 @@ set(AC6RECOMP_SOURCES
     src/ac6_native_surfaces.cpp
     src/vk/ac6_vk.cpp
     src/vk/ac6_vk_base.cpp
+    src/vk/ac6_vk_debug.cpp
+    src/vk/ac6_vk_shaders.cpp
     src/ac6_native_graphics.cpp
     src/ac6_native_graphics_overlay.cpp
     src/ac6_backend_fixes/ac6_backend_capture_bridge.cpp
@@ -102,6 +104,20 @@ target_precompile_headers(ac6_xenosrecomp PRIVATE src/vk/xenos_pch.h)
 target_link_libraries(ac6_xenosrecomp PUBLIC fmt::fmt xxhash)
 target_compile_options(ac6_xenosrecomp PRIVATE -w -Wno-switch -fms-extensions)
 target_link_libraries(ac6recomp PRIVATE ac6_plume ac6_xenosrecomp)
+# Paso 10: shader_common.h de XenosRecomp como texto para el traductor dentro del juego, y DXC
+# (dxcompiler.dll del SDK de Vulkan, cargada en tiempo de ejecución) con su cabecera del SDK.
+file(READ thirdparty/xenosrecomp/XenosRecomp/shader_common.h AC6_XENOS_COMMON)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/ac6_vk_gen/ac6_xenos_common.inc.tmp
+     "R\"AC6XENOS(${AC6_XENOS_COMMON})AC6XENOS\"
+")
+configure_file(${CMAKE_CURRENT_BINARY_DIR}/ac6_vk_gen/ac6_xenos_common.inc.tmp
+               ${CMAKE_CURRENT_BINARY_DIR}/ac6_vk_gen/ac6_xenos_common.inc COPYONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             thirdparty/xenosrecomp/XenosRecomp/shader_common.h)
+target_include_directories(ac6recomp PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/ac6_vk_gen
+                           thirdparty/rexglue-sdk/thirdparty/dxc/include)
+set_source_files_properties(src/vk/ac6_vk_shaders.cpp PROPERTIES COMPILE_OPTIONS
+                            "-fms-extensions;-Wno-switch;-Wno-unused-function")
 
 if(TARGET amd_fidelityfx_dx12)
     # La DLL se carga al primer uso: sin ella el juego arranca y solo falta FSR 3.1.

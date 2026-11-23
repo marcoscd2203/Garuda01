@@ -12,6 +12,8 @@
 // Garuda.exe antes de arrancar el juego, escribe un informe con la huella de cada superficie y sale.
 
 #include "ac6_vk.h"
+#include "ac6_vk_debug.h"
+#include "ac6_vk_shaders.h"
 
 #include "../ac6_native_state.h"
 
@@ -28,6 +30,8 @@
 
 #include <algorithm>
 #include <array>
+#include <unordered_set>
+#include <bit>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -85,7 +89,29 @@ struct SurfKey {
   bool operator==(const SurfKey& o) const { return Tie() == o.Tie(); }
 };
 
-enum class CmdType : uint8_t { kBind, kClear, kResolve, kFrame };
+// kFrame: frontera de cuadro del SDK (salta ~2 veces por cuadro; solo cuenta si el juego aún no
+// ha llamado a Swap). kSwap: D3DDevice_Swap, el cuadro real (paso 7).
+enum class CmdType : uint8_t {
+  kBind, kClear, kResolve, kFrame,
+  kSwap, kTilingBegin, kTilingEnd, kGpuWait, kGamma, kShader, kInlineQuads,
+  kDraw  // paso 9: un draw con su instantánea de estado (payload)
+};
+
+constexpr uint32_t kNoPayload = 0xFFFFFFFFu;
+
+// Paso 9: instantánea de estado de un draw en el payload (palabras). Las 4 primeras van en el
+// orden del anfitrión; el resto, registros tal cual están en el dispositivo (big-endian).
+enum StateWord : uint32_t {
+  kStateVertexShader,  // objeto VS del dispositivo (+0x3190)
+  kStatePixelShader,   // objeto PS (+0x318C)
+  kStateIndexBuffer,   // objeto de índices (+0x308C)
+  kStateIndexAddress,  // dirección física de los índices (0 sin índices)
+  kStateHeaderWords
+};
+constexpr uint32_t kStateRegs = kStateHeaderWords;  // registros de contexto (kRegBlocks)
+constexpr uint32_t kStateFetch = kStateRegs + native::kBlockRegisterCount;  // 0x4800-0x48BF
+constexpr uint32_t kStateWords = kStateFetch + native::kFetchConstants.count;
+constexpr uint32_t kConstWords = native::kAluConstants.count;  // 0x4000-0x47FF, big-endian
 
 struct Cmd {
   CmdType type;
@@ -94,6 +120,15 @@ struct Cmd {
   uint32_t flags = 0, color = 0, stencil = 0, rect_count = 0;
   float z = 0.0f;
   int32_t rects[kMaxClearRects][4] = {};  // D3DRECT del juego: x1, y1, x2, y2
+  // Argumentos crudos de los ganchos del paso 7 (ver On* en ac6_vk.h).
+  uint32_t a = 0, b = 0, c = 0;
+  // Paso 8: color de borrado en coma flotante (D3DVECTOR4 de Resolve y BeginTiling: x=R, y=G,
+  // z=B, w=A); si float_color es 0 se usa el D3DCOLOR empaquetado de `color`.
+  float fcolor[4] = {};
+  uint32_t float_color = 0;
+  // Paso 9 (kDraw): posición de la instantánea en el payload del lote y de las constantes ALU
+  // si cambiaron desde el draw anterior (kNoPayload si no).
+  uint32_t payload = kNoPayload, const_payload = kNoPayload;
 };
 
 static_assert(std::is_trivially_copyable_v<Cmd>);
@@ -101,13 +136,14 @@ static_assert(std::is_trivially_copyable_v<Cmd>);
 // Formato de captura (.ac6vk): cabecera, memoria física (si la hay) y los Cmd tal cual.
 struct CaptureHeader {
   char magic[8] = {'A', 'C', '6', 'V', 'K', 'C', 'A', 'P'};
-  uint32_t version = 1;
+  uint32_t version = 4;  // 2: tipos del paso 7; 3: colores de borrado (paso 8); 4: estado (paso 9)
   uint32_t cmd_size = sizeof(Cmd);
   uint32_t frames = 0;
   uint32_t has_memory = 0;
   uint64_t memory_size = 0;
   uint64_t cmd_count = 0;
   double scale = 1.0;  // ac6_vk_scale al capturar (informativo)
+  uint64_t payload_words = 0;  // paso 9: palabras del payload, tras los Cmd
 };
 constexpr uint64_t kPhysicalMemorySize = 512ull * 1024 * 1024;
 
@@ -115,6 +151,8 @@ std::string Describe(const SurfKey& k) {
   return fmt::format("{} b{} p{} h{} {}x f{}", k.depth ? "Z" : "C", k.base, k.pitch, k.height,
                      1u << k.samples, k.format);
 }
+
+uint32_t Swap32(uint32_t v) { return _byteswap_ulong(v); }
 
 uint32_t U32(const uint8_t* base, uint32_t a) {
   return rex::memory::load_and_swap<uint32_t>(base + a);
@@ -153,12 +191,15 @@ void ReadBound(uint32_t device, const uint8_t* base, Cmd& c) {
 std::mutex g_queue_mutex;
 std::condition_variable g_queue_cv;
 std::vector<Cmd> g_queue;
+std::vector<uint32_t> g_payload;  // paso 9: instantáneas de los Cmd de g_queue (mismo lote)
 bool g_stop = false;
 std::atomic<bool> g_active{false};
 std::atomic<uint64_t> g_draws{0}, g_dropped{0};
 // Último enlace encolado (para no encolar uno por draw).
 Cmd g_last_bind{CmdType::kBind};
 bool g_have_last_bind = false;
+std::atomic<bool> g_swap_seen{false};
+std::atomic<bool> g_force_consts{false};  // paso 9: el próximo draw manda las constantes enteras  // el juego ya llama a Swap: el cuadro lo marca Swap
 
 // Captura (hilo del juego y de la frontera de cuadro; protegida por g_queue_mutex).
 struct CaptureState {
@@ -168,23 +209,42 @@ struct CaptureState {
   bool on = false, done = false;
   std::chrono::steady_clock::time_point start_time;
   std::vector<Cmd> cmds;
+  std::vector<uint32_t> payload;
   std::vector<uint8_t> memory;
 };
 CaptureState g_cap;
 rex::memory::Memory* g_memory = nullptr;
 std::thread g_cap_writer;
 
-void Push(const Cmd& c) {
+// Añade un trozo al payload y devuelve su posición.
+uint32_t AppendPayload(std::vector<uint32_t>& v, const uint32_t* data, uint32_t words) {
+  const uint32_t at = uint32_t(v.size());
+  v.insert(v.end(), data, data + words);
+  return at;
+}
+
+// Encola una orden; `state` y `consts` (paso 9) son su instantánea y sus constantes ALU, que van
+// al payload del lote (y al de la captura, con las posiciones de la captura).
+void Push(const Cmd& c, const uint32_t* state = nullptr, uint32_t state_words = 0,
+          const uint32_t* consts = nullptr, uint32_t const_words = 0) {
   {
     std::lock_guard lock(g_queue_mutex);
-    if (g_cap.on) g_cap.cmds.push_back(c);
+    if (g_cap.on) {
+      Cmd k = c;
+      if (state) k.payload = AppendPayload(g_cap.payload, state, state_words);
+      if (consts) k.const_payload = AppendPayload(g_cap.payload, consts, const_words);
+      g_cap.cmds.push_back(k);
+    }
     if (g_queue.size() >= kMaxQueue) {
       g_dropped.fetch_add(1, std::memory_order_relaxed);
       return;
     }
-    g_queue.push_back(c);
+    Cmd k = c;
+    if (state) k.payload = AppendPayload(g_payload, state, state_words);
+    if (consts) k.const_payload = AppendPayload(g_payload, consts, const_words);
+    g_queue.push_back(k);
   }
-  if (c.type == CmdType::kFrame) g_queue_cv.notify_one();
+  if (c.type == CmdType::kFrame || c.type == CmdType::kSwap) g_queue_cv.notify_one();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -230,6 +290,21 @@ struct Renderer {
   double gpu_ms_sum = 0, gpu_ms_max = 0;
   uint64_t gpu_samples = 0;
   bool report = true;  // informe cada 5 s (no en la reproducción)
+  uint64_t frame_number = 0;  // cuadros enviados desde el inicio
+  bool swap_seen = false;     // el juego llama a Swap: kFrame deja de cerrar cuadros
+  // Paso 7: contadores de la ventana de 5 s.
+  uint64_t swaps = 0, tiling_begins = 0, tiling_ends = 0, tiles = 0, gpu_waits = 0, gammas = 0,
+           vs_created = 0, ps_created = 0, inline_quads = 0, inline_vertices = 0;
+  debug::Breadcrumbs crumbs;  // paso 6: marcas de GPU
+  // Paso 9: estado del draw actual (del payload) y constantes ALU vigentes, ya en el orden del
+  // anfitrión; contadores para el informe.
+  std::array<uint32_t, kStateWords> state{};
+  std::array<uint32_t, kConstWords> consts{};
+  bool have_consts = false;
+  uint64_t state_draws = 0, const_uploads = 0, draws_without_consts = 0, draws_no_shader = 0;
+  uint64_t indexed_draws = 0, draw_primitives = 0;
+  std::unordered_set<uint64_t> shader_pairs;
+  bool lost = false;          // dispositivo perdido: no se graba nada más
   std::chrono::steady_clock::time_point last_report = std::chrono::steady_clock::now();
 
   plume::RenderCommandList& List() { return *slots[slot].list; }
@@ -346,6 +421,11 @@ void ModelWrite(Renderer& r, Image& img) {
 void Retire(Renderer& r, FrameSlot& s) {
   if (!s.submitted) return;
   r.queue->waitForCommandFence(s.fence.get());  // también la reinicia
+  if (const int32_t error = debug::DeviceError(); error && !r.lost) {
+    r.lost = true;
+    REXLOG_ERROR("AC6 VK: error {} del dispositivo (¿perdido?); el renderer propio se detiene. {}",
+                 error, r.crumbs.Report());
+  }
   s.queries->queryResults();
   const uint64_t* ts = s.queries->getResults();  // en nanosegundos
   if (ts[1] >= ts[0]) {
@@ -365,6 +445,9 @@ void BeginFrame(Renderer& r) {
   FrameSlot& s = r.slots[r.slot];
   Retire(r, s);
   s.list->begin();
+  debug::BeginLabel(s.list.get(), fmt::format("AC6 cuadro {}", r.frame_number), 0x3070C0);
+  r.crumbs.BeginSlot(r.slot, r.frame_number);
+  r.crumbs.Begin(s.list.get(), r.slot, "cuadro");
   s.list->resetQueryPool(s.queries.get(), 0, 2);
   s.list->writeTimestamp(s.queries.get(), 0);
   r.recording = true;
@@ -374,6 +457,8 @@ void EndFrame(Renderer& r) {
   FrameSlot& s = r.slots[r.slot];
   s.list->setFramebuffer(nullptr);
   s.list->writeTimestamp(s.queries.get(), 1);
+  r.crumbs.End(s.list.get(), r.slot);
+  debug::EndLabel(s.list.get());
   s.list->end();
   const plume::RenderCommandList* lists[] = {s.list.get()};
   r.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, s.fence.get());
@@ -381,6 +466,7 @@ void EndFrame(Renderer& r) {
   r.recording = false;
   r.slot = (r.slot + 1) % kFrameSlots;
   ++r.frames;
+  ++r.frame_number;
 }
 
 void ClearImage(Renderer& r, Image& img, const Cmd& c, bool clear_depth, bool clear_stencil) {
@@ -404,27 +490,65 @@ void ClearImage(Renderer& r, Image& img, const Cmd& c, bool clear_depth, bool cl
   Transition(r, img, img.key.depth ? plume::RenderTextureLayout::DEPTH_WRITE
                                    : plume::RenderTextureLayout::COLOR_WRITE);
   list.setFramebuffer(img.framebuffer.get());
+  if (r.crumbs.enabled()) r.crumbs.Begin(&list, r.slot, "borrado " + Describe(img.key));
   if (img.key.depth) {
     list.clearDepthStencil(clear_depth, clear_stencil, std::clamp(c.z, 0.0f, 1.0f),
                            c.stencil & 0xFF, n ? rects.data() : nullptr, n);
     ++r.depth_clears;
   } else {
-    const plume::RenderColor v(float((c.color >> 16) & 0xFF) / 255.0f,
-                               float((c.color >> 8) & 0xFF) / 255.0f,
-                               float(c.color & 0xFF) / 255.0f, float(c.color >> 24) / 255.0f);
+    const plume::RenderColor v =
+        c.float_color ? plume::RenderColor(c.fcolor[0], c.fcolor[1], c.fcolor[2], c.fcolor[3])
+                      : plume::RenderColor(float((c.color >> 16) & 0xFF) / 255.0f,
+                                           float((c.color >> 8) & 0xFF) / 255.0f,
+                                           float(c.color & 0xFF) / 255.0f,
+                                           float(c.color >> 24) / 255.0f);
     list.clearColor(0, v, n ? rects.data() : nullptr, n);
     ++r.color_clears;
   }
+  r.crumbs.End(&list, r.slot);
   if (c.rect_count) ++r.rect_clears;
   else img.pending_clear = true;  // un borrado parcial no evita traer el resto
 }
 
-void Process(Renderer& r, const Cmd& c) {
-  if (c.type == CmdType::kFrame) {
+// Paso 9: toma la instantánea del draw. Más adelante (pasos 10-14) aquí se graba el draw.
+void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
+  ++r.state_draws;
+  r.draw_primitives += c.b;
+  if (c.flags) ++r.indexed_draws;
+  if (c.payload == kNoPayload || !payload) return;
+  const uint32_t* s = payload + c.payload;
+  for (uint32_t i = 0; i < kStateHeaderWords; ++i) r.state[i] = s[i];
+  for (uint32_t i = kStateHeaderWords; i < kStateWords; ++i) r.state[i] = Swap32(s[i]);
+  if (c.const_payload != kNoPayload) {
+    const uint32_t* k = payload + c.const_payload;
+    for (uint32_t i = 0; i < kConstWords; ++i) r.consts[i] = Swap32(k[i]);
+    r.have_consts = true;
+    ++r.const_uploads;
+  }
+  if (!r.have_consts) ++r.draws_without_consts;
+  if (!r.state[kStateVertexShader] || !r.state[kStatePixelShader]) ++r.draws_no_shader;
+  if (r.shader_pairs.size() < 65536)
+    r.shader_pairs.insert((uint64_t(r.state[kStateVertexShader]) << 32) | r.state[kStatePixelShader]);
+}
+
+std::string StateSummary(const Renderer& r, double f) {
+  return fmt::format(
+      "{:.1f} draws ({:.1f} con índices, {:.0f} vértices/índices), constantes ALU subidas {:.1f} "
+      "veces, {} draws sin constantes, {} sin shader, {} pares VS/PS distintos",
+      r.state_draws / f, r.indexed_draws / f, r.draw_primitives / f, r.const_uploads / f,
+      r.draws_without_consts, r.draws_no_shader, r.shader_pairs.size());
+}
+
+void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
+  if (r.lost) return;
+  if (c.type == CmdType::kSwap) r.swap_seen = true;
+  if (c.type == CmdType::kSwap || (c.type == CmdType::kFrame && !r.swap_seen)) {
+    if (c.type == CmdType::kSwap) ++r.swaps;
     if (!r.recording) BeginFrame(r);  // también los cuadros sin órdenes cuentan
     EndFrame(r);
     return;
   }
+  if (c.type == CmdType::kFrame) return;
   if (!r.recording) BeginFrame(r);
   switch (c.type) {
     case CmdType::kBind:
@@ -444,17 +568,62 @@ void Process(Renderer& r, const Cmd& c) {
     }
     case CmdType::kResolve:
       ++r.resolves;
+      // Paso 8: el Resolve copia y luego borra la EDRAM de origen con los valores del juego
+      // (0x100: color con pClearColor; 0x200: profundidad y stencil con ClearZ/ClearStencil),
+      // limitado al rectángulo de origen si lo hay.
       if (c.flags & 0x300) {
         ++r.resolve_clears;
         if ((c.flags & 0x100) && (c.mask & 1))
-          if (Image* img = Lookup(r, c.keys[0])) img->pending_clear = true;
+          if (Image* img = Lookup(r, c.keys[0])) ClearImage(r, *img, c, false, false);
         if ((c.flags & 0x200) && (c.mask & 0x10))
-          if (Image* img = Lookup(r, c.keys[4])) img->pending_clear = true;
+          if (Image* img = Lookup(r, c.keys[4])) ClearImage(r, *img, c, true, true);
       }
+      break;
+    case CmdType::kTilingBegin: {
+      ++r.tiling_begins;
+      r.tiles += c.a;
+      // Borrado al empezar el tiling (mismos bits que Clear), a superficie completa: los
+      // rectángulos de c.rects son los bloques de tiling, no zonas de borrado.
+      Cmd whole = c;
+      whole.rect_count = 0;
+      for (uint32_t i = 0; i < 4; ++i)
+        if (((c.mask >> i) & 1) && ((c.flags >> i) & 1))
+          if (Image* img = Lookup(r, c.keys[i])) ClearImage(r, *img, whole, false, false);
+      const bool depth = c.flags & 0x10, stencil = c.flags & 0x20;
+      if ((depth || stencil) && (c.mask & 0x10))
+        if (Image* img = Lookup(r, c.keys[4])) ClearImage(r, *img, whole, depth, stencil);
+      break;
+    }
+    case CmdType::kTilingEnd:
+      ++r.tiling_ends;
+      break;
+    case CmdType::kGpuWait:
+      ++r.gpu_waits;
+      break;
+    case CmdType::kGamma:
+      ++r.gammas;
+      break;
+    case CmdType::kShader:
+      ++(c.flags ? r.ps_created : r.vs_created);
+      break;
+    case CmdType::kInlineQuads:
+      ++r.inline_quads;
+      r.inline_vertices += c.b;
+      break;
+    case CmdType::kDraw:
+      ProcessDraw(r, c, payload);
       break;
     default:
       break;
   }
+}
+
+std::string HookSummary(const Renderer& r, double f) {
+  return fmt::format(
+      "Swap {:.2f}, tiling {:.1f} ({:.1f} rectángulos) / fin {:.1f}, esperas a la GPU {:.1f}, "
+      "gamma {:.2f}, quads en línea {:.1f} ({:.0f} vértices); shaders creados VS {} PS {}",
+      r.swaps / f, r.tiling_begins / f, r.tiles / f, r.tiling_ends / f, r.gpu_waits / f,
+      r.gammas / f, r.inline_quads / f, r.inline_vertices / f, r.vs_created, r.ps_created);
 }
 
 void MaybeReport(Renderer& r) {
@@ -474,13 +643,20 @@ void MaybeReport(Renderer& r) {
       r.rect_clears / f, r.resolves / f, r.resolve_clears / f, r.copies / f, r.copies_saved / f,
       r.gpu_samples ? r.gpu_ms_sum / double(r.gpu_samples) : 0.0, r.gpu_ms_max,
       g_dropped.load());
+  REXLOG_WARN("AC6 VK ganchos por cuadro: {}", HookSummary(r, f));
+  REXLOG_WARN("AC6 VK estado por draw: {}", StateSummary(r, f));
+  REXLOG_WARN("AC6 VK shaders: {}", shaders::Summary());
+  r.swaps = r.tiling_begins = r.tiling_ends = r.tiles = r.gpu_waits = r.gammas = r.inline_quads =
+      r.inline_vertices = 0;
   r.frames = r.binds = r.copies = r.copies_saved = r.color_clears = r.depth_clears =
       r.rect_clears = r.resolves = r.resolve_clears = r.gpu_samples = 0;
   r.gpu_ms_sum = r.gpu_ms_max = 0;
+  r.state_draws = r.indexed_draws = r.draw_primitives = r.const_uploads = 0;
 }
 
 void ThreadMain() {
   std::vector<Cmd> local;
+  std::vector<uint32_t> local_payload;
   for (;;) {
     {
       std::unique_lock lock(g_queue_mutex);
@@ -488,15 +664,18 @@ void ThreadMain() {
                           [] { return g_stop || !g_queue.empty(); });
       if (g_stop) return;
       local.swap(g_queue);
+      local_payload.swap(g_payload);
     }
-    for (const Cmd& c : local) Process(*g_r, c);
+    for (const Cmd& c : local) Process(*g_r, c, local_payload.data());
     local.clear();
+    local_payload.clear();
     MaybeReport(*g_r);
   }
 }
 
 void Destroy(Renderer& r) {
   if (r.queue) WaitIdle(r);
+  r.crumbs.Shutdown();
   r.images.clear();
   for (FrameSlot& s : r.slots) s = FrameSlot{};
   r.queue.reset();
@@ -507,9 +686,10 @@ void Destroy(Renderer& r) {
 // ---------------------------------------------------------------------------------------------
 // Paso 4: captura
 
-void WriteCapture(std::string path, std::vector<Cmd> cmds, std::vector<uint8_t> memory,
-                  uint32_t frames) {
+void WriteCapture(std::string path, std::vector<Cmd> cmds, std::vector<uint32_t> payload,
+                  std::vector<uint8_t> memory, uint32_t frames) {
   CaptureHeader h;
+  h.payload_words = payload.size();
   h.frames = frames;
   h.has_memory = memory.empty() ? 0 : 1;
   h.memory_size = memory.size();
@@ -524,6 +704,8 @@ void WriteCapture(std::string path, std::vector<Cmd> cmds, std::vector<uint8_t> 
     ok = std::fwrite(&h, sizeof(h), 1, f) == 1;
     if (ok && !memory.empty()) ok = std::fwrite(memory.data(), memory.size(), 1, f) == 1;
     if (ok && !cmds.empty()) ok = std::fwrite(cmds.data(), sizeof(Cmd), cmds.size(), f) == cmds.size();
+    if (ok && !payload.empty())
+      ok = std::fwrite(payload.data(), 4, payload.size(), f) == payload.size();
     ok = (std::fclose(f) == 0) && ok;
   }
   if (ok)
@@ -543,7 +725,7 @@ void CaptureOnFrame() {
     g_cap.on = false;
     g_cap.done = true;
     g_cap_writer = std::thread(WriteCapture, g_cap.path, std::move(g_cap.cmds),
-                               std::move(g_cap.memory), g_cap.frames);
+                               std::move(g_cap.payload), std::move(g_cap.memory), g_cap.frames);
     return;
   }
   ++g_cap.frame;
@@ -554,6 +736,7 @@ void CaptureOnFrame() {
   if (g_cap.memory.size() == kPhysicalMemorySize)
     std::memcpy(g_cap.memory.data(), g_memory->physical_membase(), kPhysicalMemorySize);
   g_cap.on = true;
+  g_force_consts = true;  // el primer draw capturado lleva las constantes completas
   REXLOG_WARN("AC6 VK: captura empezada a los {:.1f} s (cuadro {}; {} cuadros)", secs, g_cap.frame,
               g_cap.wanted);
 }
@@ -632,6 +815,8 @@ bool RunReplay(const std::string& path, rex::memory::Memory* memory) {
   }
   std::vector<Cmd> cmds(h.cmd_count);
   ok = cmds.empty() || std::fread(cmds.data(), sizeof(Cmd), cmds.size(), f) == cmds.size();
+  std::vector<uint32_t> payload(h.payload_words);
+  ok = ok && (payload.empty() || std::fread(payload.data(), 4, payload.size(), f) == payload.size());
   std::fclose(f);
   if (!ok) {
     REXLOG_ERROR("AC6 VK reproducción: {} está incompleta", path);
@@ -642,11 +827,15 @@ bool RunReplay(const std::string& path, rex::memory::Memory* memory) {
   if (!r) return false;
   r->report = false;
   const int32_t loops = std::max(1, REXCVAR_GET(ac6_vk_replay_loops));
+  const bool renderdoc =
+      debug::StartCapture(r->iface.get(), fs_path.parent_path().string() + "/" +
+                                              fs_path.stem().string());
   const auto t0 = std::chrono::steady_clock::now();
   for (int32_t l = 0; l < loops; ++l)
-    for (const Cmd& c : cmds) Process(*r, c);
+    for (const Cmd& c : cmds) Process(*r, c, payload.data());
   if (r->recording) EndFrame(*r);
   WaitIdle(*r);
+  const bool renderdoc_ok = renderdoc && debug::EndCapture(r->iface.get());
   const double wall_ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
@@ -658,13 +847,19 @@ bool RunReplay(const std::string& path, rex::memory::Memory* memory) {
       "GPU {:.3f} ms de media, {:.3f} máx\n"
       "Por cuadro: {:.1f} enlaces, {:.1f} borrados de color, {:.1f} de Z/stencil ({:.1f} por "
       "rectángulos), {:.1f} resolves ({:.1f} con borrado), {:.1f} copias, {:.1f} ahorradas\n"
-      "Imágenes: {} ({:.1f} MB)\n",
+      "Imágenes: {} ({:.1f} MB)\n"
+      "Ganchos por cuadro: {}\n"
+      "Estado por draw: {}\n"
+      "Depuración: {}; RenderDoc {}\n{}\n",
       path, h.frames, h.cmd_count, h.has_memory ? "sí" : "no",
       memory_loaded ? "cargada" : "no cargada", h.scale, Scale(), loops, r->frames, wall_ms,
       wall_ms / frames, r->gpu_samples ? r->gpu_ms_sum / double(r->gpu_samples) : 0.0,
       r->gpu_ms_max, r->binds / frames, r->color_clears / frames, r->depth_clears / frames,
       r->rect_clears / frames, r->resolves / frames, r->resolve_clears / frames, r->copies / frames,
-      r->copies_saved / frames, r->images.size(), double(r->image_bytes) / (1024.0 * 1024.0));
+      r->copies_saved / frames, r->images.size(), double(r->image_bytes) / (1024.0 * 1024.0),
+      HookSummary(*r, frames), StateSummary(*r, frames), debug::Summary(),
+      renderdoc_ok ? "captura escrita junto a la captura" : (renderdoc ? "falló" : "no cargado"),
+      r->crumbs.Report());
   for (auto& img : r->images) {
     const auto hash = HashImage(*r, *img);
     report += fmt::format("{:<28} {:>5}x{:<5} {}\n", Describe(img->key), img->width, img->height,
@@ -677,15 +872,16 @@ bool RunReplay(const std::string& path, rex::memory::Memory* memory) {
     std::fwrite(report.data(), 1, report.size(), o);
     std::fclose(o);
   }
-  REXLOG_WARN("AC6 VK reproducción: {} cuadros en {:.1f} ms; informe en {}", r->frames, wall_ms,
-              out_path);
-  return true;
+  REXLOG_WARN("AC6 VK reproducción: {} cuadros en {:.1f} ms; {}; informe en {}", r->frames,
+              wall_ms, debug::Summary(), out_path);
+  return debug::Errors() == 0;
 }
 
 std::unique_ptr<Renderer> CreateRenderer() {
   // Dispositivo propio de plume, independiente del backend gráfico del SDK.
   auto r = std::make_unique<Renderer>();
   r->owner.fill(~0u);
+  debug::Configure();  // validación y RenderDoc: antes de crear la instancia
   r->iface = plume::CreateVulkanInterface();
   if (r->iface) r->device = r->iface->createDevice();
   if (r->device) r->queue = r->device->createCommandQueue(plume::RenderCommandListType::DIRECT);
@@ -707,6 +903,9 @@ std::unique_ptr<Renderer> CreateRenderer() {
   // D24S8 no es obligatorio en Vulkan (AMD no lo tiene): en ese caso, D32S8.
   if (!r->device->getSampleCountsSupported(plume::RenderFormat::D24_UNORM_S8_UINT))
     r->d24s8 = plume::RenderFormat::D32_FLOAT_S8_UINT;
+  const bool crumbs = r->crumbs.Init(r->device.get(), kFrameSlots);
+  REXLOG_WARN("AC6 VK: dispositivo plume listo; marcas de GPU {}; {}", crumbs ? "sí" : "no",
+              debug::Summary());
   return r;
 }
 
@@ -745,6 +944,7 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
         g_cap.memory.assign(kPhysicalMemorySize, 0);  // reservada y tocada ya, sin tirón después
     }
   }
+  shaders::Start();
   g_r = r.release();
   g_stop = false;
   g_thread = std::thread(ThreadMain);
@@ -760,15 +960,43 @@ void Shutdown() {
   g_queue_cv.notify_one();
   if (g_thread.joinable()) g_thread.join();
   if (g_cap_writer.joinable()) g_cap_writer.join();
+  shaders::Stop();
   if (g_r->recording) g_r->List().end();
   Destroy(*g_r);
+  REXLOG_WARN("AC6 VK: renderer propio cerrado; {}", debug::Summary());
   delete g_r;
   g_r = nullptr;
 }
 
 bool Active() { return g_active.load(std::memory_order_acquire); }
 
-void OnDraw(uint32_t device, const uint8_t* base) {
+// Paso 9: pone en `consts` (big-endian, como el dispositivo) las constantes literales del objeto
+// shader, igual que 0x821ED020 al enlazarlo (ver ac6_native_state.h).
+void ApplyLiterals(const uint8_t* base, uint32_t object, uint32_t header_offset,
+                   uint32_t literal_base_offset, uint32_t* consts) {
+  if (!object) return;
+  const uint32_t header = object + header_offset;
+  const uint32_t rel = U32(base, header + 20);
+  if (!rel) return;
+  const uint32_t table = header + rel;
+  const uint32_t literal_base = U32(base, object + literal_base_offset);
+  const uint32_t bytes = U32(base, table + 16);
+  if (bytes > 0x1000) return;
+  for (uint32_t at = table + 20; at + 8 <= table + 20 + bytes; at += 8) {
+    const uint32_t first = (U32(base, at) >> 16) * 4, words = U32(base, at) & 0xFFFF;
+    const uint32_t offset = U32(base, at + 4);
+    if (!words) break;
+    for (uint32_t k = 0; k < words && first + k < kConstWords; ++k)
+      std::memcpy(&consts[first + k], base + literal_base + offset + 4 * k, 4);
+  }
+}
+
+// Constantes ALU del último draw encolado (para mandarlas solo si cambian).
+std::array<uint32_t, kConstWords> g_last_consts;
+bool g_have_last_consts = false;
+
+void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32_t count,
+            const uint8_t* base) {
   if (!Active() || !device) return;
   g_draws.fetch_add(1, std::memory_order_relaxed);
   Cmd c{CmdType::kBind};
@@ -776,10 +1004,46 @@ void OnDraw(uint32_t device, const uint8_t* base) {
   bool same = g_have_last_bind && c.mask == g_last_bind.mask;
   for (uint32_t i = 0; same && i < 5; ++i)
     if ((c.mask >> i) & 1) same = c.keys[i] == g_last_bind.keys[i];
-  if (same) return;
-  g_last_bind = c;
-  g_have_last_bind = true;
-  Push(c);
+  if (!same) {
+    g_last_bind = c;
+    g_have_last_bind = true;
+    Push(c);
+  }
+
+  // Instantánea: copias en bloque sin intercambiar bytes (eso lo hace el hilo de grabación).
+  std::array<uint32_t, kStateWords> state;
+  const uint32_t vs = U32(base, device + native::kDevVertexShader);
+  const uint32_t ps = U32(base, device + native::kDevPixelShader);
+  const uint32_t ib = U32(base, device + native::kDevIndexBuffer);
+  state[kStateVertexShader] = vs;
+  state[kStatePixelShader] = ps;
+  state[kStateIndexBuffer] = ib;
+  state[kStateIndexAddress] =
+      indexed && ib ? native::GpuPhysical(U32(base, ib + native::kIndexBufferData)) : 0;
+  uint32_t at = kStateRegs;
+  for (const native::RegBlock& b : native::kRegBlocks) {
+    std::memcpy(&state[at], base + device + b.offset, 4 * b.count);
+    at += b.count;
+  }
+  std::memcpy(&state[kStateFetch], base + device + native::kFetchConstants.offset,
+              4 * native::kFetchConstants.count);
+  std::array<uint32_t, kConstWords> consts;
+  std::memcpy(consts.data(), base + device + native::kAluConstants.offset, 4 * kConstWords);
+  ApplyLiterals(base, vs, native::kVsHeader, native::kVsLiteralBase, consts.data());
+  ApplyLiterals(base, ps, native::kPsHeader, native::kPsLiteralBase, consts.data());
+  const bool force = g_force_consts.exchange(false, std::memory_order_relaxed);
+  const bool changed = force || !g_have_last_consts ||
+                       std::memcmp(consts.data(), g_last_consts.data(), 4 * kConstWords) != 0;
+  if (changed) {
+    g_last_consts = consts;
+    g_have_last_consts = true;
+  }
+  Cmd d{CmdType::kDraw};
+  d.a = prim;
+  d.b = count;
+  d.c = start;
+  d.flags = indexed;
+  Push(d, state.data(), kStateWords, changed ? consts.data() : nullptr, changed ? kConstWords : 0);
 }
 
 void OnClear(uint32_t device, uint32_t rect_count, uint32_t rects, uint32_t flags, uint32_t color,
@@ -798,11 +1062,29 @@ void OnClear(uint32_t device, uint32_t rect_count, uint32_t rects, uint32_t flag
   g_have_last_bind = false;  // tras el borrado, el siguiente draw vuelve a contar como enlace
 }
 
-void OnResolve(uint32_t device, uint32_t flags, uint32_t, const uint8_t* base) {
+// Lee un D3DVECTOR4 del invitado (big-endian) como color de borrado.
+void ReadVector4(const uint8_t* base, uint32_t address, Cmd& c) {
+  if (!address) return;
+  for (uint32_t i = 0; i < 4; ++i) c.fcolor[i] = std::bit_cast<float>(U32(base, address + 4 * i));
+  c.float_color = 1;
+}
+
+void OnResolve(uint32_t device, uint32_t flags, uint32_t source_rect, uint32_t dest_texture,
+               uint32_t clear_color, float z, uint32_t stencil, const uint8_t* base) {
   if (!Active() || !device) return;
   Cmd c{CmdType::kResolve};
   ReadBound(device, base, c);
   c.flags = flags;
+  c.a = dest_texture;
+  if (flags & 0x300) {
+    if (source_rect) {
+      c.rect_count = 1;
+      for (uint32_t j = 0; j < 4; ++j) c.rects[0][j] = int32_t(U32(base, source_rect + 4 * j));
+    }
+    ReadVector4(base, clear_color, c);
+    c.z = z;
+    c.stencil = stencil;
+  }
   Push(c);
   g_have_last_bind = false;
 }
@@ -810,7 +1092,87 @@ void OnResolve(uint32_t device, uint32_t flags, uint32_t, const uint8_t* base) {
 void OnFrameEnd() {
   if (!Active()) return;
   Push(Cmd{CmdType::kFrame});
+  if (!g_swap_seen.load(std::memory_order_relaxed)) CaptureOnFrame();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Paso 7: ganchos restantes
+
+void OnSwap(uint32_t device, uint32_t front_buffer, const uint8_t* base) {
+  if (!Active() || !device) return;
+  g_swap_seen.store(true, std::memory_order_relaxed);
+  Cmd c{CmdType::kSwap};
+  ReadBound(device, base, c);
+  c.a = front_buffer;
+  Push(c);
+  g_have_last_bind = false;
   CaptureOnFrame();
+}
+
+void OnBeginTiling(uint32_t device, uint32_t flags, uint32_t count, uint32_t rects,
+                   uint32_t clear_color, float z, const uint8_t* base) {
+  if (!Active() || !device) return;
+  Cmd c{CmdType::kTilingBegin};
+  ReadBound(device, base, c);
+  c.flags = flags;
+  c.rect_count = rects ? std::min(count, kMaxClearRects) : 0;
+  for (uint32_t i = 0; i < c.rect_count; ++i)
+    for (uint32_t j = 0; j < 4; ++j) c.rects[i][j] = int32_t(U32(base, rects + 16 * i + 4 * j));
+  c.a = count;
+  c.b = clear_color;
+  c.z = z;
+  ReadVector4(base, clear_color, c);
+  Push(c);
+  g_have_last_bind = false;
+}
+
+void OnEndTiling(uint32_t device, uint32_t flags, uint32_t rects, uint32_t dest_texture,
+                 uint32_t clear_color, float z, const uint8_t* base) {
+  if (!Active() || !device) return;
+  Cmd c{CmdType::kTilingEnd};
+  ReadBound(device, base, c);
+  c.flags = flags;
+  c.a = rects;
+  c.b = dest_texture;
+  c.c = clear_color;
+  c.z = z;
+  Push(c);
+  g_have_last_bind = false;
+}
+
+void OnGpuWait(uint32_t device) {
+  if (!Active() || !device) return;
+  Cmd c{CmdType::kGpuWait};
+  c.a = device;
+  Push(c);
+}
+
+void OnGamma(uint32_t device, bool pwl, uint32_t ramp) {
+  if (!Active() || !device) return;
+  Cmd c{CmdType::kGamma};
+  c.flags = pwl;
+  c.a = ramp;
+  Push(c);
+}
+
+void OnShaderCreate(bool pixel, uint32_t object, uint32_t function, const uint8_t* base) {
+  if (!Active()) return;
+  Cmd c{CmdType::kShader};
+  c.flags = pixel;
+  c.a = object;
+  c.b = function;
+  const uint64_t hash = shaders::Submit(pixel, object, base);
+  c.c = uint32_t(hash);  // parte baja del hash del contenedor (0 = no válido)
+  Push(c);
+}
+
+void OnInlineQuads(uint32_t device, uint32_t vertex_count, uint32_t vertices) {
+  if (!Active() || !device) return;
+  Cmd c{CmdType::kInlineQuads};
+  c.a = vertices;
+  c.b = vertex_count;
+  c.c = 20;  // bytes por vértice (0x821DEED0 llama a 0x821DEA48 con zancada 20)
+  Push(c);
 }
 
 }  // namespace ac6::vk

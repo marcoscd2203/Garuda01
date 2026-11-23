@@ -1,3 +1,4 @@
+#include <stdexcept>
 #include "shader_recompiler.h"
 #include "shader_common.h"
 
@@ -115,7 +116,20 @@ static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
     { DeclUsage::TexCoord, 14 },
     { DeclUsage::TexCoord, 15 },
     { DeclUsage::Color, 0 },
-    { DeclUsage::Color, 1 }
+    { DeclUsage::Color, 1 },
+    // AC6Recomp: el juego también pasa estos usos entre VS y PS (30 posiciones en total).
+    { DeclUsage::Normal, 0 },
+    { DeclUsage::Normal, 1 },
+    { DeclUsage::Normal, 2 },
+    { DeclUsage::Normal, 3 },
+    { DeclUsage::Fog, 0 },
+    { DeclUsage::Tangent, 0 },
+    { DeclUsage::Tangent, 1 },
+    { DeclUsage::Binormal, 0 },
+    { DeclUsage::Binormal, 1 },
+    { DeclUsage::BlendWeight, 0 },
+    { DeclUsage::Position, 1 },
+    { DeclUsage::Depth, 0 }
 };
 
 static constexpr std::string_view TEXTURE_DIMENSIONS[] = 
@@ -160,6 +174,8 @@ void ShaderRecompiler::printDstSwizzle01(uint32_t dstRegister, uint32_t dstSwizz
 
 void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t address)
 {
+    // AC6Recomp: corta los bucles sin fin con flujos de control que el traductor no entiende.
+    if (out.size() > (16u << 20)) throw std::length_error("XenosRecomp: salida demasiado grande");
     if (instr.isPredicated)
     {
         indent();
@@ -225,6 +241,8 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
 
 void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicubic)
 {
+    // AC6Recomp: corta los bucles sin fin con flujos de control que el traductor no entiende.
+    if (out.size() > (16u << 20)) throw std::length_error("XenosRecomp: salida demasiado grande");
     if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights)
         return;
 
@@ -362,6 +380,8 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
 
 void ShaderRecompiler::recompile(const AluInstruction& instr)
 {
+    // AC6Recomp: corta los bucles sin fin con flujos de control que el traductor no entiende.
+    if (out.size() > (16u << 20)) throw std::length_error("XenosRecomp: salida demasiado grande");
     if (instr.isPredicated)
     {
         indent();
@@ -1302,6 +1322,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     else
     {
         auto vertexShader = reinterpret_cast<const VertexShader*>(shader);
+        uint32_t declaredInputs[16]{};  // AC6Recomp: un bit por índice de uso ya declarado
         for (uint32_t i = 0; i < vertexShader->vertexElementCount; i++)
         {
             union
@@ -1321,6 +1342,16 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 usageType = "uint4";
             }
         #endif
+
+            // AC6Recomp: dos vfetch del mismo elemento (otro formato u otro desplazamiento)
+            // comparten la entrada; declararla dos veces no compila.
+            const uint32_t usageBit = 1u << uint32_t(vertexElement.usageIndex);
+            if (declaredInputs[uint32_t(vertexElement.usage)] & usageBit)
+            {
+                vertexElements.emplace(uint32_t(vertexElement.address), vertexElement);
+                continue;
+            }
+            declaredInputs[uint32_t(vertexElement.usage)] |= usageBit;
 
             out += '\t';
 
@@ -1418,7 +1449,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "\n";
     }
 
-    bool printedRegisters[32]{};
+    bool printedRegisters[64]{};  // AC6Recomp: 64 registros temporales (antes 32)
 
     uint32_t interpolatorCount = (shader->interpolatorInfo >> 5) & 0x1F;
 
@@ -1457,7 +1488,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "\n";
     }
 
-    for (size_t i = 0; i < 32; i++)
+    for (size_t i = 0; i < 64; i++)
     {
         if (!printedRegisters[i])
         {

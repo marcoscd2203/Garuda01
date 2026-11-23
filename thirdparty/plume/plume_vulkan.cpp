@@ -36,6 +36,10 @@ extern "C" { PFN_vkCreateWin32SurfaceKHR vkCreateWin32SurfaceKHR = nullptr; }
 // - Fix resource pools.
 
 namespace plume {
+    // AC6Recomp: validación y depuración activables en tiempo de ejecución.
+    bool ac6ValidationEnabled = false;
+    PFN_vkDebugUtilsMessengerCallbackEXT ac6DebugCallback = nullptr;
+    std::atomic<int32_t> ac6DeviceError{0};
     // Backend constants.
 
     // Required buffer alignment for acceleration structures.
@@ -70,6 +74,7 @@ namespace plume {
     };
 
     static const std::unordered_set<std::string> OptionalInstanceExtensions = {
+        VK_EXT_DEBUG_UTILS_EXTENSION_NAME,  // AC6Recomp: nombres y etiquetas para RenderDoc y la validación
 #   if defined(__APPLE__)
         // Tells the system Vulkan loader to enumerate portability drivers, if supported.
         VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME,
@@ -95,6 +100,7 @@ namespace plume {
         VK_KHR_PRESENT_ID_EXTENSION_NAME,
         VK_KHR_PRESENT_WAIT_EXTENSION_NAME,
         VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME,
+        VK_AMD_BUFFER_MARKER_EXTENSION_NAME,  // AC6Recomp: marcas de GPU (también en NVIDIA)
         // Vulkan spec requires this to be enabled if supported by the driver.
         VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME,
     };
@@ -789,7 +795,9 @@ namespace plume {
     }
 
     static void setObjectName(VkDevice device, VkObjectType objectType, uint64_t object, const std::string &name) {
-#   ifdef VULKAN_OBJECT_NAMES_ENABLED
+        if (vkSetDebugUtilsObjectNameEXT == nullptr) {  // AC6Recomp: sin VK_EXT_debug_utils
+            return;
+        }
         VkDebugUtilsObjectNameInfoEXT nameInfo = {};
         nameInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
         nameInfo.objectType = objectType;
@@ -800,7 +808,6 @@ namespace plume {
             fprintf(stderr, "vkSetDebugUtilsObjectNameEXT failed with error code 0x%X.\n", res);
             return;
         }
-#   endif
     }
 
     static void fillSpecInfo(const RenderSpecConstant *specConstants, uint32_t specConstantsCount,
@@ -3678,6 +3685,8 @@ namespace plume {
 
         if (res != VK_SUCCESS) {
             fprintf(stderr, "vkQueueSubmit failed with error code 0x%X.\n", res);
+            int32_t ac6None = 0;
+            ac6DeviceError.compare_exchange_strong(ac6None, int32_t(res));
             return;
         }
     }
@@ -3689,6 +3698,8 @@ namespace plume {
         VkResult res = vkWaitForFences(device->vk, 1, &interfaceFence->vk, VK_TRUE, UINT64_MAX);
         if (res != VK_SUCCESS) {
             fprintf(stderr, "vkWaitForFences failed with error code 0x%X.\n", res);
+            int32_t ac6None = 0;
+            ac6DeviceError.compare_exchange_strong(ac6None, int32_t(res));
             return;
         }
 
@@ -3963,6 +3974,7 @@ namespace plume {
         }
 
         const bool sampleLocationsFound = supportedOptionalExtensions.find(VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME) != supportedOptionalExtensions.end();
+        ac6BufferMarker = supportedOptionalExtensions.count(VK_AMD_BUFFER_MARKER_EXTENSION_NAME) > 0;  // AC6Recomp
         if (sampleLocationsFound) {
             sampleLocationProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT;
 
@@ -4616,24 +4628,42 @@ namespace plume {
         createInfo.ppEnabledExtensionNames = enabledExtensions.data();
         createInfo.enabledExtensionCount = uint32_t(enabledExtensions.size());
 
-#   ifdef VULKAN_VALIDATION_LAYER_ENABLED
-        // Search for validation layer and enabled it.
+        // AC6Recomp: capa de validación (con la de sincronización) si ac6ValidationEnabled.
+        VkValidationFeatureEnableEXT ac6ValidationFeatures[] = { VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT };
+        VkValidationFeaturesEXT ac6Validation = {};
+        ac6Validation.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
+        ac6Validation.enabledValidationFeatureCount = 1;
+        ac6Validation.pEnabledValidationFeatures = ac6ValidationFeatures;
+        VkDebugUtilsMessengerCreateInfoEXT ac6MessengerInfo = {};
+        ac6MessengerInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
+        ac6MessengerInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+        ac6MessengerInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+        ac6MessengerInfo.pfnUserCallback = ac6DebugCallback;
+        const bool ac6DebugUtils = supportedOptionalExtensions.count(VK_EXT_DEBUG_UTILS_EXTENSION_NAME) > 0;
+        if (ac6ValidationEnabled) {
         uint32_t layerCount;
         vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
 
         std::vector<VkLayerProperties> availableLayers(layerCount);
         vkEnumerateInstanceLayerProperties(&layerCount, availableLayers.data());
         
-        const char validationLayerName[] = "VK_LAYER_KHRONOS_validation";
-        const char *enabledLayerNames[] = { validationLayerName };
+        static const char validationLayerName[] = "VK_LAYER_KHRONOS_validation";  // AC6Recomp: static (vive hasta vkCreateInstance)
+        static const char *enabledLayerNames[] = { validationLayerName };
         for (const VkLayerProperties &layerProperties : availableLayers) {
             if (strcmp(layerProperties.layerName, validationLayerName) == 0) {
                 createInfo.ppEnabledLayerNames = enabledLayerNames;
                 createInfo.enabledLayerCount = 1;
+                ac6ValidationActive = true;
                 break;
             }
         }
-#   endif
+        if (ac6ValidationActive) {
+            if (ac6DebugUtils && ac6DebugCallback != nullptr) {
+                ac6Validation.pNext = &ac6MessengerInfo;  // también los mensajes de la creación
+            }
+            createInfo.pNext = &ac6Validation;
+        }
+        }
         
         res = vkCreateInstance(&createInfo, nullptr, &instance);
         if (res != VK_SUCCESS) {
@@ -4642,6 +4672,9 @@ namespace plume {
         }
 
         volkLoadInstance(instance);
+        if (ac6ValidationActive && ac6DebugUtils && ac6DebugCallback != nullptr && vkCreateDebugUtilsMessengerEXT != nullptr) {
+            vkCreateDebugUtilsMessengerEXT(instance, &ac6MessengerInfo, nullptr, &ac6Messenger);
+        }
 #if defined(AC6_PLUME_SHARED_LOADERS) && defined(VK_USE_PLATFORM_WIN32_KHR)
         vkCreateWin32SurfaceKHR = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(vkGetInstanceProcAddr(instance, "vkCreateWin32SurfaceKHR"));
 #endif
@@ -4668,6 +4701,9 @@ namespace plume {
     }
 
     VulkanInterface::~VulkanInterface() {
+        if (ac6Messenger != VK_NULL_HANDLE && vkDestroyDebugUtilsMessengerEXT != nullptr) {
+            vkDestroyDebugUtilsMessengerEXT(instance, ac6Messenger, nullptr);
+        }
         if (instance != nullptr) {
             vkDestroyInstance(instance, nullptr);
         }

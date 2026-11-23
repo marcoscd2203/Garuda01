@@ -1,0 +1,366 @@
+// AC6 Vulkan, paso 10: traducción de shaders (ver ac6_vk_shaders.h). Código propio.
+
+#include "ac6_vk_shaders.h"
+
+#include "../ac6_native_state.h"
+
+#include "xenos_pch.h"
+#include <shader_recompiler.h>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <unknwn.h>  // IUnknown para dxcapi.h (con WIN32_LEAN_AND_MEAN no viene)
+#include <dxcapi.h>
+
+#include <rex/cvar.h>
+#include <rex/logging.h>
+
+#include <fmt/format.h>
+#include <xxhash.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <filesystem>
+#include <mutex>
+#include <stdexcept>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+
+REXCVAR_DEFINE_INT32(ac6_vk_shader_threads, 3, "AC6/Vulkan",
+                     "Hilos que traducen los shaders del juego a SPIR-V (paso 10)");
+REXCVAR_DEFINE_STRING(ac6_vk_shader_cache, "cache/vk-shaders", "AC6/Vulkan",
+                      "Carpeta de la caché de SPIR-V (vacío = sin caché en disco)");
+
+namespace ac6::vk::shaders {
+namespace {
+
+// Versión de nuestra copia del traductor: cambia el nombre de los ficheros de la caché cuando
+// cambia lo que se genera (2: interpolantes ampliados, entradas sin repetir, 64 registros).
+constexpr int kTranslatorVersion = 2;
+
+// shader_common.h de XenosRecomp como texto (lo genera CMake).
+constexpr const char kCommonInclude[] =
+#include "ac6_xenos_common.inc"
+    ;
+
+struct Job {
+  uint64_t hash;
+  bool pixel;
+  std::vector<uint8_t> blob;  // parte virtual + física, como un contenedor de XDK
+};
+
+std::mutex g_mutex;
+std::condition_variable g_cv, g_idle_cv;
+std::deque<Job> g_jobs;
+std::unordered_set<uint64_t> g_known;  // encolados o hechos
+std::unordered_map<uint64_t, std::shared_ptr<const Translated>> g_done;
+std::vector<std::thread> g_threads;
+uint32_t g_busy = 0;
+bool g_stop = false;
+bool g_started = false;
+
+HMODULE g_dxc_module = nullptr;
+DxcCreateInstanceProc g_dxc_create = nullptr;
+
+std::atomic<uint64_t> g_submitted{0}, g_duplicates{0}, g_invalid{0}, g_disk_hits{0},
+    g_translated{0}, g_failed{0}, g_translate_us{0};
+std::atomic<int> g_failure_dumps{0};
+
+std::filesystem::path ExeDir() {
+  wchar_t path[MAX_PATH];
+  const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+  return std::filesystem::path(std::wstring(path, n)).parent_path();
+}
+
+// Carpeta de la caché; una ruta relativa va junto al exe (no depende del directorio actual).
+std::filesystem::path CacheDir() {
+  const std::string dir = REXCVAR_GET(ac6_vk_shader_cache);
+  if (dir.empty()) return {};
+  const std::filesystem::path p = std::filesystem::u8path(dir);
+  return p.is_absolute() ? p : ExeDir() / p;
+}
+
+bool LoadDxc() {
+  if (g_dxc_create) return true;
+  g_dxc_module = LoadLibraryW((ExeDir() / L"dxcompiler.dll").c_str());
+  if (!g_dxc_module) {
+    // Sin la DLL junto al exe, la del SDK de Vulkan (equipos de desarrollo).
+    if (const char* sdk = std::getenv("VULKAN_SDK"))
+      g_dxc_module = LoadLibraryW((std::filesystem::u8path(sdk) / L"Bin" / L"dxcompiler.dll").c_str());
+  }
+  if (!g_dxc_module) return false;
+  g_dxc_create = reinterpret_cast<DxcCreateInstanceProc>(
+      reinterpret_cast<void*>(GetProcAddress(g_dxc_module, "DxcCreateInstance")));
+  return g_dxc_create != nullptr;
+}
+
+// HLSL -> SPIR-V con los argumentos de XenosRecomp (dxc_compiler.cpp), sin firma DXIL.
+bool CompileSpirv(IDxcCompiler3* dxc, const std::string& hlsl, bool pixel,
+                  std::vector<uint32_t>& out, std::string& errors) {
+  DxcBuffer source{hlsl.data(), hlsl.size(), DXC_CP_UTF8};
+  std::vector<const wchar_t*> args = {pixel ? L"-T ps_6_0" : L"-T vs_6_0",
+                                      L"-HV 2021",
+                                      L"-all-resources-bound",
+                                      L"-spirv",
+                                      L"-fvk-use-dx-layout",
+                                      L"-Qstrip_debug"};
+  if (!pixel) args.push_back(L"-fvk-invert-y");
+  IDxcResult* result = nullptr;
+  if (FAILED(dxc->Compile(&source, args.data(), uint32_t(args.size()), nullptr,
+                          IID_PPV_ARGS(&result))) ||
+      !result)
+    return false;
+  HRESULT status = E_FAIL;
+  result->GetStatus(&status);
+  bool ok = false;
+  if (SUCCEEDED(status)) {
+    IDxcBlob* object = nullptr;
+    if (SUCCEEDED(result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&object), nullptr)) && object) {
+      const size_t words = object->GetBufferSize() / 4;
+      out.assign(static_cast<const uint32_t*>(object->GetBufferPointer()),
+                 static_cast<const uint32_t*>(object->GetBufferPointer()) + words);
+      ok = words > 5 && out[0] == 0x07230203;
+      object->Release();
+    }
+  } else if (result->HasOutput(DXC_OUT_ERRORS)) {
+    IDxcBlobUtf8* e = nullptr;
+    if (SUCCEEDED(result->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(&e), nullptr)) && e) {
+      errors.assign(e->GetStringPointer(), e->GetStringLength());
+      e->Release();
+    }
+  }
+  result->Release();
+  return ok;
+}
+
+bool ReadFile(const std::filesystem::path& p, std::vector<uint32_t>& out, uint32_t& spec_mask) {
+  FILE* f = _wfopen(p.c_str(), L"rb");
+  if (!f) return false;
+  std::fseek(f, 0, SEEK_END);
+  const long size = std::ftell(f);
+  std::fseek(f, 0, SEEK_SET);
+  bool ok = size > 8 && size % 4 == 0;
+  if (ok) {
+    std::vector<uint32_t> data(size_t(size) / 4);
+    ok = std::fread(data.data(), 4, data.size(), f) == data.size();
+    // Primera palabra: máscara de constantes de especialización; el resto, el SPIR-V.
+    if (ok) {
+      spec_mask = data[0];
+      out.assign(data.begin() + 1, data.end());
+      ok = !out.empty() && out[0] == 0x07230203;
+    }
+  }
+  std::fclose(f);
+  return ok;
+}
+
+void WriteFile(const std::filesystem::path& p, const Translated& t) {
+  std::error_code ec;
+  std::filesystem::create_directories(p.parent_path(), ec);
+  const std::filesystem::path tmp = p.wstring() + L".tmp";
+  FILE* f = _wfopen(tmp.c_str(), L"wb");
+  if (!f) return;
+  bool ok = std::fwrite(&t.spec_constants_mask, 4, 1, f) == 1 &&
+            std::fwrite(t.spirv.data(), 4, t.spirv.size(), f) == t.spirv.size();
+  ok = std::fclose(f) == 0 && ok;
+  if (ok) std::filesystem::rename(tmp, p, ec);
+  else std::filesystem::remove(tmp, ec);
+}
+
+void DumpFailure(const Job& job, const std::string& hlsl, const std::string& errors) {
+  if (g_failure_dumps.fetch_add(1) >= 400) return;
+  const std::filesystem::path dir = CacheDir().empty() ? std::filesystem::path("vk-shaders-fallos")
+                                                       : CacheDir() / "fallos";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  const std::string name = fmt::format("{:016X}", job.hash);
+  if (FILE* f = _wfopen((dir / (name + ".hlsl")).c_str(), L"wb")) {
+    std::fwrite(hlsl.data(), 1, hlsl.size(), f);
+    std::fclose(f);
+  }
+  if (FILE* f = _wfopen((dir / (name + ".txt")).c_str(), L"wb")) {
+    std::fwrite(errors.data(), 1, errors.size(), f);
+    std::fclose(f);
+  }
+  if (FILE* f = _wfopen((dir / (name + ".bin")).c_str(), L"wb")) {
+    std::fwrite(job.blob.data(), 1, job.blob.size(), f);
+    std::fclose(f);
+  }
+}
+
+void Translate(IDxcCompiler3* dxc, const Job& job) {
+  auto t = std::make_shared<Translated>();
+  t->hash = job.hash;
+  t->pixel = job.pixel;
+  const std::filesystem::path cache = CacheDir();
+  const std::filesystem::path file =
+      cache.empty() ? std::filesystem::path() : cache / fmt::format("{:016X}-v{}.spv", job.hash, kTranslatorVersion);
+  if (!file.empty() && ReadFile(file, t->spirv, t->spec_constants_mask)) {
+    t->ok = true;
+    g_disk_hits.fetch_add(1, std::memory_order_relaxed);
+  } else {
+    const auto t0 = std::chrono::steady_clock::now();
+    ShaderRecompiler recompiler;
+    std::string errors;
+    bool translated = false;
+    try {
+      recompiler.recompile(job.blob.data(), kCommonInclude);
+      translated = true;
+    } catch (const std::exception& e) {
+      errors = e.what();
+      recompiler.out.resize(std::min<size_t>(recompiler.out.size(), 1 << 20));
+    }
+    t->spec_constants_mask = recompiler.specConstantsMask;
+    t->ok = translated && dxc && CompileSpirv(dxc, recompiler.out, job.pixel, t->spirv, errors);
+    g_translate_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                                          std::chrono::steady_clock::now() - t0)
+                                          .count()),
+                             std::memory_order_relaxed);
+    if (t->ok) {
+      g_translated.fetch_add(1, std::memory_order_relaxed);
+      if (!file.empty()) WriteFile(file, *t);
+    } else {
+      g_failed.fetch_add(1, std::memory_order_relaxed);
+      DumpFailure(job, recompiler.out, errors);
+    }
+  }
+  std::lock_guard lock(g_mutex);
+  g_done[job.hash] = std::move(t);
+}
+
+void Worker() {
+  SetThreadDescription(GetCurrentThread(), L"AC6 VK shaders");
+  IDxcCompiler3* dxc = nullptr;
+  if (g_dxc_create) g_dxc_create(CLSID_DxcCompiler, IID_PPV_ARGS(&dxc));
+  for (;;) {
+    Job job;
+    {
+      std::unique_lock lock(g_mutex);
+      g_cv.wait(lock, [] { return g_stop || !g_jobs.empty(); });
+      if (g_stop) break;
+      job = std::move(g_jobs.front());
+      g_jobs.pop_front();
+      ++g_busy;
+    }
+    Translate(dxc, job);
+    {
+      std::lock_guard lock(g_mutex);
+      --g_busy;
+    }
+    g_idle_cv.notify_all();
+  }
+  if (dxc) dxc->Release();
+}
+
+uint32_t U32(const uint8_t* base, uint32_t a) {
+  uint32_t v;
+  std::memcpy(&v, base + a, 4);
+  return _byteswap_ulong(v);
+}
+
+}  // namespace
+
+bool Start() {
+  std::lock_guard lock(g_mutex);
+  if (g_started) return g_dxc_create != nullptr;
+  g_started = true;
+  g_stop = false;
+  const bool dxc = LoadDxc();
+  const int n = std::clamp(REXCVAR_GET(ac6_vk_shader_threads), 1, 16);
+  for (int i = 0; i < n; ++i) g_threads.emplace_back(Worker);
+  REXLOG_WARN("AC6 VK shaders: {} hilos de traducción; DXC {}; caché {}", n,
+              dxc ? "cargado" : "NO encontrado (dxcompiler.dll)",
+              CacheDir().empty() ? std::string("desactivada") : CacheDir().string());
+  return dxc;
+}
+
+void Stop() {
+  {
+    std::lock_guard lock(g_mutex);
+    if (!g_started) return;
+    g_stop = true;
+  }
+  g_cv.notify_all();
+  for (auto& t : g_threads)
+    if (t.joinable()) t.join();
+  g_threads.clear();
+  std::lock_guard lock(g_mutex);
+  g_jobs.clear();
+  g_started = false;
+}
+
+uint64_t Submit(bool pixel, uint32_t object, const uint8_t* base) {
+  if (!object) return 0;
+  // Parte virtual del contenedor dentro del objeto y microcódigo físico (ac6_native_state.h).
+  const uint32_t header = object + (pixel ? native::kPsHeader : native::kVsHeader);
+  const uint32_t physical = U32(base, object + (pixel ? native::kPsLiteralBase : native::kVsLiteralBase));
+  const uint32_t flags = U32(base, header), virtual_size = U32(base, header + 4),
+                 physical_size = U32(base, header + 8), constant_table = U32(base, header + 16),
+                 definitions = U32(base, header + 20), shader = U32(base, header + 24);
+  const bool valid = (flags & 0xFFFFFF00) == 0x102A1100 && ((flags & 1) == 0) == pixel &&
+                     virtual_size >= 36 && virtual_size <= 0x10000 && physical_size &&
+                     physical_size <= 0x40000 && physical && constant_table &&
+                     constant_table < virtual_size && definitions < virtual_size &&
+                     shader && shader < virtual_size;
+  g_submitted.fetch_add(1, std::memory_order_relaxed);
+  if (!valid) {
+    if (g_invalid.fetch_add(1, std::memory_order_relaxed) < 4)
+      REXLOG_WARN("AC6 VK shaders: contenedor no válido en el objeto {} 0x{:08X}: flags 0x{:08X}, "
+                  "virtual {}, físico {} en 0x{:08X}, tablas {}/{}/{}",
+                  pixel ? "PS" : "VS", object, flags, virtual_size, physical_size, physical,
+                  constant_table, definitions, shader);
+    return 0;
+  }
+  Job job;
+  job.pixel = pixel;
+  job.blob.resize(size_t(virtual_size) + physical_size);
+  std::memcpy(job.blob.data(), base + header, virtual_size);
+  std::memcpy(job.blob.data() + virtual_size, base + physical, physical_size);
+  job.hash = XXH3_64bits(job.blob.data(), job.blob.size());
+  const uint64_t hash = job.hash;
+  {
+    std::lock_guard lock(g_mutex);
+    if (!g_started || !g_known.insert(hash).second) {
+      if (g_started) g_duplicates.fetch_add(1, std::memory_order_relaxed);
+      return hash;
+    }
+    g_jobs.push_back(std::move(job));
+  }
+  g_cv.notify_one();
+  return hash;
+}
+
+std::shared_ptr<const Translated> Find(uint64_t hash) {
+  std::lock_guard lock(g_mutex);
+  const auto it = g_done.find(hash);
+  return it == g_done.end() ? nullptr : it->second;
+}
+
+void WaitIdle() {
+  std::unique_lock lock(g_mutex);
+  g_idle_cv.wait(lock, [] { return g_stop || (g_jobs.empty() && g_busy == 0); });
+}
+
+std::string Summary() {
+  size_t pending;
+  {
+    std::lock_guard lock(g_mutex);
+    pending = g_jobs.size() + g_busy;
+  }
+  const uint64_t translated = g_translated.load(), failed = g_failed.load();
+  return fmt::format(
+      "{} objetos creados, {} repetidos, {} no válidos; {} traducidos ({:.1f} ms de media), {} de "
+      "la caché en disco, {} fallidos, {} pendientes",
+      g_submitted.load(), g_duplicates.load(), g_invalid.load(), translated,
+      (translated + failed) ? double(g_translate_us.load()) / 1000.0 / double(translated + failed)
+                            : 0.0,
+      g_disk_hits.load(), failed, pending);
+}
+
+}  // namespace ac6::vk::shaders

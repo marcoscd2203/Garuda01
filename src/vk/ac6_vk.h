@@ -31,15 +31,42 @@ bool Active();
 void ProbeBase();
 
 // Hilo del juego.
-void OnDraw(uint32_t device, const uint8_t* base);
+// Tras cada draw del juego. Paso 9: encola también la instantánea del estado del dispositivo
+// (registros de contexto, constantes de fetch y ALU, shaders e índices).
+void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32_t count,
+            const uint8_t* base);
 // D3DDevice_Clear: rectángulos D3DRECT (dirección del juego, 0 = todo), flags de Xbox 360
 // (1 << n = color n, 0x10 profundidad, 0x20 stencil), color D3DCOLOR (ARGB), z y stencil tal como
 // los pasa el juego.
 void OnClear(uint32_t device, uint32_t rect_count, uint32_t rects, uint32_t flags, uint32_t color,
              float z, uint32_t stencil, const uint8_t* base);
 // D3DDevice_Resolve (tras la llamada): banderas 0x100 borra el color, 0x200 la profundidad.
-void OnResolve(uint32_t device, uint32_t flags, uint32_t dest_texture, const uint8_t* base);
-// Fin de cuadro (frontera de cuadro del sistema gráfico).
+// Resolve: r4=Flags, r5=pSourceRect, r6=pDestTexture, r10=pClearColor (D3DVECTOR4), f1=ClearZ,
+// ClearStencil en la pila del llamador (r1+0x5C). Flags 0x100 borra color, 0x200 profundidad.
+void OnResolve(uint32_t device, uint32_t flags, uint32_t source_rect, uint32_t dest_texture,
+               uint32_t clear_color, float z, uint32_t stencil, const uint8_t* base);
+// Fin de cuadro (frontera de cuadro del sistema gráfico; salta ~2 veces por cuadro del juego y
+// deja de contar en cuanto el juego llama a Swap).
 void OnFrameEnd();
+
+// Paso 7 (antes de llamar a la función original salvo que se diga otra cosa):
+// D3DDevice_Swap 0x821F03B0 (r3 dispositivo, r4 front buffer): el cuadro real.
+void OnSwap(uint32_t device, uint32_t front_buffer, const uint8_t* base);
+// BeginTiling 0x821E4630 (r4 flags, r5 rectángulos, r6 pTileRects, r7 pClearColor, f1 Z).
+void OnBeginTiling(uint32_t device, uint32_t flags, uint32_t count, uint32_t rects,
+                   uint32_t clear_color, float z, const uint8_t* base);
+// EndTiling 0x821E4AD0 (r4 flags de resolve, r5 pResolveRects, r6 textura destino, r7 pClearColor,
+// f1 Z).
+void OnEndTiling(uint32_t device, uint32_t flags, uint32_t rects, uint32_t dest_texture,
+                 uint32_t clear_color, float z, const uint8_t* base);
+// Espera de D3D a la GPU 0x821E64A8.
+void OnGpuWait(uint32_t device);
+// Rampas de gamma 0x821EB8B8 (normal) y 0x821EB998 (PWL): r4 = rampa.
+void OnGamma(uint32_t device, bool pwl, uint32_t ramp);
+// Inicialización del objeto shader (después): VS 0x821DE508 / PS 0x821DE2D0, r3 objeto, r4 microcódigo.
+// Paso 10: además manda el contenedor del objeto a traducir a SPIR-V.
+void OnShaderCreate(bool pixel, uint32_t object, uint32_t function, const uint8_t* base);
+// Quads en línea 0x821DEED0 (menús): r5 vértices de 20 bytes en r6, copiados al anillo.
+void OnInlineQuads(uint32_t device, uint32_t vertex_count, uint32_t vertices);
 
 }  // namespace ac6::vk

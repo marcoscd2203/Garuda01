@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <atomic>
+
 #include "plume_render_interface.h"
 
 #include <mutex>
@@ -42,6 +44,11 @@
 #endif
 
 namespace plume {
+    // AC6Recomp: antes de crear la interfaz. Validación (con sincronización) y receptor de mensajes.
+    extern bool ac6ValidationEnabled;
+    extern PFN_vkDebugUtilsMessengerCallbackEXT ac6DebugCallback;
+    // AC6Recomp: primer error de vkQueueSubmit o vkWaitForFences (p. ej. VK_ERROR_DEVICE_LOST); 0 = ninguno.
+    extern std::atomic<int32_t> ac6DeviceError;
     struct VulkanCommandQueue;
     struct VulkanDevice;
     struct VulkanInterface;
@@ -404,6 +411,7 @@ namespace plume {
 
     struct VulkanDevice : RenderDevice {
         VkDevice vk = VK_NULL_HANDLE;
+        bool ac6BufferMarker = false;  // AC6Recomp: VK_AMD_buffer_marker activada
         VulkanInterface *renderInterface = nullptr;
         VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
         VkPhysicalDeviceProperties physicalDeviceProperties = {};
@@ -451,6 +459,8 @@ namespace plume {
     struct VulkanInterface : RenderInterface {
         VkInstance instance = VK_NULL_HANDLE;
         VkApplicationInfo appInfo = {};
+        VkDebugUtilsMessengerEXT ac6Messenger = VK_NULL_HANDLE;  // AC6Recomp
+        bool ac6ValidationActive = false;                       // AC6Recomp
         RenderInterfaceCapabilities capabilities;
         std::vector<std::string> deviceNames;
 
