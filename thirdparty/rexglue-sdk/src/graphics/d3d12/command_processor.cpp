@@ -2964,6 +2964,7 @@ REXCVAR_DEFINE_STRING(ac6_cp_census_file, "", "AC6/Testing",
                       "Censo de registros por draw del procesador de comandos (archivo)");
 REXCVAR_DEFINE_INT32(ac6_cp_census_ms, 150, "AC6/Testing",
                      "Censo de registros por draw: milisegundos que dura");
+REXCVAR_DEFINE_INT32(ac6_cp_census_start, 0, "AC6", "Segundos antes de empezar el censo del CP");
 namespace {
 constexpr uint32_t kAc6CensusFirst = 0x2000, kAc6CensusEnd = 0x4900;
 FILE* g_ac6_cp_census = nullptr;
@@ -2980,6 +2981,8 @@ void Ac6CpCensus(const RegisterFile& regs, uint32_t prim, uint32_t count, uint32
   const int64_t now = std::chrono::duration_cast<std::chrono::microseconds>(
                           std::chrono::steady_clock::now().time_since_epoch())
                           .count();
+  static const int64_t s_first = now;
+  if (now - s_first < int64_t(REXCVAR_GET(ac6_cp_census_start)) * 1000000) return;
   if (!g_ac6_cp_census) {
     g_ac6_cp_census = std::fopen(path.c_str(), "wb");
     if (!g_ac6_cp_census) {

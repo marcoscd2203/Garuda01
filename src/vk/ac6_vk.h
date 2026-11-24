@@ -40,6 +40,9 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
 // los pasa el juego.
 void OnClear(uint32_t device, uint32_t rect_count, uint32_t rects, uint32_t flags, uint32_t color,
              float z, uint32_t stencil, const uint8_t* base);
+// D3DDevice_ClearF: rect (4 enteros o 0) y color D3DVECTOR4.
+void OnClearF(uint32_t device, uint32_t flags, uint32_t rect, uint32_t color4, float z, uint32_t stencil,
+              const uint8_t* base);
 // D3DDevice_Resolve (tras la llamada): banderas 0x100 borra el color, 0x200 la profundidad.
 // Resolve: r4=Flags, r5=pSourceRect, r6=pDestTexture, r10=pClearColor (D3DVECTOR4), f1=ClearZ,
 // ClearStencil en la pila del llamador (r1+0x5C). Flags 0x100 borra color, 0x200 profundidad.

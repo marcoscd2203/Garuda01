@@ -1624,6 +1624,7 @@ namespace plume {
         colorBlend.logicOp = toVk(desc.logicOp);
         colorBlend.pAttachments = !colorBlendAttachments.empty() ? colorBlendAttachments.data() : nullptr;
         colorBlend.attachmentCount = uint32_t(colorBlendAttachments.size());
+        for (uint32_t i = 0; i < 4; i++) colorBlend.blendConstants[i] = desc.blendFactor[i];  // AC6Recomp
         
         VkPipelineDepthStencilStateCreateInfo depthStencil = {};
         depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;

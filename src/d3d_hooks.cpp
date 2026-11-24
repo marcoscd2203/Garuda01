@@ -363,6 +363,7 @@ PPC_EXTERN_FUNC(__imp__rex_sub_821DCB08);  // SetSamplerState_MipLevel
 PPC_EXTERN_FUNC(__imp__rex_sub_821DCB88);  // SetSamplerState_A
 PPC_EXTERN_FUNC(__imp__rex_sub_821DBAF8);  // SetShaderGPRAlloc
 PPC_EXTERN_FUNC(__imp__rex_sub_821E2380);  // Clear
+PPC_EXTERN_FUNC(__imp__rex_sub_821E2440);  // ClearF
 PPC_EXTERN_FUNC(__imp__rex_sub_821F03B0);  // Swap
 PPC_EXTERN_FUNC(__imp__rex_sub_821E4630);  // BeginTiling
 PPC_EXTERN_FUNC(__imp__rex_sub_821E4AD0);  // EndTiling
@@ -793,6 +794,7 @@ PPC_FUNC_IMPL(rex_sub_821DBAF8) {
     __imp__rex_sub_821DBAF8(ctx, base);
 }
 
+static thread_local int g_inside_clear = 0;  // dentro de Clear o BeginTiling
 // D3DDevice_Clear (0x821E2380)
 // r3=pDevice, r4=Count, r5=pRects, r6=Flags, r7=Color, f1=Z, r8=Stencil, r9=EDRAMClear
 PPC_FUNC_IMPL(rex_sub_821E2380) {
@@ -812,7 +814,19 @@ PPC_FUNC_IMPL(rex_sub_821E2380) {
     ac6::native::ShadowOnClear(ctx.r3.u32, ctx.r4.u32, ctx.r6.u32, base);
     ac6::vk::OnClear(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, static_cast<float>(ctx.f1.f64),
                      ctx.r8.u32, base);
+    ++g_inside_clear;
     __imp__rex_sub_821E2380(ctx, base);
+    --g_inside_clear;
+}
+
+// D3DDevice_ClearF (0x821E2440): r4=Flags, r5=pRect, r6=pColor (D3DVECTOR4), f1=Z, r8=Stencil.
+// La usan también Clear y BeginTiling por dentro (ya anotados).
+PPC_FUNC_IMPL(rex_sub_821E2440) {
+    PPC_FUNC_PROLOGUE();
+    if (!g_inside_clear)
+        ac6::vk::OnClearF(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, static_cast<float>(ctx.f1.f64),
+                          ctx.r8.u32, base);
+    __imp__rex_sub_821E2440(ctx, base);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -832,7 +846,9 @@ PPC_FUNC_IMPL(rex_sub_821E4630) {
     PPC_FUNC_PROLOGUE();
     ac6::vk::OnBeginTiling(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32,
                            static_cast<float>(ctx.f1.f64), base);
+    ++g_inside_clear;
     __imp__rex_sub_821E4630(ctx, base);
+    --g_inside_clear;
 }
 
 // D3DDevice_EndTiling: r4=ResolveFlags, r5=pResolveRects, r6=pDestTexture, r7=pClearColor, f1=ClearZ.

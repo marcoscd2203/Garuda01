@@ -256,6 +256,18 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
 {
     // AC6Recomp: corta los bucles sin fin con flujos de control que el traductor no entiende.
     if (out.size() > (16u << 20)) throw std::length_error("XenosRecomp: salida demasiado grande");
+    // AC6Recomp: registros de LOD y gradientes que usan las lecturas siguientes.
+    if (instr.opcode == FetchOpcode::SetTextureLod || instr.opcode == FetchOpcode::SetTextureGradientsHorz ||
+        instr.opcode == FetchOpcode::SetTextureGradientsVert)
+    {
+        std::string src = fmt::format("r{}.", uint32_t(instr.srcRegister));
+        const bool lod = instr.opcode == FetchOpcode::SetTextureLod;
+        for (size_t i = 0; i < (lod ? 1u : 3u); i++) src += SWIZZLES[((instr.srcSwizzle >> (i * 2))) & 0x3];
+        indent();
+        if (instr.isPredicated) print("if ({}p0) ", instr.predCondition ? "" : "!");
+        println("{} = {};", lod ? "tLod" : instr.opcode == FetchOpcode::SetTextureGradientsHorz ? "ac6GradH" : "ac6GradV", src);
+        return;
+    }
     if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights)
         return;
     {
@@ -281,6 +293,22 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
             for (size_t i = 0; i < componentCount; i++)
                 out += SWIZZLES[((instr.srcSwizzle >> (i * 2))) & 0x3];
         };
+
+    if (instr.opcode == FetchOpcode::TextureFetch)
+    {
+        indent();
+        if (instr.useRegGradients)
+            println("ac6LodMode = 2;");
+        else
+            println("ac6LodMode = {}; ac6Lod = {} + {};", instr.useRegLod && !instr.useCompLod ? 1 : 0,
+                instr.useRegLod ? "tLod" : "0.0", instr.lodBias / 16.0f);
+        if (instr.magFilter != 3 || instr.minFilter != 3 || instr.mipFilter != 3 || instr.texCoordDenorm)
+        {
+            indent();
+            println("// filtro propio: mag {} min {} mip {} denorm {}", uint32_t(instr.magFilter), uint32_t(instr.minFilter),
+                uint32_t(instr.mipFilter), uint32_t(instr.texCoordDenorm));
+        }
+    }
 
     std::string constName;
     const char* constNamePtr = nullptr;
@@ -670,6 +698,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                 // van a una variable local; antes se leía un iterador inválido.
                 auto findResult = interpolators.find(instr.vectorDest);
                 exportRegister = findResult != interpolators.end() ? std::string_view(findResult->second)
+                                                                   : uint32_t(instr.vectorDest) == 63 ? std::string_view("oPointSize")
                                                                    : std::string_view("oUnused");
                 break;
             }
@@ -1161,6 +1190,8 @@ void ShaderRecompiler::printShaderEnd()
     {
         indent();
         out += "oPos.xy += g_HalfPixelOffset * oPos.w;\n";
+        indent();
+        out += "oPos = ac6ExpandPoint(oPos, oPointSize.x, iVertexId); oPointCoord = ac6Corner(iVertexId);\n";
     }
 }
 
@@ -1358,6 +1389,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         for (auto& [usage, usageIndex] : INTERPOLATORS)
             println("\tin float4 i{0}{1} : {2}{1},", USAGE_VARIABLES[uint32_t(usage)], usageIndex, USAGE_SEMANTICS[uint32_t(usage)]);
 
+        out += "\tin float2 iPointCoord : PTCOORD0,\n";
         out += "#ifdef __spirv__\n";
         out += "\tin bool iFace : SV_IsFrontFace\n";
         out += "#else\n";
@@ -1405,6 +1437,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
         for (auto& [usage, usageIndex] : INTERPOLATORS)
             print(",\n\tout float4 o{0}{1} : {2}{1}", USAGE_VARIABLES[uint32_t(usage)], usageIndex, USAGE_SEMANTICS[uint32_t(usage)]);
+        out += ",\n\tout float2 oPointCoord : PTCOORD0";
     }
 
     out += ")\n";
@@ -1515,7 +1548,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         for (auto& [usage, usageIndex] : INTERPOLATORS)
             println("\to{}{} = 0.0;", USAGE_VARIABLES[uint32_t(usage)], usageIndex);
 
-        out += "\tfloat vfIndex = 0.0;\n\n";
+        out += "\tfloat vfIndex = 0.0;\n\tfloat4 oPointSize = -1.0;\n\toPointCoord = 0.0;\n\n";
     }
 
     for (size_t i = 0; i < 64; i++)
@@ -1525,7 +1558,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             print("\tfloat4 r{} = ", i);
             if (isPixelShader && i == ((shader->fieldC >> 8) & 0xFF))
             {
-                out += "float4((iPos.xy - 0.5) * float2(iFace ? 1.0 : -1.0, 1.0), 0.0, 0.0);\n";
+                out += "float4((iPos.xy - 0.5) * float2(iFace ? 1.0 : -1.0, 1.0), iPointCoord);\n";
             }
         #ifdef UNLEASHED_RECOMP
             else if (!isPixelShader && hasIndexCount && i == 0)
@@ -1535,7 +1568,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         #endif
             else if (!isPixelShader && i == 0)
             {
-                out += "float4(float(iVertexId), 0.0, 0.0, 0.0);\n";
+                out += "float4(float(g_Point.w != 0.0 ? iVertexId / 6 : iVertexId), 0.0, 0.0, 0.0);\n";
             }
             else
             {
@@ -1547,7 +1580,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     out += "\tint a0 = 0;\n";
     out += "\tint aL = 0;\n";
     out += "\tbool p0 = false;\n";
-    out += "\tfloat ps = 0.0;\n";
+    out += "\tfloat ps = 0.0;\n\tfloat tLod = 0.0;\n";
     if (isPixelShader)
     {
 #ifdef UNLEASHED_RECOMP
@@ -1988,6 +2021,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
     if (!isPixelShader && hasMtxProjection)
         out += "\toPos.xy += g_HalfPixelOffset * oPos.w;\n";
+        out += "\toPos = ac6ExpandPoint(oPos, oPointSize.x, iVertexId); oPointCoord = ac6Corner(iVertexId);\n";
 #endif
 
     out += "}";

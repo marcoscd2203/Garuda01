@@ -3,9 +3,9 @@
 
 // AC6Recomp: en el shader de vértices no hay LOD implícito (Vulkan); se muestrea el nivel 0.
 #ifdef AC6_VERTEX_STAGE
-#define AC6_SAMPLE(TEX, SMP, UV) (TEX).SampleLevel(SMP, UV, 0)
+#define AC6_SAMPLE(TEX, SMP, UV) (TEX).SampleLevel(SMP, UV, max(ac6Lod, 0.0))
 #else
-#define AC6_SAMPLE(TEX, SMP, UV) (TEX).Sample(SMP, UV)
+#define AC6_SAMPLE(TEX, SMP, UV) (ac6LodMode == 2 ? (TEX).SampleGrad(SMP, UV, ac6Grad(UV, ac6GradH), ac6Grad(UV, ac6GradV)) : ac6LodMode == 1 ? (TEX).SampleLevel(SMP, UV, max(ac6Lod, 0.0)) : (TEX).SampleBias(SMP, UV, ac6Lod))
 #endif
 
 #define SPEC_CONSTANT_R11G11B10_NORMAL  (1 << 0)
@@ -18,6 +18,13 @@
 #endif
 
 #if !defined(__cplusplus) || defined(__INTELLISENSE__)
+
+// AC6Recomp: LOD de la siguiente lectura de textura (0: sesgo, 1: nivel absoluto, 2: gradientes).
+static float ac6Lod = 0.0;
+static uint ac6LodMode = 0;
+static float3 ac6GradH = 0.0, ac6GradV = 0.0;
+float2 ac6Grad(float2 uv, float3 g) { return g.xy; }
+float3 ac6Grad(float3 uv, float3 g) { return g; }
 
 #define FLT_MIN asfloat(0xff7fffff)
 #define FLT_MAX asfloat(0x7f7fffff)
@@ -43,6 +50,9 @@ struct PushConstants
 #define g_AlphaFunction            vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 532)
 #define g_ColorScale               vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 536)
 #define g_TextureInfo(SLOT)        vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 544 + (SLOT) * 4)
+// AC6Recomp: puntos ampliados a quads: {2 / ancho, 2 / alto del viewport, tamaño por defecto, activo}.
+#define g_Point                    vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 1312)
+#define g_PointLimits              vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 1328)
 #define g_VertexInfo(INDEX)        vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 672 + (INDEX) * 4)
 
 [[vk::constant_id(0)]] const uint g_SpecConstants = 0;
@@ -249,6 +259,23 @@ uint4 ac6FetchRaw(uint i, float index, uint info)
     if (n > 2) v.z = vk::RawBufferLoad<uint>(address + 8);
     if (n > 3) v.w = vk::RawBufferLoad<uint>(address + 12);
     return v;
+}
+
+float2 ac6Corner(uint vertexId)
+{
+    const uint k = vertexId % 6;
+    return float2(k == 1 || k == 3 || k == 4, k == 2 || k == 4 || k == 5);
+}
+
+float4 ac6ExpandPoint(float4 pos, float size, uint vertexId)
+{
+    const float4 p = g_Point;
+    if (p.w == 0.0) return pos;
+    if (size < 0.0) size = p.z;
+    else size = clamp(size, g_PointLimits.x, g_PointLimits.y);
+    const float2 c = ac6Corner(vertexId) * float2(1.0, -1.0) + float2(-0.5, 0.5);
+    pos.xy += c * size * p.xy * pos.w;
+    return pos;
 }
 
 float4 ac6Vertex(uint4 v, uint info)

@@ -343,7 +343,7 @@ struct FrameSlot {
 // 224) y compartidas (1024 B: índices de textura y sampler por ranura, y desde +512 g_Booleans,
 // g_SwappedTexcoords, g_HalfPixelOffset y g_AlphaThreshold; ver shader_common.h).
 constexpr uint32_t kConstRing = 16u << 20, kConstAlign = 256;
-constexpr uint32_t kVsConstBytes = 256 * 16, kPsConstBytes = 224 * 16, kSharedBytes = 1312;
+constexpr uint32_t kVsConstBytes = 256 * 16, kPsConstBytes = 224 * 16, kSharedBytes = 1344;
 struct DrawConstants {
   uint64_t vs = 0, ps = 0, shared = 0;  // direcciones de dispositivo (las constantes push)
 };
@@ -367,6 +367,8 @@ struct VertexBuffer {
   uint32_t starts_in_frame = 0;
   uint64_t dyn_hash = 0, dyn_frame = ~0ull;  // contenido cambiado, copiado al anillo
   uint32_t dyn_offset = 0;
+  uint32_t last_from = 0, last_to = 0;
+  uint64_t last_draw = ~0ull;
   bool streaming = false;  // varios comienzos en un cuadro: se copia solo lo que usa cada draw
 };
 // Búferes viejos que aún puede leer la GPU: se sueltan cuando su cuadro ha salido.
@@ -380,6 +382,7 @@ struct VertexBinding {
   uint32_t stride;  // bytes
   uint64_t offset = 0;
   uint32_t size = 0;
+  int64_t shift = 0;
   uint32_t guest = 0, endian = 0;  // dirección física (del primer vértice enlazado) y endianness
 };
 // Trozo de vértices listo para enlazar.
@@ -387,6 +390,7 @@ struct VertexSlice {
   plume::RenderBuffer* buffer = nullptr;
   uint64_t offset = 0;
   uint32_t size = 0;
+  int64_t shift = 0;  // bytes que hay que restar a la dirección (trozo que no empieza en el vértice 0)
 };
 struct VertexAttribute {
   uint32_t location, binding, offset;  // offset en bytes
@@ -505,7 +509,7 @@ struct Renderer {
   struct Resolved {
     std::unique_ptr<plume::RenderTexture> texture;
     std::unique_ptr<plume::RenderTextureView> view;
-    uint32_t descriptor = 0, width = 0, height = 0;
+    uint32_t descriptor = 0, width = 0, height = 0, levels = 1;
     plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
     uint64_t used_frame = 0;
     std::unique_ptr<plume::RenderFramebuffer> framebuffer;  // solo los de profundidad (se dibujan)
@@ -556,11 +560,13 @@ struct Renderer {
   std::array<uint32_t, 32> vertex_info{}, texture_info{};  // g_VertexInfo y g_TextureInfo
   uint32_t alpha_func = 0;
   float alpha_ref = 0, color_scale = 1;
+  std::array<float, 6> point{};  // g_Point y g_PointLimits
   std::array<uint32_t, 4 * 32> draw_tex{};  // índices 2D, 3D, cubo (32 cada uno) y samplers
   std::array<uint32_t, 4 * 32> last_tex{};
   uint64_t tex_sampled = 0, tex_uploaded_bytes = 0, tex_hashed_bytes = 0, tex_created = 0, tex_bad = 0,
            tex_unsupported = 0, tex_binds = 0;
   std::vector<VertexBinding> draw_bindings;
+  std::vector<uint8_t> untile_scratch;
   std::vector<uint8_t> rect_scratch;  // listas de rectángulos ya ampliadas (antes de ir al anillo)
   uint64_t rect_draws = 0;
   std::vector<uint8_t> rect_corners;  // esquina del ángulo recto de cada rectángulo del draw
@@ -1349,7 +1355,8 @@ uint32_t GetSampler(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   using rex::graphics::xenos::ClampMode;
   using rex::graphics::xenos::TextureFilter;
   const uint64_t key = (uint64_t(f.dword_0 >> 10) & 0x1FF) | (uint64_t((f.dword_3 >> 19) & 0x1FF) << 9) |
-                       (uint64_t(f.dword_5 & 3) << 18);
+                       (uint64_t(f.dword_5 & 3) << 18) | (uint64_t((f.dword_4 >> 2) & 0xFF) << 20) |
+                       (uint64_t((f.dword_4 >> 12) & 0x3FF) << 28);
   if (const auto it = r.sampler_index.find(key); it != r.sampler_index.end()) return it->second;
   if (r.samplers.size() >= kSamplerDescriptors) return 0;
   auto address = [](ClampMode m) {
@@ -1379,6 +1386,9 @@ uint32_t GetSampler(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   d.maxAnisotropy = d.anisotropyEnabled ? (1u << (aniso - 1)) : 1;
   d.borderColor = (f.dword_5 & 3) == 0 ? plume::RenderBorderColor::TRANSPARENT_BLACK
                                        : plume::RenderBorderColor::OPAQUE_WHITE;
+  d.mipLODBias = float(f.lod_bias) / 32.0f;
+  d.minLOD = float(f.mip_min_level);
+  d.maxLOD = f.mip_filter == TextureFilter::kBaseMap ? d.minLOD : float(std::max<uint32_t>(f.mip_max_level, f.mip_min_level));
   auto sampler = r.device->createSampler(d);
   if (!sampler) return 0;
   const uint32_t index = uint32_t(r.samplers.size());
@@ -1388,33 +1398,87 @@ uint32_t GetSampler(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   return index;
 }
 
-// Copia el nivel base (2D o caras del cubo) de la memoria del juego a un búfer de subida, sin
-// tiling y con los bytes ya intercambiados. Devuelve los bytes por fila de bloques.
-bool UntileBase(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t width, uint32_t height,
-                uint32_t layers, const rex::graphics::FormatInfo& info, uint8_t* out, uint32_t& row_bytes) {
+thread_local std::vector<uint8_t> r_scratch;
+// Tamaños de una textura del juego y de sus niveles.
+struct TextureShape {
+  uint32_t width, height, depth, layers;  // del nivel 0
+  uint32_t levels;                        // niveles que se suben (desde el 0)
+  uint32_t base_address, mip_address;     // físicas; 0: sin nivel base o sin mips
+  rex::graphics::texture_util::TextureGuestLayout layout;
+};
+TextureShape ShapeOf(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t dim) {
   using namespace rex::graphics;
-  const uint32_t bw = (width + info.block_width - 1) / info.block_width;
-  const uint32_t bh = (height + info.block_height - 1) / info.block_height;
+  TextureShape t{};
+  uint32_t w, h, d, base_page, mip_page, min_level, max_level;
+  texture_util::GetSubresourcesFromFetchConstant(f, &w, &h, &d, &base_page, &mip_page, &min_level, &max_level);
+  t.width = w + 1;
+  t.height = h + 1;
+  t.depth = dim == 1 ? (f.dimension == xenos::DataDimension::k3D ? d + 1 : 1) : 1;
+  t.layers = dim == 2 ? 6 : 1;
+  // GetSubresources anula la base si el nivel mínimo no es 0: aquí se sube siempre que exista.
+  t.base_address = (uint32_t(f.base_address) & 0x1FFFF) << 12;
+  t.mip_address = max_level ? mip_page << 12 : 0;
+  t.levels = t.mip_address ? max_level + 1 : 1;
+  t.layout = texture_util::GetGuestTextureLayout(f.dimension, f.pitch, t.width, t.height,
+                                                 dim == 1 ? t.depth : t.layers, f.tiled != 0, f.format,
+                                                 f.packed_mips != 0, t.base_address != 0, max_level);
+  return t;
+}
+
+// Copia un nivel (todas sus caras o capas) de la memoria del juego, sin tiling y con los bytes ya
+// intercambiados. Devuelve falso si se sale de la memoria.
+bool UntileLevel(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, const TextureShape& t, uint32_t dim,
+                 uint32_t level, const rex::graphics::FormatInfo& info, uint8_t* out) {
+  using namespace rex::graphics;
+  const uint32_t lw = std::max(t.width >> level, 1u), lh = std::max(t.height >> level, 1u),
+                 ld = std::max(t.depth >> level, 1u);
+  const uint32_t bw = (lw + info.block_width - 1) / info.block_width;
+  const uint32_t bh = (lh + info.block_height - 1) / info.block_height;
   const uint32_t bpb = info.bytes_per_block();
   const uint32_t bpb_log2 = uint32_t(std::countr_zero(bpb));
-  row_bytes = bw * bpb;
-  const auto layout = texture_util::GetGuestTextureLayout(
-      xenos::DataDimension(f.dimension), f.pitch, width, height, layers, f.tiled != 0, f.format,
-      f.packed_mips != 0, true, 0);
-  const uint8_t* base = g_memory->physical_membase() + (uint32_t(f.base_address) << 12);
-  const uint32_t pitch_blocks = ((uint32_t(f.pitch) * 32) / info.block_width + 31) & ~31u;
-  for (uint32_t layer = 0; layer < layers; ++layer) {
-    const uint8_t* src = base + size_t(layer) * layout.base.array_slice_stride_bytes;
+  const uint32_t row_bytes = bw * bpb;
+  const uint32_t stored = level ? std::min(level, t.layout.packed_level) : 0;
+  const auto& lay = level ? t.layout.mips[stored] : t.layout.base;
+  const uint64_t address = level ? uint64_t(t.mip_address) + t.layout.mip_offsets_bytes[stored] : t.base_address;
+  if (address + lay.level_data_extent_bytes > kPhysicalMemorySize) return false;
+  uint32_t px = 0, py = 0, pz = 0;
+  if (f.packed_mips && level >= t.layout.packed_level)
+    texture_util::GetPackedMipOffset(t.width, t.height, t.depth, f.format, level, px, py, pz);
+  const uint8_t* base = g_memory->physical_membase() + address;
+  const uint32_t pitch_blocks = lay.row_pitch_bytes / bpb;
+  const uint32_t slices = dim == 1 ? ld : t.layers;
+  const uint32_t endian = uint32_t(f.endianness);
+  for (uint32_t layer = 0; layer < slices; ++layer) {
+    const uint8_t* src = dim == 1 ? base : base + size_t(layer) * lay.array_slice_stride_bytes;
     uint8_t* dst = out + size_t(layer) * row_bytes * bh;
     for (uint32_t y = 0; y < bh; ++y) {
+      uint8_t* row = dst + size_t(y) * row_bytes;
       if (f.tiled) {
+        // Los bloques contiguos de una fila van de dos en dos como mínimo: se copian uno a uno.
         for (uint32_t x = 0; x < bw; ++x) {
-          const int32_t off = texture_util::GetTiledOffset2D(int32_t(x), int32_t(y), pitch_blocks, bpb_log2);
-          CopySwapped(dst + size_t(y) * row_bytes + size_t(x) * bpb, src + off, bpb, uint32_t(f.endianness));
+          const int32_t off =
+              dim == 1 ? texture_util::GetTiledOffset3D(int32_t(x + px), int32_t(y + py), int32_t(layer + pz), pitch_blocks,
+                                                        lay.z_slice_stride_block_rows, bpb_log2)
+                       : texture_util::GetTiledOffset2D(int32_t(x + px), int32_t(y + py), pitch_blocks, bpb_log2);
+          if (bpb == 16 || bpb == 8) {
+            std::memcpy(row + size_t(x) * bpb, src + off, bpb);
+          } else {
+            CopySwapped(row + size_t(x) * bpb, src + off, bpb, endian);
+          }
+        }
+        if (bpb == 16 || bpb == 8) {
+          if (endian == 1) {
+            auto* q = reinterpret_cast<uint64_t*>(row);
+            for (uint32_t i = 0; i < row_bytes / 8; ++i)
+              q[i] = ((q[i] & 0x00FF00FF00FF00FFull) << 8) | ((q[i] >> 8) & 0x00FF00FF00FF00FFull);
+          } else if (endian) {
+            r_scratch.assign(row, row + row_bytes);
+            CopySwapped(row, r_scratch.data(), row_bytes, endian);
+          }
         }
       } else {
-        CopySwapped(dst + size_t(y) * row_bytes, src + size_t(y) * layout.base.row_pitch_bytes,
-                    row_bytes, uint32_t(f.endianness));
+        const uint8_t* from = src + (dim == 1 ? size_t(layer) * lay.z_slice_stride_block_rows * lay.row_pitch_bytes : 0);
+        CopySwapped(row, from + size_t(y + py) * lay.row_pitch_bytes + size_t(px) * bpb, row_bytes, endian);
       }
     }
   }
@@ -1489,6 +1553,7 @@ void RetireResolved(Renderer& r, Renderer::Resolved& d) {
   if (d.framebuffer) r.retired_framebuffers.emplace_back(std::move(d.framebuffer), r.frame_number);
   if (d.texture) r.retired_textures.push_back({std::move(d.texture), std::move(d.view), d.descriptor, 0, r.frame_number});
   d.descriptor = 0;
+  d.levels = 1;
 }
 
 // Descriptor de un destino de resolve con el swizzle de la constante de fetch que lo lee. Si el
@@ -1640,22 +1705,28 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
     ++r.resolve_bad_dest;
     return;
   }
-  if (c.dest_level) return;  // solo el nivel base
+  const uint32_t level = c.dest_level;
   auto& d = r.resolved[base];
   d.used_frame = r.frame_number;
-  const uint32_t gw = f.size_2d.width + 1, gh = f.size_2d.height + 1;
+  const uint32_t fw = f.size_2d.width + 1, fh = f.size_2d.height + 1;
   const double sc = Scale();
-  const uint32_t dw = std::max(1u, uint32_t(std::lround(gw * sc))), dh = std::max(1u, uint32_t(std::lround(gh * sc)));
+  const uint32_t tw = std::max(1u, uint32_t(std::lround(fw * sc))), th = std::max(1u, uint32_t(std::lround(fh * sc)));
+  const uint32_t max_levels = uint32_t(std::bit_width(std::max(tw, th)));
+  const uint32_t levels = std::min<uint32_t>(f.mip_address ? uint32_t(f.mip_max_level) + 1 : 1, max_levels);
+  if (level >= std::max(levels, d.levels)) return;
+  const uint32_t gw = std::max(fw >> level, 1u), gh = std::max(fh >> level, 1u);
+  const uint32_t dw = std::max(tw >> level, 1u), dh = std::max(th >> level, 1u);
   const ResolveArea area = AreaOf(c, *src, gw, gh);
   if (area.w <= 0 || area.h <= 0) return;
-  if (!d.texture || d.width != dw || d.height != dh || d.format != src->format) {
+  if (!d.texture || d.width != tw || d.height != th || d.format != src->format || d.levels < levels) {
     RetireResolved(r, d);
     if (r.free_descriptors[0].empty()) return;
-    d.texture = r.device->createTexture(plume::RenderTextureDesc::Texture2D(dw, dh, 1, src->format));
+    d.texture = r.device->createTexture(plume::RenderTextureDesc::Texture2D(tw, th, levels, src->format));
     if (!d.texture) return;
     d.view = d.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(src->format));
-    d.width = dw;
-    d.height = dh;
+    d.width = tw;
+    d.height = th;
+    d.levels = levels;
     d.format = src->format;
     d.descriptor = r.free_descriptors[0].back();
     r.free_descriptors[0].pop_back();
@@ -1668,6 +1739,7 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
   plume::RenderCommandList& list = r.List();
   ModelRead(r, *src);
   const bool msaa = src->key.samples != 0;
+  if (msaa && level) return;  // sin niveles con MSAA (AC6 no los usa)
   const int32_t sx0 = int32_t(std::lround(area.sx * sc)), sy0 = int32_t(std::lround(area.sy * sc));
   const int32_t dx0 = int32_t(std::lround(area.dx * sc)), dy0 = int32_t(std::lround(area.dy * sc));
   const int32_t w = std::min({int32_t(std::lround(area.w * sc)), int32_t(src->width) - sx0, int32_t(dw) - dx0});
@@ -1682,7 +1754,7 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
     list.resolveTextureRegion(d.texture.get(), uint32_t(dx0), uint32_t(dy0), src->texture.get(), &rect);
   } else {
     const plume::RenderBox box(sx0, sy0, sx0 + w, sy0 + h);
-    list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(d.texture.get()),
+    list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(d.texture.get(), level),
                            plume::RenderTextureCopyLocation::Subresource(src->texture.get()), uint32_t(dx0),
                            uint32_t(dy0), 0, &box);
   }
@@ -1788,7 +1860,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     }
   }
   const FormatInfo* info = FormatInfo::Get(uint32_t(f.format));
-  if (!vk_format || !info || dim == 1 /* 3D: más adelante */) {
+  if (!vk_format || !info ) {
     static std::unordered_set<uint32_t> s_logged;
     if (s_logged.size() < 32 && s_logged.insert(uint32_t(f.format) | (dim << 8)).second)
       REXLOG_WARN("AC6 VK texturas: formato {} ({}) sin soportar en dimensión {}", uint32_t(f.format),
@@ -1797,41 +1869,43 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     return 0;
   }
   const bool cube = dim == 2;
-  const uint32_t width = f.size_2d.width + 1, height = f.size_2d.height + 1;
-  const uint32_t layers = cube ? 6 : 1;
-  const uint32_t bw = (width + info->block_width - 1) / info->block_width;
-  const uint32_t bh = (height + info->block_height - 1) / info->block_height;
-  const uint64_t bytes = uint64_t(bw) * bh * info->bytes_per_block() * layers;
-  const uint32_t base_size =
-      texture_util::GetGuestTextureLayout(xenos::DataDimension(f.dimension), f.pitch, width, height, layers,
-                                          f.tiled != 0, f.format, f.packed_mips != 0, true, 0)
-          .base.level_data_extent_bytes;
-  const uint32_t base_address = uint32_t(f.base_address) << 12;
-  if (!f.base_address || !bytes || bytes > (64u << 20) ||
-      uint64_t(base_address) + base_size > kPhysicalMemorySize) {
+  if (!f.base_address && !f.mip_address) {
     ++r.tex_bad;
     return 0;
   }
   // Clave: dirección, formato, tamaño, pitch/tiling, swizzle y dimensión (no el sampler).
   const uint32_t key_words[5] = {f.dword_0 & 0xFFC003FCu, f.dword_1, f.dword_2, (f.dword_3 >> 1) & 0xFFF,
-                                 (f.dword_5 & 0xE00u) | dim};
+                                 (f.dword_5 & 0xFFFFFE00u) | dim | (uint32_t(f.mip_max_level) << 2)};
   const uint64_t key = XXH3_64bits(key_words, sizeof(key_words));
   GuestTexture& t = r.textures[key];
   t.used_frame = r.frame_number;
   if (t.texture && t.checked_frame == r.frame_number) return t.descriptor;
-  const uint8_t* guest = g_memory->physical_membase() + base_address;
   t.checked_frame = r.frame_number;
+  const TextureShape shape = ShapeOf(f, dim);
+  const uint32_t width = shape.width, height = shape.height, layers = shape.layers;
+  const uint32_t base_size = shape.base_address ? shape.layout.base.level_data_extent_bytes : 0;
+  const uint32_t mip_size = shape.mip_address ? shape.layout.mips_total_extent_bytes : 0;
+  const uint32_t base_address = shape.base_address;
+  if (base_size > (64u << 20) || uint64_t(base_address) + base_size > kPhysicalMemorySize ||
+      uint64_t(shape.mip_address) + mip_size > kPhysicalMemorySize || (!base_size && !mip_size)) {
+    ++r.tex_bad;
+    return 0;
+  }
+  const uint8_t* guest = g_memory->physical_membase() + base_address;
+  const uint8_t* guest_mips = g_memory->physical_membase() + shape.mip_address;
   // Las texturas estables (sin cambios en 60 cuadros) solo se comprueban enteras uno de cada 8
   // cuadros, escalonadas por su clave; en los demás, una muestra de 3 trozos de 1 KB (principio,
   // centro y final). Si la muestra cambia, se comprueba entera en el acto.
-  const uint64_t sample = SampleHash(guest, base_size);
+  uint64_t sample = base_size ? SampleHash(guest, base_size) : 0;
+  if (mip_size) sample ^= SampleHash(guest_mips, mip_size) * 0x9E3779B97F4A7C15ull;
   const bool stable = t.texture && r.frame_number - t.changed_frame > 60;
   if (stable && ((key ^ r.frame_number) & 7) != 0 && sample == t.sample) {
     ++r.tex_sampled;
     return t.descriptor;
   }
-  const uint64_t hash = XXH3_64bits(guest, base_size);
-  r.tex_hashed_bytes += base_size;
+  uint64_t hash = base_size ? XXH3_64bits(guest, base_size) : 0;
+  if (mip_size) hash ^= XXH3_64bits(guest_mips, mip_size) * 0x9E3779B97F4A7C15ull;
+  r.tex_hashed_bytes += base_size + mip_size;
   t.sample = sample;
   if (t.texture && t.hash == hash) return t.descriptor;
   t.changed_frame = r.frame_number;
@@ -1843,17 +1917,32 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     ++r.tex_bad;
     return 0;
   }
-  // Datos a un búfer de subida temporal (se retira con el cuadro).
+  // Datos a un búfer de subida temporal (se retira con el cuadro): todos los niveles seguidos.
+  const uint32_t bpb = info->bytes_per_block();
+  uint64_t bytes = 0;
+  std::array<uint64_t, 16> offsets{};
+  for (uint32_t l = 0; l < shape.levels; ++l) {
+    offsets[l] = bytes;
+    const uint32_t lw = std::max(width >> l, 1u), lh = std::max(height >> l, 1u);
+    const uint64_t slice = uint64_t((lw + info->block_width - 1) / info->block_width) *
+                           ((lh + info->block_height - 1) / info->block_height) * bpb;
+    bytes += slice * layers * std::max(shape.depth >> l, 1u);
+    bytes = (bytes + 15) & ~15ull;
+  }
   auto staging = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(bytes));
   uint8_t* map = staging ? static_cast<uint8_t*>(staging->map()) : nullptr;
   if (!map) {
     ++r.tex_bad;
     return 0;
   }
-  uint32_t row_bytes = 0;
-  UntileBase(f, width, height, layers, *info, map, row_bytes);
+  // En memoria normal y después de una vez: la de subida no tiene caché de lectura.
+  r.untile_scratch.assign(size_t(bytes), 0);
+  for (uint32_t l = 0; l < shape.levels; ++l)
+    if (l || base_size) UntileLevel(f, shape, dim, l, *info, r.untile_scratch.data() + offsets[l]);
+  std::memcpy(map, r.untile_scratch.data(), size_t(bytes));
   staging->unmap();
-  auto desc = plume::RenderTextureDesc::Texture2D(width, height, 1, *vk_format);
+  auto desc = dim == 1 ? plume::RenderTextureDesc::Texture3D(width, height, shape.depth, shape.levels, *vk_format)
+                       : plume::RenderTextureDesc::Texture2D(width, height, shape.levels, *vk_format);
   desc.arraySize = layers;
   if (cube) desc.flags = plume::RenderTextureFlag::CUBE;
   t.texture = r.device->createTexture(desc);
@@ -1862,6 +1951,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     return 0;
   }
   plume::RenderTextureViewDesc vd = cube ? plume::RenderTextureViewDesc::TextureCube(*vk_format)
+                                    : dim == 1 ? plume::RenderTextureViewDesc::Texture3D(*vk_format)
                                          : plume::RenderTextureViewDesc::Texture2D(*vk_format);
   const uint32_t sw = (f.dword_3 >> 1) & 0xFFF;
   vd.componentMapping = plume::RenderComponentMapping(SwizzleOf(sw), SwizzleOf(sw >> 3), SwizzleOf(sw >> 6),
@@ -1870,12 +1960,16 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   plume::RenderCommandList& list = r.List();
   list.barriers(plume::RenderBarrierStage::COPY,
                 plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::COPY_DEST));
-  const uint32_t layer_bytes = row_bytes * bh;
-  for (uint32_t layer = 0; layer < layers; ++layer)
-    list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(t.texture.get(), 0, layer),
-                           plume::RenderTextureCopyLocation::PlacedFootprint(
-                               staging.get(), *vk_format, width, height, 1, bw * info->block_width,
-                               uint64_t(layer) * layer_bytes));
+  for (uint32_t l = 0; l < shape.levels; ++l) {
+    const uint32_t lw = std::max(width >> l, 1u), lh = std::max(height >> l, 1u), ld = std::max(shape.depth >> l, 1u);
+    const uint32_t bw = (lw + info->block_width - 1) / info->block_width;
+    const uint32_t bh = (lh + info->block_height - 1) / info->block_height;
+    for (uint32_t layer = 0; layer < layers; ++layer)
+      list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(t.texture.get(), l, layer),
+                             plume::RenderTextureCopyLocation::PlacedFootprint(
+                                 staging.get(), *vk_format, lw, lh, ld, bw * info->block_width,
+                                 offsets[l] + uint64_t(layer) * bw * bh * bpb));
+  }
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::SHADER_READ));
   r.retired.push_back({std::move(staging), r.frame_number});
@@ -2102,6 +2196,7 @@ uint32_t ExpandRects(Renderer& r, const Cmd& c) {
     fs.vertices_used = at + bytes;
     b.buffer = fs.vertices.get();
     b.offset = at;
+    b.shift = 0;
     b.size = bytes;
   }
   return count;
@@ -2126,6 +2221,7 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   const uint32_t prim = c.a;
   plume::RenderPrimitiveTopology topology;
   switch (prim) {  // D3DPRIMITIVETYPE de 360
+    case 1: topology = plume::RenderPrimitiveTopology::TRIANGLE_LIST; break;  // puntos: quads en el VS
     case 2: topology = plume::RenderPrimitiveTopology::LINE_LIST; break;
     case 3: topology = plume::RenderPrimitiveTopology::LINE_STRIP; break;
     case 4: topology = plume::RenderPrimitiveTopology::TRIANGLE_LIST; break;
@@ -2140,9 +2236,9 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   }
   // Lista de quads: índices de 32 bits de dos triángulos por quad en el anillo del cuadro.
   uint32_t quad_index_offset = 0, quad_index_count = 0;
-  if (prim == 13) {
+  if (prim == 13 || (prim == 1 && c.flags)) {
     FrameSlot& fs = r.slots[r.slot];
-    const uint32_t quads = c.b / 4;
+    const uint32_t quads = prim == 1 ? c.b : c.b / 4;
     const uint32_t at = (fs.indices_used + 3) & ~3u;
     if (!quads || !fs.indices_map || at + quads * 24ull > kIndexRing) {
       ++r.index_overflows;
@@ -2158,6 +2254,11 @@ void RecordDraw(Renderer& r, const Cmd& c) {
       return rex::memory::load_and_swap<uint16_t>(src + i * 2);
     };
     for (uint32_t q = 0; q < quads; ++q) {
+      if (prim == 1) {  // el VS saca la esquina de índice % 6 y el vértice de índice / 6
+        const uint32_t first = (index(q) + c.base_vertex) * 6;
+        for (uint32_t e = 0; e < 6; ++e) out[q * 6 + e] = first + e;
+        continue;
+      }
       const uint32_t b = q * 4;
       const uint32_t v[6] = {index(b), index(b + 1), index(b + 2), index(b), index(b + 2), index(b + 3)};
       std::memcpy(out + q * 6, v, sizeof(v));
@@ -2235,7 +2336,7 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   const uint32_t blend = Reg(r, 0x2201), color_control = Reg(r, 0x2202);
   // Los rectángulos no se descartan por cara en la consola (y al ampliarlos el sentido depende de
   // qué vértice es la esquina): sin culling.
-  const uint32_t mode = prim == 8 ? (Reg(r, 0x2205) & ~3u) : Reg(r, 0x2205);
+  const uint32_t mode = prim == 8 || prim == 1 ? (Reg(r, 0x2205) & ~3u) : Reg(r, 0x2205);
   const bool alpha_test = (color_control & 8) && (color_control & 7) != 7;
   uint32_t spec = 0;
   if (alpha_test) spec |= 2;
@@ -2247,7 +2348,24 @@ void RecordDraw(Renderer& r, const Cmd& c) {
                             depth ? depth_control | ((depth_control & 1) ? uint64_t(Reg(r, 0x210D) & 0xFFFFFF) << 32 : 0) : 0,
                             color_mask | (uint64_t((Reg(r, 0x2204) >> 16) & 1) << 8), spec,
                             0};
-  const uint64_t key = XXH3_64bits(key_words, 11 * 8);
+  const bool uses_factor = color && [&] {
+    for (const uint32_t shift : {0u, 8u, 16u, 24u})
+      if (const uint32_t b = (blend >> shift) & 0x1F; b >= 12 && b <= 15) return true;
+    return false;
+  }();
+  if (uses_factor) {
+    key_words[11] = Reg(r, 0x2105) | uint64_t(Reg(r, 0x2106)) << 32;
+    key_words[12] = Reg(r, 0x2107) | uint64_t(Reg(r, 0x2108)) << 32;
+  }
+  // Desplazamiento de polígonos: caras delanteras (bit 11) o traseras (bit 12).
+  float offset_scale = 0, offset = 0;
+  if (depth && (mode & 0x1800)) {
+    const bool back = !(mode & 0x800) || (mode & 3) == 1;
+    offset_scale = RegF(r, back ? 0x2382 : 0x2380) / 16.0f;
+    offset = RegF(r, back ? 0x2383 : 0x2381);
+    key_words[13] = std::bit_cast<uint32_t>(offset_scale) | uint64_t(std::bit_cast<uint32_t>(offset)) << 32;
+  }
+  const uint64_t key = XXH3_64bits(key_words, 14 * 8);
   auto& pipeline = r.pipelines[key];
   if (!pipeline) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -2262,6 +2380,10 @@ void RecordDraw(Renderer& r, const Cmd& c) {
     d.vertexShader = vsm;
     d.pixelShader = psm;
     d.primitiveTopology = topology;
+    d.depthBias = int32_t(std::lround(offset * 16777216.0f));
+    d.slopeScaledDepthBias = offset_scale;
+    if (uses_factor)
+      for (uint32_t i = 0; i < 4; ++i) d.blendFactor[i] = RegF(r, 0x2105 + i);
     // PA_SU_SC_MODE_CNTL: bit 0 descarta las caras delanteras, bit 1 las traseras; bit 2: las
     // delanteras van en el sentido de las agujas del reloj.
     d.cullMode = (mode & 3) == 1 ? plume::RenderCullMode::FRONT
@@ -2396,14 +2518,15 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   } else if (quad_index_count) {
     FrameSlot& fs = r.slots[r.slot];
     BindIndices(r, list, fs.indices.get(), plume::RenderFormat::R32_UINT);
-    list.drawIndexedInstanced(quad_index_count, 1, quad_index_offset / 4, c.flags ? c.base_vertex : 0, 0);
+    list.drawIndexedInstanced(quad_index_count, 1, quad_index_offset / 4, c.flags && prim != 1 ? c.base_vertex : 0, 0);
   } else if (c.flags) {
     FrameSlot& fs = r.slots[r.slot];
     BindIndices(r, list, fs.indices.get(),
                 r.draw_index_32 ? plume::RenderFormat::R32_UINT : plume::RenderFormat::R16_UINT);
     list.drawIndexedInstanced(c.b, 1, r.draw_index_offset / (r.draw_index_32 ? 4 : 2), c.base_vertex, 0);
   } else {
-    list.drawInstanced(c.b, 1, c.c, 0);
+    if (prim == 1) list.drawInstanced(c.b * 6, 1, c.c * 6, 0);
+    else list.drawInstanced(c.b, 1, c.c, 0);
   }
   rlap(4);
   ++r.draws_done;
@@ -2473,7 +2596,7 @@ uint32_t RingVertices(Renderer& r, const uint8_t* guest, uint32_t size, uint32_t
 // desde `address` que lee el draw (0: no se sabe, todo); solo se llama si hace falta, porque
 // recorre los índices.
 VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32_t endian,
-                            const std::function<uint32_t()>& used_fn) {
+                            const std::function<std::pair<uint32_t, uint32_t>()>& used_fn) {
   const uint8_t* pbase = g_memory->physical_membase();
   const uint32_t end = address + size;
   const uint64_t key = (uint64_t(end) << 2) | endian;
@@ -2494,28 +2617,28 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
   const uint32_t offset = address - vb.base;
   const uint8_t* guest = pbase + vb.base;
 
-  // Búfer que se rellena durante el cuadro: copia entera al anillo la primera vez del cuadro y,
-  // en cada draw, solo los bytes que lee (el juego los acaba de escribir).
-  if (vb.streaming && region <= kVertexRingMax) {
+  // Búfer dinámico (el juego lo rellena durante el cuadro): en cada draw, solo lo que lee.
+  if (vb.streaming) {
+    auto [from, to] = used_fn();
+    to = to ? std::min(to, size) : size;
+    from = std::min(from, to);
     FrameSlot& fs = r.slots[r.slot];
-    if (vb.ring_frame != r.frame_number || vb.ring_hash != vb.base) {
-      const uint32_t at = RingVertices(r, guest, region, endian);
-      if (at != ~0u) {
-        vb.ring_frame = r.frame_number;
-        vb.ring_hash = vb.base;  // la copia empieza en esta base
-        vb.ring_offset = at;
-        auto& top = r.ring_by_key[key];
-        top.first += region;
-        ++top.second;
-      }
-    } else {
-      const uint32_t used = used_fn();
-      const uint32_t n = used ? std::min(used, size) : size;
-      CopySwapped(fs.vertices_map + vb.ring_offset + offset, pbase + address, n, endian);
-      r.vb_ring_bytes += n;
+    if (vb.ring_frame == r.frame_number && vb.last_from == from && vb.last_to == to && vb.ring_hash == address &&
+        vb.last_draw == r.state_draws)
+      return {fs.vertices.get(), vb.ring_offset, to, int64_t(from)};
+    const uint32_t at = RingVertices(r, pbase + address + from, to - from, endian);
+    if (at != ~0u) {
+      vb.ring_frame = r.frame_number;
+      vb.ring_hash = address;
+      vb.ring_offset = at;
+      vb.last_from = from;
+      vb.last_to = to;
+      vb.last_draw = r.state_draws;
+      auto& top = r.ring_by_key[key];
+      top.first += to - from;
+      ++top.second;
+      return {fs.vertices.get(), at, to, int64_t(from)};
     }
-    if (vb.ring_frame == r.frame_number)
-      return {fs.vertices.get(), uint64_t(vb.ring_offset) + offset, size};
   }
 
   // Estático o poco cambiante: búfer persistente comprobado con XXH3 (los pequeños en cada uso;
@@ -2529,6 +2652,7 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
   r.vb_hashed_bytes += region;
   vb.checked_frame = r.frame_number;
   if (vb.buffer && !grew && vb.hash == hash) return {vb.buffer.get(), offset, size};
+  if (vb.buffer && !grew) vb.streaming = true;  // cambia: desde ahora, por draw
   // Ya existía y cambió: el contenido nuevo va al anillo del cuadro (sin crear búferes).
   if (vb.buffer && !grew) {
     FrameSlot& fs = r.slots[r.slot];
@@ -2559,30 +2683,32 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
   return {vb.buffer.get(), offset, size};
 }
 
-// Vértices que lee un draw (máximo índice + 1, o inicio + cuenta sin índices); 0 si no se sabe.
-uint32_t NeededVertices(Renderer& r, const Cmd& c) {
-  if (!c.flags) return c.c + c.b;
+// Vértices que lee un draw: [primero, último + 1); {0, 0} si no se sabe.
+std::pair<uint32_t, uint32_t> NeededVertices(Renderer& r, const Cmd& c) {
+  if (!c.flags) return {c.c, c.c + c.b};
   const uint32_t object = r.state[kStateIndexBuffer];
   const uint32_t address = r.state[kStateIndexAddress];
-  if (!object || !address) return 0;
+  if (!object || !address) return {0, 0};
   const bool i32 = r.state[kStateIndex32] != 0;
   const uint32_t isize = i32 ? 4 : 2;
   const uint64_t first = uint64_t(address) + uint64_t(c.c) * isize, bytes = uint64_t(c.b) * isize;
-  if (first + bytes > kPhysicalMemorySize) return 0;
+  if (first + bytes > kPhysicalMemorySize) return {0, 0};
   const uint8_t* p = g_memory->physical_membase() + first;
-  uint32_t top = 0;
+  uint32_t top = 0, low = ~0u;
   if (i32) {
     for (uint32_t i = 0; i < c.b; ++i) {
       const uint32_t v = rex::memory::load_and_swap<uint32_t>(p + 4 * i) & 0x00FFFFFFu;
-      if (v != 0x00FFFFFFu) top = std::max(top, v);
+      if (v != 0x00FFFFFFu) top = std::max(top, v), low = std::min(low, v);
     }
   } else {
     for (uint32_t i = 0; i < c.b; ++i) {
       const uint16_t v = rex::memory::load_and_swap<uint16_t>(p + 2 * i);
-      if (v != 0xFFFF) top = std::max<uint32_t>(top, v);
+      if (v != 0xFFFF) top = std::max<uint32_t>(top, v), low = std::min<uint32_t>(low, v);
     }
   }
-  return uint32_t(std::max<int64_t>(0, int64_t(top) + 1 + c.base_vertex));
+  if (low == ~0u) return {0, 0};
+  return {uint32_t(std::max<int64_t>(0, int64_t(low) + int32_t(c.base_vertex))),
+          uint32_t(std::max<int64_t>(0, int64_t(top) + 1 + int32_t(c.base_vertex)))};
 }
 
 uint32_t ExpandRects(Renderer& r, const Cmd& c);
@@ -2635,10 +2761,10 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
         const uint32_t slot = ((f0 >> 20) & 31) * 3 + ((f0 >> 25) & 3);
         if (slot < 96) indirect_slots[slot / 32] |= 1u << (slot % 32);
       }
-  int64_t needed_cache = -1;  // NeededVertices, calculado una sola vez y solo si hace falta
-  auto needed = [&]() -> uint32_t {
-    if (needed_cache < 0) needed_cache = NeededVertices(r, c);
-    return uint32_t(needed_cache);
+  std::optional<std::pair<uint32_t, uint32_t>> needed_cache;  // solo si hace falta
+  auto needed = [&]() {
+    if (!needed_cache) needed_cache = NeededVertices(r, c);
+    return *needed_cache;
   };
   for (shaders::VertexInput in : vs->inputs) {
     if (!code || (std::max(in.instr, in.fetch_instr) + 1) * 12 > code_size ||
@@ -2689,17 +2815,20 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
         return;
       }
       const uint32_t stride_bytes = in.stride * 4;
-      const VertexSlice slice = GetVertexBuffer(r, address, size, endian, [&]() -> uint32_t {
-        if (indirect_slots[in.fetch_slot / 32] & (1u << (in.fetch_slot % 32))) return 0;
-        const uint64_t used = uint64_t(needed()) * stride_bytes;
-        return used && used < size ? uint32_t(used) : 0;
+      const VertexSlice slice = GetVertexBuffer(r, address, size, endian, [&]() -> std::pair<uint32_t, uint32_t> {
+        const auto [first, last] = needed();
+        // Con índice calculado (instancias: índice / N), el elemento nunca pasa del índice del
+        // vértice, pero puede empezar antes.
+        const bool indirect = indirect_slots[in.fetch_slot / 32] & (1u << (in.fetch_slot % 32));
+        const uint64_t from = indirect ? 0 : uint64_t(first) * stride_bytes, to = uint64_t(last) * stride_bytes;
+        return {uint32_t(std::min<uint64_t>(from, size)), uint32_t(std::min<uint64_t>(to, size))};
       });
       if (!slice.buffer) {
         ++r.draws_bad_fetch;
         return;
       }
       slot_binding[in.fetch_slot] = int32_t(r.draw_bindings.size());
-      r.draw_bindings.push_back({slice.buffer, in.stride * 4, slice.offset, slice.size, address, endian});
+      r.draw_bindings.push_back({slice.buffer, in.stride * 4, slice.offset, slice.size, slice.shift, address, endian});
     }
     const auto format = VertexFormatOf(in.format);
     if (!format) {
@@ -2757,7 +2886,7 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
   for (const VertexAttribute& a : r.draw_attributes) {
     if (a.location >= 32) continue;
     const VertexBinding& b = r.draw_bindings[a.binding];
-    const uint64_t address = b.buffer->getDeviceAddress() + b.offset;
+    const uint64_t address = b.buffer->getDeviceAddress() + b.offset - uint64_t(b.shift);
     uint32_t* w = &table[a.location * 4];
     w[0] = uint32_t(address);
     w[1] = uint32_t(address >> 32);
@@ -2827,6 +2956,7 @@ void UploadConstants(Renderer& r) {
       std::memcpy(p + 536, &r.color_scale, 4);
       std::memcpy(p + 544, r.texture_info.data(), 128);
       std::memcpy(p + 672, r.vertex_info.data(), 128);
+      std::memcpy(p + 1312, r.point.data(), 24);
       std::memcpy(p + 800, r.vertex_fetch.data(), r.vertex_fetches * 16);
       // +516 g_SwappedTexcoords, +520 g_HalfPixelOffset, +528 g_AlphaThreshold: pasos 13-14.
       r.draw_consts.shared = a;
@@ -2875,6 +3005,18 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
     const float ref = RegF(r, 0x210E);
     const int32_t bias = int32_t(Reg(r, 0x2001) << 6) >> 26;
     const float scale = std::ldexp(1.0f, bias);
+    std::array<float, 6> point{};
+    if (c.a == 1) {
+      // PA_SU_POINT_SIZE y PA_SU_POINT_MINMAX: radios en 1/16 de píxel.
+      const uint32_t size = Reg(r, 0x2280), limits = Reg(r, 0x2281);
+      const float xs = std::abs(RegF(r, 0x210F)), ys = std::abs(RegF(r, 0x2111));
+      point = {1.0f / std::max(xs, 1.0f), 1.0f / std::max(ys, 1.0f), float(size >> 16) / 8.0f, 1.0f,
+               float(limits & 0xFFFF) / 8.0f, float(limits >> 16) / 8.0f};
+    }
+    if (point != r.point) {
+      r.point = point;
+      r.shared_dirty = true;
+    }
     if (func != r.alpha_func || ref != r.alpha_ref || scale != r.color_scale) {
       r.alpha_func = func;
       r.alpha_ref = ref;
@@ -3855,6 +3997,22 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
   d.flags = indexed;
   d.base_vertex = base_vertex;
   Push(d, state.data(), kStateWords, changed ? consts.data() : nullptr, changed ? kConstWords : 0);
+}
+
+void ReadVector4(const uint8_t* base, uint32_t address, Cmd& c);
+void OnClearF(uint32_t device, uint32_t flags, uint32_t rect, uint32_t color4, float z, uint32_t stencil,
+              const uint8_t* base) {
+  if (!Active() || !device) return;
+  Cmd c{CmdType::kClear};
+  ReadBound(device, base, c);
+  c.rect_count = rect ? 1 : 0;
+  for (uint32_t j = 0; rect && j < 4; ++j) c.rects[0][j] = int32_t(U32(base, rect + 4 * j));
+  c.flags = flags;
+  if (color4) ReadVector4(base, color4, c);
+  c.z = z;
+  c.stencil = stencil;
+  Push(c);
+  g_have_last_bind = false;
 }
 
 void OnClear(uint32_t device, uint32_t rect_count, uint32_t rects, uint32_t flags, uint32_t color,

@@ -44,7 +44,7 @@ namespace {
 
 // Versión de nuestra copia del traductor: cambia el nombre de los ficheros de la caché cuando
 // cambia lo que se genera (2: interpolantes ampliados, entradas sin repetir, 64 registros).
-constexpr int kTranslatorVersion = 11;  // 8: vértices en crudo, co-emisión, CondExec, signos
+constexpr int kTranslatorVersion = 12;  // 8: vértices en crudo, co-emisión, CondExec, signos
 //  // 7: + texturas usadas
 //  // 5: entradas de vértice tras el SPIR-V; 6: + posiciones
 
