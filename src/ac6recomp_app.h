@@ -66,7 +66,9 @@ class Ac6recompApp : public rex::ReXApp {
     rex::ReXApp::OnPreSetup(config);
     LogAc6ConfigPresetSummary();
 
-    const std::string requested_backend = REXCVAR_GET(ac6_graphics_backend);
+    std::string requested_backend = REXCVAR_GET(ac6_graphics_backend);
+    // El renderer Vulkan propio presenta a través del backend D3D12 del SDK (con el otro, negro).
+    if (REXCVAR_GET(ac6_vk_renderer) != "off") requested_backend = "d3d12";
 #if REX_HAS_VULKAN
     if (requested_backend == "vulkan" || requested_backend == "auto") {
       config.graphics =
