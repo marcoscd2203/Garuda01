@@ -34,9 +34,6 @@
 
 REXCVAR_DECLARE(std::string, present_effect);
 
-REXCVAR_DEFINE_BOOL(ac6_fsr3_temporal, true, "GPU",
-                    "AC6Recomp: FSR 3.1 temporal en el swap (jitter, profundidad y vectores de "
-                    "cámara) cuando present_effect=fsr3");
 REXCVAR_DEFINE_STRING(ac6_fsr3_output, "", "GPU",
                       "AC6Recomp (pruebas): tamaño de salida de FSR 3.1 forzado, p. ej. "
                       "1920x1080 (vacío = tamaño de la ventana)");
@@ -185,7 +182,7 @@ Mode Selected() {
 bool Active() {
   if (!g_active_checked.load(std::memory_order_acquire)) {
 #if defined(REX_AC6_FSR3)
-    g_active.store((REXCVAR_GET(ac6_fsr3_temporal) && Selected() == Mode::kFsr3) ||
+    g_active.store(Selected() == Mode::kFsr3 ||
                        Selected() == Mode::kDlss || Selected() == Mode::kXess,
                    std::memory_order_relaxed);
 #endif

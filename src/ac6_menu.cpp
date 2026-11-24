@@ -344,10 +344,6 @@ const std::vector<Item>& Items() {
       {"Nitidez adicional de FSR 3.1 (0 = ninguna).", "Extra FSR 3.1 sharpness (0 = none)."},
       Kind::kDouble, 0.0, 1.0, "%.2f");
     when("present_effect", "fsr3");
-    b("ac6_fsr3_temporal", {"FSR 3.1 temporal", "FSR 3.1 temporal"},
-      {"Usa profundidad, jitter y movimiento de cámara. Apagado, FSR 3.1 trabaja por cuadro.",
-       "Uses depth, jitter and camera motion. Off, FSR 3.1 works per frame."});
-    when("present_effect", "fsr3");
 
     sec(kGraficos, {"TEXTURAS", "TEXTURES"});
     c("anisotropic_override", {"Filtrado anisotrópico", "Anisotropic filtering"},
