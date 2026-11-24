@@ -617,7 +617,8 @@ PPC_FUNC_IMPL(rex_sub_821E2BB8) {
                        resolve_clear_color, resolve_z, resolve_stencil, base);
 }
 
-// D3DDevice_DrawPrimitive (0x821DEA48)
+static thread_local int g_inline_quads = 0;  // dentro de 0x821DEED0
+// BeginVertices (0x821DEA48): la llama solo 0x821DEED0, que escribe después los vértices
 // r3=pDevice, r4=PrimitiveType, r5=VertexCount
 PPC_FUNC_IMPL(rex_sub_821DEA48) {
     PPC_FUNC_PROLOGUE();
@@ -643,7 +644,7 @@ PPC_FUNC_IMPL(rex_sub_821DEA48) {
     ac6::d3dcensus::OnDraw(3, census_device, census_prim, vertex_count, base);
     ac6::native::OnGuestDraw(census_device, census_prim, false, 0, vertex_count, base);
     ac6::native::ShadowOnDraw(census_device, base);
-    ac6::vk::OnDraw(census_device, census_prim, false, 0, vertex_count, base);
+    if (!g_inline_quads) ac6::vk::OnDraw(census_device, census_prim, false, 0, vertex_count, base);
 }
 
 // D3DDevice_SetStreamSource (0x821DC538)
@@ -916,8 +917,12 @@ PPC_FUNC_IMPL(rex_sub_821DE2D0) {
 // 0x821DEA48 (lista de quads) y copia los vértices al anillo.
 PPC_FUNC_IMPL(rex_sub_821DEED0) {
     PPC_FUNC_PROLOGUE();
-    ac6::vk::OnInlineQuads(ctx.r3.u32, ctx.r5.u32, ctx.r6.u32);
+    const uint32_t device = ctx.r3.u32, count = ctx.r5.u32, vertices = ctx.r6.u32;
+    ac6::vk::OnInlineQuads(device, count, vertices);
+    ++g_inline_quads;
     __imp__rex_sub_821DEED0(ctx, base);
+    --g_inline_quads;
+    if (count && count < 0x4000) ac6::vk::OnDraw(device, 13, false, 0, count, base, 0, base + vertices, count * 20);
 }
 
 

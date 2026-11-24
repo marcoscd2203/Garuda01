@@ -37,7 +37,8 @@ void ProbeBase();
 // Tras cada draw del juego. Paso 9: encola también la instantánea del estado del dispositivo
 // (registros de contexto, constantes de fetch y ALU, shaders e índices).
 void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32_t count,
-            const uint8_t* base, int32_t base_vertex = 0);
+            const uint8_t* base, int32_t base_vertex = 0,
+            const uint8_t* inline_vertices = nullptr, uint32_t inline_bytes = 0);
 // D3DDevice_Clear: rectángulos D3DRECT (dirección del juego, 0 = todo), flags de Xbox 360
 // (1 << n = color n, 0x10 profundidad, 0x20 stencil), color D3DCOLOR (ARGB), z y stencil tal como
 // los pasa el juego.

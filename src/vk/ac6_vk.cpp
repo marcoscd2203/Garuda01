@@ -133,6 +133,7 @@ enum StateWord : uint32_t {
   kStateIndexAddress,  // dirección física de los índices (0 sin índices)
   kStateIndex32,       // 1: índices de 32 bits
   kStateVsCodeWords,   // palabras del microcódigo parcheado del VS que van tras el estado (0: el del objeto)
+  kStateInlineWords,   // vértices en línea (0x821DEED0) que van detrás, big-endian
   kStateHeaderWords
 };
 constexpr uint32_t kStateRegs = kStateHeaderWords;  // registros de contexto (kRegBlocks)
@@ -173,7 +174,7 @@ static_assert(std::is_trivially_copyable_v<Cmd>);
 // Formato de captura (.ac6vk): cabecera, memoria física (si la hay) y los Cmd tal cual.
 struct CaptureHeader {
   char magic[8] = {'A', 'C', '6', 'V', 'K', 'C', 'A', 'P'};
-  uint32_t version = 9;  // 2: tipos del paso 7; 3: colores de borrado (paso 8); 4: estado (paso 9);
+  uint32_t version = 10;  // 2: tipos del paso 7; 3: colores de borrado (paso 8); 4: estado (paso 9);
                          // 5: bool y loop en la instantánea (paso 11)
   uint32_t cmd_size = sizeof(Cmd);
   uint32_t frames = 0;
@@ -462,6 +463,7 @@ struct Renderer {
   // Paso 9: estado del draw actual (del payload) y constantes ALU vigentes, ya en el orden del
   // anfitrión; contadores para el informe.
   std::array<uint32_t, kStateWords> state{};
+  std::vector<uint32_t> inline_data;
   std::vector<uint32_t> vs_code;  // microcódigo del anillo del draw (big-endian), vacío si no hay
   std::array<uint32_t, kConstWords> consts{};
   bool have_consts = false;
@@ -504,6 +506,13 @@ struct Renderer {
   uint8_t tile_mask = 0;
   uint32_t tile_width = 0, tile_height = 0;
   uint64_t tiling_expanded = 0;
+  // Alias del tiling: la misma EDRAM de un bloque vista sin MSAA (640x720 2x = 640x1440 1x). Se
+  // amplía igual y su contenido se trae de la otra vista al usarla. El origen de cada bloque sale
+  // del punto de destino (Resolve) o del turno del draw (uno por bloque).
+  std::set<SurfKey> alias_keys;
+  std::map<std::pair<uint32_t, bool>, SurfKey> alias_latest;  // (base, profundidad) -> vista al día
+  std::array<std::array<int32_t, 4>, kMaxClearRects> tile_rects{};
+  uint32_t tile_count = 0, alias_draws = 0;
   std::set<SurfKey> tiled_keys;  // claves ampliadas: no se modelan en la EDRAM
   const plume::RenderFramebuffer* current_fb = nullptr;
   // Estado ya enlazado en la lista del cuadro (para no repetirlo en cada draw).
@@ -738,10 +747,28 @@ void TakeTiles(Renderer& r, Image& img, std::map<uint32_t, std::vector<uint32_t>
 // copia por origen, paso 16), salvo que se haya borrado antes.
 bool PrepareDepthPass(Renderer& r);
 void TraceEvent(Renderer& r, const std::string& what);
+// Superficie ampliada del tiling con otra vista (alias) más reciente de la misma EDRAM: se trae.
+void SyncAlias(Renderer& r, Image& img) {
+  if (!r.tiling || r.alias_keys.empty()) return;
+  SurfKey& latest = r.alias_latest[{img.key.base, img.key.depth}];
+  if (latest.pitch && !(latest == img.key) && r.recording) {
+    Image* src = Lookup(r, latest);
+    if (src && src != &img && img.pending_clear) src->pending_clear = false;
+    if (src && src != &img && !img.pending_clear) {
+      std::vector<uint32_t> tiles(std::min(img.tiles, kEdramTiles));
+      for (uint32_t t = 0; t < tiles.size(); ++t) tiles[t] = t;
+      CopySurface(r, img, *src, tiles);
+      src->pending_clear = false;  // a partir de aquí manda la otra vista
+    }
+  }
+  latest = img.key;
+}
+
 void ModelWrite(Renderer& r, Image& img) {
   // La superficie del tiling a tamaño completo no cabe en la EDRAM: su contenido sale por los
   // Resolve, no por los bloques que comparte con otras.
   if (r.tiled_keys.count(img.key)) {
+    SyncAlias(r, img);
     img.pending_clear = false;
     return;
   }
@@ -762,7 +789,14 @@ void ModelWrite(Renderer& r, Image& img) {
 
 // Lectura de una superficie (resolve): trae lo que otras hayan escrito en sus bloques.
 void ModelRead(Renderer& r, Image& img) {
-  if (img.owns_all || r.tiled_keys.count(img.key)) return;
+  if (r.tiled_keys.count(img.key)) {
+    const bool pending = img.pending_clear;
+    img.pending_clear = false;
+    SyncAlias(r, img);
+    img.pending_clear = pending;
+    return;
+  }
+  if (img.owns_all) return;
   const bool pending = img.pending_clear;
   img.pending_clear = false;
   ModelWrite(r, img);
@@ -1270,6 +1304,7 @@ void ClearImage(Renderer& r, Image& img, const Cmd& c, bool clear_depth, bool cl
   if (c.rect_count && !n) return;  // todos los rectángulos vacíos
   if (n) ModelWrite(r, img);  // parcial: lo demás sigue siendo lo que había
   else if (!r.tiled_keys.count(img.key)) TakeTiles(r, img, nullptr);
+  else if (r.tiling) r.alias_latest[{img.key.base, img.key.depth}] = img.key;
   plume::RenderCommandList& list = r.List();
   Transition(r, img, img.key.depth ? plume::RenderTextureLayout::DEPTH_WRITE
                                    : plume::RenderTextureLayout::COLOR_WRITE);
@@ -1615,6 +1650,22 @@ ResolveArea AreaOf(const Cmd& c, const Image& src, uint32_t dw, uint32_t dh) {
   return a;
 }
 
+// Resolve de un bloque del tiling por su alias: el rectángulo es del bloque y el punto de destino, su
+// sitio en la superficie completa.
+Cmd AliasResolve(Renderer& r, const Cmd& c, const Image& src) {
+  Cmd e = c;
+  if (!r.tiling || !r.alias_keys.count(src.key)) return e;
+  if (!e.rect_count) {
+    e.rect_count = 1;
+    e.rects[0][0] = e.rects[0][1] = 0;
+    e.rects[0][2] = r.tile_rects[0][2] - r.tile_rects[0][0];
+    e.rects[0][3] = int32_t(src.key.height);
+  }
+  e.rects[0][0] += c.dest_x, e.rects[0][2] += c.dest_x;
+  e.rects[0][1] += c.dest_y, e.rects[0][3] += c.dest_y;
+  return e;
+}
+
 // Resolve de la profundidad a la textura del juego (la muestra 0, como valor en R32_FLOAT; los
 // shaders de AC6 la leen como k_24_8 en .x).
 bool ResolveDepth(Renderer& r, const Cmd& c) {
@@ -1641,7 +1692,7 @@ bool ResolveDepth(Renderer& r, const Cmd& c) {
   constexpr auto kFormat = plume::RenderFormat::R32_FLOAT;
   const uint32_t gw = f.size_2d.width + 1, gh = f.size_2d.height + 1;
   const uint32_t dw = std::max(1u, uint32_t(std::lround(gw * Scale()))), dh = std::max(1u, uint32_t(std::lround(gh * Scale())));
-  const ResolveArea area = AreaOf(c, *src, gw, gh);
+  const ResolveArea area = AreaOf(AliasResolve(r, c, *src), *src, gw, gh);
   if (area.w <= 0 || area.h <= 0) return true;
   if (!d.texture || d.width != dw || d.height != dh || d.format != kFormat) {
     RetireResolved(r, d);
@@ -1732,7 +1783,7 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
   if (level >= std::max(levels, d.levels)) return;
   const uint32_t gw = std::max(fw >> level, 1u), gh = std::max(fh >> level, 1u);
   const uint32_t dw = std::max(tw >> level, 1u), dh = std::max(th >> level, 1u);
-  const ResolveArea area = AreaOf(c, *src, gw, gh);
+  const ResolveArea area = AreaOf(AliasResolve(r, c, *src), *src, gw, gh);
   if (area.w <= 0 || area.h <= 0) return;
   if (!d.texture || d.width != tw || d.height != th || d.format != src->format || d.levels < levels) {
     RetireResolved(r, d);
@@ -1814,8 +1865,8 @@ void TraceRect(Renderer& r, bool done) {
   t += fmt::format("; vp x {}*{} y {}*{}, scissor 0x{:08X}-0x{:08X}, ventana 0x{:08X}", RegF(r, 0x2110), RegF(r, 0x210F),
                    RegF(r, 0x2112), RegF(r, 0x2111), Reg(r, 0x2081), Reg(r, 0x2082), Reg(r, 0x2080));
   for (const VertexAttribute& a : r.draw_attributes) {
-    t += fmt::format("; in loc {} uso {} enlace {} +{} fmt {}", a.location, a.usage, a.binding, a.offset,
-                     uint32_t(a.format));
+    t += fmt::format("; in loc {} uso {} enlace {} +{} fmt {} dir 0x{:08X}", a.location, a.usage, a.binding, a.offset,
+                     uint32_t(a.format), a.binding < r.draw_bindings.size() ? r.draw_bindings[a.binding].guest : 0);
     if (a.binding < r.draw_bindings.size() && r.draw_bindings[a.binding].guest && g_memory) {
       const VertexBinding& b = r.draw_bindings[a.binding];
       for (uint32_t k = 0; k < 3; ++k) {
@@ -2342,7 +2393,7 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   }
   if (color && depth && (color->width != depth->width || color->height != depth->height)) depth = nullptr;
   const uint32_t depth_control = Reg(r, 0x2200);  // RB_DEPTHCONTROL
-  if (depth && !(depth_control & 0x7)) depth = nullptr;  // ni stencil ni Z
+  if (depth && !(depth_control & 0x3)) depth = nullptr;  // ni stencil ni Z
   const uint32_t color_mask = Reg(r, 0x2104) & 0xF;
   if (color && ((!color_mask && depth) || no_ps)) color = nullptr;
   if (!color && !depth) return;
@@ -2493,7 +2544,14 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   const float k = float(scale);
   // PA_SU_VTX_CNTL bit 0: 0 = centros de píxel en enteros (D3D9), medio píxel más que Vulkan.
   const float hp = (Reg(r, 0x2302) & 1) ? 0.0f : 0.5f;
-  const std::array<float, 6> vp = {(xo - xs + hp) * k, (yo + ys + hp) * k, 2 * xs * k, -2 * ys * k,
+  // Alias del tiling: el draw es de un bloque y va a su sitio en la superficie completa.
+  float ax = 0, ay = 0;
+  if (r.tiling && r.tile_count && r.alias_keys.count(target.key)) {
+    const auto& t = r.tile_rects[r.alias_draws++ % r.tile_count];
+    ax = float(t[0]);
+    ay = float(t[1]) * float(target.key.height) / float(r.tile_height);
+  }
+  const std::array<float, 6> vp = {(xo + ax - xs + hp) * k, (yo + ay + ys + hp) * k, 2 * xs * k, -2 * ys * k,
                                    std::clamp(zo, 0.0f, 1.0f), std::clamp(zo + zs, 0.0f, 1.0f)};
   if (vp != r.current_viewport) {
     list.setViewports(plume::RenderViewport(vp[0], vp[1], vp[2], vp[3], vp[4], vp[5]));
@@ -2503,8 +2561,10 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   auto sc = [&](uint32_t v, uint32_t limit) {
     return std::clamp<int32_t>(int32_t(std::lround(v * scale)), 0, int32_t(limit));
   };
-  const std::array<int32_t, 4> sr = {sc(tl & 0x7FFF, target.width), sc((tl >> 16) & 0x7FFF, target.height),
-                                     sc(br & 0x7FFF, target.width), sc((br >> 16) & 0x7FFF, target.height)};
+  const std::array<int32_t, 4> sr = {sc((tl & 0x7FFF) + uint32_t(ax), target.width),
+                                     sc(((tl >> 16) & 0x7FFF) + uint32_t(ay), target.height),
+                                     sc((br & 0x7FFF) + uint32_t(ax), target.width),
+                                     sc(((br >> 16) & 0x7FFF) + uint32_t(ay), target.height)};
   if (sr != r.current_scissor) {
     list.setScissors(plume::RenderRect(sr[0], sr[1], sr[2], sr[3]));
     r.current_scissor = sr;
@@ -2830,11 +2890,21 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
                     in.fetch_slot, w0, w1, in.instr, in.fetch_instr, in.format, in.offset,
                     in.stride, code, code_size);
       }
-      if ((w0 & 3) != 3 || !size || uint64_t(address) + size > kPhysicalMemorySize) {
+      if (!r.inline_data.empty()) {
+        const uint32_t bytes = uint32_t(r.inline_data.size() * 4);
+        const uint32_t at = RingVertices(r, reinterpret_cast<const uint8_t*>(r.inline_data.data()), bytes, 2);
+        if (at == ~0u) {
+          ++r.draws_bad_fetch;
+          return;
+        }
+        slot_binding[in.fetch_slot] = int32_t(r.draw_bindings.size());
+        r.draw_bindings.push_back({r.slots[r.slot].vertices.get(), in.stride * 4, at, bytes, 0, 0, 2});
+      } else if ((w0 & 3) != 3 || !size || uint64_t(address) + size > kPhysicalMemorySize) {
         ++r.draws_bad_fetch;
         return;
       }
       const uint32_t stride_bytes = in.stride * 4;
+      if (slot_binding[in.fetch_slot] < 0) {
       const VertexSlice slice = GetVertexBuffer(r, address, size, endian, [&]() -> std::pair<uint32_t, uint32_t> {
         const auto [first, last] = needed();
         // Con índice calculado (instancias: índice / N), el elemento nunca pasa del índice del
@@ -2849,6 +2919,7 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
       }
       slot_binding[in.fetch_slot] = int32_t(r.draw_bindings.size());
       r.draw_bindings.push_back({slice.buffer, in.stride * 4, slice.offset, slice.size, slice.shift, address, endian});
+      }
     }
     const auto format = VertexFormatOf(in.format);
     if (!format) {
@@ -3002,7 +3073,10 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
   const uint32_t* s = payload + c.payload;
   for (uint32_t i = 0; i < kStateHeaderWords; ++i) r.state[i] = s[i];
   for (uint32_t i = kStateHeaderWords; i < kStateWords; ++i) r.state[i] = Swap32(s[i]);
-  r.vs_code.assign(s + kStateWords, s + kStateWords + s[kStateVsCodeWords]);
+  const uint32_t* tail = s + kStateWords;
+  r.vs_code.assign(tail, tail + s[kStateVsCodeWords]);
+  tail += s[kStateVsCodeWords];
+  r.inline_data.assign(tail, tail + s[kStateInlineWords]);
   if (c.const_payload != kNoPayload) {
     const uint32_t* k = payload + c.const_payload;
     for (uint32_t i = 0; i < kConstWords; ++i) r.consts[i] = Swap32(k[i]);
@@ -3053,7 +3127,7 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
     RecordDraw(r, c);
   lap(4);
   if (r.trace) (r.draws_done != done_before ? r.trace_draws : r.trace_skipped)++;
-  if (r.trace && c.a == 8) TraceRect(r, r.draws_done != done_before);
+  if (r.trace && (c.a == 8 || (c.a == 13 && c.b == 4))) TraceRect(r, r.draws_done != done_before);
   if (!r.have_consts) ++r.draws_without_consts;
   if (!r.state[kStateVertexShader] || !r.state[kStatePixelShader]) ++r.draws_no_shader;
   if (r.shader_pairs.size() < 65536)
@@ -3114,6 +3188,22 @@ SurfKey Expand(Renderer& r, const SurfKey& k) {
       r.tiled_keys.insert(e);
       return e;
     }
+  // Misma EDRAM del bloque sin MSAA o con otro MSAA vertical (mismo pitch y mismas filas de muestras).
+  for (uint32_t i = 0; i < 5; ++i) {
+    if (!((r.tile_mask >> i) & 1)) continue;
+    const SurfKey& t = r.tile_keys[i];
+    if (t.base != k.base || t.depth != k.depth || t.format != k.format || t.pitch != k.pitch ||
+        t.samples == k.samples || (t.samples >= 2) != (k.samples >= 2) || t.pitch >= r.tile_width)
+      continue;
+    const uint32_t ts = t.samples ? 2 : 1, ks = k.samples ? 2 : 1;
+    if (t.height * ts != k.height * ks) continue;
+    SurfKey e = k;
+    e.pitch = r.tile_width;
+    e.height = std::max(t.height, r.tile_height) * ts / ks;
+    r.tiled_keys.insert(e);
+    r.alias_keys.insert(e);
+    return e;
+  }
   return k;
 }
 
@@ -3191,8 +3281,9 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
     }
     case CmdType::kResolve:
       if (r.trace)
-        TraceEvent(r, fmt::format("RESOLVE #{} flags 0x{:X} de [{}] a textura 0x{:08X} (borrado z {} stencil {} color 0x{:08X})",
-                                  r.trace_seq, c.flags, BoundText(c), c.a, c.z, c.stencil, c.color));
+        TraceEvent(r, fmt::format("RESOLVE #{} flags 0x{:X} de [{}] a textura 0x{:08X} (borrado z {} stencil {} color 0x{:08X}) rect {}:({},{})-({},{}) punto ({},{})",
+                                  r.trace_seq, c.flags, BoundText(c), c.a, c.z, c.stencil, c.color, c.rect_count,
+                                  c.rects[0][0], c.rects[0][1], c.rects[0][2], c.rects[0][3], c.dest_x, c.dest_y));
       ++r.resolves;
       if (r.recording) ResolveToTexture(r, c);
       // Paso 8: el Resolve copia y luego borra la EDRAM de origen con los valores del juego
@@ -3203,7 +3294,11 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
         // En el tiling el rectángulo de origen es el del bloque: se borra la superficie entera
         // (el Resolve llega una vez por bloque y cubre entre todos la superficie completa).
         Cmd clear = c;
-        if (r.tiling) clear.rect_count = 0;
+        if (r.tiling) {
+          const Image* src = (c.mask & 1) ? Lookup(r, c.keys[0]) : (c.mask & 0x10) ? Lookup(r, c.keys[4]) : nullptr;
+          if (src && r.alias_keys.count(src->key)) clear = AliasResolve(r, c, *src);
+          else clear.rect_count = 0;
+        }
         if ((c.flags & 0x100) && (c.mask & 1))
           if (Image* img = Lookup(r, c.keys[0])) ClearImage(r, *img, clear, false, false);
         if ((c.flags & 0x200) && (c.mask & 0x10))
@@ -3232,6 +3327,11 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
         for (uint32_t i = 0; i < 5; ++i) r.tile_keys[i] = c.keys[i];
         r.tile_width = w;
         r.tile_height = h;
+        r.tile_count = std::min<uint32_t>(c.rect_count, kMaxClearRects);
+        for (uint32_t i = 0; i < r.tile_count; ++i)
+          for (uint32_t j = 0; j < 4; ++j) r.tile_rects[i][j] = c.rects[i][j];
+        r.alias_draws = 0;
+        r.alias_latest.clear();
         RebindKeys(r);
       }
       // Borrado al empezar el tiling (mismos bits que Clear), a superficie completa: los
@@ -3990,7 +4090,7 @@ void OnVsInline(uint32_t object, uint32_t code, uint32_t bytes, const uint8_t* b
 }
 
 void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32_t count,
-            const uint8_t* base, int32_t base_vertex) {
+            const uint8_t* base, int32_t base_vertex, const uint8_t* inline_vertices, uint32_t inline_bytes) {
   if (!Active() || !device) return;
   g_draws.fetch_add(1, std::memory_order_relaxed);
   Cmd c{CmdType::kBind};
@@ -4014,6 +4114,7 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
   state[kStatePixelShader] = ps;
   const bool inline_vs = vs && vs == g_inline_vs_object;
   state[kStateVsCodeWords] = inline_vs ? uint32_t(g_inline_vs.size()) : 0;
+  state[kStateInlineWords] = inline_vertices ? inline_bytes / 4 : 0;
   state[kStateIndexBuffer] = ib;
   state[kStateIndex32] = indexed && ib ? U32(base, ib) >> 31 : 0;
   state[kStateIndexAddress] =
@@ -4054,6 +4155,11 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
   d.flags = indexed;
   d.base_vertex = base_vertex;
   if (inline_vs) state.insert(state.end(), g_inline_vs.begin(), g_inline_vs.end());
+  if (inline_vertices) {
+    const size_t k = state.size();
+    state.resize(k + inline_bytes / 4);
+    std::memcpy(&state[k], inline_vertices, inline_bytes / 4 * 4);
+  }
   Push(d, state.data(), uint32_t(state.size()), changed ? consts.data() : nullptr, changed ? kConstWords : 0);
 }
 
