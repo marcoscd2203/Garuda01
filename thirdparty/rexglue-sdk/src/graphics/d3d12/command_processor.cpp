@@ -46,6 +46,8 @@
 #include "../../../../../src/ac6_backend_fixes/ac6_widescreen.h"
 #include "../../../../../src/ac6_native_graphics.h"
 #include "../../../../../src/ac6_native_state.h"
+#include "../../../../../src/vk/ac6_vk.h"
+#include "../../../../../src/vk/ac6_vk_present.h"
 #include "../../../../../src/render_hooks.h"
 
 REXCVAR_DEFINE_BOOL(d3d12_bindless, true, "GPU/D3D12", "Use bindless resources where available")
@@ -2439,7 +2441,23 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   bool used_direct_display_fallback = false;
 
   ID3D12Resource* swap_texture_resource = nullptr;
-  if (swap_texture_resource) {
+  bool ac6_ten_bits = false;
+  // AC6 Vulkan, paso 18: imagen del renderer propio (textura D3D12 compartida).
+  ID3D12Resource* ac6_own =
+      ac6::vk::Presenting()
+          ? ac6::vk::present::Acquire(GetD3D12Provider().GetDevice(), GetD3D12Provider().GetDirectQueue(), ac6_ten_bits)
+          : nullptr;
+  if (ac6_own) {
+    swap_texture_resource = ac6_own;
+    const D3D12_RESOURCE_DESC own_desc = ac6_own->GetDesc();
+    swap_texture_srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    swap_texture_srv_desc.Format = own_desc.Format;
+    swap_texture_srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    swap_texture_srv_desc.Texture2D.MipLevels = 1;
+    frontbuffer_format = ac6_ten_bits ? xenos::TextureFormat::k_2_10_10_10 : xenos::TextureFormat::k_8_8_8_8;
+    frontbuffer_width_unscaled = frontbuffer_width ? frontbuffer_width : uint32_t(own_desc.Width);
+    frontbuffer_height_unscaled = frontbuffer_height ? frontbuffer_height : own_desc.Height;
+  } else if (swap_texture_resource) {
     D3D12_RESOURCE_DESC native_desc = swap_texture_resource->GetDesc();
     swap_texture_srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     swap_texture_srv_desc.Format = native_desc.Format;
@@ -2567,7 +2585,7 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   // AC6Recomp (FSR 3.1): con el reescalado temporal, la salida al presentador ya va a
   // resolución de pantalla.
   uint32_t ac6_fsr_width = 0, ac6_fsr_height = 0;
-  const bool ac6_fsr = ac6fsr::PlanOutput(guest_output_width, guest_output_height,
+  const bool ac6_fsr = !ac6_own && ac6fsr::PlanOutput(guest_output_width, guest_output_height,
                                           ac6_fsr_width, ac6_fsr_height);
 
   bool refreshed = presenter->RefreshGuestOutput(
@@ -3037,12 +3055,14 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
   if (edram_mode == xenos::EdramMode::kCopy) {
     // Special copy handling.
     ac6::native::OnCpCopy(regs.values);
+    if (ac6::vk::ReplacesGpu()) return true;
     return IssueCopy();
   }
   ac6::native::OnCpDraw(
       uint32_t(primitive_type), index_count, index_buffer_info ? index_buffer_info->guest_base : 0,
       index_buffer_info && index_buffer_info->format == xenos::IndexFormat::kInt32 ? 4 : 2,
       regs.values, bin_select_);
+  if (ac6::vk::ReplacesGpu()) return true;  // dibuja el renderer propio
 
   bool surface_pitch_is_zero = regs.Get<reg::RB_SURFACE_INFO>().surface_pitch == 0;
 

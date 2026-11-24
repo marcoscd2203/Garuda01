@@ -14,6 +14,7 @@
 #include <functional>
 #include "ac6_vk.h"
 #include "ac6_vk_debug.h"
+#include "ac6_vk_present.h"
 #include "ac6_vk_shaders.h"
 
 #include "../ac6_autotest.h"
@@ -87,6 +88,10 @@ REXCVAR_DEFINE_INT32(ac6_vk_replay_loops, 1, "AC6/Vulkan",
 
 namespace plume {
 std::unique_ptr<RenderInterface> CreateVulkanInterface();
+}
+
+namespace rex::graphics {
+extern void (*ac6_wait_recorded)();  // command_processor.cpp
 }
 
 namespace ac6::vk {
@@ -231,6 +236,10 @@ void ReadBound(uint32_t device, const uint8_t* base, Cmd& c) {
 
 std::mutex g_queue_mutex;
 std::condition_variable g_queue_cv;
+bool g_presenting = false, g_replaces = false;
+std::atomic<uint64_t> g_pushed{0}, g_processed{0};
+std::condition_variable g_done_cv;
+std::mutex g_done_mutex;
 std::vector<Cmd> g_queue;
 std::vector<uint32_t> g_payload;  // paso 9: instantáneas de los Cmd de g_queue (mismo lote)
 bool g_stop = false;
@@ -276,6 +285,7 @@ uint32_t AppendPayload(std::vector<uint32_t>& v, const uint32_t* data, uint32_t 
 // al payload del lote (y al de la captura, con las posiciones de la captura).
 void Push(const Cmd& c, const uint32_t* state = nullptr, uint32_t state_words = 0,
           const uint32_t* consts = nullptr, uint32_t const_words = 0) {
+  uint64_t pushed;
   {
     std::lock_guard lock(g_queue_mutex);
     if (g_cap.on) {
@@ -292,8 +302,9 @@ void Push(const Cmd& c, const uint32_t* state = nullptr, uint32_t state_words = 
     if (state) k.payload = AppendPayload(g_payload, state, state_words);
     if (consts) k.const_payload = AppendPayload(g_payload, consts, const_words);
     g_queue.push_back(k);
+    pushed = ++g_pushed;
   }
-  if (c.type == CmdType::kFrame || c.type == CmdType::kSwap) g_queue_cv.notify_one();
+  if (c.type == CmdType::kFrame || c.type == CmdType::kSwap || pushed % 64 == 0) g_queue_cv.notify_one();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -545,6 +556,7 @@ struct Renderer {
     std::string name;
   };
   std::vector<Dump> dumps;
+  bool present_frame = false, present_copied = false;  // el cuadro lleva la copia para el presentador
   // Depuración: traza de un cuadro entero (superficies, draws, borrados y resolves).
   bool trace = false, trace_done = false;
   std::string trace_target;
@@ -1229,6 +1241,8 @@ void EndFrame(Renderer& r) {
   const plume::RenderCommandList* lists[] = {s.list.get()};
   r.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, s.fence.get());
   s.submitted = true;
+  if (r.present_frame) present::Submitted(r.queue.get(), r.present_copied);
+  r.present_frame = r.present_copied = false;
   r.recording = false;
   r.slot = (r.slot + 1) % kFrameSlots;
   ++r.frames;
@@ -3130,6 +3144,15 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
         r.trace_log = "  (inicio)\n";
       }
       RequestDump(r, c);
+      r.present_frame = g_presenting;
+      if (g_presenting && r.recording) {
+        using F = plume::RenderFormat;
+        const auto it = r.resolved.find(c.fetch[1] & 0x1FFFF000u);
+        if (it != r.resolved.end() && it->second.texture &&
+            (it->second.format == F::R8G8B8A8_UNORM || it->second.format == F::R10G10B10A2_UNORM))
+          r.present_copied = present::Copy(r.device.get(), &r.List(), it->second.texture.get(), it->second.width,
+                                           it->second.height, it->second.format == F::R10G10B10A2_UNORM);
+      }
     }
     if (!r.recording) BeginFrame(r);  // también los cuadros sin órdenes cuentan
     EndFrame(r);
@@ -3360,7 +3383,12 @@ void ThreadMain() {
       local_payload.swap(g_payload);
     }
     const auto t0 = std::chrono::steady_clock::now();
-    for (const Cmd& c : local) Process(*g_r, c, local_payload.data());
+    for (const Cmd& c : local) {
+      Process(*g_r, c, local_payload.data());
+      ++g_processed;
+    }
+    { std::lock_guard lock(g_done_mutex); }
+    g_done_cv.notify_all();
     g_r->busy_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
                                  std::chrono::steady_clock::now() - t0).count());
     local.clear();
@@ -3371,6 +3399,7 @@ void ThreadMain() {
 
 void Destroy(Renderer& r) {
   if (r.queue) WaitIdle(r);
+  if (r.device) present::Shutdown(r.device.get());
   r.crumbs.Shutdown();
   r.images.clear();
   // Pasos 12-14: todo lo creado con el dispositivo, antes que él.
@@ -3781,14 +3810,14 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
   }
   const std::string mode = REXCVAR_GET(ac6_vk_renderer);
   if (mode == "off" || mode.empty()) return;
-  if (mode != "sombra") {
-    REXLOG_WARN("AC6 VK: modo '{}' aún no existe (solo 'sombra')", mode);
+  if (mode != "sombra" && mode != "presenta" && mode != "todo") {
+    REXLOG_WARN("AC6 VK: modo '{}' desconocido (sombra, presenta o todo)", mode);
     return;
   }
   auto r = CreateRenderer();
   if (!r) return;
   const auto& d = r->device->getDescription();
-  REXLOG_WARN("AC6 VK: renderer propio en modo sombra sobre plume ({}, {} MB)", d.name,
+  REXLOG_WARN("AC6 VK: renderer propio en modo {} sobre plume ({}, {} MB)", mode, d.name,
               d.dedicatedVideoMemory / (1024 * 1024));
   {
     std::lock_guard lock(g_queue_mutex);
@@ -3806,6 +3835,9 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
   g_r = r.release();
   g_stop = false;
   g_thread = std::thread(ThreadMain);
+  g_presenting = mode != "sombra";
+  g_replaces = mode == "todo";
+  rex::graphics::ac6_wait_recorded = &WaitRecorded;
   g_active.store(true, std::memory_order_release);
 }
 
@@ -4156,6 +4188,19 @@ void OnInlineQuads(uint32_t device, uint32_t vertex_count, uint32_t vertices) {
   c.b = vertex_count;
   c.c = 20;  // bytes por vértice (0x821DEED0 llama a 0x821DEA48 con zancada 20)
   Push(c);
+}
+
+bool Presenting() { return g_presenting && Active(); }
+bool ReplacesGpu() { return g_replaces && Active(); }
+
+void WaitRecorded() {
+  if (!ReplacesGpu()) return;
+  const uint64_t target = g_pushed.load();
+  if (g_processed.load() >= target) return;
+  g_queue_cv.notify_one();
+  std::unique_lock lock(g_done_mutex);
+  g_done_cv.wait_for(lock, std::chrono::milliseconds(500),
+                     [&] { return g_processed.load() >= target || !Active(); });
 }
 
 }  // namespace ac6::vk

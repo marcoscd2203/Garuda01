@@ -112,6 +112,9 @@ REXCVAR_DEFINE_BOOL(async_shader_compilation, true, "GPU",
 
 namespace rex::graphics {
 
+// AC6 Vulkan (src/vk): espera a que el renderer propio lea lo encolado.
+void (*ac6_wait_recorded)() = nullptr;
+
 using namespace rex::graphics::xenos;
 
 namespace {
@@ -1403,6 +1406,7 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_SHD(memory::RingBuffer* re
     // Write value.
     data_value = value;
   }
+  if (ac6_wait_recorded) ac6_wait_recorded();  // el renderer propio aún puede estar leyendo datos del juego
   auto endianness = static_cast<xenos::Endian>(address & 0x3);
   address &= ~0x3;
   data_value = GpuSwap(data_value, endianness);

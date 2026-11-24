@@ -73,4 +73,12 @@ void OnShaderCreate(bool pixel, uint32_t object, uint32_t function, const uint8_
 // Quads en línea 0x821DEED0 (menús): r5 vértices de 20 bytes en r6, copiados al anillo.
 void OnInlineQuads(uint32_t device, uint32_t vertex_count, uint32_t vertices);
 
+// Modos del renderer: sombra (no presenta), presenta (la imagen propia en la ventana; la GPU
+// emulada también dibuja) y todo (la GPU emulada no dibuja).
+bool Presenting();
+bool ReplacesGpu();
+// Hilo del CP: espera a que el hilo de grabación procese todo lo encolado hasta ahora (antes de
+// escribir una valla, para que el juego no pise los datos que aún hay que leer).
+void WaitRecorded();
+
 }  // namespace ac6::vk
