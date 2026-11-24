@@ -45,6 +45,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include <optional>
 #include <memory>
@@ -531,8 +532,46 @@ Image* Lookup(Renderer& r, const SurfKey& k) {
   return GetImage(r, k);
 }
 
-// Dibujo en una superficie: si sus bloques de EDRAM los escribió otra, haría falta traer ese
-// contenido (una copia por origen), salvo que se haya borrado antes.
+// Paso 16: trae a `dst` las filas de EDRAM que comparte con `src`. Solo entre superficies del
+// mismo formato, pitch y MSAA (la reinterpretación entre formatos queda para más adelante).
+uint64_t g_surface_copies = 0, g_surface_skipped = 0;
+void CopySurface(Renderer& r, Image& dst, Image& src) {
+  const SurfKey &a = dst.key, &b = src.key;
+  if (a.depth != b.depth || dst.format != src.format || a.samples != b.samples || a.pitch != b.pitch) {
+    static std::set<std::string> s_logged;
+    if (s_logged.size() < 16 && s_logged.insert(Describe(a) + "<-" + Describe(b)).second)
+      REXLOG_WARN("AC6 VK copia entre superficies sin hacer: {} <- {}", Describe(a), Describe(b));
+    ++g_surface_skipped;
+    return;
+  }
+  const uint32_t sx = a.samples >= 2 ? 2 : 1, sy = a.samples >= 1 ? 2 : 1;
+  const int32_t per_row = int32_t((a.pitch * sx * (Is64bpp(a) ? 2 : 1) + 79) / 80);
+  const int32_t delta = int32_t(b.base) - int32_t(a.base);
+  if (per_row <= 0 || delta % per_row) {
+    ++g_surface_skipped;
+    return;
+  }
+  // Filas de píxeles (sin escalar) de dst donde empieza src.
+  const int32_t offset = delta / per_row * int32_t(16 / sy);
+  const double scale = Scale();
+  const int32_t y0 = std::max(0, offset), y1 = std::min<int32_t>(int32_t(a.height), offset + int32_t(b.height));
+  if (y1 <= y0) return;
+  const int32_t dy0 = int32_t(std::lround(y0 * scale)), dy1 = std::min<int32_t>(int32_t(dst.height), int32_t(std::lround(y1 * scale)));
+  const int32_t sy0 = int32_t(std::lround((y0 - offset) * scale));
+  const int32_t rows = std::min(dy1 - dy0, int32_t(src.height) - sy0);
+  const int32_t width = int32_t(std::min(dst.width, src.width));
+  if (rows <= 0 || width <= 0) return;
+  Transition(r, src, plume::RenderTextureLayout::COPY_SOURCE);
+  Transition(r, dst, plume::RenderTextureLayout::COPY_DEST);
+  const plume::RenderBox box(0, sy0, width, sy0 + rows);
+  r.List().copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(dst.texture.get()),
+                             plume::RenderTextureCopyLocation::Subresource(src.texture.get()), 0,
+                             uint32_t(dy0), 0, &box);
+  ++g_surface_copies;
+}
+
+// Dibujo en una superficie: si sus bloques de EDRAM los escribió otra, se trae ese contenido (una
+// copia por origen, paso 16), salvo que se haya borrado antes.
 void ModelWrite(Renderer& r, Image& img) {
   std::map<uint32_t, uint32_t> sources;
   for (uint32_t t = 0; t < img.tiles; ++t) {
@@ -542,6 +581,9 @@ void ModelWrite(Renderer& r, Image& img) {
   }
   if (img.pending_clear) r.copies_saved += sources.size();
   else r.copies += sources.size();
+  if (!img.pending_clear && r.recording)
+    for (const auto& [o, n] : sources)
+      if (o < r.images.size() && r.images[o]) CopySurface(r, img, *r.images[o]);
   img.pending_clear = false;
 }
 
@@ -1625,6 +1667,8 @@ std::string StateSummary(const Renderer& r, double f) {
           "de pantalla, {:.1f} sin destino, {:.1f} sin pipeline); {} pipelines ({} nuevos, {:.1f} ms)",
           r.draws_done / f, r.draws_skipped_prim / f, r.draws_skipped_screen / f, r.draws_no_target / f,
           r.draws_no_pipeline / f, r.pipelines.size(), r.pipelines_created, r.pipeline_us / 1000.0) +
+      fmt::format("; copias entre superficies: {:.1f} hechas, {:.1f} sin hacer (formato o pitch "
+                  "distintos)", g_surface_copies / f, g_surface_skipped / f) +
       fmt::format("; resolves: {:.1f} copiados en la GPU, {:.1f} de profundidad sin hacer, {:.1f} con "
                   "destino no válido, {} destinos, {:.1f} lecturas de textura desde ellos",
                   r.resolve_copies / f, r.resolve_skipped_depth / f, r.resolve_bad_dest / f,
@@ -1757,6 +1801,7 @@ void MaybeReport(Renderer& r) {
   r.draws_done = r.draws_skipped_prim = r.draws_skipped_screen = r.draws_no_target = r.draws_no_pipeline =
       r.pipelines_created = r.pipeline_us = 0;
   r.skipped_prims.fill(0);
+  g_surface_copies = g_surface_skipped = 0;
   r.resolve_copies = r.resolve_skipped_depth = r.resolve_bad_dest = r.tex_from_resolve = 0;
   for (auto it = r.textures.begin(); it != r.textures.end();) {
     if (it->second.used_frame + 600 < r.frame_number) {
