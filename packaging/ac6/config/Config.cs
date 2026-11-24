@@ -262,6 +262,9 @@ static class Launcher
                               string.Format("{0:yyyy-MM-dd HH:mm:ss} {1}\r\n", DateTime.Now, exe));
         }
         catch { }
+#if AC6_VULKAN
+        Firewall.Ensure(root, exe);
+#endif
         if (Lossless.Wanted(root)) Lossless.StartIfNeeded();
 #if AC6_VULKAN
         // Esta edición es la del motor Vulkan: lo que diga el toml no lo cambia.
@@ -273,6 +276,64 @@ static class Launcher
         Process.Start(psi);
     }
 }
+
+#if AC6_VULKAN
+// ---------------------------------------------------------------- firewall
+// Permiso de entrada solo para Garuda.exe y solo desde la red local: sin regla, Windows pregunta al
+// abrir el juego desde cada carpeta nueva. Se pide una vez (aviso de administrador); si se rechaza,
+// se juega igual y no se insiste. No toca Defender.
+static class Firewall
+{
+    const string Key = @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules";
+
+    // Ya hay una regla de entrada para ese exe (permita o bloquee: la decisión del usuario se respeta).
+    public static bool HasRule(string exe)
+    {
+        using (var hklm = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64))
+        using (var k = hklm.OpenSubKey(Key))
+        {
+            if (k == null) return true;
+            foreach (string n in k.GetValueNames())
+            {
+                string v = k.GetValue(n) as string;
+                if (v == null || v.IndexOf("|Dir=In|", StringComparison.OrdinalIgnoreCase) < 0 ||
+                    v.IndexOf("|Active=TRUE|", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                int i = v.IndexOf("|App=", StringComparison.OrdinalIgnoreCase);
+                if (i < 0) continue;
+                int e = v.IndexOf('|', i + 5);
+                string app = Environment.ExpandEnvironmentVariables(e < 0 ? v.Substring(i + 5) : v.Substring(i + 5, e - i - 5)).Trim();
+                if (string.Equals(app, exe, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+        }
+        return false;
+    }
+
+    public static string Arguments(string exe)
+    {
+        return "advfirewall firewall add rule name=\"Ace Combat 6 Vulkan\" dir=in action=allow program=\"" + exe +
+               "\" remoteip=localsubnet enable=yes profile=any";
+    }
+
+    public static void Ensure(string root, string exe)
+    {
+        string mark = Path.Combine(root, "firewall-omitido.txt");
+        try
+        {
+            exe = Path.GetFullPath(exe);
+            if (File.Exists(mark) || HasRule(exe)) return;
+            string netsh = Path.Combine(Environment.SystemDirectory, "netsh.exe");
+            using (var p = Process.Start(new ProcessStartInfo(netsh, Arguments(exe))
+                                         { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden }))
+                if (p != null) p.WaitForExit(15000);
+        }
+        catch (System.ComponentModel.Win32Exception)   // aviso de administrador rechazado
+        {
+            try { File.WriteAllText(mark, "No se creó el permiso de firewall. Borra este archivo para que el launcher lo vuelva a pedir.\r\n"); } catch { }
+        }
+        catch { }
+    }
+}
+#endif
 
 // ---------------------------------------------------------------- Lossless Scaling
 // Programa externo (Steam, app 993090). El configurador solo lo detecta y lo abre
@@ -1555,6 +1616,9 @@ static class Program
         {
             using (var f = new ConfigForm(args.Length > 1 ? args[1] : root)) return f.RoundTrip() ? 0 : 1;
         }
+#if AC6_VULKAN
+        if (args.Length > 1 && args[0] == "--firewall-regla") return Firewall.HasRule(args[1]) ? 0 : 1;   // solo consulta
+#endif
         if (args.Length > 0 && args[0] == "--compilar")   // compila e instala sin ventana (pruebas)
         {
             Builder.Init(args.Length > 1 ? args[1] : root);
