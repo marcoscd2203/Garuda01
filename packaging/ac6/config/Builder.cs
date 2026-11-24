@@ -641,8 +641,19 @@ class BuildJob
         string dxc = Builder.DxcPath(), dst = Path.Combine(Builder.Root, "dxcompiler.dll");
         if (dxc == null) throw new Exception("No se encontró dxcompiler.dll (Vulkan SDK).");
         if (!string.Equals(dxc, dst, StringComparison.OrdinalIgnoreCase)) CopyIfNew(dxc, dst);
-        string ffx = Path.Combine(buildDir, "amd_fidelityfx_dx12.dll");
-        if (File.Exists(ffx)) CopyIfNew(ffx, Path.Combine(Builder.Root, "amd_fidelityfx_dx12.dll"));
+        foreach (string n in new[] { "amd_fidelityfx_dx12.dll", "nvngx_dlss.dll", "libxess.dll" })
+        {
+            string f = Path.Combine(buildDir, n);
+            if (File.Exists(f)) CopyIfNew(f, Path.Combine(Builder.Root, n));
+        }
+        string sdk = Path.Combine(Path.GetDirectoryName(Builder.Src), "sdk"), lic = Path.Combine(Builder.Root, "licencias");
+        foreach (string n in new[] { "DLSS", "XeSS" })
+        {
+            string f = Path.Combine(sdk, n, "LICENSE.txt");
+            if (!File.Exists(f)) continue;
+            Directory.CreateDirectory(lic);
+            CopyIfNew(f, Path.Combine(lic, n + "-LICENSE.txt"));
+        }
         string seed = Path.Combine(Builder.Src, "packaging", "ac6", "vk-pipelines.bin");
         if (File.Exists(seed))
         {

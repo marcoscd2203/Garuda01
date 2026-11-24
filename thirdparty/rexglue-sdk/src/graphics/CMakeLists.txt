@@ -114,6 +114,16 @@ if(REXGLUE_USE_D3D12 AND TARGET amd_fidelityfx_dx12 AND REXGLUE_FIDELITYFX_SOURC
     target_include_directories(rexgraphics PRIVATE "${REXGLUE_FIDELITYFX_SOURCE_DIR}/ffx-api/include")
     target_link_libraries(rexgraphics PRIVATE amd_fidelityfx_dx12)
     target_compile_definitions(rexgraphics PRIVATE REX_AC6_FSR3=1)
+    # DLSS y XeSS: si están sus SDK (AC6_UPSCALER_SDK_DIR; no van en el repositorio).
+    if(EXISTS "${AC6_UPSCALER_SDK_DIR}/DLSS/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
+        target_include_directories(rexgraphics PRIVATE "${AC6_UPSCALER_SDK_DIR}/DLSS/include")
+        target_link_libraries(rexgraphics PRIVATE "${AC6_UPSCALER_SDK_DIR}/DLSS/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
+        target_compile_definitions(rexgraphics PRIVATE REX_AC6_DLSS=1)
+    endif()
+    if(EXISTS "${AC6_UPSCALER_SDK_DIR}/XeSS/inc/xess/xess_d3d12.h")
+        target_include_directories(rexgraphics PRIVATE "${AC6_UPSCALER_SDK_DIR}/XeSS/inc")
+        target_compile_definitions(rexgraphics PRIVATE REX_AC6_XESS=1)
+    endif()
 endif()
 
 target_include_directories(rexgraphics PUBLIC

@@ -300,20 +300,25 @@ const std::vector<Item>& Items() {
     c("present_effect", {"Escalado", "Upscaling"},
       {"Cómo se lleva la imagen a tu pantalla. CAS realza la nitidez; FSR 1.0 reescala con "
        "bordes nítidos; FSR 3.1 es temporal (combina cuadros): si la resolución interna ya es la "
-       "de la pantalla, hace de antialiasing. Lanczos conserva detalle al ampliar o reducir.",
+       "de la pantalla, hace de antialiasing. DLSS (RTX) y XeSS también son temporales; NIS es "
+       "espacial. Lanczos conserva detalle al ampliar o reducir.",
        "How the image reaches your screen. CAS sharpens; FSR 1.0 upscales with crisp edges; "
        "FSR 3.1 is temporal (combines frames): when the internal resolution already matches the "
-       "screen it acts as antialiasing. Lanczos keeps detail when enlarging or shrinking."},
+       "screen it acts as antialiasing. DLSS (RTX) and XeSS are temporal too; NIS is spatial. "
+       "Lanczos keeps detail when enlarging or shrinking."},
       {{"bilinear", {"Bilineal (suave)", "Bilinear (soft)"}},
        {"lanczos", {"Lanczos", "Lanczos"}},
        {"cas", {"AMD CAS", "AMD CAS"}},
        {"fsr", {"AMD FSR 1.0", "AMD FSR 1.0"}},
-       {"fsr3", {"AMD FSR 3.1 (temporal)", "AMD FSR 3.1 (temporal)"}}},
+       {"fsr3", {"AMD FSR 3.1 (temporal)", "AMD FSR 3.1 (temporal)"}},
+       {"dlss", {"NVIDIA DLSS (temporal)", "NVIDIA DLSS (temporal)"}},
+       {"xess", {"Intel XeSS (temporal)", "Intel XeSS (temporal)"}},
+       {"nis", {"NVIDIA NIS", "NVIDIA NIS"}}},
       true);
-    c("ac6_upscale_quality", {"Calidad de FSR", "FSR quality"},
-      {"Con FSR y el motor Vulkan, fija la resolución interna según tu pantalla (menos resolución, "
+    c("ac6_upscale_quality", {"Calidad del reescalado", "Upscaling quality"},
+      {"Con FSR, DLSS, XeSS o NIS y el motor Vulkan, fija la resolución interna según tu pantalla (menos resolución, "
        "más rendimiento). Manual: usa la resolución interna elegida arriba.",
-       "With FSR and the Vulkan engine, sets the internal resolution from your screen (lower "
+       "With FSR, DLSS, XeSS or NIS and the Vulkan engine, sets the internal resolution from your screen (lower "
        "resolution, more performance). Manual: uses the internal resolution chosen above."},
       {{"manual", {"Manual", "Manual"}},
        {"native", {"Nativa (solo antialiasing)", "Native (antialiasing only)"}},
@@ -331,6 +336,10 @@ const std::vector<Item>& Items() {
        "FSR sharpness reduction in stops (0 = sharpest)."},
       Kind::kDouble, 0.0, 2.0, "%.2f");
     when("present_effect", "fsr");
+    n("ac6_nis_sharpness", {"Nitidez de NIS", "NIS sharpness"},
+      {"Nitidez de NVIDIA Image Scaling.", "NVIDIA Image Scaling sharpness."}, Kind::kDouble, 0.0, 1.0,
+      "%.2f");
+    when("present_effect", "nis");
     n("ac6_fsr3_sharpness", {"Nitidez de FSR 3.1", "FSR 3.1 sharpness"},
       {"Nitidez adicional de FSR 3.1 (0 = ninguna).", "Extra FSR 3.1 sharpness (0 = none)."},
       Kind::kDouble, 0.0, 1.0, "%.2f");

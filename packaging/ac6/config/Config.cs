@@ -500,7 +500,7 @@ partial class ConfigForm : Form
     static readonly string[] Qualities = { "manual", "native", "quality", "balanced", "performance", "ultra" };
     static readonly int[] Aniso = { -1, 0, 1, 2, 3, 4, 5 };
     static readonly double[] LodScales = { 1, 1.5, 2, 3, 4 };
-    static readonly string[] Effects = { "bilinear", "cas", "fsr", "fsr3", "lanczos" };
+    static readonly string[] Effects = { "bilinear", "cas", "fsr", "fsr3", "lanczos", "dlss", "xess", "nis" };
     // Opción del combo de idioma: user_language y ac6_disc_text_language (texto europeo del disco).
     static readonly int[] Langs = { 1, 2, 5, 1, 1, 1, 1 };
     static readonly string[] DiscLangs = { "", "", "", "spanish", "french", "german", "italian" };
@@ -1182,12 +1182,13 @@ partial class ConfigForm : Form
         Row(t, "Escala personalizada", xy, "Para pantallas ultrapanorámicas: p. ej. 3 de ancho y 2 de alto para 1440p 21:9.");
         cbRes.SelectedIndexChanged += delegate { SyncScaleBoxes(); };
         Header(t, "Escalado y nitidez");
-        cbEffect = Combo("Bilineal - suave", "AMD CAS - realce de nitidez", "AMD FSR 1.0 - reescalado con bordes nítidos", "AMD FSR 3.1 - reescalado temporal", "Lanczos - nítido al ampliar o reducir");
-        Row(t, "Filtro de escalado", cbEffect, "FSR amplía la imagen cuando la salida es mayor que la resolución interna. Por ejemplo, amplía 2x (1440p) a 4K. FSR 3.1 combina varios cuadros (más detalle, puede dejar estelas en objetos rápidos) y solo actúa si la ventana es mayor que el render.");
+        cbEffect = Combo("Bilineal - suave", "AMD CAS - realce de nitidez", "AMD FSR 1.0 - reescalado con bordes nítidos", "AMD FSR 3.1 - reescalado temporal", "Lanczos - nítido al ampliar o reducir",
+                         "NVIDIA DLSS - temporal (GeForce RTX)", "Intel XeSS - temporal (cualquier tarjeta compatible)", "NVIDIA NIS - espacial con nitidez");
+        Row(t, "Filtro de escalado", cbEffect, "FSR amplía la imagen cuando la salida es mayor que la resolución interna. Por ejemplo, amplía 2x (1440p) a 4K. FSR 3.1 combina varios cuadros (más detalle, puede dejar estelas en objetos rápidos) y solo actúa si la ventana es mayor que el render. DLSS y XeSS también son temporales y con «Nativa» solo suavizan bordes; si tu tarjeta no los admite, el juego usa FSR 3.1.");
         cbQuality = Combo("Manual - la resolución interna elegida", "Nativa - solo antialiasing", "Calidad - 1.5x", "Equilibrado - 1.7x", "Rendimiento - 2x", "Ultrarrendimiento - 3x");
-        Row(t, "Calidad de FSR", cbQuality, "Con FSR y el motor Vulkan, fija la resolución interna según tu pantalla.");
+        Row(t, "Calidad del reescalado", cbQuality, "Con FSR, DLSS, XeSS o NIS y el motor Vulkan, fija la resolución interna según tu pantalla.");
         tbSharp = Slider(0, 100);
-        Row(t, "Nitidez", tbSharp, "Intensidad del realce de CAS, FSR 1.0 o FSR 3.1.");
+        Row(t, "Nitidez", tbSharp, "Intensidad del realce de CAS, FSR 1.0, FSR 3.1 o NIS. DLSS y XeSS no la usan.");
         ckDither = Check("Tramado de color (reduce bandas en degradados)");
         Row(t, "", ckDither, null);
         cbAniso = Combo("Según el juego", "Desactivado", "1x", "2x", "4x", "8x", "16x");
@@ -1442,6 +1443,7 @@ partial class ConfigForm : Form
         // nitidez: CAS 0..1 adicional; FSR, reducción en pasos 2..0 (0 = la más nítida)
         double sharp = eff == "fsr" ? 1.0 - cfg.GetDouble("present_fsr_sharpness_reduction", 0.2) / 2.0
                      : eff == "fsr3" ? cfg.GetDouble("ac6_fsr3_sharpness", 0.5)
+                     : eff == "nis" ? cfg.GetDouble("ac6_nis_sharpness", 0.5)
                                     : cfg.GetDouble("present_cas_additional_sharpness", 0.0);
         tbSharp.Value = Math.Max(0, Math.Min(100, (int)Math.Round(sharp * 100)));
         ckDither.Checked = cfg.GetBool("present_dither", false);
@@ -1529,6 +1531,7 @@ partial class ConfigForm : Form
             if (eff == "fsr") cfg.SetDouble("present_fsr_sharpness_reduction", Math.Round((1.0 - sharp) * 2.0, 2));
             else if (eff == "cas") cfg.SetDouble("present_cas_additional_sharpness", Math.Round(sharp, 2));
             else if (eff == "fsr3") cfg.SetDouble("ac6_fsr3_sharpness", Math.Round(sharp, 2));
+            else if (eff == "nis") cfg.SetDouble("ac6_nis_sharpness", Math.Round(sharp, 2));
             cfg.SetBool("present_dither", ckDither.Checked);
             cfg.SetInt("anisotropic_override", Aniso[cbAniso.SelectedIndex]);
             if (cbLod.SelectedIndex > 0) cfg.SetDouble("ac6_lod_scale", LodScales[cbLod.SelectedIndex]); else cfg.Remove("ac6_lod_scale");

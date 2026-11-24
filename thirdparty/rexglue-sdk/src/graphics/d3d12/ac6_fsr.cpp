@@ -22,6 +22,15 @@
 #include <ffx_api/ffx_api.h>
 #include <ffx_api/ffx_upscale.h>
 #endif
+#if defined(REX_AC6_DLSS)
+#include <nvsdk_ngx_helpers.h>
+#include <nvsdk_ngx_helpers_d3d.h>
+#endif
+#if defined(REX_AC6_XESS)
+#include <xess/xess_d3d12.h>
+#endif
+#include <rex/filesystem.h>
+#include <rex/graphics/d3d12/nis_config.h>
 
 REXCVAR_DECLARE(std::string, present_effect);
 
@@ -39,6 +48,10 @@ REXCVAR_DEFINE_DOUBLE(ac6_fsr3_static_distance, 100.0, "GPU",
                       "la cámara");
 REXCVAR_DEFINE_DOUBLE(ac6_fsr3_sharpness, 0.5, "GPU",
                       "AC6Recomp: nitidez adicional de FSR 3.1 (0 = ninguna, 1 = máxima)");
+REXCVAR_DEFINE_DOUBLE(ac6_nis_sharpness, 0.5, "GPU",
+                      "AC6Recomp: nitidez de NVIDIA Image Scaling (0 = ninguna, 1 = máxima)");
+REXCVAR_DEFINE_DOUBLE(ac6_upscale_jitter_scale, 1.0, "GPU",
+                      "AC6Recomp (pruebas): factor del jitter que se declara a DLSS y XeSS");
 REXCVAR_DEFINE_BOOL(ac6_fsr3_log, false, "GPU",
                     "AC6Recomp: registra el estado de FSR 3.1 cada 5 s");
 
@@ -50,6 +63,7 @@ namespace shaders {
 #include "../shaders/bytecode/d3d12_5_1/ac6_fsr_depth_cs.h"
 #include "../shaders/bytecode/d3d12_5_1/ac6_fsr_depth_ms_cs.h"
 #include "../shaders/bytecode/d3d12_5_1/ac6_fsr_motion_cs.h"
+#include "../shaders/bytecode/d3d12_5_1/ac6_nis_cs.h"
 }  // namespace shaders
 }  // namespace d3d12
 
@@ -155,11 +169,24 @@ std::atomic<uint32_t> g_phases{8};
 
 namespace ac6fsr {
 
+namespace {
+// Reescalador elegido (present_effect), fijo durante la ejecución.
+enum class Mode { kNone, kFsr3, kDlss, kXess, kNis };
+Mode Selected() {
+  static const Mode mode = [] {
+    const std::string e = REXCVAR_GET(present_effect);
+    return e == "fsr3" ? Mode::kFsr3 : e == "dlss" ? Mode::kDlss : e == "xess" ? Mode::kXess
+           : e == "nis" ? Mode::kNis : Mode::kNone;
+  }();
+  return mode;
+}
+}  // namespace
+
 bool Active() {
   if (!g_active_checked.load(std::memory_order_acquire)) {
 #if defined(REX_AC6_FSR3)
-    g_active.store(REXCVAR_GET(ac6_fsr3_temporal) &&
-                       std::string(REXCVAR_GET(present_effect)) == "fsr3",
+    g_active.store((REXCVAR_GET(ac6_fsr3_temporal) && Selected() == Mode::kFsr3) ||
+                       Selected() == Mode::kDlss || Selected() == Mode::kXess,
                    std::memory_order_relaxed);
 #endif
     g_active_checked.store(true, std::memory_order_release);
@@ -207,7 +234,7 @@ External g_ext;
 struct Gpu {
   bool init_tried = false, ok = false;
   Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
-  Microsoft::WRL::ComPtr<ID3D12PipelineState> pso_depth, pso_depth_ms, pso_color, pso_motion;
+  Microsoft::WRL::ComPtr<ID3D12PipelineState> pso_depth, pso_depth_ms, pso_color, pso_motion, pso_nis;
   // Texturas a resolución de render.
   Microsoft::WRL::ComPtr<ID3D12Resource> depth, mv, mask, color, prehud[2];
   D3D12_RESOURCE_STATES depth_state{}, mv_state{}, mask_state{}, color_state{},
@@ -267,6 +294,14 @@ bool InitGpu(D3D12CommandProcessor& cp) {
   D3D12_ROOT_SIGNATURE_DESC desc = {};
   desc.NumParameters = kRootCount;
   desc.pParameters = params;
+  D3D12_STATIC_SAMPLER_DESC sampler = {};  // NIS
+  sampler.Filter = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+  sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+  sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+  sampler.MaxLOD = D3D12_FLOAT32_MAX;
+  sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+  desc.NumStaticSamplers = 1;
+  desc.pStaticSamplers = &sampler;
   *g.root.ReleaseAndGetAddressOf() = ui::d3d12::util::CreateRootSignature(provider, desc);
   if (!g.root) {
     REXLOG_ERROR("AC6 FSR 3.1: no se pudo crear la firma raíz");
@@ -283,7 +318,8 @@ bool InitGpu(D3D12CommandProcessor& cp) {
       make(shaders::ac6_fsr_color_cs, sizeof(shaders::ac6_fsr_color_cs));
   *g.pso_motion.ReleaseAndGetAddressOf() =
       make(shaders::ac6_fsr_motion_cs, sizeof(shaders::ac6_fsr_motion_cs));
-  g.ok = g.pso_depth && g.pso_depth_ms && g.pso_color && g.pso_motion;
+  *g.pso_nis.ReleaseAndGetAddressOf() = make(shaders::ac6_nis_cs, sizeof(shaders::ac6_nis_cs));
+  g.ok = g.pso_nis && g.pso_depth && g.pso_depth_ms && g.pso_color && g.pso_motion;
   if (!g.ok) REXLOG_ERROR("AC6 FSR 3.1: no se pudieron crear los pipelines");
   return g.ok;
 }
@@ -428,7 +464,8 @@ void CaptureColor(D3D12CommandProcessor& cp, ID3D12Resource* rt, uint32_t dest_b
 
 bool PlanOutput(uint32_t render_width, uint32_t render_height, uint32_t& output_width,
                 uint32_t& output_height) {
-  if (!rex::graphics::ac6fsr::Active() || !render_width || !render_height) return false;
+  const bool nis = rex::graphics::ac6fsr::Selected() == rex::graphics::ac6fsr::Mode::kNis;
+  if ((!rex::graphics::ac6fsr::Active() && !nis) || !render_width || !render_height) return false;
   uint32_t sw = 0, sh = 0;
   const std::string forced = REXCVAR_GET(ac6_fsr3_output);
   if (!forced.empty()) {
@@ -447,6 +484,10 @@ bool PlanOutput(uint32_t render_width, uint32_t render_height, uint32_t& output_
   if (w > sw) {
     w = sw;
     h = uint64_t(sw) * render_height / render_width;
+  }
+  if (nis && (w > render_width * 2ull || h > render_height * 2ull)) {  // NIS amplía hasta 2x
+    w = render_width * 2ull;
+    h = render_height * 2ull;
   }
   if (w <= render_width || h <= render_height) {  // nada que ampliar: antialiasing temporal nativo
     w = render_width;
@@ -531,6 +572,247 @@ bool EnsureContext(D3D12CommandProcessor& cp, uint32_t rw, uint32_t rh, uint32_t
   return true;
 }
 #endif
+
+// DLSS y XeSS. Si el elegido no está disponible en esta PC, se usa FSR 3.1.
+enum class Temporal { kUnset, kFsr3, kDlss, kXess };
+Temporal g_temporal = Temporal::kUnset;
+
+#if defined(REX_AC6_DLSS)
+struct Dlss {
+  bool ready = false;
+  NVSDK_NGX_Parameter* params = nullptr;
+  NVSDK_NGX_Handle* handle = nullptr;
+  uint32_t rw = 0, rh = 0, ow = 0, oh = 0;
+  bool create = false;
+  NVSDK_NGX_D3D12_DLSS_Eval_Params eval{};
+};
+Dlss g_dlss;
+
+bool InitDlss(ID3D12Device* device) {
+  const std::wstring data = (rex::filesystem::GetExecutableFolder() / "cache").wstring();
+  std::error_code ec;
+  std::filesystem::create_directories(data, ec);
+  NVSDK_NGX_Result r = NVSDK_NGX_D3D12_Init_with_ProjectID(
+      "6f1d3b0e-7c52-4b8e-9a64-0ac6f1e5d201", NVSDK_NGX_ENGINE_TYPE_CUSTOM, "1.0", data.c_str(), device);
+  if (NVSDK_NGX_FAILED(r)) {
+    REXLOG_ERROR("AC6 DLSS: NGX no disponible (0x{:08X})", uint32_t(r));
+    return false;
+  }
+  r = NVSDK_NGX_D3D12_GetCapabilityParameters(&g_dlss.params);
+  int available = 0;
+  if (NVSDK_NGX_FAILED(r) ||
+      NVSDK_NGX_FAILED(g_dlss.params->Get(NVSDK_NGX_Parameter_SuperSampling_Available, &available)) ||
+      !available) {
+    REXLOG_ERROR("AC6 DLSS: esta tarjeta o controlador no lo admite (0x{:08X})", uint32_t(r));
+    return false;
+  }
+  g_dlss.ready = true;
+  return true;
+}
+
+NVSDK_NGX_PerfQuality_Value DlssQuality(double ratio) {
+  return ratio < 1.05  ? NVSDK_NGX_PerfQuality_Value_DLAA
+         : ratio < 1.6 ? NVSDK_NGX_PerfQuality_Value_MaxQuality
+         : ratio < 1.85 ? NVSDK_NGX_PerfQuality_Value_Balanced
+         : ratio < 2.5 ? NVSDK_NGX_PerfQuality_Value_MaxPerf
+                       : NVSDK_NGX_PerfQuality_Value_UltraPerformance;
+}
+
+void RunDlss(ID3D12GraphicsCommandList* list, void*) {
+  if (g_dlss.create) {
+    g_dlss.create = false;
+    NVSDK_NGX_DLSS_Create_Params c{};
+    c.Feature.InWidth = g_dlss.rw;
+    c.Feature.InHeight = g_dlss.rh;
+    c.Feature.InTargetWidth = g_dlss.ow;
+    c.Feature.InTargetHeight = g_dlss.oh;
+    c.Feature.InPerfQualityValue = DlssQuality(double(g_dlss.oh) / g_dlss.rh);
+    c.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
+    const NVSDK_NGX_Result r = NGX_D3D12_CREATE_DLSS_EXT(list, 1, 1, &g_dlss.handle, g_dlss.params, &c);
+    if (NVSDK_NGX_FAILED(r)) {
+      g_dlss.handle = nullptr;
+      REXLOG_ERROR("AC6 DLSS: no se pudo crear {}x{} -> {}x{} (0x{:08X})", g_dlss.rw, g_dlss.rh, g_dlss.ow,
+                   g_dlss.oh, uint32_t(r));
+    } else {
+      REXLOG_ERROR("AC6 reescalado activo: DLSS {}x{} -> {}x{}", g_dlss.rw, g_dlss.rh, g_dlss.ow, g_dlss.oh);
+    }
+  }
+  NVSDK_NGX_Result r = NVSDK_NGX_Result_Fail;
+  if (g_dlss.handle) r = NGX_D3D12_EVALUATE_DLSS_EXT(list, g_dlss.handle, g_dlss.params, &g_dlss.eval);
+  if (NVSDK_NGX_FAILED(r)) {
+    g_dlss.ready = false;  // desde el próximo cuadro, FSR 3.1
+    REXLOG_ERROR("AC6 DLSS: fallo al reescalar (0x{:08X}); se usa FSR 3.1", uint32_t(r));
+  }
+}
+
+bool EnsureDlss(D3D12CommandProcessor& cp, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
+  if (!g_dlss.ready) return false;
+  if (g_dlss.rw == rw && g_dlss.rh == rh && g_dlss.ow == ow && g_dlss.oh == oh) return true;
+  if (g_dlss.handle) {
+    cp.Ac6AwaitGpuIdle();
+    NVSDK_NGX_D3D12_ReleaseFeature(g_dlss.handle);
+    g_dlss.handle = nullptr;
+  }
+  g_dlss.rw = rw;
+  g_dlss.rh = rh;
+  g_dlss.ow = ow;
+  g_dlss.oh = oh;
+  g_dlss.create = true;
+  g.reset_next = true;
+  g.ctx_rw = rw;  // fases del jitter
+  g.ctx_ow = ow;
+  return true;
+}
+#endif
+
+#if defined(REX_AC6_XESS)
+struct Xess {
+  bool ready = false;
+  decltype(&xessD3D12CreateContext) create = nullptr;
+  decltype(&xessD3D12Init) init = nullptr;
+  decltype(&xessD3D12Execute) execute = nullptr;
+  decltype(&xessSetVelocityScale) velocity = nullptr;
+  xess_context_handle_t context = nullptr;
+  uint32_t rw = 0, rh = 0, ow = 0, oh = 0;
+  xess_d3d12_execute_params_t eval{};
+};
+Xess g_xess;
+
+bool InitXess(ID3D12Device* device) {
+  const HMODULE dll = LoadLibraryExW((rex::filesystem::GetExecutableFolder() / "libxess.dll").c_str(), nullptr,
+                                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+  if (!dll) {
+    REXLOG_ERROR("AC6 XeSS: no se encontró libxess.dll junto al juego");
+    return false;
+  }
+  g_xess.create = reinterpret_cast<decltype(g_xess.create)>(GetProcAddress(dll, "xessD3D12CreateContext"));
+  g_xess.init = reinterpret_cast<decltype(g_xess.init)>(GetProcAddress(dll, "xessD3D12Init"));
+  g_xess.execute = reinterpret_cast<decltype(g_xess.execute)>(GetProcAddress(dll, "xessD3D12Execute"));
+  g_xess.velocity = reinterpret_cast<decltype(g_xess.velocity)>(GetProcAddress(dll, "xessSetVelocityScale"));
+  if (!g_xess.create || !g_xess.init || !g_xess.execute || !g_xess.velocity) return false;
+  const xess_result_t r = g_xess.create(device, &g_xess.context);
+  if (r < XESS_RESULT_SUCCESS) {
+    REXLOG_ERROR("AC6 XeSS: esta tarjeta o controlador no lo admite ({})", int(r));
+    return false;
+  }
+  g_xess.ready = true;
+  return true;
+}
+
+void RunXess(ID3D12GraphicsCommandList* list, void*) {
+  const xess_result_t r = g_xess.execute(g_xess.context, list, &g_xess.eval);
+  if (r < XESS_RESULT_SUCCESS) {
+    g_xess.ready = false;
+    REXLOG_ERROR("AC6 XeSS: fallo al reescalar ({}); se usa FSR 3.1", int(r));
+  }
+}
+
+bool EnsureXess(D3D12CommandProcessor& cp, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
+  if (!g_xess.ready) return false;
+  if (g_xess.rw == rw && g_xess.rh == rh && g_xess.ow == ow && g_xess.oh == oh) return true;
+  if (g_xess.rw) cp.Ac6AwaitGpuIdle();
+  xess_d3d12_init_params_t p{};
+  p.outputResolution = {ow, oh};
+  const double ratio = double(oh) / rh;
+  p.qualitySetting = ratio < 1.05   ? XESS_QUALITY_SETTING_AA
+                     : ratio < 1.4  ? XESS_QUALITY_SETTING_ULTRA_QUALITY
+                     : ratio < 1.6  ? XESS_QUALITY_SETTING_QUALITY
+                     : ratio < 1.85 ? XESS_QUALITY_SETTING_BALANCED
+                     : ratio < 2.5  ? XESS_QUALITY_SETTING_PERFORMANCE
+                                    : XESS_QUALITY_SETTING_ULTRA_PERFORMANCE;
+  p.initFlags = XESS_INIT_FLAG_INVERTED_DEPTH | XESS_INIT_FLAG_LDR_INPUT_COLOR | XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK;
+  const xess_result_t r = g_xess.init(g_xess.context, &p);
+  if (r < XESS_RESULT_SUCCESS) {
+    g_xess.ready = false;
+    REXLOG_ERROR("AC6 XeSS: no se pudo crear {}x{} -> {}x{} ({}); se usa FSR 3.1", rw, rh, ow, oh, int(r));
+    return false;
+  }
+  g_xess.velocity(g_xess.context, float(rw), float(rh));
+  REXLOG_ERROR("AC6 reescalado activo: XeSS {}x{} -> {}x{}", rw, rh, ow, oh);
+  g_xess.rw = rw;
+  g_xess.rh = rh;
+  g_xess.ow = ow;
+  g_xess.oh = oh;
+  g.reset_next = true;
+  g.ctx_rw = rw;
+  g.ctx_ow = ow;
+  return true;
+}
+#endif
+
+// Prepara el reescalador temporal para estos tamaños y devuelve el que se usará.
+Temporal EnsureTemporal(D3D12CommandProcessor& cp, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
+  using Mode = rex::graphics::ac6fsr::Mode;
+  const Mode wanted = rex::graphics::ac6fsr::Selected();
+  if (g_temporal == Temporal::kUnset) {
+    g_temporal = Temporal::kFsr3;
+    [[maybe_unused]] ID3D12Device* device = cp.GetD3D12Provider().GetDevice();
+#if defined(REX_AC6_DLSS)
+    if (wanted == Mode::kDlss && InitDlss(device)) g_temporal = Temporal::kDlss;
+#endif
+#if defined(REX_AC6_XESS)
+    if (wanted == Mode::kXess && InitXess(device)) g_temporal = Temporal::kXess;
+#endif
+    if (wanted != Mode::kFsr3 && g_temporal == Temporal::kFsr3)
+      REXLOG_ERROR("AC6 reescalado: el elegido no está disponible; se usa FSR 3.1");
+  }
+#if defined(REX_AC6_DLSS)
+  if (g_temporal == Temporal::kDlss && EnsureDlss(cp, rw, rh, ow, oh)) return g_temporal;
+#endif
+#if defined(REX_AC6_XESS)
+  if (g_temporal == Temporal::kXess && EnsureXess(cp, rw, rh, ow, oh)) return g_temporal;
+#endif
+  if (g_temporal != Temporal::kFsr3) {  // dejó de funcionar
+    g_temporal = Temporal::kFsr3;
+    g.reset_next = true;
+  }
+#if defined(REX_AC6_FSR3)
+  if (EnsureContext(cp, rw, rh, ow, oh)) return Temporal::kFsr3;
+#endif
+  return Temporal::kUnset;
+}
+
+// NVIDIA Image Scaling: espacial, sin historial ni jitter.
+bool DispatchNis(D3D12CommandProcessor& cp, ID3D12Resource* output, uint32_t ow, uint32_t oh, uint32_t rw,
+                 uint32_t rh) {
+  NISConfig config{};
+  if (!NVScalerUpdateConfig(config, float(std::clamp(double(REXCVAR_GET(ac6_nis_sharpness)), 0.0, 1.0)), 0, 0, rw,
+                            rh, rw, rh, 0, 0, ow, oh, ow, oh))
+    return false;
+  ui::d3d12::util::DescriptorCpuGpuHandlePair d[2];
+  if (!cp.RequestOneUseSingleViewDescriptors(2, d)) return false;
+  ID3D12Device* device = cp.GetD3D12Provider().GetDevice();
+  D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
+  srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+  srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  srv.Texture2D.MipLevels = 1;
+  srv.Format = g.color_format;
+  device->CreateShaderResourceView(g.color.Get(), &srv, d[0].first);
+  D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
+  uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+  uav.Format = output->GetDesc().Format;
+  device->CreateUnorderedAccessView(output, nullptr, &uav, d[1].first);
+  Transition(cp, g.color.Get(), g.color_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  uint32_t c[kConstantDwords] = {};
+  static_assert(kConstantDwords * 4 <= sizeof(NISConfig));
+  std::memcpy(c, &config, sizeof(c));
+  DeferredCommandList& cl = cp.GetDeferredCommandList();
+  cp.SetExternalPipeline(g.pso_nis.Get());
+  cl.D3DSetComputeRootSignature(g.root.Get());
+  SetConstants(cp, c);
+  cl.D3DSetComputeRootDescriptorTable(kSrv0, d[0].second);
+  cl.D3DSetComputeRootDescriptorTable(kUav0, d[1].second);
+  cp.SubmitBarriers();
+  cl.D3DDispatch((ow + 31) / 32, (oh + 23) / 24, 1);
+  cp.Ac6InvalidateStateAfterExternalCommands();
+  static uint64_t logged = 0;
+  const uint64_t size = (uint64_t(rw) << 48) | (uint64_t(rh) << 32) | (ow << 16) | oh;
+  if (logged != size) {
+    logged = size;
+    REXLOG_ERROR("AC6 reescalado activo: NIS {}x{} -> {}x{}", rw, rh, ow, oh);
+  }
+  return true;
+}
 
 // Elige la reproyección de cámara entre los draws que se repiten (medoide).
 bool ComputeReprojection(Mat4& r_out, uint32_t& candidates, uint32_t& inliers,
@@ -627,12 +909,13 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
               const D3D12_SHADER_RESOURCE_VIEW_DESC& swap_srv_desc, uint32_t frontbuffer_ptr,
               ID3D12Resource* output, uint32_t output_width, uint32_t output_height,
               uint32_t render_width, uint32_t render_height) {
-#if defined(REX_AC6_FSR3)
   if (!InitGpu(cp) || !g.color) return false;
+  if (rex::graphics::ac6fsr::Selected() == rex::graphics::ac6fsr::Mode::kNis)
+    return DispatchNis(cp, output, output_width, output_height, render_width, render_height);
+#if defined(REX_AC6_FSR3)
   if (!EnsureRenderTextures(cp, render_width, render_height)) return false;
-  if (!EnsureContext(cp, render_width, render_height, output_width, output_height)) {
-    return false;
-  }
+  const Temporal temporal = EnsureTemporal(cp, render_width, render_height, output_width, output_height);
+  if (temporal == Temporal::kUnset) return false;
 
   // Reproyección de cámara.
   Mat4 r = Identity();
@@ -744,6 +1027,44 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
         std::chrono::duration<float, std::milli>(now - g_state.last_frame).count(), 1.0f,
         100.0f);
   }
+#if defined(REX_AC6_DLSS)
+  if (temporal == Temporal::kDlss) {
+    NVSDK_NGX_D3D12_DLSS_Eval_Params& e = g_dlss.eval;
+    e = {};
+    e.Feature.pInColor = g.color.Get();
+    e.Feature.pInOutput = output;
+    e.pInDepth = depth;
+    e.pInMotionVectors = g.mv.Get();
+    e.pInBiasCurrentColorMask = g.mask.Get();
+    e.InJitterOffsetX = -jx * float(REXCVAR_GET(ac6_upscale_jitter_scale));
+    e.InJitterOffsetY = -jy * float(REXCVAR_GET(ac6_upscale_jitter_scale));
+    e.InRenderSubrectDimensions = {render_width, render_height};
+    e.InReset = reset ? 1 : 0;
+    e.InMVScaleX = float(render_width);
+    e.InMVScaleY = float(render_height);
+    e.InFrameTimeDeltaInMsec = dt_ms;
+    cl.Ac6Callback(&RunDlss, nullptr);
+  }
+#endif
+#if defined(REX_AC6_XESS)
+  if (temporal == Temporal::kXess) {
+    xess_d3d12_execute_params_t& e = g_xess.eval;
+    e = {};
+    e.pColorTexture = g.color.Get();
+    e.pVelocityTexture = g.mv.Get();
+    e.pDepthTexture = depth;
+    e.pResponsivePixelMaskTexture = g.mask.Get();
+    e.pOutputTexture = output;
+    e.jitterOffsetX = -jx * float(REXCVAR_GET(ac6_upscale_jitter_scale));
+    e.jitterOffsetY = -jy * float(REXCVAR_GET(ac6_upscale_jitter_scale));
+    e.exposureScale = 1.0f;
+    e.resetHistory = reset ? 1 : 0;
+    e.inputWidth = render_width;
+    e.inputHeight = render_height;
+    cl.Ac6Callback(&RunXess, nullptr);
+  }
+#endif
+  if (temporal == Temporal::kFsr3) {
   ffxDispatchDescUpscale& u = g_pending.desc;
   u = {};
   u.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
@@ -773,6 +1094,7 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   u.viewSpaceToMetersFactor = 1.0f;
   u.flags = 0;
   cl.Ac6Callback(&RunFfx, nullptr);
+  }
   cp.Ac6InvalidateStateAfterExternalCommands();
   g.reset_next = false;
   // Solo un cuadro acumulado (sin reinicio) mantiene el jitter: en los menús no hay profundidad y

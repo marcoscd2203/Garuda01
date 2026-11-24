@@ -24,6 +24,13 @@ if(WIN32)
     set(REXGLUE_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/packaging/ac6/garuda.ico")
 endif()
 
+# SDK de DLSS y XeSS: carpeta «sdk» junto a Source o la del recomp (opcionales).
+foreach(dir "${CMAKE_CURRENT_SOURCE_DIR}/../sdk" "${CMAKE_CURRENT_SOURCE_DIR}/../../Garuda-Vulkan/sdk")
+    if(WIN32 AND NOT AC6_UPSCALER_SDK_DIR AND EXISTS "${dir}")
+        get_filename_component(AC6_UPSCALER_SDK_DIR "${dir}" ABSOLUTE)
+    endif()
+endforeach()
+
 # AC6Recomp: AMD FidelityFX (CAS, FSR 1 y FSR 3.1) con la DLL firmada de AMD (v1.1.4).
 if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/fidelityfx-sdk/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
     set(REXGLUE_ENABLE_FIDELITYFX ON CACHE BOOL "" FORCE)
@@ -130,6 +137,14 @@ if(TARGET amd_fidelityfx_dx12)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "$<TARGET_FILE:amd_fidelityfx_dx12>" "$<TARGET_FILE_DIR:ac6recomp>")
 endif()
+
+foreach(dll "DLSS/lib/Windows_x86_64/rel/nvngx_dlss.dll" "XeSS/bin/libxess.dll")
+    if(AC6_UPSCALER_SDK_DIR AND EXISTS "${AC6_UPSCALER_SDK_DIR}/${dll}")
+        add_custom_command(TARGET ac6recomp POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${AC6_UPSCALER_SDK_DIR}/${dll}" "$<TARGET_FILE_DIR:ac6recomp>")
+    endif()
+endforeach()
 
 # Link libmspack for AC6 PAC LZX decompression in the runtime dump path.
 target_link_libraries(ac6recomp PRIVATE mspack)

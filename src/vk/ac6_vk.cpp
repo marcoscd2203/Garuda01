@@ -696,7 +696,8 @@ double Scale() {
   static const double scale = [] {
     const std::string q = REXCVAR_GET(ac6_upscale_quality), effect = REXCVAR_GET(present_effect);
     double s = 0.0;
-    if (effect == "fsr" || effect == "fsr2" || effect == "fsr3") {
+    if (effect == "fsr" || effect == "fsr2" || effect == "fsr3" || effect == "dlss" ||
+        effect == "xess" || effect == "nis") {
       const double ratio = q == "native" ? 1.0 : q == "quality" ? 1.5 : q == "balanced" ? 1.7
                          : q == "performance" ? 2.0 : q == "ultra" ? 3.0 : 0.0;
       if (ratio > 0.0) s = OutputHeight() / 720.0 / ratio;

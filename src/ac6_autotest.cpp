@@ -64,6 +64,7 @@ REXCVAR_DEFINE_BOOL(hidden, false, "AC6/Testing",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(ac6_screenshot_dir, "", "AC6/Testing",
                       "Folder for periodic screenshots of the game image (empty = off)");
+REXCVAR_DEFINE_BOOL(ac6_screenshot_full, false, "AC6/Testing", "Capturas a tamaño completo");
 REXCVAR_DEFINE_DOUBLE(ac6_screenshot_seconds, 10.0, "AC6/Testing",
                       "Interval between ac6_screenshot_dir captures, in seconds (0 = off)");
 REXCVAR_DEFINE_INT32(ac6_perf_log_seconds, 5, "AC6/Testing",
@@ -430,7 +431,7 @@ namespace {
 // BMP de 24 bits, reducido por un factor entero hasta <= 960 px de ancho.
 bool WriteBmp(const std::filesystem::path& path, const rex::ui::RawImage& img) {
   uint32_t f = 1;
-  while (img.width / f > 960) ++f;
+  while (!REXCVAR_GET(ac6_screenshot_full) && img.width / f > 960) ++f;
   const uint32_t w = img.width / f, h = img.height / f;
   if (!w || !h) return false;
   const uint32_t row = (w * 3 + 3) & ~3u;
