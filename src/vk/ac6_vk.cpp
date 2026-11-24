@@ -53,6 +53,8 @@
 #include <tuple>
 #include <vector>
 
+REXCVAR_DEFINE_BOOL(ac6_vk_draws, true, "AC6/Vulkan",
+                    "Paso 14: graba los draws del juego en el renderer propio");
 REXCVAR_DEFINE_STRING(ac6_vk_renderer, "off", "AC6/Vulkan",
                       "Renderer Vulkan propio: off | sombra (V1: superficies y borrados reales en "
                       "una cola aparte, sin presentar)");
@@ -393,6 +395,18 @@ struct Renderer {
   std::unordered_map<uint64_t, GuestTexture> textures;
   std::vector<RetiredTexture> retired_textures;
   bool dummies_ready = false;
+  // Paso 14: pipelines y draws.
+  std::unique_ptr<plume::RenderPipelineLayout> layout;
+  std::unordered_map<uint64_t, std::unique_ptr<plume::RenderShader>> modules;  // hash del shader
+  std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> pipelines;
+  std::unordered_map<uint64_t, std::unique_ptr<plume::RenderFramebuffer>> framebuffers;
+  SurfKey bound_keys[5];
+  uint8_t bound_mask = 0;
+  const plume::RenderFramebuffer* current_fb = nullptr;
+  const plume::RenderPipeline* current_pipeline = nullptr;
+  uint64_t draws_done = 0, draws_skipped_prim = 0, draws_skipped_screen = 0, draws_no_target = 0,
+           draws_no_pipeline = 0, pipelines_created = 0, pipeline_us = 0;
+  std::array<uint64_t, 16> skipped_prims{};
   std::unordered_map<uint64_t, uint32_t> sampler_index;
   std::vector<std::unique_ptr<plume::RenderSampler>> samplers;
   std::array<uint32_t, 4 * 32> draw_tex{};  // índices 2D, 3D, cubo (32 cada uno) y samplers
@@ -561,6 +575,8 @@ void BeginFrame(Renderer& r) {
   s.consts_used = 0;
   s.indices_used = 0;
   r.draw_consts = DrawConstants{};
+  r.current_fb = nullptr;
+  r.current_pipeline = nullptr;
   // Búferes retirados cuyo cuadro ya terminó (Retire acaba de esperar a esta ranura).
   std::erase_if(r.retired, [&](const RetiredBuffer& b) { return b.frame + kFrameSlots <= r.frame_number; });
   std::erase_if(r.retired_textures, [&](RetiredTexture& t) {
@@ -869,6 +885,314 @@ void PrepareTextures(Renderer& r) {
   if (r.draw_tex != r.last_tex) r.shared_dirty = true;
 }
 
+// Paso 14: los draws se graban de verdad (se puede apagar para aislar fallos).
+#define kDrawEnabled REXCVAR_GET(ac6_vk_draws)
+
+// Paso 14: valor de un registro de contexto de la instantánea (orden del anfitrión).
+uint32_t Reg(const Renderer& r, uint32_t reg) {
+  uint32_t pos = 0;
+  for (const native::RegBlock& b : native::kRegBlocks) {
+    if (reg >= b.first && reg < b.first + b.count) return r.state[kStateRegs + pos + (reg - b.first)];
+    pos += b.count;
+  }
+  return 0;
+}
+float RegF(const Renderer& r, uint32_t reg) { return std::bit_cast<float>(Reg(r, reg)); }
+
+plume::RenderBlend BlendOf(uint32_t f) {
+  using B = plume::RenderBlend;
+  switch (f) {
+    case 0: return B::ZERO;
+    case 1: return B::ONE;
+    case 4: return B::SRC_COLOR;
+    case 5: return B::INV_SRC_COLOR;
+    case 6: return B::SRC_ALPHA;
+    case 7: return B::INV_SRC_ALPHA;
+    case 8: return B::DEST_COLOR;
+    case 9: return B::INV_DEST_COLOR;
+    case 10: return B::DEST_ALPHA;
+    case 11: return B::INV_DEST_ALPHA;
+    case 12: case 14: return B::BLEND_FACTOR;
+    case 13: case 15: return B::INV_BLEND_FACTOR;
+    case 16: return B::SRC_ALPHA_SAT;
+    default: return B::ONE;
+  }
+}
+plume::RenderBlendOperation BlendOpOf(uint32_t f) {
+  using O = plume::RenderBlendOperation;
+  switch (f) {
+    case 1: return O::SUBTRACT;
+    case 2: return O::MIN;
+    case 3: return O::MAX;
+    case 4: return O::REV_SUBTRACT;
+    default: return O::ADD;
+  }
+}
+plume::RenderComparisonFunction CompareOf(uint32_t f) {
+  using C = plume::RenderComparisonFunction;
+  static constexpr C k[] = {C::NEVER, C::LESS, C::EQUAL, C::LESS_EQUAL, C::GREATER, C::NOT_EQUAL,
+                            C::GREATER_EQUAL, C::ALWAYS};
+  return k[f & 7];
+}
+plume::RenderStencilOp StencilOpOf(uint32_t f) {
+  using S = plume::RenderStencilOp;
+  static constexpr S k[] = {S::KEEP, S::ZERO, S::REPLACE, S::INCREMENT_AND_CLAMP, S::DECREMENT_AND_CLAMP,
+                            S::INVERT, S::INCREMENT_AND_WRAP, S::DECREMENT_AND_WRAP};
+  return k[f & 7];
+}
+
+plume::RenderShader* GetModule(Renderer& r, const shaders::Translated& t) {
+  auto& m = r.modules[t.hash];
+  if (!m && !t.spirv.empty())
+    m = r.device->createShader(t.spirv.data(), t.spirv.size() * 4, "main", plume::RenderShaderFormat::SPIRV);
+  return m.get();
+}
+
+// Paso 14: graba el draw (tras los pasos 11-13). Primero lo más sencillo: RT0 y profundidad.
+void RecordDraw(Renderer& r, const Cmd& c) {
+  const uint32_t prim = c.a;
+  plume::RenderPrimitiveTopology topology;
+  switch (prim) {  // D3DPRIMITIVETYPE de 360
+    case 2: topology = plume::RenderPrimitiveTopology::LINE_LIST; break;
+    case 3: topology = plume::RenderPrimitiveTopology::LINE_STRIP; break;
+    case 4: topology = plume::RenderPrimitiveTopology::TRIANGLE_LIST; break;
+    case 5: topology = plume::RenderPrimitiveTopology::TRIANGLE_FAN; break;
+    case 6: topology = plume::RenderPrimitiveTopology::TRIANGLE_STRIP; break;
+    case 13: topology = plume::RenderPrimitiveTopology::TRIANGLE_LIST; break;  // quads: con índices
+    default:
+      ++r.draws_skipped_prim;
+      if (prim < r.skipped_prims.size()) ++r.skipped_prims[prim];
+      return;  // puntos y rectángulos: más adelante
+  }
+  // Lista de quads: índices de 32 bits de dos triángulos por quad en el anillo del cuadro.
+  uint32_t quad_index_offset = 0, quad_index_count = 0;
+  if (prim == 13) {
+    FrameSlot& fs = r.slots[r.slot];
+    const uint32_t quads = c.b / 4;
+    const uint32_t at = (fs.indices_used + 3) & ~3u;
+    if (!quads || !fs.indices_map || at + quads * 24ull > kIndexRing) {
+      ++r.index_overflows;
+      return;
+    }
+    auto* out = reinterpret_cast<uint32_t*>(fs.indices_map + at);
+    const uint8_t* src = fs.indices_map + r.draw_index_offset;
+    auto index = [&](uint32_t i) -> uint32_t {
+      if (!c.flags) return c.c + i;
+      if (r.draw_index_32) {
+        uint32_t v;
+        std::memcpy(&v, src + i * 4, 4);
+        return v;
+      }
+      uint16_t v;
+      std::memcpy(&v, src + i * 2, 2);
+      return v;
+    };
+    for (uint32_t q = 0; q < quads; ++q) {
+      const uint32_t b = q * 4;
+      const uint32_t v[6] = {index(b), index(b + 1), index(b + 2), index(b), index(b + 2), index(b + 3)};
+      std::memcpy(out + q * 6, v, sizeof(v));
+    }
+    fs.indices_used = at + quads * 24;
+    quad_index_offset = at;
+    quad_index_count = quads * 6;
+  }
+  const uint32_t vte = Reg(r, 0x2206);  // PA_CL_VTE_CNTL
+  if ((vte & 0x3F) != 0x3F) {
+    ++r.draws_skipped_screen;  // coordenadas de pantalla: hace falta otra transformación
+    return;
+  }
+  const auto vs = shaders::FindObject(r.state[kStateVertexShader]);
+  const auto ps = shaders::FindObject(r.state[kStatePixelShader]);
+  if (!vs || !vs->ok || !ps || !ps->ok) {
+    ++r.draws_no_pipeline;
+    return;
+  }
+  // Destinos: RT0 y la profundidad, si son del mismo tamaño.
+  Image* color = (r.bound_mask & 1) ? Lookup(r, r.bound_keys[0]) : nullptr;
+  Image* depth = (r.bound_mask & 0x10) ? Lookup(r, r.bound_keys[4]) : nullptr;
+  if (!color && !depth) {
+    ++r.draws_no_target;
+    return;
+  }
+  if (color && depth && (color->width != depth->width || color->height != depth->height)) depth = nullptr;
+  const uint32_t depth_control = Reg(r, 0x2200);  // RB_DEPTHCONTROL
+  if (depth && !(depth_control & 0x7)) depth = nullptr;  // ni stencil ni Z
+  const uint32_t color_mask = Reg(r, 0x2104) & 0xF;
+  if (color && !color_mask && depth) color = nullptr;
+
+  // Clave del pipeline.
+  const uint32_t blend = Reg(r, 0x2201), color_control = Reg(r, 0x2202), mode = Reg(r, 0x2205);
+  const bool alpha_test = (color_control & 8) && ((color_control & 7) == 4 || (color_control & 7) == 6);
+  uint32_t spec = 0;
+  for (const auto& in : vs->inputs)
+    if ((in.usage == 3 || in.usage == 6 || in.usage == 7) && (in.format == 16 || in.format == 17)) spec |= 1;
+  if (alpha_test) spec |= 2;
+  spec &= vs->spec_constants_mask | ps->spec_constants_mask;
+  uint64_t key_words[24] = {vs->hash, ps->hash, uint64_t(prim), blend, color_control & 0x10,
+                            (mode & 0x7) | (uint64_t((color ? color : depth)->key.samples) << 8),
+                            color ? uint64_t(color->format) : 0,
+                            depth ? uint64_t(depth->format) : 0, depth ? depth_control : 0,
+                            color_mask, spec, r.draw_attributes.size()};
+  uint32_t n = 12;
+  for (const VertexAttribute& a : r.draw_attributes)
+    if (n < 24) key_words[n++] = (uint64_t(a.location) << 48) | (uint64_t(a.binding) << 40) |
+                                 (uint64_t(a.offset) << 16) | uint64_t(a.format);
+  uint64_t strides = 0;
+  for (const VertexBinding& b : r.draw_bindings) strides = strides * 1315423911ull + b.stride;
+  const uint64_t key = XXH3_64bits(key_words, n * 8) ^ (strides * 0x9E3779B97F4A7C15ull);
+  auto& pipeline = r.pipelines[key];
+  if (!pipeline) {
+    const auto t0 = std::chrono::steady_clock::now();
+    plume::RenderShader* vsm = GetModule(r, *vs);
+    plume::RenderShader* psm = GetModule(r, *ps);
+    if (!vsm || !psm) {
+      ++r.draws_no_pipeline;
+      return;
+    }
+    std::vector<plume::RenderInputSlot> slots;
+    for (uint32_t i = 0; i < r.draw_bindings.size(); ++i) slots.emplace_back(i, r.draw_bindings[i].stride);
+    std::vector<plume::RenderInputElement> elements;
+    for (const VertexAttribute& a : r.draw_attributes)
+      elements.emplace_back("TEXCOORD", a.location, a.location, a.format, a.binding, a.offset);
+    plume::RenderGraphicsPipelineDesc d;
+    d.pipelineLayout = r.layout.get();
+    d.vertexShader = vsm;
+    d.pixelShader = psm;
+    d.primitiveTopology = topology;
+    // PA_SU_SC_MODE_CNTL: bit 0 descarta las caras delanteras, bit 1 las traseras; bit 2: las
+    // delanteras van en el sentido de las agujas del reloj.
+    d.cullMode = (mode & 3) == 1 ? plume::RenderCullMode::FRONT
+               : (mode & 3) == 2 ? plume::RenderCullMode::BACK
+                                 : plume::RenderCullMode::NONE;
+    d.frontFace = (mode & 4) ? plume::RenderFrontFace::CLOCKWISE : plume::RenderFrontFace::COUNTER_CLOCKWISE;
+    d.depthClipEnabled = true;
+    d.multisampling = plume::RenderMultisampling(plume::RenderSampleCounts(1u << (color ? color : depth)->key.samples));
+    if (color) {
+      d.renderTargetCount = 1;
+      d.renderTargetFormat[0] = color->format;
+      plume::RenderBlendDesc& b = d.renderTargetBlend[0];
+      b.srcBlend = BlendOf(blend & 0x1F);
+      b.blendOp = BlendOpOf((blend >> 5) & 7);
+      b.dstBlend = BlendOf((blend >> 8) & 0x1F);
+      b.srcBlendAlpha = BlendOf((blend >> 16) & 0x1F);
+      b.blendOpAlpha = BlendOpOf((blend >> 21) & 7);
+      b.dstBlendAlpha = BlendOf((blend >> 24) & 0x1F);
+      b.blendEnabled = (blend & 0x1FFF1FFF) != 0x00010001;
+      b.renderTargetWriteMask = uint8_t(color_mask);
+    }
+    if (depth) {
+      d.depthTargetFormat = depth->format;
+      d.depthEnabled = (depth_control & 2) != 0;
+      d.depthWriteEnabled = (depth_control & 4) != 0;
+      d.depthFunction = CompareOf(depth_control >> 4);
+      d.stencilEnabled = (depth_control & 1) != 0;
+      const uint32_t ref_mask = Reg(r, 0x210D);  // RB_STENCILREFMASK
+      d.stencilReference = ref_mask & 0xFF;
+      d.stencilReadMask = (ref_mask >> 8) & 0xFF;
+      d.stencilWriteMask = (ref_mask >> 16) & 0xFF;
+      d.stencilFrontFace.compareFunction = CompareOf(depth_control >> 8);
+      d.stencilFrontFace.failOp = StencilOpOf(depth_control >> 11);
+      d.stencilFrontFace.passOp = StencilOpOf(depth_control >> 14);
+      d.stencilFrontFace.depthFailOp = StencilOpOf(depth_control >> 17);
+      d.stencilBackFace = d.stencilFrontFace;
+      if (depth_control & 0x80) {
+        d.stencilBackFace.compareFunction = CompareOf(depth_control >> 20);
+        d.stencilBackFace.failOp = StencilOpOf(depth_control >> 23);
+        d.stencilBackFace.passOp = StencilOpOf(depth_control >> 26);
+        d.stencilBackFace.depthFailOp = StencilOpOf(depth_control >> 29);
+      }
+    }
+    d.inputSlots = slots.data();
+    d.inputSlotsCount = uint32_t(slots.size());
+    d.inputElements = elements.data();
+    d.inputElementsCount = uint32_t(elements.size());
+    const plume::RenderSpecConstant sc(0, spec);
+    d.specConstants = &sc;
+    d.specConstantsCount = 1;
+    pipeline = r.device->createGraphicsPipeline(d);
+    ++r.pipelines_created;
+    r.pipeline_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                                  std::chrono::steady_clock::now() - t0).count());
+  }
+  if (!pipeline) {
+    ++r.draws_no_pipeline;
+    return;
+  }
+  // Framebuffer de la combinación.
+  const uint64_t fb_key = (uint64_t(color ? color->index + 1 : 0) << 32) | (depth ? depth->index + 1 : 0);
+  auto& fb = r.framebuffers[fb_key];
+  if (!fb) {
+    const plume::RenderTexture* attachments[1] = {color ? color->texture.get() : nullptr};
+    fb = r.device->createFramebuffer(plume::RenderFramebufferDesc(
+        attachments, color ? 1 : 0, depth ? depth->texture.get() : nullptr));
+    if (!fb) {
+      ++r.draws_no_target;
+      return;
+    }
+  }
+  plume::RenderCommandList& list = r.List();
+  if (color) {
+    ModelWrite(r, *color);
+    Transition(r, *color, plume::RenderTextureLayout::COLOR_WRITE);
+  }
+  if (depth) {
+    ModelWrite(r, *depth);
+    Transition(r, *depth, plume::RenderTextureLayout::DEPTH_WRITE);
+  }
+  // Siempre: los borrados y resolves cambian el framebuffer por su cuenta.
+  list.setFramebuffer(fb.get());
+  const Image& target = color ? *color : *depth;
+  // Viewport desde PA_CL_VPORT_* (el VS invierte Y con -fvk-invert-y) y a la escala de la imagen.
+  const double scale = Scale();
+  const float xs = RegF(r, 0x210F), xo = RegF(r, 0x2110), ys = RegF(r, 0x2111), yo = RegF(r, 0x2112),
+              zs = RegF(r, 0x2113), zo = RegF(r, 0x2114);
+  const float k = float(scale);
+  list.setViewports(plume::RenderViewport((xo - xs) * k, (yo + ys) * k, 2 * xs * k, -2 * ys * k,
+                                          std::clamp(zo, 0.0f, 1.0f), std::clamp(zo + zs, 0.0f, 1.0f)));
+  const uint32_t tl = Reg(r, 0x2081), br = Reg(r, 0x2082);
+  auto sc = [&](uint32_t v, uint32_t limit) {
+    return std::clamp<int32_t>(int32_t(std::lround(v * scale)), 0, int32_t(limit));
+  };
+  list.setScissors(plume::RenderRect(sc(tl & 0x7FFF, target.width), sc((tl >> 16) & 0x7FFF, target.height),
+                                     sc(br & 0x7FFF, target.width), sc((br >> 16) & 0x7FFF, target.height)));
+  if (r.current_pipeline != pipeline.get()) {
+    list.setPipeline(pipeline.get());
+    r.current_pipeline = pipeline.get();
+  }
+  list.setGraphicsPipelineLayout(r.layout.get());
+  for (uint32_t i = 0; i < 4; ++i) list.setGraphicsDescriptorSet(r.sets[i].get(), i);
+  const uint64_t push[3] = {r.draw_consts.vs, r.draw_consts.ps, r.draw_consts.shared};
+  list.setGraphicsPushConstants(0, push, 0, sizeof(push));
+  std::array<plume::RenderVertexBufferView, 16> views;
+  std::array<plume::RenderInputSlot, 16> slots;
+  const uint32_t nb = std::min<uint32_t>(uint32_t(r.draw_bindings.size()), 16);
+  for (uint32_t i = 0; i < nb; ++i) {
+    plume::RenderBuffer* b = r.draw_bindings[i].buffer;
+    views[i] = plume::RenderVertexBufferView(b, b == r.zero_vertices.get() ? 64 : 0xFFFFFFFFu);
+    slots[i] = plume::RenderInputSlot(i, r.draw_bindings[i].stride);
+  }
+  for (uint32_t i = 0; i < nb; ++i)
+    if (views[i].size == 0xFFFFFFFFu)
+      for (const auto& [kk, vb] : r.vertex_buffers)
+        if (vb.buffer.get() == r.draw_bindings[i].buffer) views[i].size = vb.size;
+  if (nb) list.setVertexBuffers(0, views.data(), nb, slots.data());
+  if (quad_index_count) {
+    FrameSlot& fs = r.slots[r.slot];
+    const plume::RenderIndexBufferView ib(fs.indices.get(), kIndexRing, plume::RenderFormat::R32_UINT);
+    list.setIndexBuffer(&ib);
+    list.drawIndexedInstanced(quad_index_count, 1, quad_index_offset / 4, 0, 0);
+  } else if (c.flags) {
+    FrameSlot& fs = r.slots[r.slot];
+    const plume::RenderIndexBufferView ib(fs.indices.get(), kIndexRing,
+                                          r.draw_index_32 ? plume::RenderFormat::R32_UINT : plume::RenderFormat::R16_UINT);
+    list.setIndexBuffer(&ib);
+    list.drawIndexedInstanced(c.b, 1, r.draw_index_offset / (r.draw_index_32 ? 4 : 2), 0, 0);
+  } else {
+    list.drawInstanced(c.b, 1, c.c, 0);
+  }
+  ++r.draws_done;
+}
+
 // Paso 12: formato de Vulkan de un formato de vértice de Xenos (tras intercambiar bytes por
 // palabras de 32 bits). Las entradas uint4 del shader leen la palabra tal cual.
 std::optional<plume::RenderFormat> VertexFormatOf(const shaders::VertexInput& in) {
@@ -886,13 +1210,13 @@ std::optional<plume::RenderFormat> VertexFormatOf(const shaders::VertexInput& in
   }
   switch (in.format) {
     case 6:
-      return n ? (sg ? F::R8G8B8A8_SNORM : F::R8G8B8A8_UNORM) : (sg ? F::R8G8B8A8_SINT : F::R8G8B8A8_UINT);
+      return n ? (sg ? F::R8G8B8A8_SNORM : F::R8G8B8A8_UNORM) : (sg ? F::R8G8B8A8_SSCALED : F::R8G8B8A8_USCALED);
     case 7: return F::R10G10B10A2_UNORM;
     case 25:
-      return n ? (sg ? F::R16G16_SNORM : F::R16G16_UNORM) : (sg ? F::R16G16_SINT : F::R16G16_UINT);
+      return n ? (sg ? F::R16G16_SNORM : F::R16G16_UNORM) : (sg ? F::R16G16_SSCALED : F::R16G16_USCALED);
     case 26:
       return n ? (sg ? F::R16G16B16A16_SNORM : F::R16G16B16A16_UNORM)
-               : (sg ? F::R16G16B16A16_SINT : F::R16G16B16A16_UINT);
+               : (sg ? F::R16G16B16A16_SSCALED : F::R16G16B16A16_USCALED);
     case 31: return F::R16G16_FLOAT;
     case 32: return F::R16G16B16A16_FLOAT;
     case 33: return sg ? F::R32_SINT : F::R32_UINT;
@@ -1187,6 +1511,9 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
   if (r.recording && g_memory) PrepareTextures(r);
   UploadConstants(r);
   if (r.recording && g_memory) PrepareVertices(r, c);
+  if (r.recording && r.draw_vertices_ok && r.layout && r.draw_consts.vs && r.draw_consts.ps &&
+      r.draw_consts.shared && kDrawEnabled)
+    RecordDraw(r, c);
   if (!r.have_consts) ++r.draws_without_consts;
   if (!r.state[kStateVertexShader] || !r.state[kStatePixelShader]) ++r.draws_no_shader;
   if (r.shader_pairs.size() < 65536)
@@ -1213,7 +1540,15 @@ std::string StateSummary(const Renderer& r, double f) {
           "; texturas: {:.1f} usos por cuadro, {} en caché, {:.1f} creadas y {:.2f} MB subidos por "
           "cuadro, {:.1f} MB comprobados, {:.1f} sin soportar, {:.1f} no válidas, {} samplers",
           r.tex_binds / f, r.textures.size(), r.tex_created / f, r.tex_uploaded_bytes / f / 1048576.0,
-          r.tex_hashed_bytes / f / 1048576.0, r.tex_unsupported / f, r.tex_bad / f, r.samplers.size());
+          r.tex_hashed_bytes / f / 1048576.0, r.tex_unsupported / f, r.tex_bad / f, r.samplers.size()) +
+      fmt::format(
+          "; draws grabados {:.1f} por cuadro (sin hacer: {:.1f} por primitiva, {:.1f} en coordenadas "
+          "de pantalla, {:.1f} sin destino, {:.1f} sin pipeline); {} pipelines ({} nuevos, {:.1f} ms)",
+          r.draws_done / f, r.draws_skipped_prim / f, r.draws_skipped_screen / f, r.draws_no_target / f,
+          r.draws_no_pipeline / f, r.pipelines.size(), r.pipelines_created, r.pipeline_us / 1000.0) +
+      fmt::format(" (primitivas sin hacer: 1 puntos {:.1f}, 8 rectángulos {:.1f}, otras {:.1f})",
+                  r.skipped_prims[1] / f, r.skipped_prims[8] / f,
+                  (r.draws_skipped_prim - r.skipped_prims[1] - r.skipped_prims[8]) / f);
 }
 
 void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
@@ -1230,6 +1565,8 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
   switch (c.type) {
     case CmdType::kBind:
       ++r.binds;
+      r.bound_mask = c.mask;
+      for (uint32_t i = 0; i < 5; ++i) r.bound_keys[i] = c.keys[i];
       for (uint32_t i = 0; i < 5; ++i)
         if ((c.mask >> i) & 1)
           if (Image* img = Lookup(r, c.keys[i])) ModelWrite(r, *img);
@@ -1333,6 +1670,9 @@ void MaybeReport(Renderer& r) {
   r.vb_uploaded_bytes = r.vb_hashed_bytes = r.vb_hash_us = r.ib_bytes = r.draws_vertices_ok =
       r.draws_no_vs = r.draws_bad_fetch = r.draws_bad_format = r.index_overflows = r.unpatched_inputs = 0;
   r.tex_uploaded_bytes = r.tex_hashed_bytes = r.tex_created = r.tex_bad = r.tex_unsupported = r.tex_binds = 0;
+  r.draws_done = r.draws_skipped_prim = r.draws_skipped_screen = r.draws_no_target = r.draws_no_pipeline =
+      r.pipelines_created = r.pipeline_us = 0;
+  r.skipped_prims.fill(0);
   for (auto it = r.textures.begin(); it != r.textures.end();) {
     if (it->second.used_frame + 600 < r.frame_number) {
       if (it->second.texture)
@@ -1376,7 +1716,11 @@ void Destroy(Renderer& r) {
   if (r.queue) WaitIdle(r);
   r.crumbs.Shutdown();
   r.images.clear();
-  // Pasos 12-13: todo lo creado con el dispositivo, antes que él.
+  // Pasos 12-14: todo lo creado con el dispositivo, antes que él.
+  r.pipelines.clear();
+  r.framebuffers.clear();
+  r.modules.clear();
+  r.layout.reset();
   r.vertex_buffers.clear();
   r.retired.clear();
   r.zero_vertices.reset();
@@ -1633,6 +1977,16 @@ std::unique_ptr<Renderer> CreateRenderer() {
     } else {
       REXLOG_WARN("AC6 VK: sin conjuntos de descriptores para texturas");
       for (auto& set : r->sets) set.reset();
+    }
+    // Paso 14: layout de los pipelines (constantes push con las 3 direcciones y los 4 conjuntos).
+    if (ok) {
+      const plume::RenderPushConstantRange push(0, 0, 0, 24, plume::RenderShaderStageFlag::VERTEX | plume::RenderShaderStageFlag::PIXEL);
+      const plume::RenderDescriptorSetDesc set_descs[4] = {
+          plume::RenderDescriptorSetDesc(&tex, 1, true, kTextureDescriptors),
+          plume::RenderDescriptorSetDesc(&tex, 1, true, kTextureDescriptors),
+          plume::RenderDescriptorSetDesc(&tex, 1, true, kTextureDescriptors),
+          plume::RenderDescriptorSetDesc(&smp, 1, true, kSamplerDescriptors)};
+      r->layout = r->device->createPipelineLayout(plume::RenderPipelineLayoutDesc(&push, 1, set_descs, 4, false, true));
     }
   }
   for (FrameSlot& s : r->slots) {

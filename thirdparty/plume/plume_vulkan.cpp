@@ -187,6 +187,22 @@ namespace plume {
             return VK_FORMAT_D24_UNORM_S8_UINT;
         case RenderFormat::R32_FLOAT:
             return VK_FORMAT_R32_SFLOAT;
+        case RenderFormat::R8G8B8A8_USCALED:  // AC6Recomp
+            return VK_FORMAT_R8G8B8A8_USCALED;
+        case RenderFormat::R8G8B8A8_SSCALED:  // AC6Recomp
+            return VK_FORMAT_R8G8B8A8_SSCALED;
+        case RenderFormat::R16G16_USCALED:  // AC6Recomp
+            return VK_FORMAT_R16G16_USCALED;
+        case RenderFormat::R16G16_SSCALED:  // AC6Recomp
+            return VK_FORMAT_R16G16_SSCALED;
+        case RenderFormat::R16G16B16A16_USCALED:  // AC6Recomp
+            return VK_FORMAT_R16G16B16A16_USCALED;
+        case RenderFormat::R16G16B16A16_SSCALED:  // AC6Recomp
+            return VK_FORMAT_R16G16B16A16_SSCALED;
+        case RenderFormat::R32G32_UINT:  // AC6Recomp
+            return VK_FORMAT_R32G32_UINT;
+        case RenderFormat::R32G32_SINT:  // AC6Recomp
+            return VK_FORMAT_R32G32_SINT;
         case RenderFormat::R32_UINT:
             return VK_FORMAT_R32_UINT;
         case RenderFormat::R32_SINT:
@@ -860,7 +876,7 @@ namespace plume {
         bufferInfo.usage |= (desc.flags & RenderBufferFlag::ACCELERATION_STRUCTURE_INPUT) ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0;
         bufferInfo.usage |= (desc.flags & RenderBufferFlag::SHADER_BINDING_TABLE) ? VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR : 0;
         
-        const uint32_t deviceAddressMask = RenderBufferFlag::CONSTANT | RenderBufferFlag::ACCELERATION_STRUCTURE | RenderBufferFlag::ACCELERATION_STRUCTURE_SCRATCH | RenderBufferFlag::ACCELERATION_STRUCTURE_INPUT | RenderBufferFlag::SHADER_BINDING_TABLE;
+        const uint32_t deviceAddressMask = RenderBufferFlag::DEVICE_ADDRESSABLE /* AC6Recomp */ | RenderBufferFlag::CONSTANT | RenderBufferFlag::ACCELERATION_STRUCTURE | RenderBufferFlag::ACCELERATION_STRUCTURE_SCRATCH | RenderBufferFlag::ACCELERATION_STRUCTURE_INPUT | RenderBufferFlag::SHADER_BINDING_TABLE;
         const bool useDeviceAddress = device->capabilities.bufferDeviceAddress && (desc.flags & deviceAddressMask);
         bufferInfo.usage |= useDeviceAddress ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0;
         

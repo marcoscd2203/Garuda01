@@ -171,6 +171,13 @@ namespace plume {
         // AC6Recomp: formatos de render de Xbox 360 que plume no traía.
         R10G10B10A2_UNORM,
         D24_UNORM_S8_UINT,
+        // AC6Recomp: vértices enteros que el shader lee como float (numFormat entero de Xenos).
+        R8G8B8A8_USCALED,
+        R8G8B8A8_SSCALED,
+        R16G16_USCALED,
+        R16G16_SSCALED,
+        R16G16B16A16_USCALED,
+        R16G16B16A16_SSCALED,
         MAX
     };
 
