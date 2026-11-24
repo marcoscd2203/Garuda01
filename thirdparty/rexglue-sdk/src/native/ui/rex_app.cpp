@@ -733,7 +733,7 @@ bool ReXApp::OnInitialize() {
     // mid-play, and new ones are recorded for next time.
     // AC6 Vulkan: con el renderer propio no se usan los pipelines de D3D12.
     const bool own_renderer =
-        REXCVAR_GET(ac6_vk_renderer) == "todo" && !REXCVAR_GET(ac6_precache_only);
+        REXCVAR_GET(ac6_vk_renderer) == "todo";
     if (REXCVAR_GET(use_shader_disk_cache) && !own_renderer && runtime_->graphics_system() &&
         runtime_->kernel_state()) {
       uint32_t shader_cache_title_id = runtime_->kernel_state()->title_id();
@@ -797,7 +797,8 @@ bool ReXApp::OnInitialize() {
         app_context().CallInUIThread([this]() { app_context().QuitFromUIThread(); });
       }
     });
-    if (REXCVAR_GET(ac6_precache_only)) {
+    // Con Vulkan la cierra su renderer, cuando el juego ha creado sus shaders.
+    if (REXCVAR_GET(ac6_precache_only) && !own_renderer) {
       // La precarga no escribe nada; cerrar el título recién arrancado corrompe el heap
       // (0xC0000374), así que se termina el proceso tras vaciar el registro.
       rex::diag::crash::NotifyOrderlyShutdown();

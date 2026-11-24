@@ -63,6 +63,9 @@ void WaitIdle();
 std::filesystem::path PipelineCacheFile();
 std::filesystem::path PipelineSeedFile();
 
+// Para la precarga: shaders pedidos hasta ahora y si la cola de traducción está vacía.
+uint64_t Progress(bool& idle);
+
 std::string Summary();
 
 }  // namespace ac6::vk::shaders

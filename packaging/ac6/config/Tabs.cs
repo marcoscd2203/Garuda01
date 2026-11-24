@@ -297,13 +297,13 @@ partial class ConfigForm
         var bf = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         bf.Controls.Add(build); bf.Controls.Add(logs);
         Row(t, "", bf, build.Enabled ? "Compila Garuda.exe para el procesador y la tarjeta gráfica de esta PC y lo instala aquí. La primera vez tarda bastante."
-                                     : "Esta copia no tiene el código fuente al lado (AC6Recomp-desarrollo).");
+                                     : "Esta copia no tiene el código fuente al lado (" + Edition.Dev + ").");
         RefreshBuild();
     }
 
     string DevTool(string name)
     {
-        return Path.Combine(Path.GetDirectoryName(root.TrimEnd('\\')), "AC6Recomp-desarrollo", "herramientas", name);
+        return Path.Combine(Path.GetDirectoryName(root.TrimEnd('\\')), Edition.Dev, "herramientas", name);
     }
 
     string VersionText()

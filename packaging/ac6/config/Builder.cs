@@ -40,8 +40,15 @@ static class Builder
         Src = null;
         foreach (string cand in new[] {
                      Path.Combine(Root, "source"),
+#if AC6_VULKAN
+                     Path.Combine(Path.GetDirectoryName(Root) ?? Root, "Source"),                      // AC6Recomp-vulkan\juego
+                     Path.Combine(Path.GetDirectoryName(Root) ?? Root, "AC6Recomp-vulkan", "Source") })
+            if (Directory.Exists(Path.Combine(cand, "src", "vk")) && File.Exists(Path.Combine(cand, "CMakeLists.txt"))
+#else
                      Path.Combine(Path.GetDirectoryName(Root) ?? Root, "AC6Recomp-desarrollo", "Source") })
-            if (File.Exists(Path.Combine(cand, "CMakeLists.txt")) && File.Exists(Path.Combine(cand, "ac6recomp_config.toml")))
+            if (File.Exists(Path.Combine(cand, "CMakeLists.txt"))
+#endif
+                && File.Exists(Path.Combine(cand, "ac6recomp_config.toml")))
             {
                 Src = cand;
                 break;
@@ -126,7 +133,30 @@ static class Builder
             Name = "Ninja", WingetId = "Ninja-build.Ninja",
             Path = Which("ninja.exe") ?? FirstExisting(vsNinja) });
         list.Add(new Tool { Name = "Python 3", WingetId = "Python.Python.3.12", Path = PythonPath() });
+#if AC6_VULKAN
+        list.Add(new Tool { Name = "Vulkan SDK (traductor de shaders)", WingetId = "KhronosGroup.VulkanSDK", Path = DxcPath() });
+#endif
         return list;
+    }
+
+    // dxcompiler.dll con SPIR-V: la que ya está junto al juego o la del SDK de Vulkan.
+    public static string DxcPath()
+    {
+        var c = new List<string> { Path.Combine(Root, "dxcompiler.dll") };
+        foreach (var target in new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.Machine })
+        {
+            string sdk = null;
+            try { sdk = Environment.GetEnvironmentVariable("VULKAN_SDK", target); } catch { }
+            if (!string.IsNullOrEmpty(sdk)) c.Add(Path.Combine(sdk, "Bin", "dxcompiler.dll"));
+        }
+        try
+        {
+            if (Directory.Exists(@"C:\VulkanSDK"))
+                foreach (string d in Directory.GetDirectories(@"C:\VulkanSDK").OrderByDescending(x => x, StringComparer.OrdinalIgnoreCase))
+                    c.Add(Path.Combine(d, "Bin", "dxcompiler.dll"));
+        }
+        catch { }
+        return FirstExisting(c.ToArray());
     }
 
     // Ruta real de python.exe. El de WindowsApps puede ser el gestor de Python (vale) o el
@@ -236,6 +266,9 @@ static class Builder
                                      Path.Combine("generated", "sources.cmake") })
             if (File.Exists(Path.Combine(Src, f))) files.Add(Path.Combine(Src, f));
         foreach (string d in new[] { "src", Path.Combine("thirdparty", "rexglue-sdk", "src"),
+#if AC6_VULKAN
+                                     Path.Combine("thirdparty", "plume"), Path.Combine("thirdparty", "xenosrecomp"),
+#endif
                                      Path.Combine("thirdparty", "rexglue-sdk", "include") })
         {
             string full = Path.Combine(Src, d);
@@ -336,7 +369,7 @@ static class Builder
         }
         // clang, cmake, ninja y python delante en el PATH
         var extra = new List<string>();
-        foreach (var t in Tools().Skip(1)) if (t.Found) extra.Add(Path.GetDirectoryName(t.Path));
+        foreach (var t in Tools().Skip(1).Take(4)) if (t.Found) extra.Add(Path.GetDirectoryName(t.Path));
         string path;
         env.TryGetValue("PATH", out path);
         env["PATH"] = string.Join(";", extra.Distinct()) + ";" + (path ?? "");
@@ -442,7 +475,11 @@ class BuildJob
                          " -DCMAKE_MAKE_PROGRAM=" + Q(Fwd(ninja)) +
                          " -DCMAKE_C_COMPILER=" + Q(Fwd(clang)) + " -DCMAKE_CXX_COMPILER=" + Q(Fwd(clangxx)) +
                          " \"-DCMAKE_C_FLAGS=" + Builder.Flags + "\" \"-DCMAKE_CXX_FLAGS=" + Builder.Flags + "\"" +
-                         " -DPYTHON_EXECUTABLE=" + Q(Fwd(tools[4].Path)) + " -DREXSDK_DIR=" + Q(Fwd(sdk));
+                         " -DPYTHON_EXECUTABLE=" + Q(Fwd(tools[4].Path)) + " -DREXSDK_DIR=" + Q(Fwd(sdk))
+#if AC6_VULKAN
+                         + " -DREXGLUE_USE_VULKAN=ON"
+#endif
+                         ;
 
             // Contenido del juego que el repositorio no lleva (xex, datos del disco, texturas HD,
             // traducción y pack de shaders): se genera desde la ISO la primera vez.
@@ -491,6 +528,9 @@ class BuildJob
             string pdb = Path.ChangeExtension(built, ".pdb");
             if (File.Exists(pdb)) File.Copy(pdb, Path.Combine(Builder.Root, "Garuda.pdb"), true);
             InstallContent();
+#if AC6_VULKAN
+            InstallVulkan(Path.GetDirectoryName(built));
+#endif
             Builder.WriteStamp();
             Log("Instalado: " + Builder.GameExe);
             Report(0.98, "Precargando shaders y pipelines");
@@ -594,12 +634,40 @@ class BuildJob
         Log("Contenido instalado (texturas HD, traducción y pack de shaders).");
     }
 
+#if AC6_VULKAN
+    // Lo que el motor Vulkan necesita junto al exe: traductor DXC, FSR y la semilla de pipelines.
+    void InstallVulkan(string buildDir)
+    {
+        string dxc = Builder.DxcPath(), dst = Path.Combine(Builder.Root, "dxcompiler.dll");
+        if (dxc == null) throw new Exception("No se encontró dxcompiler.dll (Vulkan SDK).");
+        if (!string.Equals(dxc, dst, StringComparison.OrdinalIgnoreCase)) CopyIfNew(dxc, dst);
+        string ffx = Path.Combine(buildDir, "amd_fidelityfx_dx12.dll");
+        if (File.Exists(ffx)) CopyIfNew(ffx, Path.Combine(Builder.Root, "amd_fidelityfx_dx12.dll"));
+        string seed = Path.Combine(Builder.Src, "packaging", "ac6", "vk-pipelines.bin");
+        if (File.Exists(seed))
+        {
+            string d = Path.Combine(Builder.Root, "cache-seed");
+            Directory.CreateDirectory(d);
+            CopyIfNew(seed, Path.Combine(d, "vk-pipelines.bin"));
+        }
+        Log("Motor Vulkan instalado (DXC, FSR y semilla de pipelines).");
+    }
+#endif
+
     // Arranca el juego recién instalado en modo precarga (oculto y sin sonido): crea todos los
     // shaders y pipelines de la semilla y la caché, y así el controlador de la GPU los deja en su
     // caché para este exe. Si falla, solo se avisa: el juego los creará al arrancar.
     void Precache()
     {
         string args = "--ac6_precache_only=true --hidden=true --audio_mute=true";
+        int plazo = 180000;
+#if AC6_VULKAN
+        // El juego llega a la pantalla de título: con una carpeta de partidas temporal y vacía.
+        string partidas = Path.Combine(Path.GetTempPath(), "ac6-precarga-" + Process.GetCurrentProcess().Id);
+        Directory.CreateDirectory(partidas);
+        args += " --ac6_vk_renderer=todo --ac6_graphics_backend=d3d12 --user_data_root=" + Q(Fwd(partidas));
+        plazo = 1500000;   // la primera vez traduce todos los shaders
+#endif
         Log("> " + Builder.GameExe + " " + args);
         try
         {
@@ -608,16 +676,19 @@ class BuildJob
             using (var p = new Process { StartInfo = psi })
             {
                 lock (procLock) { p.Start(); current = p; }
-                bool done = p.WaitForExit(180000);
+                bool done = p.WaitForExit(plazo);
                 lock (procLock) current = null;
                 if (Cancel) throw new OperationCanceledException();
-                if (!done) { try { p.Kill(); } catch { } Log("Aviso: la precarga no terminó en 3 minutos."); }
+                if (!done) { try { p.Kill(); } catch { } Log("Aviso: la precarga no terminó a tiempo."); }
                 else if (p.ExitCode != 0) Log("Aviso: la precarga terminó con el código " + p.ExitCode + ".");
                 else Log("Precarga de shaders y pipelines hecha.");
             }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception e) { Log("Aviso: no se pudo precargar: " + e.Message); }
+#if AC6_VULKAN
+        finally { try { Directory.Delete(partidas, true); } catch { } }
+#endif
     }
 
     void Report(double f, string phase) { if (Progress != null) Progress(f, phase); }

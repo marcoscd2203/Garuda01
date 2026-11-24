@@ -86,6 +86,7 @@ REXCVAR_DEFINE_STRING(ac6_upscale_quality, "manual", "AC6/Vulkan",
                       "balanced (1.7) | performance (2) | ultra (3)");
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
 REXCVAR_DECLARE(int32_t, window_height);
+REXCVAR_DECLARE(bool, ac6_precache_only);
 REXCVAR_DECLARE(bool, fullscreen);
 REXCVAR_DECLARE(std::string, present_effect);
 REXCVAR_DECLARE(std::string, ac6_fsr3_output);
@@ -2540,6 +2541,29 @@ void StartPipelineStore(Renderer& r) {
     g_pipes.threads.emplace_back(PipelineWorker, r.device.get(), r.layout.get());
 }
 
+// Precarga (compilador por PC): el juego arranca oculto, crea sus shaders y se precrean los pipelines
+// de la semilla; al quedar todo quieto 10 s se cierra el proceso.
+void PrecacheAndExit() {
+  uint64_t last = 0;
+  int still = 0;
+  for (int s = 0; s < 1500 && still < 10; ++s) {
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    bool idle = false;
+    const uint64_t done = shaders::Progress(idle);
+    still = idle && done > 0 && done == last ? still + 1 : 0;
+    last = done;
+  }
+  size_t left = 0;
+  {
+    std::lock_guard lock(g_pipes.mutex);
+    left = g_pipes.pending.size();
+  }
+  REXLOG_WARN("AC6 precarga Vulkan: {} shaders, {} pipelines creados, {} sin shader; se cierra el juego", last,
+              g_pipes.built.load(), left);
+  rex::ShutdownLogging();
+  TerminateProcess(GetCurrentProcess(), last ? 0 : 1);
+}
+
 void StopPipelineStore() {
   g_pipes.stop = true;
   for (auto& t : g_pipes.threads) t.join();
@@ -4520,6 +4544,7 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
   }
   shaders::Start();
   StartPipelineStore(*r);
+  if (REXCVAR_GET(ac6_precache_only)) std::thread(PrecacheAndExit).detach();
   g_r = r.release();
   g_stop = false;
   g_thread = std::thread(ThreadMain);

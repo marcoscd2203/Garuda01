@@ -221,6 +221,8 @@ static class Display
         t.SetInt("draw_resolution_scale_y", scale);
         t.SetString("present_effect", s.Height > 720 * scale ? "fsr" : "bilinear");
         t.SetBool("vsync", true);
+        t.SetString("ac6_vk_renderer", Edition.Engine);
+        t.SetString("ac6_graphics_backend", "d3d12");
         string iso = Launcher.FindIso(root);
         if (iso != null) t.SetString("game_iso", iso);
     }
@@ -1004,7 +1006,7 @@ partial class ConfigForm : Form
     {
         if (!Builder.SourceAvailable)
         {
-            lbBuild.Text = "No está el código del port (AC6Recomp-desarrollo\\Source junto al juego, o 'source' dentro de su carpeta).";
+            lbBuild.Text = "No está el código del port (" + Edition.Dev + "\\Source junto al juego, o 'source' dentro de su carpeta).";
             return;
         }
         var st = Builder.ReadStamp();
@@ -1360,7 +1362,7 @@ partial class ConfigForm : Form
         double cur = vk > 0 ? vk : sx == sy ? sx : -1;
         customScale = vk > 0 && Array.IndexOf(Scales, vk) < 0 ? vk : 0;   // otro valor puesto a mano: se conserva
         cbRes.SelectedIndex = Array.IndexOf(Scales, cur) >= 0 ? Array.IndexOf(Scales, cur) : Scales.Length;
-        cbEngine.SelectedIndex = cfg.GetString("ac6_vk_renderer", "off") == "todo" ? 0 : 1;
+        cbEngine.SelectedIndex = cfg.GetString("ac6_vk_renderer", Edition.Engine) == "todo" ? 0 : 1;
         cbQuality.SelectedIndex = Math.Max(0, Array.IndexOf(Qualities, cfg.GetString("ac6_upscale_quality", "manual")));
         SyncScaleBoxes();
         string eff = cfg.GetString("present_effect", "bilinear");
@@ -1536,6 +1538,13 @@ static class Program
         {
             using (var f = new ConfigForm(args.Length > 1 ? args[1] : root)) return f.RoundTrip() ? 0 : 1;
         }
+        if (args.Length > 0 && args[0] == "--compilar")   // compila e instala sin ventana (pruebas)
+        {
+            Builder.Init(args.Length > 1 ? args[1] : root);
+            if (!Builder.SourceAvailable || Builder.MissingTools().Count > 0) return 2;
+            try { new BuildJob { Progress = delegate { } }.Run(); return 0; }
+            catch { return 1; }
+        }
         if (args.Length > 1 && args[0] == "--scroll-preview")
         {
             using (var f = new ConfigForm(args.Length > 2 ? args[2] : root)) {
@@ -1563,8 +1572,8 @@ static class Program
 static class Edition
 {
 #if AC6_VULKAN
-    public const string Title = "Configuración Vulkan";
+    public const string Title = "Configuración Vulkan", Dev = "AC6Recomp-vulkan", Engine = "todo";
 #else
-    public const string Title = "Configuración";
+    public const string Title = "Configuración", Dev = "AC6Recomp-desarrollo", Engine = "off";
 #endif
 }

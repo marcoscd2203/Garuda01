@@ -513,6 +513,12 @@ void WaitIdle() {
   g_idle_cv.wait(lock, [] { return g_stop || (g_jobs.empty() && g_busy == 0); });
 }
 
+uint64_t Progress(bool& idle) {
+  std::lock_guard lock(g_mutex);
+  idle = g_jobs.empty() && g_busy == 0;
+  return g_done.size();
+}
+
 bool CompileHlsl(const std::string& hlsl, bool pixel, std::vector<uint32_t>& out, std::string& errors) {
   if (!LoadDxc()) {
     errors = "dxcompiler.dll no encontrado";
