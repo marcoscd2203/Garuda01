@@ -866,7 +866,7 @@ PPC_FUNC_IMPL(rex_sub_821F03B0) {
 PPC_FUNC_IMPL(rex_sub_821E4630) {
     PPC_FUNC_PROLOGUE();
     ac6::vk::OnBeginTiling(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32,
-                           static_cast<float>(ctx.f1.f64), base);
+                           static_cast<float>(ctx.f1.f64), ctx.r9.u32, base);
     ++g_inside_clear;
     __imp__rex_sub_821E4630(ctx, base);
     --g_inside_clear;

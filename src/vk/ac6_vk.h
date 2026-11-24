@@ -62,7 +62,7 @@ void OnFrameEnd();
 void OnSwap(uint32_t device, uint32_t front_buffer, const uint8_t* base);
 // BeginTiling 0x821E4630 (r4 flags, r5 rectángulos, r6 pTileRects, r7 pClearColor, f1 Z).
 void OnBeginTiling(uint32_t device, uint32_t flags, uint32_t count, uint32_t rects,
-                   uint32_t clear_color, float z, const uint8_t* base);
+                   uint32_t clear_color, float z, uint32_t stencil, const uint8_t* base);
 // EndTiling 0x821E4AD0 (r4 flags de resolve, r5 pResolveRects, r6 textura destino, r7 pClearColor,
 // f1 Z).
 void OnEndTiling(uint32_t device, uint32_t flags, uint32_t rects, uint32_t dest_texture,

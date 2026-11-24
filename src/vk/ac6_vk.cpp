@@ -3334,16 +3334,16 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
         r.alias_latest.clear();
         RebindKeys(r);
       }
-      // Borrado al empezar el tiling (mismos bits que Clear), a superficie completa: los
+      // Sin el bit 0 (SKIP_FIRST_TILE_CLEAR), BeginTiling borra todo (ClearF con 0x3F), a superficie completa: los
       // rectángulos de c.rects son los bloques de tiling, no zonas de borrado.
       Cmd whole = r.tiling ? Expanded(r, c) : c;
       whole.rect_count = 0;
+      const bool clear_tiles = !(c.flags & 1);
       for (uint32_t i = 0; i < 4; ++i)
-        if (((c.mask >> i) & 1) && ((c.flags >> i) & 1))
+        if (clear_tiles && ((c.mask >> i) & 1))
           if (Image* img = Lookup(r, whole.keys[i])) ClearImage(r, *img, whole, false, false);
-      const bool depth = c.flags & 0x10, stencil = c.flags & 0x20;
-      if ((depth || stencil) && (c.mask & 0x10))
-        if (Image* img = Lookup(r, whole.keys[4])) ClearImage(r, *img, whole, depth, stencil);
+      if (clear_tiles && (c.mask & 0x10))
+        if (Image* img = Lookup(r, whole.keys[4])) ClearImage(r, *img, whole, true, true);
       break;
     }
     case CmdType::kTilingEnd:
@@ -4257,9 +4257,10 @@ void OnSwap(uint32_t device, uint32_t front_buffer, const uint8_t* base) {
 }
 
 void OnBeginTiling(uint32_t device, uint32_t flags, uint32_t count, uint32_t rects,
-                   uint32_t clear_color, float z, const uint8_t* base) {
+                   uint32_t clear_color, float z, uint32_t stencil, const uint8_t* base) {
   if (!Active() || !device) return;
   Cmd c{CmdType::kTilingBegin};
+  c.stencil = stencil;
   ReadBound(device, base, c);
   c.flags = flags;
   c.rect_count = rects ? std::min(count, kMaxClearRects) : 0;
