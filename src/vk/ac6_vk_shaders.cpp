@@ -32,6 +32,9 @@
 #include <unordered_map>
 #include <unordered_set>
 
+REXCVAR_DECLARE(bool, ac6_fix_dof);
+REXCVAR_DECLARE(bool, ac6_fix_water_line);
+REXCVAR_DECLARE(bool, ac6_fullres_effects);
 REXCVAR_DEFINE_INT32(ac6_vk_shader_threads, 0, "AC6/Vulkan",
                      "Hilos que traducen los shaders del juego a SPIR-V (paso 10)");
 REXCVAR_DEFINE_STRING(ac6_vk_shader_dump, "", "AC6/Vulkan", "Depuración: carpeta donde dejar el HLSL de cada shader traducido (y sin caché)");
@@ -242,13 +245,41 @@ void DumpFailure(const Job& job, const std::string& hlsl, const std::string& err
   }
 }
 
+// Arreglos del juego por shader (los mismos que ac6_fix_* en el motor D3D12). Los arreglados llevan otro
+// nombre en la caché, para poder apagarlos.
+struct ShaderFix {
+  const char* defines = "";
+  const char* tag = "";
+  bool water = false;
+  bool silhouette = false;
+};
+ShaderFix FixFor(const Job& job) {
+  if (!job.pixel) return {};
+  switch (job.hash) {
+    case 0x5B35F5070D17DE4Aull:
+    case 0x1C43250335D18F68ull:
+      return REXCVAR_GET(ac6_fix_dof) ? ShaderFix{"#define AC6_SNAP\n", "-dof"} : ShaderFix{};
+    case 0x8C302EF48BCA2908ull:
+      return REXCVAR_GET(ac6_fix_dof) ? ShaderFix{"#define AC6_DENSIFY float2(1, 0)\n", "-dof"} : ShaderFix{};
+    case 0xAFAEDE040CBF2E68ull:
+      return REXCVAR_GET(ac6_fix_dof) ? ShaderFix{"#define AC6_DENSIFY float2(0, 1)\n", "-dof"} : ShaderFix{};
+    case 0x81D627914BB35623ull:
+    case 0x562EBD5FFF1E777Eull:
+      return REXCVAR_GET(ac6_fix_water_line) ? ShaderFix{"", "-agua", true} : ShaderFix{};
+    case 0xFD9026E5620F72D0ull:
+      return REXCVAR_GET(ac6_fullres_effects) ? ShaderFix{"", "-fx", false, true} : ShaderFix{};
+  }
+  return {};
+}
+
 void Translate(IDxcCompiler3* dxc, const Job& job) {
   auto t = std::make_shared<Translated>();
   t->hash = job.hash;
   t->pixel = job.pixel;
+  const ShaderFix fix = FixFor(job);
   const std::filesystem::path cache = CacheDir();
   const std::filesystem::path file =
-      cache.empty() ? std::filesystem::path() : cache / fmt::format("{:016X}-v{}.spv", job.hash, kTranslatorVersion);
+      cache.empty() ? std::filesystem::path() : cache / fmt::format("{:016X}-v{}{}.spv", job.hash, kTranslatorVersion, fix.tag);
   const std::string dump = REXCVAR_GET(ac6_vk_shader_dump);
   if (dump.empty() && REXCVAR_GET(ac6_vk_shader_override).empty() && !file.empty() && ReadFile(file, t->spirv, t->spec_constants_mask, t->inputs, t->textures, t->fetches)) {
     t->ok = true;
@@ -260,7 +291,8 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
     bool translated = false;
     try {
       static const std::string vertex_include = std::string("#define AC6_VERTEX_STAGE\n") + kCommonInclude;
-      recompiler.recompile(job.blob.data(), job.pixel ? std::string_view(kCommonInclude)
+      const std::string pixel_include = std::string(fix.defines) + kCommonInclude;
+      recompiler.recompile(job.blob.data(), job.pixel ? std::string_view(pixel_include)
                                                       : std::string_view(vertex_include));
       translated = true;
     } catch (const std::exception& e) {
@@ -278,6 +310,26 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
     if (job.pixel && job.hash == 0xC0C77517859EBA95ull) replace("r0.xy = r1.xy + abs(r0.xy);", "r0.xy = abs(r0.xy);");
     if (job.pixel && job.hash == 0x24B2D8392DE1D3F6ull)
       replace("r0.xy = select(r1.zw == 0.0, r1.zw, r0.zw);", "r0.xy = 0.0;");
+    // Efectos a resolución completa: el reductor de la silueta (2:1 fijo) escribe a 1280x720, así que la
+    // máscara sale entera a esa resolución.
+    if (fix.silhouette) replace("r1.xy = abs(r0.yx) * c255.xy;", "r1.xy = abs(r0.yx) * c255.xy * 0.5;");
+    // Línea del agua: los gradientes del interpolante 4 se toman al principio, donde corre el quad entero
+    // (dentro del control de flujo traducido no están definidos).
+    if (fix.water) {
+      std::string& o = recompiler.out;
+      const std::string_view start = "\tfloat4 r4 = iTexCoord4;\n";
+      const size_t decl = o.find(start);
+      if (decl != std::string::npos)
+        o.insert(decl + start.size(), "\tfloat4 ac6H = ddx_coarse(iTexCoord4), ac6V = ddy_coarse(iTexCoord4);\n");
+      for (const char* c : {"xy", "zw"}) {
+        const size_t at = o.find(fmt::format("SamplerDescriptorIndex, r4.{}, float2", c));
+        const size_t line = at == std::string::npos ? at : o.rfind('\n', at);
+        if (line != std::string::npos && decl != std::string::npos)
+          o.insert(line + 1, fmt::format("ac6LodMode = 2; ac6GradH = float3(ac6H.{0}, 0); ac6GradV = float3(ac6V.{0}, 0);\n", c));
+        else
+          REXLOG_WARN("AC6 VK shaders: {:016X}: no se encontró la lectura del agua", job.hash);
+      }
+    }
     if (!dump.empty()) {
       std::error_code ec;
       std::filesystem::create_directories(dump, ec);
@@ -308,7 +360,7 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
                              std::memory_order_relaxed);
     if (t->ok) {
       g_translated.fetch_add(1, std::memory_order_relaxed);
-      if (!file.empty()) WriteFile(file, *t);
+      if (!file.empty() && REXCVAR_GET(ac6_vk_shader_override).empty()) WriteFile(file, *t);
     } else {
       g_failed.fetch_add(1, std::memory_order_relaxed);
       DumpFailure(job, recompiler.out, errors);

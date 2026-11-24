@@ -88,7 +88,28 @@ uint2 getTexture2DDimensions(Texture2D<float4> texture)
 float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
     Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
-    return AC6_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord + offset / getTexture2DDimensions(texture));
+    float2 uv = texCoord + offset / getTexture2DDimensions(texture);
+    // AC6Recomp: arreglos del desenfoque a escala mayor que 1 (las texturas leídas están a la escala de
+    // render): centro del texel del juego, o media de 2*escala muestras a lo largo del eje de la pasada.
+#ifdef AC6_SNAP
+    if (g_Scale > 1.0)
+    {
+        float2 guest = getTexture2DDimensions(texture) / g_Scale;
+        uv = (floor(uv * guest) + 0.5) / guest;
+    }
+#endif
+#ifdef AC6_DENSIFY
+    if (g_Scale > 1.0)
+    {
+        float2 guest = getTexture2DDimensions(texture) / g_Scale;
+        uint n = min(uint(2.0 * g_Scale + 0.5), 8);
+        float4 sum = 0.0;
+        for (uint i = 0; i < n; i++)
+            sum += AC6_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], uv + AC6_DENSIFY * ((float(i) + 0.5) * 2.0 / float(n) - 1.0) / guest);
+        return sum / float(n);
+    }
+#endif
+    return AC6_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], uv);
 }
 
 float2 getWeights2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)

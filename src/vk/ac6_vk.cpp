@@ -20,6 +20,7 @@
 
 #include "../ac6_autotest.h"
 #include "../ac6_native_state.h"
+#include "../render_hooks.h"
 
 #include <rex/cvar.h>
 #include <rex/graphics/graphics_system.h>
@@ -58,6 +59,8 @@
 #include <tuple>
 #include <vector>
 
+REXCVAR_DECLARE(bool, ac6_terrain_hd);
+REXCVAR_DECLARE(bool, ac6_flare_drop_quad2);
 REXCVAR_DECLARE(std::string, ac6_screenshot_dir);
 REXCVAR_DEFINE_DOUBLE(ac6_vk_dump_seconds, 0.0, "AC6/Vulkan",
                       "Paso 17: cada cuántos segundos se vuelca a BMP la imagen del renderer propio "
@@ -572,6 +575,7 @@ struct Renderer {
     std::string name;
   };
   std::vector<Dump> dumps;
+  bool terrain_hd = false, trail_mask = false;  // arreglos del draw actual
   bool present_frame = false, present_copied = false;  // el cuadro lleva la copia para el presentador
   // Depuración: traza de un cuadro entero (superficies, draws, borrados y resolves).
   bool trace = false, trace_done = false;
@@ -2395,7 +2399,7 @@ void RecordDraw(Renderer& r, const Cmd& c) {
     case 2: topology = plume::RenderPrimitiveTopology::LINE_LIST; break;
     case 3: topology = plume::RenderPrimitiveTopology::LINE_STRIP; break;
     case 4: topology = plume::RenderPrimitiveTopology::TRIANGLE_LIST; break;
-    case 5: topology = plume::RenderPrimitiveTopology::TRIANGLE_FAN; break;
+    case 5: topology = r.terrain_hd ? plume::RenderPrimitiveTopology::TRIANGLE_LIST : plume::RenderPrimitiveTopology::TRIANGLE_FAN; break;
     case 6: topology = plume::RenderPrimitiveTopology::TRIANGLE_STRIP; break;
     case 13: topology = plume::RenderPrimitiveTopology::TRIANGLE_LIST; break;  // quads: con índices
     case 8: topology = plume::RenderPrimitiveTopology::TRIANGLE_LIST; break;   // rectángulos: ampliados
@@ -2430,12 +2434,47 @@ void RecordDraw(Renderer& r, const Cmd& c) {
         continue;
       }
       const uint32_t b = q * 4;
-      const uint32_t v[6] = {index(b), index(b + 1), index(b + 2), index(b), index(b + 2), index(b + 3)};
+      // Diagonal 1-3, como el motor D3D12: cambia la luz por vértice de las nubes.
+      const uint32_t v[6] = {index(b), index(b + 1), index(b + 3), index(b + 1), index(b + 2), index(b + 3)};
       std::memcpy(out + q * 6, v, sizeof(v));
     }
     fs.indices_used = at + quads * 24;
     quad_index_offset = at;
     quad_index_count = quads * 6;
+  }
+  // Terreno HD: cada abanico de 10 índices son 9 muestras de una rejilla de 3x3.
+  if (r.terrain_hd) {
+    FrameSlot& fs = r.slots[r.slot];
+    const uint32_t at = (fs.indices_used + 3) & ~3u;
+    const uint8_t* src = g_memory->physical_membase() + r.draw_index_guest;
+    const bool restart = (Reg(r, 0x2205) >> 21) & 1;
+    const uint32_t reset = Reg(r, 0x2103) & (r.draw_index_32 ? 0xFFFFFFu : 0xFFFFu);
+    static std::vector<uint32_t> out, range;
+    out.clear();
+    range.clear();
+    auto flush = [&] {
+      static constexpr uint8_t kHd[24] = {0, 3, 4, 0, 4, 1, 1, 4, 5, 1, 5, 2, 3, 6, 7, 3, 7, 4, 4, 7, 8, 4, 8, 5};
+      if (range.size() == 10)
+        for (const uint8_t k : kHd) out.push_back(range[k]);
+      else
+        for (size_t k = 2; k < range.size(); ++k) out.insert(out.end(), {range[0], range[k - 1], range[k]});
+      range.clear();
+    };
+    for (uint32_t i = 0; i < c.b; ++i) {
+      const uint32_t v = r.draw_index_32 ? rex::memory::load_and_swap<uint32_t>(src + i * 4) & 0xFFFFFFu
+                                         : rex::memory::load_and_swap<uint16_t>(src + i * 2);
+      if (restart && v == reset) flush();
+      else range.push_back(v);
+    }
+    flush();
+    if (out.empty() || !fs.indices_map || at + out.size() * 4 > kIndexRing) {
+      ++r.index_overflows;
+      return;
+    }
+    std::memcpy(fs.indices_map + at, out.data(), out.size() * 4);
+    fs.indices_used = at + uint32_t(out.size()) * 4;
+    quad_index_offset = at;
+    quad_index_count = uint32_t(out.size());
   }
   uint32_t rect_vertices = 0;
   if (prim == 8) {
@@ -2497,7 +2536,8 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   if (color && depth && (color->width != depth->width || color->height != depth->height)) depth = nullptr;
   const uint32_t depth_control = Reg(r, 0x2200);  // RB_DEPTHCONTROL
   if (depth && !(depth_control & 0x3)) depth = nullptr;  // ni stencil ni Z
-  const uint32_t color_mask = Reg(r, 0x2104) & 0xF;
+  uint32_t color_mask = Reg(r, 0x2104) & 0xF;
+  if (r.trail_mask && !color_mask) color_mask = 0xF;  // estelas de puntos: el juego la deja a cero
   if (color && ((!color_mask && depth) || no_ps)) color = nullptr;
   if (!color && !depth) return;
 
@@ -2511,7 +2551,7 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   uint32_t spec = 0;
   if (alpha_test) spec |= 2;
   spec &= vs->spec_constants_mask | (no_ps ? 0u : ps->spec_constants_mask);
-  uint64_t key_words[24] = {vs->hash, no_ps ? 0 : ps->hash, uint64_t(prim), blend, color_control & 0x10,
+  uint64_t key_words[24] = {vs->hash, no_ps ? 0 : ps->hash, uint64_t(prim) | (uint64_t(r.terrain_hd) << 8), blend, color_control & 0x10,
                             (mode & 0x7) | (uint64_t((color ? color : depth)->key.samples) << 8),
                             color ? uint64_t(color->format) : 0,
                             depth ? uint64_t(depth->format) : 0,
@@ -3164,8 +3204,78 @@ void UploadConstants(Renderer& r) {
   }
 }
 
+// Terreno a densidad completa (ac6_terrain_hd, como en el motor D3D12): tabla de anillo propia en la
+// constante de fetch 95 y 8 triángulos por abanico de 10 índices.
+uint32_t TerrainRing() {
+  static uint32_t s_phys = 0;
+  if (s_phys || !g_memory) return s_phys == UINT32_MAX ? 0 : s_phys;
+  static const uint16_t kPatchBase[4][2] = {{0, 0}, {2, 0}, {0, 2}, {2, 2}};
+  uint16_t entries[80] = {};
+  for (uint32_t f = 0; f < 4; ++f)
+    for (uint32_t k = 0; k < 9; ++k) {
+      const uint32_t slot = (10 * f + 1 + k) % 40;
+      entries[slot * 2] = uint16_t(kPatchBase[f][0] + k / 3);
+      entries[slot * 2 + 1] = uint16_t(kPatchBase[f][1] + k % 3);
+    }
+  const uint32_t at = g_memory->SystemHeapAlloc(sizeof(entries), 256, rex::memory::kSystemHeapPhysical);
+  s_phys = at ? g_memory->GetPhysicalAddress(at) : UINT32_MAX;
+  if (s_phys == UINT32_MAX) {
+    REXLOG_ERROR("AC6 VK: sin memoria para el anillo del terreno HD");
+    return 0;
+  }
+  uint32_t words[40];
+  std::memcpy(words, entries, sizeof(words));
+  auto* out = g_memory->TranslateVirtual<uint32_t*>(at);
+  for (uint32_t i = 0; i < 40; ++i) out[i] = Swap32(words[i]);
+  return s_phys;
+}
+
+constexpr uint64_t kTerrainVs[2] = {0x82424A2736C4DA97ull, 0x186034317690467Aull};
+constexpr uint64_t kCompositorPs = 0x24B2D8392DE1D3F6ull, kTrailPs = 0xC48E117B47295D75ull;
+constexpr uint64_t kFlareVsCode = 0xADF9AFC4C10921B9ull;  // huella del microcódigo, ya parcheado
+
+// Microcódigo del VS enlazado (para los arreglos que lo reconocen por su huella).
+uint64_t VsCodeHash(Renderer& r) {
+  const uint32_t object = r.state[kStateVertexShader];
+  if (!object) return 0;
+  const uint32_t header = object + native::kVsHeader, table = header + G32(header + 24);
+  const uint32_t code = G32(object + native::kVsLiteralBase) + G32(table), bytes = G32(table + 4);
+  if (bytes > 0x8000) return 0;
+  if (!r.vs_code.empty()) return XXH3_64bits(r.vs_code.data(), std::min<size_t>(bytes, r.vs_code.size() * 4));
+  static std::vector<uint32_t> w;
+  w.resize(bytes / 4);
+  for (size_t i = 0; i < w.size(); ++i) w[i] = Swap32(G32(code + uint32_t(i) * 4));
+  return XXH3_64bits(w.data(), w.size() * 4);
+}
+
+// Arreglos del juego que el motor D3D12 hace en el procesador de órdenes: cambian la instantánea.
+void ApplyGameFixes(Renderer& r, Cmd& c) {
+  r.terrain_hd = r.trail_mask = false;
+  if (!g_memory) return;
+  const auto* ps = FindShader(r, r.state[kStatePixelShader]);
+  const uint64_t ph = ps ? ps->hash : 0;
+  if (ph == kCompositorPs && g_replaces) ac6::NotifyWorldCompositorDraw();
+  if (c.a == 1 && ph == kTrailPs) r.trail_mask = true;
+  if (c.a == 5 && c.flags && REXCVAR_GET(ac6_terrain_hd)) {
+    const auto* vs = FindShader(r, r.state[kStateVertexShader]);
+    if (vs && (vs->hash == kTerrainVs[0] || vs->hash == kTerrainVs[1]))
+      if (const uint32_t ring = TerrainRing()) {
+        uint32_t& w = r.state[kStateFetch + 95 * 2];
+        w = (ring & ~3u) | (w & 3u);
+        r.terrain_hd = true;
+      }
+  }
+  if (c.a == 13 && c.b == 8 && REXCVAR_GET(ac6_flare_drop_quad2) && VsCodeHash(r) == kFlareVsCode) {
+    c.b = 4;  // el segundo cartel (vértices 4-7) no se ve en la consola
+    static bool s_once = false;
+    if (!s_once) REXLOG_WARN("AC6 VK: segundo cartel del destello descartado");
+    s_once = true;
+  }
+}
+
 // Paso 9: toma la instantánea del draw. Más adelante (pasos 10-14) aquí se graba el draw.
-void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
+void ProcessDraw(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
+  Cmd c = c_in;
   ++r.state_draws;
   r.draw_primitives += c.b;
   if (c.flags) ++r.indexed_draws;
@@ -3195,6 +3305,7 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
     std::copy_n(r.state.begin() + kStateBoolLoop, kBoolLoopWords, r.bool_loop.begin());
     r.shared_dirty = true;
   }
+  if (r.recording) ApplyGameFixes(r, c);
   lap(0);
   if (r.recording && g_memory) PrepareTextures(r);
   lap(1);
