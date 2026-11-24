@@ -267,6 +267,7 @@ ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& t
 void Shutdown(plume::RenderDevice* device) {
   std::lock_guard lock(g_mutex);
   auto* dev = static_cast<plume::VulkanDevice*>(device);
+  vkDeviceWaitIdle(dev->vk);  // las señales de la barrera compartida
   for (auto* images : {g_images, g_depth, g_prehud})
     for (uint32_t i = 0; i < kImages; ++i) {
       images[i].resource.Detach();  // D3D12 aún puede estar usándola: se libera con su dispositivo

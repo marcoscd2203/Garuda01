@@ -1639,7 +1639,7 @@ bool PrepareDepthPass(Renderer& r) {
   p.set = r.device->createDescriptorSet(set_desc);
   const plume::RenderPushConstantRange push(0, 0, 0, 12, plume::RenderShaderStageFlag::PIXEL);
   p.layout = r.device->createPipelineLayout(plume::RenderPipelineLayoutDesc(&push, 1, &set_desc, 1, false, true));
-  const plume::RenderPushConstantRange transfer_push(0, 0, 0, 36, plume::RenderShaderStageFlag::PIXEL);
+  const plume::RenderPushConstantRange transfer_push(0, 0, 0, 40, plume::RenderShaderStageFlag::PIXEL);
   p.transfer_layout = r.device->createPipelineLayout(plume::RenderPipelineLayoutDesc(&transfer_push, 1, &set_desc, 1, false, true));
   if (!p.set || !p.layout || !p.transfer_layout) return false;
   for (uint32_t ms = 0; ms < 2; ++ms) {
