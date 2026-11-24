@@ -785,6 +785,9 @@ void ModelWrite(Renderer& r, Image& img) {
   if (!img.pending_clear && r.recording)
     for (const auto& [o, tiles] : sources)
       if (r.images[o]) CopySurface(r, img, *r.images[o], tiles);
+  // Quien pierde bloques ya no puede contar con su borrado cuando los recupere.
+  for (const auto& [o, tiles] : sources)
+    if (r.images[o]) r.images[o]->pending_clear = false;
   img.pending_clear = false;
 }
 
