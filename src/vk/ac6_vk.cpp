@@ -15,6 +15,7 @@
 #include "ac6_vk_debug.h"
 #include "ac6_vk_shaders.h"
 
+#include "../ac6_autotest.h"
 #include "../ac6_native_state.h"
 
 #include <rex/cvar.h>
@@ -54,6 +55,10 @@
 #include <tuple>
 #include <vector>
 
+REXCVAR_DECLARE(std::string, ac6_screenshot_dir);
+REXCVAR_DEFINE_DOUBLE(ac6_vk_dump_seconds, 0.0, "AC6/Vulkan",
+                      "Paso 17: cada cuántos segundos se vuelca a BMP la imagen del renderer propio "
+                      "(junto a las capturas de ac6_screenshot_dir, como vk-t*.bmp; 0 = no)");
 REXCVAR_DEFINE_BOOL(ac6_vk_draws, true, "AC6/Vulkan",
                     "Paso 14: graba los draws del juego en el renderer propio");
 REXCVAR_DEFINE_STRING(ac6_vk_renderer, "off", "AC6/Vulkan",
@@ -420,6 +425,16 @@ struct Renderer {
   };
   std::unordered_map<uint32_t, Resolved> resolved;
   uint64_t resolve_copies = 0, resolve_skipped_depth = 0, resolve_bad_dest = 0, tex_from_resolve = 0;
+  // Paso 17: volcado de la imagen presentada (lectura de vuelta tras salir su cuadro).
+  struct Dump {
+    std::unique_ptr<plume::RenderBuffer> buffer;
+    uint64_t frame = 0;
+    uint32_t width = 0, height = 0, row = 0;
+    plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
+    std::string name;
+  };
+  std::vector<Dump> dumps;
+  double last_dump = -1e9;
   std::unordered_map<uint64_t, uint32_t> sampler_index;
   std::vector<std::unique_ptr<plume::RenderSampler>> samplers;
   std::array<uint32_t, 4 * 32> draw_tex{};  // índices 2D, 3D, cubo (32 cada uno) y samplers
@@ -611,6 +626,104 @@ void WaitIdle(Renderer& r) {
   for (FrameSlot& s : r.slots) Retire(r, s);
 }
 
+// Paso 17: escribe un volcado ya leído de la GPU como BMP de 24 bits (a lo sumo 960 de ancho, como
+// las capturas del motor actual).
+void WriteDump(Renderer::Dump& d) {
+  const auto* data = static_cast<const uint8_t*>(d.buffer->map());
+  if (!data) return;
+  uint32_t step = 1;
+  while (d.width / step > 960) ++step;
+  const uint32_t w = d.width / step, h = d.height / step, row = (w * 3 + 3) & ~3u;
+  std::vector<uint8_t> out(54 + size_t(row) * h, 0);
+  auto put32 = [&](size_t o, uint32_t v) {
+    for (int i = 0; i < 4; ++i) out[o + i] = uint8_t(v >> (8 * i));
+  };
+  out[0] = 'B';
+  out[1] = 'M';
+  put32(2, uint32_t(out.size()));
+  put32(10, 54);
+  put32(14, 40);
+  put32(18, w);
+  put32(22, h);
+  out[26] = 1;
+  out[28] = 24;
+  for (uint32_t y = 0; y < h; ++y) {
+    uint8_t* dst = out.data() + 54 + size_t(h - 1 - y) * row;
+    for (uint32_t x = 0; x < w; ++x) {
+      const uint8_t* p = data + size_t(y * step) * d.row + size_t(x * step) * (d.row / d.width);
+      float rgb[3];
+      if (d.format == plume::RenderFormat::R10G10B10A2_UNORM) {
+        uint32_t v;
+        std::memcpy(&v, p, 4);
+        for (int c = 0; c < 3; ++c) rgb[c] = float((v >> (10 * c)) & 0x3FF) / 1023.0f;
+      } else if (d.format == plume::RenderFormat::R16G16B16A16_FLOAT) {
+        for (int c = 0; c < 3; ++c) {
+          uint16_t hv;
+          std::memcpy(&hv, p + 2 * c, 2);
+          rgb[c] = std::clamp(float(std::bit_cast<_Float16>(hv)), 0.0f, 1.0f);
+        }
+      } else if (d.format == plume::RenderFormat::B8G8R8A8_UNORM) {
+        for (int c = 0; c < 3; ++c) rgb[c] = p[2 - c] / 255.0f;
+      } else {
+        for (int c = 0; c < 3; ++c) rgb[c] = p[c] / 255.0f;
+      }
+      for (int c = 0; c < 3; ++c) dst[x * 3 + 2 - c] = uint8_t(std::lround(std::clamp(rgb[c], 0.0f, 1.0f) * 255.0f));
+    }
+  }
+  d.buffer->unmap();
+  std::error_code ec;
+  const std::filesystem::path path = std::filesystem::u8path(d.name);
+  std::filesystem::create_directories(path.parent_path(), ec);
+  if (FILE* f = _wfopen(path.c_str(), L"wb")) {
+    std::fwrite(out.data(), 1, out.size(), f);
+    std::fclose(f);
+  }
+}
+
+// Paso 17: en el Swap, pide la lectura de la imagen presentada (la copia del Resolve del front
+// buffer) cada ac6_vk_dump_seconds.
+void RequestDump(Renderer& r, const Cmd& c) {
+  const double every = REXCVAR_GET(ac6_vk_dump_seconds);
+  const std::string dir = REXCVAR_GET(ac6_screenshot_dir);
+  if (every <= 0 || dir.empty() || !c.a || !g_memory || !r.recording) return;
+  const double t = ac6::autotest::GameSeconds();
+  if (t < 0 || t - r.last_dump < every) return;
+  uint32_t words[6];
+  for (uint32_t i = 0; i < 6; ++i)
+    words[i] = rex::memory::load_and_swap<uint32_t>(g_memory->virtual_membase() + c.a + 0x1C + 4 * i);
+  rex::graphics::xenos::xe_gpu_texture_fetch_t f;
+  std::memcpy(&f, words, sizeof(f));
+  const auto it = r.resolved.find((uint32_t(f.base_address) << 12) & 0x1FFFFFFFu);
+  if (it == r.resolved.end() || !it->second.texture) return;
+  const auto& res = it->second;
+  const uint32_t bpp = plume::RenderFormatSize(res.format);
+  if (bpp != 4 && bpp != 8) return;
+  r.last_dump = t;
+  Renderer::Dump d;
+  d.width = res.width;
+  d.height = res.height;
+  d.row = res.width * bpp;
+  d.format = res.format;
+  d.frame = r.frame_number;
+  d.buffer = r.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(uint64_t(d.row) * d.height));
+  if (!d.buffer) return;
+  char name[64];
+  std::snprintf(name, sizeof(name), "vk-t%05.0fs%s.bmp", t, ac6::autotest::FlyingForCaptures() ? "-vuelo" : "");
+  {
+    const auto u8 = (std::filesystem::u8path(dir) / name).u8string();
+    d.name.assign(u8.begin(), u8.end());
+  }
+  plume::RenderCommandList& list = r.List();
+  list.barriers(plume::RenderBarrierStage::COPY,
+                plume::RenderTextureBarrier(res.texture.get(), plume::RenderTextureLayout::COPY_SOURCE));
+  list.copyTextureRegion(plume::RenderTextureCopyLocation::PlacedFootprint(d.buffer.get(), res.format, d.width,
+                                                                          d.height, 1, d.width),
+                         plume::RenderTextureCopyLocation::Subresource(res.texture.get()));
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(res.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+  r.dumps.push_back(std::move(d));
+}
+
 void BeginFrame(Renderer& r) {
   FrameSlot& s = r.slots[r.slot];
   Retire(r, s);
@@ -633,6 +746,11 @@ void BeginFrame(Renderer& r) {
   r.current_pipeline = nullptr;
   // Búferes retirados cuyo cuadro ya terminó (Retire acaba de esperar a esta ranura).
   std::erase_if(r.retired, [&](const RetiredBuffer& b) { return b.frame + kFrameSlots <= r.frame_number; });
+  std::erase_if(r.dumps, [&](Renderer::Dump& d) {
+    if (d.frame + kFrameSlots > r.frame_number) return false;
+    WriteDump(d);
+    return true;
+  });
   std::erase_if(r.retired_textures, [&](RetiredTexture& t) {
     if (t.frame + kFrameSlots > r.frame_number) return false;
     if (t.descriptor) r.free_descriptors[t.dim].push_back(t.descriptor);
@@ -1389,7 +1507,9 @@ plume::RenderBuffer* GetVertexBuffer(Renderer& r, uint32_t address, uint32_t siz
   const uint64_t key = (uint64_t(address) << 32) | size;
   VertexBuffer& vb = r.vertex_buffers[key];
   vb.used_frame = r.frame_number;
-  if (vb.buffer && vb.checked_frame == r.frame_number) return vb.buffer.get();
+  // Los búferes pequeños suelen ser dinámicos y el juego los reescribe varias veces por cuadro
+  // (HUD): se comprueban en cada uso; los grandes, una vez por cuadro.
+  if (vb.buffer && vb.checked_frame == r.frame_number && size > (64u << 10)) return vb.buffer.get();
   const auto t0 = std::chrono::steady_clock::now();
   const uint64_t hash = XXH3_64bits(guest, size) ^ endian;
   r.vb_hash_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -1682,7 +1802,10 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
   if (r.lost) return;
   if (c.type == CmdType::kSwap) r.swap_seen = true;
   if (c.type == CmdType::kSwap || (c.type == CmdType::kFrame && !r.swap_seen)) {
-    if (c.type == CmdType::kSwap) ++r.swaps;
+    if (c.type == CmdType::kSwap) {
+      ++r.swaps;
+      RequestDump(r, c);
+    }
     if (!r.recording) BeginFrame(r);  // también los cuadros sin órdenes cuentan
     EndFrame(r);
     return;
@@ -1850,6 +1973,7 @@ void Destroy(Renderer& r) {
   r.pipelines.clear();
   r.framebuffers.clear();
   r.resolved.clear();
+  r.dumps.clear();
   r.modules.clear();
   r.layout.reset();
   r.vertex_buffers.clear();

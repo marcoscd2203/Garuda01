@@ -19,6 +19,10 @@ void NotifyFlightStep();
 // True si hay un guion de mando cargado (ac6_pad_script no vacío).
 bool PadScriptActive();
 bool IsInFlight();
+// Segundos desde el primer cuadro (el reloj de los nombres de las capturas); -1 si aún no hay.
+double GameSeconds();
+// Si el último vuelo detectado sigue activo (sufijo "-vuelo" de las capturas).
+bool FlyingForCaptures();
 
 // Aplica el guion sobre un XINPUT_STATE del juego (big-endian, en memoria
 // invitada) tras el sondeo de user 0. `ret` es el código que devolvió el

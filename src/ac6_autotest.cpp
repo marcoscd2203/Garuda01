@@ -463,6 +463,13 @@ std::jthread g_screenshot_thread;
 
 }  // namespace
 
+double GameSeconds() {
+  const int64_t first = g_first_frame_us.load(std::memory_order_relaxed);
+  return first ? (NowUs() - first) / 1e6 : -1.0;
+}
+
+bool FlyingForCaptures() { return g_flying.load(std::memory_order_relaxed); }
+
 void StartScreenshotThread(rex::ui::Presenter* presenter) {
   const std::string dir = REXCVAR_GET(ac6_screenshot_dir);
   const double seconds = REXCVAR_GET(ac6_screenshot_seconds);
