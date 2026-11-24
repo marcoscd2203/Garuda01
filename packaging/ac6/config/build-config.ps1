@@ -12,9 +12,10 @@ $Destino = [IO.Path]::GetFullPath($Destino)
 New-Item -ItemType Directory -Force $Destino | Out-Null
 $comun = @('/nologo', '/target:winexe', '/optimize+', '/codepage:65001', '/nowarn:169,414,649')
 if ($Vulkan) { $comun += '/define:AC6_VULKAN' }
-$icono = Join-Path $PSScriptRoot 'config.ico'
+$icono = Join-Path $PSScriptRoot $(if ($Vulkan) { '..\garuda.ico' } else { 'config.ico' })
 
+$nombre = if ($Vulkan) { 'AC6 Vulkan.exe' } else { 'Configurar AC6.exe' }
 $fondo = Join-Path $PSScriptRoot 'fondo-config-4k.png'
-& $csc @comun @refs "/win32icon:$icono" "/resource:$icono,AC6.Config.Icon.ico" "/resource:$fondo,AC6.Config.Background.png" "/out:$Destino\Configurar AC6.exe" @src
-if ($LASTEXITCODE) { throw 'No se pudo compilar Configurar AC6.exe' }
-"Listo: $Destino\Configurar AC6.exe"
+& $csc @comun @refs "/win32icon:$icono" "/resource:$icono,AC6.Config.Icon.ico" "/resource:$fondo,AC6.Config.Background.png" "/out:$Destino\$nombre" @src
+if ($LASTEXITCODE) { throw 'No se pudo compilar el launcher' }
+"Listo: $Destino\$nombre"

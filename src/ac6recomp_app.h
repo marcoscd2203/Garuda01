@@ -30,6 +30,12 @@ REXCVAR_DECLARE(std::string, ac6_graphics_backend);
 void ApplyAc6ConfigPresets();
 void LogAc6ConfigPresetSummary();
 
+REXCVAR_DECLARE(std::string, ac6_vk_renderer);
+namespace rex::ui {
+extern std::string ac6_engine_label;
+extern bool ac6_engine_fallback;
+}
+
 class Ac6recompApp : public rex::ReXApp {
  public:
   using rex::ReXApp::ReXApp;
@@ -94,6 +100,15 @@ class Ac6recompApp : public rex::ReXApp {
         // AC6 Vulkan: renderer propio (ac6_vk_renderer; documentos/PLAN-VULKAN.md).
         ::ac6::vk::Initialize(dynamic_cast<rex::graphics::GraphicsSystem*>(graphics_sys),
                              runtime()->memory());
+        {
+            const bool vulkan = ::ac6::vk::Replaces();
+            rex::ui::ac6_engine_fallback = !vulkan && REXCVAR_GET(ac6_vk_renderer) == "todo";
+            rex::ui::ac6_engine_label = vulkan ? "Motor: Vulkan"
+                                        : rex::ui::ac6_engine_fallback ? "Motor: D3D12 (Vulkan no pudo iniciarse)"
+                                                                       : "Motor: D3D12";
+            // Nivel error: es el único que se escribe en modo rendimiento.
+            REXLOG_ERROR("AC6 motor gráfico activo: {}", rex::ui::ac6_engine_label);
+        }
         REXLOG_INFO("Ac6recompApp: Native frame boundary callback registered");
         // AC6Recomp: capturas periódicas para las pruebas (ac6_screenshot_dir).
         ::ac6::autotest::StartScreenshotThread(graphics_sys->presenter());

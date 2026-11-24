@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <string>
 
 REXCVAR_DEFINE_BOOL(show_build_stamp, true, "UI",
                     "Draw the build-stamp watermark (short git commit hash) in the "
@@ -26,11 +27,27 @@ REXCVAR_DEFINE_INT32(show_fps_corner, 1, "UI",
 
 namespace rex::ui {
 
+// AC6Recomp: motor gráfico activo (lo pone la aplicación al crear el renderer).
+std::string ac6_engine_label;
+bool ac6_engine_fallback = false;
+
 BuildStampOverlay::BuildStampOverlay(ImGuiDrawer* imgui_drawer) : ImGuiDialog(imgui_drawer) {}
 
 void BuildStampOverlay::OnDraw(ImGuiIO& io) {
   if (REXCVAR_GET(show_fps)) {
     DrawFps(io);
+  }
+  // Al arrancar, el motor activo: 8 s (30 si Vulkan no pudo iniciarse).
+  if (!ac6_engine_label.empty()) {
+    static const auto start = std::chrono::steady_clock::now();
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    if (s < (ac6_engine_fallback ? 30.0 : 8.0)) {
+      const ImVec2 at(io.DisplaySize.y * 0.02f, io.DisplaySize.y * 0.02f);
+      auto* list = ImGui::GetForegroundDrawList();
+      list->AddText(ImVec2(at.x + 1, at.y + 1), IM_COL32(0, 0, 0, 220), ac6_engine_label.c_str());
+      list->AddText(at, ac6_engine_fallback ? IM_COL32(255, 120, 90, 255) : IM_COL32(150, 220, 255, 255),
+                    ac6_engine_label.c_str());
+    }
   }
   if (!REXCVAR_GET(show_build_stamp))
     return;

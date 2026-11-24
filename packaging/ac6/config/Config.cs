@@ -263,7 +263,13 @@ static class Launcher
         }
         catch { }
         if (Lossless.Wanted(root)) Lossless.StartIfNeeded();
-        var psi = new ProcessStartInfo(exe) { WorkingDirectory = root, UseShellExecute = false };
+#if AC6_VULKAN
+        // Esta edición es la del motor Vulkan: lo que diga el toml no lo cambia.
+        var psi = new ProcessStartInfo(exe, "--ac6_vk_renderer=todo --ac6_graphics_backend=d3d12") {
+#else
+        var psi = new ProcessStartInfo(exe) {
+#endif
+             WorkingDirectory = root, UseShellExecute = false };
         Process.Start(psi);
     }
 }
@@ -443,7 +449,7 @@ partial class ConfigForm : Form
     {
         this.root = root;
 #if AC6_VULKAN
-        Text = "AC6Recomp Vulkan - Configuración (Ace Combat 6)";
+        Text = "Ace Combat 6 - Vulkan";
 #else
         Text = "AC6Recomp - Configuración (Ace Combat 6)";
 #endif
@@ -484,7 +490,7 @@ partial class ConfigForm : Form
         bottom.WrapContents = false;
         bottom.Height = 68;
         bottom.Padding = new Padding(16, 16, 12, 16);
-        var bPlay = Theme.MakeButton("Guardar y jugar", true, 160);
+        var bPlay = Theme.MakeButton(Edition.Play, true, 160);
         bPlay.Click += delegate { if (SaveAll()) PlayAndClose(); };
         var bSave = Theme.MakeButton("Guardar", false, 100);
         bSave.Click += delegate { if (SaveAll()) MessageBox.Show(this, "Configuración guardada.", Text); };
@@ -1101,7 +1107,9 @@ partial class ConfigForm : Form
         var t = Grid();
         Header(t, "Resolución");
         cbEngine = Combo("Vulkan - motor propio, más ligero", "D3D12 - motor anterior");
+#if !AC6_VULKAN
         Row(t, "Motor gráfico", cbEngine, "Las resoluciones fraccionarias y la calidad de FSR son del motor Vulkan.");
+#endif
         cbRes = Combo("1x - 1280x720 (como la consola)", "1.25x - 1600x900 (Vulkan)", "1.5x - 1920x1080 (Vulkan)", "2x - 2560x1440", "2.5x - 3200x1800 (Vulkan)", "3x - 3840x2160 (4K)", "4x - 5120x2880", "Personalizada");
         Row(t, "Resolución interna", cbRes, "Resolución a la que se dibuja el juego. Cuanto más alta, mayor es la carga de la GPU.");
         nuScaleX = Num(1, 8); nuScaleY = Num(1, 8);
@@ -1197,7 +1205,7 @@ partial class ConfigForm : Form
         ckLossless = Check(lsExe != null ? "Abrir Lossless Scaling al jugar" : "Abrir Lossless Scaling al jugar (no está instalado)");
         ckLossless.Enabled = lsExe != null;
         if (lsExe != null)
-            Row(t, "Lossless Scaling", ckLossless, "Se abre con «Guardar y jugar». En Lossless Scaling, crea un perfil para Garuda.exe con «Auto Scale» activado y elige la generación de cuadros (LSFG) que quieras.");
+            Row(t, "Lossless Scaling", ckLossless, "Se abre con «" + Edition.Play + "». En Lossless Scaling, crea un perfil para Garuda.exe con «Auto Scale» activado y elige la generación de cuadros (LSFG) que quieras.");
         else
         {
             var lsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
@@ -1363,6 +1371,9 @@ partial class ConfigForm : Form
         customScale = vk > 0 && Array.IndexOf(Scales, vk) < 0 ? vk : 0;   // otro valor puesto a mano: se conserva
         cbRes.SelectedIndex = Array.IndexOf(Scales, cur) >= 0 ? Array.IndexOf(Scales, cur) : Scales.Length;
         cbEngine.SelectedIndex = cfg.GetString("ac6_vk_renderer", Edition.Engine) == "todo" ? 0 : 1;
+#if AC6_VULKAN
+        cbEngine.SelectedIndex = 0;
+#endif
         cbQuality.SelectedIndex = Math.Max(0, Array.IndexOf(Qualities, cfg.GetString("ac6_upscale_quality", "manual")));
         SyncScaleBoxes();
         string eff = cfg.GetString("present_effect", "bilinear");
@@ -1534,6 +1545,12 @@ static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+#if AC6_VULKAN
+        // El launcher está en la carpeta principal y el juego en «juego».
+        if (!File.Exists(Launcher.Exe(root)))
+            root = Path.Combine(root, "juego");
+        Directory.CreateDirectory(root);
+#endif
         if (args.Length > 0 && args[0] == "--roundtrip")
         {
             using (var f = new ConfigForm(args.Length > 1 ? args[1] : root)) return f.RoundTrip() ? 0 : 1;
@@ -1572,8 +1589,8 @@ static class Program
 static class Edition
 {
 #if AC6_VULKAN
-    public const string Title = "Configuración Vulkan", Dev = "AC6Recomp-vulkan", Engine = "todo";
+    public const string Title = "Ace Combat 6 · Vulkan", Play = "JUGAR", Dev = "AC6Recomp-vulkan", Engine = "todo";
 #else
-    public const string Title = "Configuración", Dev = "AC6Recomp-desarrollo", Engine = "off";
+    public const string Title = "Configuración", Play = "Guardar y jugar", Dev = "AC6Recomp-desarrollo", Engine = "off";
 #endif
 }

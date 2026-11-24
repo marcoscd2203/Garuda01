@@ -297,11 +297,6 @@ const std::vector<Item>& Items() {
                   "Multiplies the game's render resolution (1x = 1280x720). It's the biggest "
                   "GPU cost."},
                  Kind::kScale, true});
-    c("ac6_vk_renderer", {"Motor gráfico", "Graphics engine"},
-      {"Vulkan: motor propio, más ligero. D3D12: el motor anterior.",
-       "Vulkan: own engine, lighter. D3D12: the previous engine."},
-      {{"todo", {"Vulkan", "Vulkan"}}, {"off", {"D3D12", "D3D12"}}},
-      true);
     c("present_effect", {"Escalado", "Upscaling"},
       {"Cómo se lleva la imagen a tu pantalla. CAS realza la nitidez; FSR 1.0 reescala con "
        "bordes nítidos; FSR 3.1 es temporal (combina cuadros): si la resolución interna ya es la "

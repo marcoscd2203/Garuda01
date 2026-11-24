@@ -76,8 +76,8 @@ REXCVAR_DEFINE_BOOL(ac6_vk_pm4_consts, false, "AC6/Vulkan",
                     "Lee las constantes ALU que D3D y el juego escriben con SET_CONSTANT en el búfer de comandos");
 REXCVAR_DEFINE_BOOL(ac6_vk_draws, true, "AC6/Vulkan",
                     "Paso 14: graba los draws del juego en el renderer propio");
-REXCVAR_DEFINE_STRING(ac6_vk_renderer, "off", "AC6/Vulkan",
-                      "Renderer Vulkan propio: off | sombra (V1: superficies y borrados reales en "
+REXCVAR_DEFINE_STRING(ac6_vk_renderer, "todo", "AC6/Vulkan",
+                      "Renderer Vulkan propio: todo (por defecto) | off (motor D3D12) | presenta | sombra (V1: superficies y borrados reales en "
                       "una cola aparte, sin presentar)");
 REXCVAR_DEFINE_DOUBLE(ac6_vk_scale, 0.0, "AC6/Vulkan",
                       "Escala de las superficies del renderer propio (1.5 = 1080p nativo; 0 = la de los ajustes)");
@@ -4571,6 +4571,7 @@ void Shutdown() {
   g_r = nullptr;
 }
 
+bool Replaces() { return g_replaces; }
 bool Active() { return g_active.load(std::memory_order_acquire); }
 
 // Paso 9: pone en `consts` (big-endian, como el dispositivo) las constantes literales del objeto

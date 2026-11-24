@@ -82,6 +82,9 @@ REXCVAR_DEFINE_STRING(dlc_dir, "", "Runtime",
                       "executable.");
 
 REXCVAR_DECLARE(std::string, ac6_vk_renderer);
+namespace rex::ui {
+extern std::string ac6_engine_label;
+}
 REXCVAR_DEFINE_BOOL(ac6_precache_only, false, "GPU",
                     "AC6Recomp: precarga de shaders y pipelines (semilla + caché) y cierra; lo "
                     "usa el compilador por PC para dejar lista la caché del controlador");
@@ -646,6 +649,7 @@ bool ReXApp::OnInitialize() {
 
   // Set window title with SDK build stamp
   std::string title = std::string(GetName()) + " " + REXGLUE_BUILD_TITLE;
+  if (!ui::ac6_engine_label.empty()) title += " - " + ui::ac6_engine_label;
   window_->SetTitle(title);
 
   window_->AddListener(this);
