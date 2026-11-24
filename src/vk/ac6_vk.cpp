@@ -382,6 +382,7 @@ struct VertexBuffer {
   uint32_t dyn_offset = 0;
   uint32_t last_from = 0, last_to = 0;
   uint64_t last_draw = ~0ull;
+  bool many_starts = false;
   bool streaming = false;  // varios comienzos en un cuadro: se copia solo lo que usa cada draw
 };
 // Búferes viejos que aún puede leer la GPU: se sueltan cuando su cuadro ha salido.
@@ -413,7 +414,7 @@ struct VertexAttribute {
 };
 constexpr uint32_t kIndexRing = 32u << 20;
 constexpr uint32_t kVertexRing = 64u << 20;     // vértices dinámicos por cuadro
-constexpr uint32_t kVertexRingMax = 4u << 20;   // más grandes: búfer persistente nuevo
+constexpr uint32_t kVertexRingMax = 8u << 20;   // más grandes: búfer persistente nuevo
 
 // Paso 13: texturas del juego. Índices en 4 conjuntos de descriptores sin límite (2D, 3D, cubo y
 // samplers, como espera shader_common.h); el 0 de cada uno es una textura negra de 1x1.
@@ -2672,7 +2673,7 @@ uint32_t RingVertices(Renderer& r, const uint8_t* guest, uint32_t size, uint32_t
 // desde `address` que lee el draw (0: no se sabe, todo); solo se llama si hace falta, porque
 // recorre los índices.
 VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32_t endian,
-                            const std::function<std::pair<uint32_t, uint32_t>()>& used_fn) {
+                            const std::function<std::pair<uint32_t, uint32_t>(bool)>& used_fn) {
   const uint8_t* pbase = g_memory->physical_membase();
   const uint32_t end = address + size;
   const uint64_t key = (uint64_t(end) << 2) | endian;
@@ -2685,7 +2686,7 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
   if (vb.starts_in_frame == 0 || vb.last_start != address) {
     ++vb.starts_in_frame;
     vb.last_start = address;
-    if (vb.starts_in_frame >= 3) vb.streaming = true;
+    if (vb.starts_in_frame >= 3) vb.streaming = vb.many_starts = true;
   }
   const bool grew = vb.buffer && address < vb.base;
   if (!vb.buffer || grew) vb.base = vb.buffer ? std::min(vb.base, address) : address;
@@ -2695,12 +2696,12 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
 
   // Búfer dinámico (el juego lo rellena durante el cuadro): en cada draw, solo lo que lee.
   if (vb.streaming) {
-    auto [from, to] = used_fn();
+    auto [from, to] = used_fn(vb.many_starts);
     to = to ? std::min(to, size) : size;
     from = std::min(from, to);
     FrameSlot& fs = r.slots[r.slot];
     if (vb.ring_frame == r.frame_number && vb.last_from == from && vb.last_to == to && vb.ring_hash == address &&
-        vb.last_draw == r.state_draws)
+        (vb.last_draw == r.state_draws || to - from > 65536))
       return {fs.vertices.get(), vb.ring_offset, to, int64_t(from)};
     const uint32_t at = RingVertices(r, pbase + address + from, to - from, endian);
     if (at != ~0u) {
@@ -2905,12 +2906,14 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
       }
       const uint32_t stride_bytes = in.stride * 4;
       if (slot_binding[in.fetch_slot] < 0) {
-      const VertexSlice slice = GetVertexBuffer(r, address, size, endian, [&]() -> std::pair<uint32_t, uint32_t> {
+      const VertexSlice slice = GetVertexBuffer(r, address, size, endian, [&](bool many_starts) -> std::pair<uint32_t, uint32_t> {
         const auto [first, last] = needed();
-        // Con índice calculado (instancias: índice / N), el elemento nunca pasa del índice del
-        // vértice, pero puede empezar antes.
+        // Con índice calculado puede leer cualquier elemento de una reserva fija (p. ej. las estelas
+        // empiezan en VertexStartNumber): se copia entera una vez por cuadro. En los anillos dinámicos
+        // del juego (muchos comienzos por cuadro) son instancias (índice / N): no pasan del último.
         const bool indirect = indirect_slots[in.fetch_slot / 32] & (1u << (in.fetch_slot % 32));
-        const uint64_t from = indirect ? 0 : uint64_t(first) * stride_bytes, to = uint64_t(last) * stride_bytes;
+        if (indirect && !many_starts) return {0u, size};
+        const uint64_t from = indirect ? 0 : uint64_t(first) * stride_bytes, to = std::max<uint64_t>(uint64_t(last) * stride_bytes, indirect ? 16384 : 0);
         return {uint32_t(std::min<uint64_t>(from, size)), uint32_t(std::min<uint64_t>(to, size))};
       });
       if (!slice.buffer) {
