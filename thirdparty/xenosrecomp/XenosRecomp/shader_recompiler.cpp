@@ -17,20 +17,20 @@ static constexpr char SWIZZLES[] =
 
 static constexpr const char* USAGE_TYPES[] =
 {
-    "float4", // POSITION
-    "float4", // BLENDWEIGHT
+    "uint4", // POSITION
+    "uint4", // BLENDWEIGHT
     "uint4", // BLENDINDICES
     "uint4", // NORMAL
-    "float4", // PSIZE
-    "float4", // TEXCOORD
+    "uint4", // PSIZE
+    "uint4", // TEXCOORD
     "uint4", // TANGENT
     "uint4", // BINORMAL
-    "float4", // TESSFACTOR
-    "float4", // POSITIONT
-    "float4", // COLOR
-    "float4", // FOG
-    "float4", // DEPTH
-    "float4", // SAMPLE
+    "uint4", // TESSFACTOR
+    "uint4", // POSITIONT
+    "uint4", // COLOR
+    "uint4", // FOG
+    "uint4", // DEPTH
+    "uint4", // SAMPLE
 };
 
 static constexpr const char* USAGE_VARIABLES[] =
@@ -195,69 +195,54 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
         ++indentation;
     }
 
-    indent();
-    print("r{}.", instr.dstRegister);
-    printDstSwizzle(instr.dstSwizzle, false);
-
-    out += " = ";
-
-    auto findResult = vertexElements.find(address);
-    assert(findResult != vertexElements.end());
-
-    // AC6Recomp: la mini-fetch usa la constante y la zancada de la última fetch completa.
+    // AC6Recomp: la mini-fetch usa la constante, la zancada y el índice de la última fetch completa.
     if (!instr.isMiniFetch)
     {
         lastFetchSlot = instr.constIndex * 3 + instr.constIndexSelect;
         lastFetchStride = instr.stride;
         lastFetchInstr = address;
+        // ¿Se ha escrito ya r0.x? Hasta entonces contiene el índice del vértice.
+        for (size_t at; !indexOverwritten && (at = out.find("\tr0.", indexScan)) != std::string::npos;)
+        {
+            indexScan = at + 4;
+            const size_t end = out.find_first_of(" \n", at);
+            if (end != std::string::npos && out.compare(end, 3, " = ") == 0 &&
+                out.substr(at + 4, end - at - 4).find('x') != std::string::npos)
+                indexOverwritten = true;
+        }
+        indexScan = out.size() > 4 ? out.size() - 4 : 0;
+        lastFetchIndirect = instr.srcRegister != 0 || instr.srcSwizzle != 0 || indexOverwritten;
+        // El índice se guarda: la fetch puede escribir en su propio registro de origen.
+        indent();
+        if (instr.isIndexRounded)
+            println("vfIndex = floor(r{}.{} + 0.5);", uint32_t(instr.srcRegister), SWIZZLES[uint32_t(instr.srcSwizzle)]);
+        else
+            println("vfIndex = r{}.{};", uint32_t(instr.srcRegister), SWIZZLES[uint32_t(instr.srcSwizzle)]);
     }
+    uint32_t infoIndex = uint32_t(vertexFetches.size());
+    for (uint32_t k = 0; k < vertexFetches.size(); k++)
+        if (vertexFetches[k] == address) infoIndex = k;
+    if (infoIndex == vertexFetches.size())
     {
-        const uint32_t key = (uint32_t(findResult->second.usage) << 4) | uint32_t(findResult->second.usageIndex);
-        auto loc = inputLocations.find(key);
-        bool seen = false;
-        for (const auto& in : vertexInputs) seen |= loc != inputLocations.end() && in.location == loc->second;
-        if (loc != inputLocations.end() && !seen)
-            vertexInputs.push_back({loc->second, lastFetchSlot, uint32_t(instr.offset), lastFetchStride,
-                                    uint32_t(instr.format), bool(instr.formatCompAll), !instr.numFormatAll,
-                                    inputIsUint[key], uint32_t(findResult->second.usage),
-                                    uint32_t(findResult->second.usageIndex), address, lastFetchInstr});
+        vertexFetches.push_back(address);
+        const auto findResult = vertexElements.find(address);
+        const bool known = findResult != vertexElements.end();
+        vertexInputs.push_back({infoIndex, lastFetchSlot, uint32_t(instr.offset), lastFetchStride,
+                                uint32_t(instr.format), bool(instr.formatCompAll), !instr.numFormatAll,
+                                lastFetchIndirect, known ? uint32_t(findResult->second.usage) : 0xFFu,
+                                known ? uint32_t(findResult->second.usageIndex) : 0u, address, lastFetchInstr});
     }
-
-    switch (findResult->second.usage)
+    // ac6Vertex convierte la palabra cruda según el formato y el swizzle que D3D parcheó en esta
+    // vfetch (los lee el renderer en cada draw).
+    std::string mask;
+    for (size_t k = 0; k < 4; k++)
+        if (getDestSwizzle(instr.dstSwizzle, k) != FetchDestinationSwizzle::Keep) mask += SWIZZLES[k];
+    if (!mask.empty())
     {
-    case DeclUsage::Normal:
-    case DeclUsage::Tangent:
-    case DeclUsage::Binormal:
-        specConstantsMask |= SPEC_CONSTANT_R11G11B10_NORMAL;
-        print("tfetchR11G11B10(");
-        break;
-
-    case DeclUsage::TexCoord:
-        print("tfetchTexcoord(g_SwappedTexcoords, ");
-        break;
+        indent();
+        println("r{0}.{1} = ac6Vertex(ac6FetchRaw({2}, vfIndex, g_VertexInfo({2})), g_VertexInfo({2})).{1};",
+            uint32_t(instr.dstRegister), mask, infoIndex);
     }
-
-    print("i{}{}", USAGE_VARIABLES[uint32_t(findResult->second.usage)], uint32_t(findResult->second.usageIndex));
-
-    switch (findResult->second.usage)
-    {
-    case DeclUsage::Normal:
-    case DeclUsage::Tangent:
-    case DeclUsage::Binormal:
-        out += ')';
-        break;
-
-    case DeclUsage::TexCoord:
-        print(", {})", uint32_t(findResult->second.usageIndex));
-        break;
-    }
-
-    out += '.';
-    printDstSwizzle(instr.dstSwizzle, true);
-
-    out += ";\n";
-
-    printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
 
     if (instr.isPredicated)
     {
@@ -333,6 +318,7 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     printDstSwizzle(instr.dstSwizzle, false);
 
     out += " = ";
+    if (instr.opcode == FetchOpcode::TextureFetch) out += "ac6Texel(";
     switch (instr.opcode)
     {
     case FetchOpcode::TextureFetch:
@@ -395,6 +381,8 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         break;
     }
 
+    if (instr.opcode == FetchOpcode::TextureFetch)
+        print("), g_TextureInfo({})", uint32_t(instr.constIndex));
     out += ").";
 
     printDstSwizzle(instr.dstSwizzle, true);
@@ -722,6 +710,8 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
     if (instr.exportData)
         vectorWriteMask &= ~instr.scalarWriteMask;
 
+    // AC6Recomp: la parte escalar lee los registros de antes de que escriba la vectorial.
+    const size_t vectorStart = out.size();
     if (vectorWriteMask != 0)
     {
         indent();
@@ -860,6 +850,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         out += ";\n";
     }
 
+    const size_t scalarStart = out.size();
     if (instr.scalarOpcode != AluScalarOpcode::RetainPrev)
     {
         if (instr.scalarOpcode >= AluScalarOpcode::SetpEq && instr.scalarOpcode <= AluScalarOpcode::SetpRstr)
@@ -1085,6 +1076,8 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         }
     }
 
+    std::rotate(out.begin() + vectorStart, out.begin() + scalarStart, out.end());
+
     uint32_t scalarWriteMask = instr.scalarWriteMask;
     if (instr.exportData)
         scalarWriteMask &= ~instr.vectorWriteMask;
@@ -1150,6 +1143,24 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         --indentation;
         indent();
         out += "}\n";
+    }
+}
+
+void ShaderRecompiler::printShaderEnd()
+{
+    if (isPixelShader)
+    {
+        specConstantsMask |= SPEC_CONSTANT_ALPHA_TEST;
+        if (!hasColor0) return;
+        indent();
+        out += "[branch] if (g_SpecConstants() & SPEC_CONSTANT_ALPHA_TEST) { if (!ac6AlphaPass(oC0.w)) discard; }\n";
+        indent();
+        out += "oC0 *= g_ColorScale;\n";
+    }
+    else
+    {
+        indent();
+        out += "oPos.xy += g_HalfPixelOffset * oPos.w;\n";
     }
 }
 
@@ -1354,6 +1365,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "#endif\n";
 
         auto pixelShader = reinterpret_cast<const PixelShader*>(shader);
+        hasColor0 = (pixelShader->outputs & PIXEL_SHADER_OUTPUT_COLOR0) != 0;
         if (pixelShader->outputs & PIXEL_SHADER_OUTPUT_COLOR0)
             out += ",\n\tout float4 oC0 : SV_Target0";
         if (pixelShader->outputs & PIXEL_SHADER_OUTPUT_COLOR1)
@@ -1368,8 +1380,6 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     else
     {
         auto vertexShader = reinterpret_cast<const VertexShader*>(shader);
-        uint32_t declaredInputs[16]{};  // AC6Recomp: un bit por índice de uso ya declarado
-        uint32_t extraInputLocation = 23;  // AC6Recomp: ubicaciones fuera de USAGE_LOCATIONS
         for (uint32_t i = 0; i < vertexShader->vertexElementCount; i++)
         {
             union
@@ -1380,59 +1390,13 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
             value = vertexShader->vertexElementsAndInterpolators[vertexShader->field18 + i];
 
-            const char* usageType = USAGE_TYPES[uint32_t(vertexElement.usage)];
-
-        #ifdef UNLEASHED_RECOMP
-            if ((vertexElement.usage == DeclUsage::TexCoord && vertexElement.usageIndex == 2 && isMetaInstancer) ||
-                (vertexElement.usage == DeclUsage::Position && vertexElement.usageIndex == 1))
-            {
-                usageType = "uint4";
-            }
-        #endif
-
-            // AC6Recomp: dos vfetch del mismo elemento (otro formato u otro desplazamiento)
-            // comparten la entrada; declararla dos veces no compila.
-            const uint32_t usageBit = 1u << uint32_t(vertexElement.usageIndex);
-            if (declaredInputs[uint32_t(vertexElement.usage)] & usageBit)
-            {
-                vertexElements.emplace(uint32_t(vertexElement.address), vertexElement);
-                continue;
-            }
-            declaredInputs[uint32_t(vertexElement.usage)] |= usageBit;
-
-            out += '\t';
-
-            bool locationFound = false;
-            uint32_t inputLocation = 0;
-            for (auto& usageLocation : USAGE_LOCATIONS)
-            {
-                if (usageLocation.usage == vertexElement.usage && usageLocation.usageIndex == vertexElement.usageIndex)
-                {
-                    locationFound = true;
-                    inputLocation = usageLocation.location;
-                    break;
-                }
-            }
-            // AC6Recomp: cualquier otra entrada va después de la tabla, en orden de aparición.
-            if (!locationFound)
-                inputLocation = extraInputLocation++;
-            print("[[vk::location({})]] ", inputLocation);
-            {
-                const uint32_t key = (uint32_t(vertexElement.usage) << 4) | uint32_t(vertexElement.usageIndex);
-                inputLocations[key] = inputLocation;
-                inputIsUint[key] = usageType[0] == 'u';
-            }
-
-            println("in {0} i{1}{2} : {3}{2},", usageType, USAGE_VARIABLES[uint32_t(vertexElement.usage)],
-                uint32_t(vertexElement.usageIndex), USAGE_SEMANTICS[uint32_t(vertexElement.usage)]);
-
             vertexElements.emplace(uint32_t(vertexElement.address), vertexElement);
         }
 
+        out += "\tin uint iVertexId : SV_VertexID,\n";
     #ifdef UNLEASHED_RECOMP
         if (hasIndexCount)
         {
-            out += "\tin uint iVertexId : SV_VertexID,\n";
             out += "\tin uint iInstanceId : SV_InstanceID,\n";
         }
     #endif
@@ -1535,17 +1499,23 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         }
     }
 
+    if (isPixelShader)
+    {
+        const auto outputs = reinterpret_cast<const PixelShader*>(shader)->outputs.get();
+        if (outputs & PIXEL_SHADER_OUTPUT_COLOR0) out += "\toC0 = 0.0;\n";
+        if (outputs & PIXEL_SHADER_OUTPUT_COLOR1) out += "\toC1 = 0.0;\n";
+        if (outputs & PIXEL_SHADER_OUTPUT_COLOR2) out += "\toC2 = 0.0;\n";
+        if (outputs & PIXEL_SHADER_OUTPUT_COLOR3) out += "\toC3 = 0.0;\n";
+        if (outputs & PIXEL_SHADER_OUTPUT_DEPTH) out += "\toDepth = 0.0;\n";
+    }
     if (!isPixelShader)
     {
-    #ifdef UNLEASHED_RECOMP
-        if (!hasMtxProjection)
-            out += "\toPos = 0.0;\n";
-    #endif
+        out += "\toPos = 0.0;\n";
 
         for (auto& [usage, usageIndex] : INTERPOLATORS)
             println("\to{}{} = 0.0;", USAGE_VARIABLES[uint32_t(usage)], usageIndex);
 
-        out += "\n";
+        out += "\tfloat vfIndex = 0.0;\n\n";
     }
 
     for (size_t i = 0; i < 64; i++)
@@ -1563,6 +1533,10 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 out += "float4(iVertexId + g_IndexCount.x * iInstanceId, 0.0, 0.0, 0.0);\n";
             }
         #endif
+            else if (!isPixelShader && i == 0)
+            {
+                out += "float4(float(iVertexId), 0.0, 0.0, 0.0);\n";
+            }
             else
             {
                 out += "0.0;\n";
@@ -1600,6 +1574,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     uint32_t instrAddress = 0;
     uint32_t instrSize = shader->size;
     bool simpleControlFlow = true;
+    uint32_t scanPc = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> jumps;   // (salto, destino)
+    std::vector<std::pair<uint32_t, int>> loopMarks;    // (posición, +1 inicio / -1 fin)
 
     while (instrAddress < instrSize)
     {
@@ -1633,14 +1610,18 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
             case ControlFlowOpcode::CondJmp:
             {
-                if (cfInstr.condJmp.isUnconditional || cfInstr.condJmp.direction)
+                // AC6Recomp: saltos hacia delante con `if` (los que se cruzan, con banderas).
+                if (cfInstr.condJmp.direction || cfInstr.condJmp.address <= scanPc)
                     simpleControlFlow = false;
                 else
-                    ++ifEndLabels[cfInstr.condJmp.address];
+                    jumps.push_back({scanPc, uint32_t(cfInstr.condJmp.address)});
 
                 break;
             }
+            case ControlFlowOpcode::LoopStart: loopMarks.push_back({scanPc, 1}); break;
+            case ControlFlowOpcode::LoopEnd: loopMarks.push_back({scanPc, -1}); break;
             }
+            ++scanPc;
 
             if (address != 0)
                 instrSize = std::min<uint32_t>(instrSize, address * 12);
@@ -1650,8 +1631,28 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         instrAddress += 12;
     }
 
+    for (const auto& [from, to] : jumps)  // un salto que entra o sale de un bucle: modo general
+    {
+        int depth = 0;
+        for (const auto& [at, delta] : loopMarks)
+            if (at > from && at < to)
+            {
+                depth += delta;
+                if (depth < 0) simpleControlFlow = false;
+            }
+        if (depth != 0) simpleControlFlow = false;
+    }
+    std::vector<uint32_t> ifEnds;                              // fin de cada `if` abierto
+    std::unordered_map<uint32_t, std::vector<std::pair<uint32_t, uint32_t>>> reopen;  // fin -> (bandera, destino)
     if (simpleControlFlow)
     {
+        for (const auto& [from, to] : jumps)
+            for (const auto& [from2, to2] : jumps)
+                if (from > from2 && from < to2 && to > to2)
+                {
+                    println("\tbool j{} = false;", from);
+                    break;
+                }
         out += '\n';
         indentation = 1;
     }
@@ -1667,6 +1668,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     controlFlowCode = code;
     instrAddress = 0;
     uint32_t pc = 0;
+    bool ended = false;
 
     while (instrAddress < instrSize)
     {
@@ -1684,14 +1686,27 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             }
             else
             {
-                auto findResult = ifEndLabels.find(pc);
-                if (findResult != ifEndLabels.end())
+                while (!ifEnds.empty() && ifEnds.back() == pc)
                 {
-                    for (uint32_t i = 0; i < findResult->second; i++)
+                    ifEnds.pop_back();
+                    --indentation;
+                    indent();
+                    out += "}\n";
+                }
+                if (auto again = reopen.find(pc); again != reopen.end())
+                {
+                    const auto list = again->second;
+                    for (const auto& [flag, target] : list)
                     {
-                        --indentation;
+                        if (target <= pc) continue;
                         indent();
-                        out += "}\n";
+                        println("if (!j{})", flag);
+                        indent();
+                        out += "{\n";
+                        ++indentation;
+                        const uint32_t end = ifEnds.empty() ? target : std::min(target, ifEnds.back());
+                        ifEnds.push_back(end);
+                        if (end < target) reopen[end].push_back({flag, target});
                     }
                 }
             }
@@ -1721,7 +1736,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 address = cfInstr.condExec.address;
                 count = cfInstr.condExec.count;
                 sequence = cfInstr.condExec.sequence;
-                shouldReturn = (cfInstr.opcode == ControlFlowOpcode::CondExecEnd || cfInstr.opcode == ControlFlowOpcode::CondExecEnd);
+                shouldReturn = (cfInstr.opcode == ControlFlowOpcode::CondExecEnd || cfInstr.opcode == ControlFlowOpcode::CondExecPredCleanEnd);
                 break;
 
             case ControlFlowOpcode::CondExecPred:
@@ -1770,44 +1785,80 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
             case ControlFlowOpcode::CondJmp:
             {
-                if (cfInstr.condJmp.isUnconditional)
+                std::string condition = "true";  // condición con la que salta
+                if (!cfInstr.condJmp.isUnconditional)
                 {
-                    assert(!simpleControlFlow);
-                    println("\t\t\tpc = {};", uint32_t(cfInstr.condJmp.address));
-                    out += "\t\t\tcontinue;\n";
+                    if (cfInstr.condJmp.isPredicated)
+                    {
+                        condition = cfInstr.condJmp.condition ? "p0" : "!p0";
+                    }
+                    else
+                    {
+                        condition = fmt::format("(g_Booleans & (1u << {})) {}= 0",
+                            (uint32_t(cfInstr.condJmp.boolAddress) & 15) + (isPixelShader ? 16 : 0),
+                            cfInstr.condJmp.condition ? "!" : "=");
+                    }
+                }
+                const uint32_t target = uint32_t(cfInstr.condJmp.address);
+                indent();
+                if (!simpleControlFlow)
+                {
+                    println("if ({})", condition);
+                    out += "\t\t\t{\n";
+                    println("\t\t\t\tpc = {};", target);
+                    out += "\t\t\t\tcontinue;\n";
+                    out += "\t\t\t}\n";
                 }
                 else
                 {
-                    indent();
-                    if (cfInstr.condJmp.isPredicated)
+                    const uint32_t at = pc - 1;
+                    uint32_t end = target;
+                    if (!ifEnds.empty() && target > ifEnds.back())
                     {
-                        println("if ({}p0)", cfInstr.condJmp.condition ^ simpleControlFlow ? "" : "!");
-                    }
-                    else
-                    {
-                        auto findResult = boolConstants.find(cfInstr.condJmp.boolAddress);
-                        if (findResult != boolConstants.end())
-                            println("if ((g_Booleans & {}) {}= 0)", findResult->second, cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
-                        else
-                            println("if (b{} {}= 0)", uint32_t(cfInstr.condJmp.boolAddress), cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
-                    }
-
-                    if (simpleControlFlow)
-                    {
+                        end = ifEnds.back();
+                        println("j{} = {};", at, condition);
+                        condition = fmt::format("j{}", at);
+                        reopen[end].push_back({at, target});
                         indent();
-                        out += "{\n";
-                        ++indentation;
                     }
-                    else
-                    {
-                        out += "\t\t\t{\n";
-                        println("\t\t\t\tpc = {};", uint32_t(cfInstr.condJmp.address));
-                        out += "\t\t\t\tcontinue;\n";
-                        out += "\t\t\t}\n";
-                    }
+                    println("if (!({}))", condition);
+                    indent();
+                    out += "{\n";
+                    ++indentation;
+                    ifEnds.push_back(end);
                 }
                 break;
             }
+            }
+
+            // AC6Recomp: CondExec por constante bool o por predicado (el original los ejecutaba siempre).
+            {
+                std::string condition;
+                switch (cfInstr.opcode)
+                {
+                case ControlFlowOpcode::CondExec:
+                case ControlFlowOpcode::CondExecEnd:
+                case ControlFlowOpcode::CondExecPredClean:
+                case ControlFlowOpcode::CondExecPredCleanEnd:
+                    condition = fmt::format("(g_Booleans & (1u << {})) {}= 0",
+                        (uint32_t(cfInstr.condExec.boolAddress) & 15) + (isPixelShader ? 16 : 0), cfInstr.condExec.condition ? "!" : "=");
+                    break;
+                case ControlFlowOpcode::CondExecPred:
+                case ControlFlowOpcode::CondExecPredEnd:
+                    condition = cfInstr.condExecPred.condition ? "p0" : "!p0";
+                    break;
+                default:
+                    break;
+                }
+                if (!condition.empty())
+                {
+                    indent();
+                    println("if ({})", condition);
+                    indent();
+                    out += "{\n";
+                    ++indentation;
+                    shouldCloseCurlyBracket = true;
+                }
             }
 
             auto instructionCode = code + address * 3;
@@ -1885,47 +1936,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
             if (shouldReturn)
             {
-                if (isPixelShader)
-                {
-                    specConstantsMask |= SPEC_CONSTANT_ALPHA_TEST;
-
-                    indent();
-                    out += "[branch] if (g_SpecConstants() & SPEC_CONSTANT_ALPHA_TEST)";
-                    indent();
-                    out += '{';
-
-                    indent();
-                    out += "\tclip(oC0.w - g_AlphaThreshold);\n";
-
-                    indent();
-                    out += "}";
-
-                #ifdef UNLEASHED_RECOMP
-                    specConstantsMask |= SPEC_CONSTANT_ALPHA_TO_COVERAGE;
-
-                    indent();
-                    out += "else if (g_SpecConstants() & SPEC_CONSTANT_ALPHA_TO_COVERAGE)";
-                    indent();
-                    out += '{';
-
-                    indent();
-                    out += "\toC0.w *= 1.0 + computeMipLevel(pixelCoord) * 0.25;\n";
-                    indent();
-                    out += "\toC0.w = 0.5 + (oC0.w - g_AlphaThreshold) / max(fwidth(oC0.w), 1e-6);\n";
-
-                    indent();
-                    out += '}';
-                #endif
-                }
-                else
-                {
-                #ifdef UNLEASHED_RECOMP
-                    if (!hasMtxProjection)
-                #endif
-                    {
-                        out += "\toPos.xy += g_HalfPixelOffset * oPos.w;\n";
-                    }
-                }
+                printShaderEnd();
 
                 if (simpleControlFlow)
                 {
@@ -1953,6 +1964,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 indent();
                 out += "}\n";
             }
+            else if (shouldReturn)
+                ended = true;
         }
 
         controlFlowCode += 3;
@@ -1966,6 +1979,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "\t\tbreak;\n";
         out += "\t}\n";
     }
+    if (!ended)  // solo hay finales condicionales
+        printShaderEnd();
 
 #ifdef UNLEASHED_RECOMP
     if (hasMtxProjection)

@@ -35,6 +35,7 @@ struct Translated {
   std::vector<uint32_t> spirv;
   std::vector<VertexInput> inputs;  // paso 12 (solo VS)
   std::vector<TextureUse> textures;  // paso 13
+  std::vector<uint32_t> fetches;     // posición de cada vfetch, en el orden de g_VertexInfo
 };
 
 // Arranca los hilos de traducción y carga DXC (dxcompiler.dll junto al exe o del SDK de Vulkan).

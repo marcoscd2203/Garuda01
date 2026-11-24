@@ -37,6 +37,13 @@ struct PushConstants
 #define g_SwappedTexcoords         vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 516)
 #define g_HalfPixelOffset          vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 520)
 #define g_AlphaThreshold           vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 528)
+// AC6Recomp: función de la prueba alfa (bits de PA: 1 menor, 2 igual, 4 mayor), escala del color de
+// salida (sesgo de exponente de RB_COLOR_INFO), signos y exponente por textura, y swizzle y formato de
+// cada vfetch tal como los parchea D3D.
+#define g_AlphaFunction            vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 532)
+#define g_ColorScale               vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 536)
+#define g_TextureInfo(SLOT)        vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 544 + (SLOT) * 4)
+#define g_VertexInfo(INDEX)        vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 672 + (INDEX) * 4)
 
 [[vk::constant_id(0)]] const uint g_SpecConstants = 0;
 
@@ -180,6 +187,102 @@ float4 tfetchR11G11B10(uint4 value)
     {
         return asfloat(value);
     }
+}
+
+bool ac6AlphaPass(float a)
+{
+    uint f = g_AlphaFunction;
+    float t = g_AlphaThreshold;
+    return ((f & 1) && a < t) || ((f & 2) && a == t) || ((f & 4) && a > t);
+}
+
+float ac6Degamma(float v)
+{
+    // Curva por tramos de Xenos (PWL).
+    v = saturate(v);
+    return v < 64.0 / 255.0 ? v * 0.25 : v < 96.0 / 255.0 ? v * 0.5 - 16.0 / 255.0
+         : v < 192.0 / 255.0 ? v - 64.0 / 255.0 : min(1.0, v * 2.0 - 256.0 / 255.0);
+}
+
+float4 ac6Texel(float4 v, uint info)
+{
+    if (info == 0) return v;
+    for (uint i = 0; i < 4; i++)
+    {
+        uint sign = (info >> (i * 2)) & 3;
+        if (sign == 2) v[i] = v[i] * 2.0 - 1.0;
+        else if (sign == 3) v[i] = ac6Degamma(v[i]);
+    }
+    int e = int(info << 18) >> 26;  // bits 8-13
+    return e != 0 ? v * exp2(float(e)) : v;
+}
+
+float ac6Bits(uint word, uint shift, uint bits, bool sgn, bool nrm)
+{
+    uint u = (word >> shift) & ((1u << bits) - 1u);
+    if (sgn)
+    {
+        int i = int(u << (32 - bits)) >> (32 - bits);
+        return nrm ? max(float(i) / float((1 << (bits - 1)) - 1), -1.0) : float(i);
+    }
+    return nrm ? float(u) / float((1u << bits) - 1u) : float(u);
+}
+
+// AC6Recomp: lectura de vértices desde el búfer (con cualquier índice, también calculado). Cada
+// vfetch tiene {dirección, bytes, zancada << 24 | desplazamiento en palabras}.
+uint4 ac6FetchRaw(uint i, float index, uint info)
+{
+    uint4 f = vk::RawBufferLoad<uint4>(g_PushConstants.SharedConstants + 800 + i * 16);
+    uint64_t address = f.x | (uint64_t(f.y) << 32);
+    // Los índices calculados (módulos con rcp y frac) quedan a veces justo por debajo del entero.
+    int o = int(floor(index + 0.00390625)) * int(f.w >> 24) + (int(f.w << 8) >> 8);
+    uint format = (info >> 12) & 63;
+    uint n = 1;
+    if (format == 26 || format == 32 || format == 34 || format == 37) n = 2;
+    else if (format == 57) n = 3;
+    else if (format == 35 || format == 38) n = 4;
+    uint4 v = 0;
+    if (o < 0 || (uint(o) + n) * 4 > f.z) return v;
+    address += uint64_t(uint(o)) * 4;
+    v.x = vk::RawBufferLoad<uint>(address);
+    if (n > 1) v.y = vk::RawBufferLoad<uint>(address + 4);
+    if (n > 2) v.z = vk::RawBufferLoad<uint>(address + 8);
+    if (n > 3) v.w = vk::RawBufferLoad<uint>(address + 12);
+    return v;
+}
+
+float4 ac6Vertex(uint4 v, uint info)
+{
+    uint format = (info >> 12) & 63;
+    bool sgn = (info >> 18) & 1, nrm = (info >> 19) & 1;
+    float4 r = 0.0;
+    switch (format)
+    {
+    case 6: r = float4(ac6Bits(v.x, 0, 8, sgn, nrm), ac6Bits(v.x, 8, 8, sgn, nrm), ac6Bits(v.x, 16, 8, sgn, nrm), ac6Bits(v.x, 24, 8, sgn, nrm)); break;
+    case 7: r = float4(ac6Bits(v.x, 0, 10, sgn, nrm), ac6Bits(v.x, 10, 10, sgn, nrm), ac6Bits(v.x, 20, 10, sgn, nrm), ac6Bits(v.x, 30, 2, sgn, nrm)); break;
+    case 16: r.xyz = float3(ac6Bits(v.x, 0, 11, sgn, nrm), ac6Bits(v.x, 11, 11, sgn, nrm), ac6Bits(v.x, 22, 10, sgn, nrm)); break;
+    case 17: r.xyz = float3(ac6Bits(v.x, 0, 10, sgn, nrm), ac6Bits(v.x, 10, 11, sgn, nrm), ac6Bits(v.x, 21, 11, sgn, nrm)); break;
+    case 25: r.xy = float2(ac6Bits(v.x, 0, 16, sgn, nrm), ac6Bits(v.x, 16, 16, sgn, nrm)); break;
+    case 26: r = float4(ac6Bits(v.x, 0, 16, sgn, nrm), ac6Bits(v.x, 16, 16, sgn, nrm), ac6Bits(v.y, 0, 16, sgn, nrm), ac6Bits(v.y, 16, 16, sgn, nrm)); break;
+    case 31: r.xy = float2(f16tof32(v.x), f16tof32(v.x >> 16)); break;
+    case 32: r = float4(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y), f16tof32(v.y >> 16)); break;
+    case 33: r.x = sgn ? float(int(v.x)) : float(v.x); break;
+    case 34: r.xy = sgn ? float2(int2(v.xy)) : float2(v.xy); break;
+    case 35: r = sgn ? float4(int4(v)) : float4(v); break;
+    case 36: r.x = asfloat(v.x); break;
+    case 37: r.xy = asfloat(v.xy); break;
+    case 57: r.xyz = asfloat(v.xyz); break;
+    case 38: r = asfloat(v); break;
+    }
+    int e = int(info << 6) >> 26;  // bits 20-25
+    if (e != 0) r *= exp2(float(e));
+    float4 o;
+    for (uint i = 0; i < 4; i++)
+    {
+        uint s = (info >> (i * 3)) & 7;
+        o[i] = s < 4 ? r[s] : (s == 5 ? 1.0 : 0.0);
+    }
+    return o;
 }
 
 float4 tfetchTexcoord(uint swappedTexcoords, float4 value, uint semanticIndex)

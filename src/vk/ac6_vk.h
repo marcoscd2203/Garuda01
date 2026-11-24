@@ -34,7 +34,7 @@ void ProbeBase();
 // Tras cada draw del juego. Paso 9: encola también la instantánea del estado del dispositivo
 // (registros de contexto, constantes de fetch y ALU, shaders e índices).
 void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32_t count,
-            const uint8_t* base);
+            const uint8_t* base, int32_t base_vertex = 0);
 // D3DDevice_Clear: rectángulos D3DRECT (dirección del juego, 0 = todo), flags de Xbox 360
 // (1 << n = color n, 0x10 profundidad, 0x20 stencil), color D3DCOLOR (ARGB), z y stencil tal como
 // los pasa el juego.
@@ -44,7 +44,8 @@ void OnClear(uint32_t device, uint32_t rect_count, uint32_t rects, uint32_t flag
 // Resolve: r4=Flags, r5=pSourceRect, r6=pDestTexture, r10=pClearColor (D3DVECTOR4), f1=ClearZ,
 // ClearStencil en la pila del llamador (r1+0x5C). Flags 0x100 borra color, 0x200 profundidad.
 void OnResolve(uint32_t device, uint32_t flags, uint32_t source_rect, uint32_t dest_texture,
-               uint32_t clear_color, float z, uint32_t stencil, const uint8_t* base);
+               uint32_t dest_point, uint32_t dest_level, uint32_t dest_slice, uint32_t clear_color,
+               float z, uint32_t stencil, const uint8_t* base);
 // Fin de cuadro (frontera de cuadro del sistema gráfico; salta ~2 veces por cuadro del juego y
 // deja de contar en cuanto el juego llama a Swap).
 void OnFrameEnd();

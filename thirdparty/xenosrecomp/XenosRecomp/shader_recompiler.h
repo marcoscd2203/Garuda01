@@ -47,6 +47,12 @@ struct ShaderRecompiler : StringBuffer
         uint32_t instr, fetchInstr;
     };
     std::vector<VertexInput> vertexInputs;
+    // AC6Recomp: posición de cada vfetch, en el orden de g_VertexInfo.
+    std::vector<uint32_t> vertexFetches;
+    bool lastFetchIndirect = false, indexOverwritten = false;
+    size_t indexScan = 0;
+    void printShaderEnd();
+    bool hasColor0 = false;
     // AC6Recomp: constantes de fetch de textura que usa el shader (constIndex, dimensión).
     std::vector<std::pair<uint32_t, uint32_t>> textureFetches;
     std::unordered_map<uint32_t, uint32_t> inputLocations;  // (uso << 4 | índice) -> ubicación

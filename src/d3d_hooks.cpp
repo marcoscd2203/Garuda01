@@ -375,7 +375,7 @@ PPC_EXTERN_FUNC(__imp__rex_sub_821DEED0);  // quads en línea
 PPC_EXTERN_FUNC(__imp__rex_sub_821E10C8);  // SetTextureFetchConstant
 PPC_EXTERN_FUNC(__imp__rex_sub_821E2BB8);  // Resolve
 
-// D3DDevice_DrawIndexedVertices (0x821DEF18)
+// D3DDevice_DrawVertices (0x821DEF18): sin índices (r4 primitiva, r5 primer vértice, r6 vértices)
 PPC_FUNC_IMPL(rex_sub_821DEF18) {
     PPC_FUNC_PROLOGUE();
 
@@ -399,10 +399,10 @@ PPC_FUNC_IMPL(rex_sub_821DEF18) {
     ac6::d3dcensus::OnDraw(1, census_device, census_prim, index_count, base);
     ac6::native::OnGuestDraw(census_device, census_prim, true, start, index_count, base);
     ac6::native::ShadowOnDraw(census_device, base);
-    ac6::vk::OnDraw(census_device, census_prim, true, start, index_count, base);
+    ac6::vk::OnDraw(census_device, census_prim, false, start, index_count, base);
 }
 
-// D3DDevice_DrawIndexedVertices_Shared (0x821DF300)
+// D3DDevice_DrawIndexedVertices (0x821DF300): r4 primitiva, r5 vértice base, r6 primer índice, r7 índices
 PPC_FUNC_IMPL(rex_sub_821DF300) {
     PPC_FUNC_PROLOGUE();
 
@@ -422,11 +422,12 @@ PPC_FUNC_IMPL(rex_sub_821DF300) {
     }
 
     const uint32_t census_device = ctx.r3.u32, census_prim = ctx.r4.u32, start = ctx.r6.u32;
+    const int32_t base_vertex = ctx.r5.s32;
     __imp__rex_sub_821DF300(ctx, base);
     ac6::d3dcensus::OnDraw(2, census_device, census_prim, index_count, base);
     ac6::native::OnGuestDraw(census_device, census_prim, true, start, index_count, base);
     ac6::native::ShadowOnDraw(census_device, base);
-    ac6::vk::OnDraw(census_device, census_prim, true, start, index_count, base);
+    ac6::vk::OnDraw(census_device, census_prim, true, start, index_count, base, base_vertex);
 }
 
 // D3DDevice_SetTexture (0x821DD0A8)
@@ -582,14 +583,16 @@ PPC_FUNC_IMPL(rex_sub_821E2BB8) {
 
     const uint32_t resolve_device = ctx.r3.u32, resolve_flags = ctx.r4.u32,
                    resolve_dest = ctx.r6.u32, resolve_rect = ctx.r5.u32,
-                   resolve_clear_color = ctx.r10.u32;
+                   resolve_point = ctx.r7.u32, resolve_level = ctx.r8.u32,
+                   resolve_slice = ctx.r9.u32, resolve_clear_color = ctx.r10.u32;
     const float resolve_z = static_cast<float>(ctx.f1.f64);
     // ClearStencil es el 9.º argumento entero: va en la pila del llamador (r1+0x5C).
     const uint32_t resolve_stencil = PPC_LOAD_U32(ctx.r1.u32 + 0x5C);
     __imp__rex_sub_821E2BB8(ctx, base);
     ac6::native::OnGuestResolve(resolve_device, resolve_flags, resolve_dest, base);
     ac6::native::ShadowOnResolve(resolve_device, resolve_flags, base);
-    ac6::vk::OnResolve(resolve_device, resolve_flags, resolve_rect, resolve_dest,
+    ac6::vk::OnResolve(resolve_device, resolve_flags, resolve_rect, resolve_dest, resolve_point,
+                       resolve_level, resolve_slice,
                        resolve_clear_color, resolve_z, resolve_stencil, base);
 }
 

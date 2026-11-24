@@ -73,6 +73,10 @@ REXCVAR_DEFINE_STRING(ac6_vk_capture, "", "AC6/Vulkan",
                       "Archivo de captura del renderer propio (vacío = sin captura; requiere modo sombra)");
 REXCVAR_DEFINE_DOUBLE(ac6_vk_capture_start, 60.0, "AC6/Vulkan",
                       "Segundos desde el arranque del renderer propio hasta que empieza la captura");
+REXCVAR_DEFINE_BOOL(ac6_vk_capture_flight, false, "AC6/Vulkan", "La captura espera a estar en vuelo");
+REXCVAR_DEFINE_STRING(ac6_vk_skip_ps, "", "AC6/Vulkan", "Depuración: no dibuja con este objeto de shader (hexadecimal)");
+REXCVAR_DEFINE_STRING(ac6_vk_replay_dump, "", "AC6/Vulkan",
+                      "Carpeta donde la reproducción vuelca los pasos del último cuadro (BMP)");
 REXCVAR_DEFINE_INT32(ac6_vk_capture_frames, 3, "AC6/Vulkan", "Cuadros que graba la captura");
 REXCVAR_DEFINE_BOOL(ac6_vk_capture_memory, true, "AC6/Vulkan",
                     "La captura incluye la memoria física del invitado (512 MB)");
@@ -122,6 +126,7 @@ enum StateWord : uint32_t {
   kStatePixelShader,   // objeto PS (+0x318C)
   kStateIndexBuffer,   // objeto de índices (+0x308C)
   kStateIndexAddress,  // dirección física de los índices (0 sin índices)
+  kStateIndex32,       // 1: índices de 32 bits
   kStateHeaderWords
 };
 constexpr uint32_t kStateRegs = kStateHeaderWords;  // registros de contexto (kRegBlocks)
@@ -145,7 +150,13 @@ struct Cmd {
   // Paso 8: color de borrado en coma flotante (D3DVECTOR4 de Resolve y BeginTiling: x=R, y=G,
   // z=B, w=A); si float_color es 0 se usa el D3DCOLOR empaquetado de `color`.
   float fcolor[4] = {};
+  // Constante de fetch de la textura de destino (Resolve) o del front buffer (Swap), leída en el
+  // gancho: el objeto puede cambiar (o no estar, en la reproducción) cuando se graba.
+  uint32_t fetch[6] = {};
+  int32_t dest_x = 0, dest_y = 0;      // Resolve: punto de destino
+  uint32_t dest_level = 0, dest_slice = 0;
   uint32_t float_color = 0;
+  int32_t base_vertex = 0;  // kDraw con índices: se suma a cada índice (VGT_INDX_OFFSET)
   // Paso 9 (kDraw): posición de la instantánea en el payload del lote y de las constantes ALU
   // si cambiaron desde el draw anterior (kNoPayload si no).
   uint32_t payload = kNoPayload, const_payload = kNoPayload;
@@ -156,7 +167,7 @@ static_assert(std::is_trivially_copyable_v<Cmd>);
 // Formato de captura (.ac6vk): cabecera, memoria física (si la hay) y los Cmd tal cual.
 struct CaptureHeader {
   char magic[8] = {'A', 'C', '6', 'V', 'K', 'C', 'A', 'P'};
-  uint32_t version = 5;  // 2: tipos del paso 7; 3: colores de borrado (paso 8); 4: estado (paso 9);
+  uint32_t version = 8;  // 2: tipos del paso 7; 3: colores de borrado (paso 8); 4: estado (paso 9);
                          // 5: bool y loop en la instantánea (paso 11)
   uint32_t cmd_size = sizeof(Cmd);
   uint32_t frames = 0;
@@ -178,6 +189,15 @@ uint32_t Swap32(uint32_t v) { return _byteswap_ulong(v); }
 uint32_t U32(const uint8_t* base, uint32_t a) {
   return rex::memory::load_and_swap<uint32_t>(base + a);
 }
+
+// Memoria del juego desde el hilo de grabación: las direcciones físicas (0xA0000000 en adelante)
+// se leen por la vista física, que también existe en la reproducción.
+rex::memory::Memory* g_memory = nullptr;
+const uint8_t* Guest(uint32_t a) {
+  if (a >= 0xA0000000u) return g_memory->physical_membase() + native::GpuPhysical(a);
+  return g_memory->virtual_membase() + a;
+}
+uint32_t G32(uint32_t a) { return rex::memory::load_and_swap<uint32_t>(Guest(a)); }
 
 SurfKey ReadKey(uint32_t object, bool depth, const uint8_t* base) {
   const uint32_t info = U32(base, object + native::kSurfaceInfo);
@@ -237,9 +257,12 @@ struct CaptureState {
   std::vector<Cmd> cmds;
   std::vector<uint32_t> payload;
   std::vector<uint8_t> memory;
+  // Memoria que cambió en cada cuadro capturado (los vértices dinámicos se escriben sobre la
+  // marcha): [orden donde empieza el cuadro][páginas][página, 4096 B]..., tras el payload.
+  std::vector<uint8_t> shadow, patches;
+  uint32_t frame_first_cmd = 0;
 };
 CaptureState g_cap;
-rex::memory::Memory* g_memory = nullptr;
 std::thread g_cap_writer;
 
 // Añade un trozo al payload y devuelve su posición.
@@ -292,7 +315,7 @@ struct Image {
   Cmd last_clear{CmdType::kClear};
   bool clear_depth = false, clear_stencil = false;
   // Resolve de profundidad: vista de la profundidad para leerla en un shader (se crea al usarla).
-  std::unique_ptr<plume::RenderTextureView> depth_view;
+  std::unique_ptr<plume::RenderTextureView> sampled_view;
 };
 
 struct FrameSlot {
@@ -320,7 +343,7 @@ struct FrameSlot {
 // 224) y compartidas (1024 B: índices de textura y sampler por ranura, y desde +512 g_Booleans,
 // g_SwappedTexcoords, g_HalfPixelOffset y g_AlphaThreshold; ver shader_common.h).
 constexpr uint32_t kConstRing = 16u << 20, kConstAlign = 256;
-constexpr uint32_t kVsConstBytes = 256 * 16, kPsConstBytes = 224 * 16, kSharedBytes = 1024;
+constexpr uint32_t kVsConstBytes = 256 * 16, kPsConstBytes = 224 * 16, kSharedBytes = 1312;
 struct DrawConstants {
   uint64_t vs = 0, ps = 0, shared = 0;  // direcciones de dispositivo (las constantes push)
 };
@@ -369,6 +392,7 @@ struct VertexAttribute {
   uint32_t location, binding, offset;  // offset en bytes
   plume::RenderFormat format;
   uint32_t usage = 0xFF;  // uso de D3D (0: posición)
+  uint32_t guest_format = 0;  // formato de vértice de Xenos
 };
 constexpr uint32_t kIndexRing = 32u << 20;
 constexpr uint32_t kVertexRing = 64u << 20;     // vértices dinámicos por cuadro
@@ -485,6 +509,13 @@ struct Renderer {
     plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
     uint64_t used_frame = 0;
     std::unique_ptr<plume::RenderFramebuffer> framebuffer;  // solo los de profundidad (se dibujan)
+    bool swap_rb = false;  // el resolve intercambia R y B (formato A8R8G8B8 de D3D)
+    // Vistas con otro swizzle que el natural: (swizzle, vista, descriptor).
+    struct SwizzleView {
+      uint32_t swizzle, descriptor;
+      std::unique_ptr<plume::RenderTextureView> view;
+    };
+    std::vector<SwizzleView> views;
   };
   std::unordered_map<uint32_t, Resolved> resolved;
   // Resolve de profundidad: pase propio que lee la muestra 0 y la escribe en R32_FLOAT.
@@ -494,7 +525,10 @@ struct Renderer {
     std::unique_ptr<plume::RenderPipelineLayout> layout;
     std::unique_ptr<plume::RenderDescriptorSet> set;  // una textura por imagen (por su índice)
     std::unique_ptr<plume::RenderPipeline> pipeline[2];
+    std::unique_ptr<plume::RenderPipelineLayout> transfer_layout;
   } depth_pass;
+  std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> transfer_pipelines;
+  std::unordered_map<uint32_t, std::unique_ptr<plume::RenderShader>> transfer_shaders;
   std::vector<std::pair<std::unique_ptr<plume::RenderFramebuffer>, uint64_t>> retired_framebuffers;
   uint64_t resolve_depth = 0;
   uint64_t resolve_copies = 0, resolve_skipped_depth = 0, resolve_bad_dest = 0, tex_from_resolve = 0;
@@ -517,6 +551,11 @@ struct Renderer {
   double last_dump = -1e9;
   std::unordered_map<uint64_t, uint32_t> sampler_index;
   std::vector<std::unique_ptr<plume::RenderSampler>> samplers;
+  std::array<uint32_t, 4 * 32> vertex_fetch{};  // dirección, bytes y zancada/desplazamiento de cada vfetch
+  uint32_t vertex_fetches = 0, rect_vertices = 0;
+  std::array<uint32_t, 32> vertex_info{}, texture_info{};  // g_VertexInfo y g_TextureInfo
+  uint32_t alpha_func = 0;
+  float alpha_ref = 0, color_scale = 1;
   std::array<uint32_t, 4 * 32> draw_tex{};  // índices 2D, 3D, cubo (32 cada uno) y samplers
   std::array<uint32_t, 4 * 32> last_tex{};
   uint64_t tex_sampled = 0, tex_uploaded_bytes = 0, tex_hashed_bytes = 0, tex_created = 0, tex_bad = 0,
@@ -647,52 +686,38 @@ Image* Lookup(Renderer& r, const SurfKey& k) {
 uint64_t g_surface_copies = 0, g_surface_skipped = 0;
 void ClearImage(Renderer& r, Image& img, const Cmd& c, bool clear_depth, bool clear_stencil);
 uint64_t g_surface_clears = 0;
-void CopySurface(Renderer& r, Image& dst, Image& src) {
-  const SurfKey &a = dst.key, &b = src.key;
-  // Origen recién borrado y sin dibujar: en la EDRAM solo hay el valor del borrado, así que basta
-  // con borrar el destino con el mismo valor (sirve entre formatos, pitch y MSAA distintos).
-  if (src.pending_clear && a.depth == b.depth && src.last_clear.rect_count == 0) {
+bool TransferTiles(Renderer& r, Image& dst, Image& src, const std::vector<uint32_t>& tiles);
+void CopySurface(Renderer& r, Image& dst, Image& src, const std::vector<uint32_t>& tiles) {
+  // Origen recién borrado y sin dibujar que cubre todo el destino: basta con borrarlo igual.
+  if (src.pending_clear && tiles.size() >= dst.tiles && dst.key.depth == src.key.depth &&
+      dst.format == src.format && src.last_clear.rect_count == 0) {
     Cmd whole = src.last_clear;
     ClearImage(r, dst, whole, src.clear_depth, src.clear_stencil);
-    dst.pending_clear = false;  // el destino se va a dibujar ahora
+    dst.pending_clear = false;
     ++g_surface_clears;
     return;
   }
-  if (a.depth != b.depth || dst.format != src.format || a.samples != b.samples || a.pitch != b.pitch) {
-    static std::set<std::string> s_logged;
-    if (s_logged.size() < 16 && s_logged.insert(Describe(a) + "<-" + Describe(b)).second)
-      REXLOG_WARN("AC6 VK copia entre superficies sin hacer: {} <- {}", Describe(a), Describe(b));
-    ++g_surface_skipped;
-    return;
+  if (TransferTiles(r, dst, src, tiles)) ++g_surface_copies;
+  else ++g_surface_skipped;
+}
+
+// La superficie pasa a ser dueña de sus bloques; `sources` recibe los de otras superficies.
+void TakeTiles(Renderer& r, Image& img, std::map<uint32_t, std::vector<uint32_t>>* sources) {
+  for (uint32_t t = 0; t < img.tiles; ++t) {
+    uint32_t& o = r.owner[(img.key.base + t) % kEdramTiles];
+    if (o != img.index && o != ~0u && o < r.images.size()) {
+      if (sources) (*sources)[o].push_back(t);
+      if (r.images[o]) r.images[o]->owns_all = false;
+    }
+    o = img.index;
   }
-  const uint32_t sx = a.samples >= 2 ? 2 : 1, sy = a.samples >= 1 ? 2 : 1;
-  const int32_t per_row = int32_t((a.pitch * sx * (Is64bpp(a) ? 2 : 1) + 79) / 80);
-  const int32_t delta = int32_t(b.base) - int32_t(a.base);
-  if (per_row <= 0 || delta % per_row) {
-    ++g_surface_skipped;
-    return;
-  }
-  // Filas de píxeles (sin escalar) de dst donde empieza src.
-  const int32_t offset = delta / per_row * int32_t(16 / sy);
-  const double scale = Scale();
-  const int32_t y0 = std::max(0, offset), y1 = std::min<int32_t>(int32_t(a.height), offset + int32_t(b.height));
-  if (y1 <= y0) return;
-  const int32_t dy0 = int32_t(std::lround(y0 * scale)), dy1 = std::min<int32_t>(int32_t(dst.height), int32_t(std::lround(y1 * scale)));
-  const int32_t sy0 = int32_t(std::lround((y0 - offset) * scale));
-  const int32_t rows = std::min(dy1 - dy0, int32_t(src.height) - sy0);
-  const int32_t width = int32_t(std::min(dst.width, src.width));
-  if (rows <= 0 || width <= 0) return;
-  Transition(r, src, plume::RenderTextureLayout::COPY_SOURCE);
-  Transition(r, dst, plume::RenderTextureLayout::COPY_DEST);
-  const plume::RenderBox box(0, sy0, width, sy0 + rows);
-  r.List().copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(dst.texture.get()),
-                             plume::RenderTextureCopyLocation::Subresource(src.texture.get()), 0,
-                             uint32_t(dy0), 0, &box);
-  ++g_surface_copies;
+  img.owns_all = true;
 }
 
 // Dibujo en una superficie: si sus bloques de EDRAM los escribió otra, se trae ese contenido (una
 // copia por origen, paso 16), salvo que se haya borrado antes.
+bool PrepareDepthPass(Renderer& r);
+void TraceEvent(Renderer& r, const std::string& what);
 void ModelWrite(Renderer& r, Image& img) {
   // La superficie del tiling a tamaño completo no cabe en la EDRAM: su contenido sale por los
   // Resolve, no por los bloques que comparte con otras.
@@ -705,21 +730,246 @@ void ModelWrite(Renderer& r, Image& img) {
     img.pending_clear = false;
     return;
   }
-  std::map<uint32_t, uint32_t> sources;
-  for (uint32_t t = 0; t < img.tiles; ++t) {
-    uint32_t& o = r.owner[(img.key.base + t) % kEdramTiles];
-    if (o != img.index && o != ~0u) ++sources[o];
-    o = img.index;
-  }
-  for (const auto& [o, n] : sources)
-    if (o < r.images.size() && r.images[o]) r.images[o]->owns_all = false;
-  img.owns_all = true;
+  std::map<uint32_t, std::vector<uint32_t>> sources;
+  TakeTiles(r, img, &sources);
   if (img.pending_clear) r.copies_saved += sources.size();
   else r.copies += sources.size();
   if (!img.pending_clear && r.recording)
-    for (const auto& [o, n] : sources)
-      if (o < r.images.size() && r.images[o]) CopySurface(r, img, *r.images[o]);
+    for (const auto& [o, tiles] : sources)
+      if (r.images[o]) CopySurface(r, img, *r.images[o], tiles);
   img.pending_clear = false;
+}
+
+// Lectura de una superficie (resolve): trae lo que otras hayan escrito en sus bloques.
+void ModelRead(Renderer& r, Image& img) {
+  if (img.owns_all || r.tiled_keys.count(img.key)) return;
+  const bool pending = img.pending_clear;
+  img.pending_clear = false;
+  ModelWrite(r, img);
+  img.pending_clear = pending;
+}
+
+// Formato de EDRAM para las transferencias: 8888 (0), 2_10_10_10 (2), 16_16 float (6), 32 float
+// (14), D24S8 (100), D24FS8 (101); ~0u sin soportar.
+uint32_t TransferKind(const SurfKey& k) {
+  if (k.depth) return 100 + (k.format & 1);
+  switch (k.format) {
+    case 0: case 1: return 0;
+    case 2: case 10: return 2;
+    case 3: case 12: return 3;
+    case 4: return 4;
+    case 6: return 6;
+    case 14: return 14;
+    case 5: return 5;
+    case 7: return 7;
+    case 15: return 15;
+    default: return ~0u;
+  }
+}
+
+const char kTransferHlsl[] = R"(
+struct P { uint index; uint dp; uint sp; int delta; uint dms; uint sms; uint dk; uint sk; float scale; };
+[[vk::push_constant]] P g_P;
+#if SRC_MS
+[[vk::binding(0, 0)]] Texture2DMS<float4> g_Src[] : register(t0, space0);
+#else
+[[vk::binding(0, 0)]] Texture2D<float4> g_Src[] : register(t0, space0);
+#endif
+uint To20e4(float f) {
+  f = saturate(f * 0.5) * 2.0;
+  uint u = asuint(f);
+  if (f >= 1.99999988) return 0xFFFFFF;
+  if (u < 0x38800000) {
+    uint shift = min(113 - (u >> 23), 24);
+    u = (0x800000 | (u & 0x7FFFFF)) >> shift;
+  } else u += 0xC8000000;
+  return ((u + 3 + ((u >> 3) & 1)) >> 3) & 0xFFFFFF;
+}
+float From20e4(uint v) {
+  uint e = v >> 20, m = v & 0xFFFFF;
+  return e == 0 ? float(m) * exp2(-34.0) : (1.0 + float(m) / 1048576.0) * exp2(float(e) - 15.0);
+}
+uint U(float v, float m) { return uint(saturate(v) * m + 0.5); }
+uint Pack(float4 c, uint k) {
+  if (k == 0) return U(c.r, 255) | U(c.g, 255) << 8 | U(c.b, 255) << 16 | U(c.a, 255) << 24;
+  if (k == 2) return U(c.r, 1023) | U(c.g, 1023) << 10 | U(c.b, 1023) << 20 | U(c.a, 3) << 30;
+  if (k == 4) return (uint(int(clamp(c.r, -1, 1) * 32767)) & 0xFFFF) | uint(int(clamp(c.g, -1, 1) * 32767)) << 16;
+  if (k == 6) return f32tof16(c.r) | f32tof16(c.g) << 16;
+  if (k == 14) return asuint(c.r);
+  if (k == 100) return U(c.r, 16777215.0) << 8;
+  if (k == 101) return To20e4(c.r) << 8;
+  return 0;
+}
+float4 Unpack(uint u, uint k) {
+  if (k == 0) return float4(u & 255, (u >> 8) & 255, (u >> 16) & 255, u >> 24) / 255.0;
+  if (k == 2) return float4((u & 1023) / 1023.0, ((u >> 10) & 1023) / 1023.0, ((u >> 20) & 1023) / 1023.0, (u >> 30) / 3.0);
+  if (k == 4) return float4(int(u << 16) >> 16, int(u) >> 16, 0, 0) / 32767.0;
+  if (k == 6) return float4(f16tof32(u), f16tof32(u >> 16), 0, 0);
+  if (k == 14) return asfloat(u);
+  if (k == 100) return float(u >> 8) / 16777215.0;
+  if (k == 101) return From20e4(u >> 8);
+  return 0;
+}
+#if DST_DEPTH
+float main(float4 pos : SV_Position
+#else
+float4 main(float4 pos : SV_Position
+#endif
+#if DST_MS
+  , uint s : SV_SampleIndex
+#endif
+#if DST_DEPTH
+  ) : SV_Depth {
+#else
+  ) : SV_Target {
+#endif
+#if !DST_MS
+  uint s = 0;
+#endif
+  float2 g = floor(pos.xy) / g_P.scale;
+  uint2 gp = uint2(g);
+  float2 fr = g - float2(gp);
+  uint2 q = gp;
+  if (g_P.dms == 1) q.y = gp.y * 2 + (s ^ 1);
+  else if (g_P.dms == 2) q = gp * 2 + uint2(s & 1, s >> 1);
+  uint2 tile = q / uint2(80, 16), in_tile = q % uint2(80, 16);
+  if ((g_P.dk >= 100) != (g_P.sk >= 100)) in_tile.x = (in_tile.x + 40) % 80;
+  uint t = uint(int(tile.y * g_P.dp + tile.x) + g_P.delta) & 2047;
+  uint2 o = uint2(t % g_P.sp, t / g_P.sp) * uint2(80, 16) + in_tile;
+  uint2 sp = o;
+  uint ss = 0;
+  if (g_P.sms == 1) { sp.y = o.y >> 1; ss = (o.y & 1) ^ 1; }
+  else if (g_P.sms == 2) { sp = o >> 1; ss = (o.x & 1) | ((o.y & 1) << 1); }
+  int2 at = int2((float2(sp) + fr) * g_P.scale + 0.001);
+  uint w, h;
+#if SRC_MS
+  uint n;
+  g_Src[g_P.index].GetDimensions(w, h, n);
+  if (at.x >= int(w) || at.y >= int(h)) discard;
+  float4 c = g_Src[g_P.index].Load(at, ss);
+#else
+  g_Src[g_P.index].GetDimensions(w, h);
+  if (at.x >= int(w) || at.y >= int(h)) discard;
+  float4 c = g_Src[g_P.index].Load(int3(at, 0));
+#endif
+  if (g_P.dk != g_P.sk) c = Unpack(Pack(c, g_P.sk), g_P.dk);
+#if DST_DEPTH
+  return c.r;
+#else
+  return c;
+#endif
+}
+)";
+
+// Trae a `dst` los bloques `tiles` (relativos a su base) cuyo contenido escribió `src`, con la
+// disposición de muestras de la EDRAM: sirve entre MSAA, pitch y formatos de 32 bits distintos. El
+// stencil no se transfiere.
+bool TransferTiles(Renderer& r, Image& dst, Image& src, const std::vector<uint32_t>& tiles) {
+  auto& p = r.depth_pass;
+  if (!PrepareDepthPass(r) || dst.index >= kMaxImages || src.index >= kMaxImages) return false;
+  const uint32_t dk = TransferKind(dst.key), sk = TransferKind(src.key);
+  const bool raw = dk == sk || (dst.key.depth && src.key.depth);
+  auto packable = [](uint32_t k) { return k == 0 || k == 2 || k == 4 || k == 6 || k == 14 || k >= 100; };
+  if (dk == ~0u || sk == ~0u || Is64bpp(dst.key) != Is64bpp(src.key) || (!raw && (!packable(dk) || !packable(sk)))) {
+    static std::set<std::string> s_logged;
+    if (s_logged.size() < 16 && s_logged.insert(Describe(dst.key) + "<-" + Describe(src.key)).second)
+      REXLOG_WARN("AC6 VK transferencia de EDRAM sin hacer: {} <- {}", Describe(dst.key), Describe(src.key));
+    return false;
+  }
+  if (!src.sampled_view) {
+    src.sampled_view = src.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(src.format));
+    if (!src.sampled_view) return false;
+    p.set->setTexture(src.index, src.texture.get(), plume::RenderTextureLayout::SHADER_READ, src.sampled_view.get());
+  }
+  const bool dms = dst.key.samples != 0, sms = src.key.samples != 0;
+  const uint64_t key = uint64_t(dst.format) | (uint64_t(dst.key.samples) << 16) | (uint64_t(sms) << 24) |
+                       (uint64_t(dst.key.depth) << 25);
+  auto& pipeline = r.transfer_pipelines[key];
+  if (!pipeline) {
+    auto& ps = r.transfer_shaders[(dms ? 1u : 0u) | (sms ? 2u : 0u) | (dst.key.depth ? 4u : 0u)];
+    if (!ps) {
+      std::vector<uint32_t> spirv;
+      std::string errors;
+      const std::string src_text = fmt::format("#define DST_MS {}\n#define SRC_MS {}\n#define DST_DEPTH {}\n", int(dms),
+                                               int(sms), int(dst.key.depth)) + kTransferHlsl;
+      if (!shaders::CompileHlsl(src_text, true, spirv, errors)) {
+        REXLOG_ERROR("AC6 VK transferencia: no compila el shader: {}", errors);
+        return false;
+      }
+      ps = r.device->createShader(spirv.data(), spirv.size() * 4, "main", plume::RenderShaderFormat::SPIRV);
+    }
+    plume::RenderGraphicsPipelineDesc d;
+    d.pipelineLayout = p.transfer_layout.get();
+    d.vertexShader = p.vs.get();
+    d.pixelShader = ps.get();
+    d.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+    d.cullMode = plume::RenderCullMode::NONE;
+    d.multisampling = plume::RenderMultisampling(plume::RenderSampleCounts(1u << dst.key.samples));
+    if (dst.key.depth) {
+      d.depthTargetFormat = dst.format;
+      d.depthEnabled = true;
+      d.depthWriteEnabled = true;
+      d.depthFunction = plume::RenderComparisonFunction::ALWAYS;
+    } else {
+      d.renderTargetCount = 1;
+      d.renderTargetFormat[0] = dst.format;
+      d.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+    }
+    pipeline = r.device->createGraphicsPipeline(d);
+    if (!pipeline) return false;
+  }
+  if (r.trace) TraceEvent(r, fmt::format("TRANSFERENCIA {} <- {} ({} de {} bloques)", Describe(dst.key), Describe(src.key), tiles.size(), dst.tiles));
+  auto tile_pitch = [](const SurfKey& k) {
+    return std::max(1u, (k.pitch * (k.samples >= 2 ? 2 : 1) * (Is64bpp(k) ? 2 : 1) + 79) / 80);
+  };
+  struct Push { uint32_t index, dp, sp; int32_t delta; uint32_t dms, sms, dk, sk; float scale; };
+  const Push push{src.index, tile_pitch(dst.key), tile_pitch(src.key), int32_t(dst.key.base) - int32_t(src.key.base),
+                  dst.key.samples, src.key.samples, raw ? dk : dk, raw ? dk : sk, float(Scale())};
+  plume::RenderCommandList& list = r.List();
+  Transition(r, src, plume::RenderTextureLayout::SHADER_READ);
+  Transition(r, dst, dst.key.depth ? plume::RenderTextureLayout::DEPTH_WRITE : plume::RenderTextureLayout::COLOR_WRITE);
+  list.setFramebuffer(dst.framebuffer.get());
+  r.current_fb = dst.framebuffer.get();
+  list.setViewports(plume::RenderViewport(0, 0, float(dst.width), float(dst.height)));
+  r.current_viewport.fill(-1.0f);
+  r.current_scissor.fill(-1);
+  list.setPipeline(pipeline.get());
+  r.current_pipeline = pipeline.get();
+  list.setGraphicsPipelineLayout(p.transfer_layout.get());
+  list.setGraphicsDescriptorSet(p.set.get(), 0);
+  r.sets_bound = false;
+  list.setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  // Un triángulo por tramo de bloques: filas completas seguidas, o trozos de fila.
+  const uint32_t mx = dst.key.samples >= 2 ? 2 : 1, my = dst.key.samples >= 1 ? 2 : 1;
+  const double tw = 80.0 / mx / (Is64bpp(dst.key) ? 2 : 1) * Scale(), th = 16.0 / my * Scale();
+  auto draw = [&](uint32_t x0, uint32_t x1, uint32_t y0, uint32_t y1) {
+    const plume::RenderRect rc(std::min(int32_t(std::lround(x0 * tw)), int32_t(dst.width)),
+                               std::min(int32_t(std::lround(y0 * th)), int32_t(dst.height)),
+                               std::min(int32_t(std::lround(x1 * tw)), int32_t(dst.width)),
+                               std::min(int32_t(std::lround(y1 * th)), int32_t(dst.height)));
+    if (rc.right <= rc.left || rc.bottom <= rc.top) return;
+    list.setScissors(rc);
+    list.drawInstanced(3, 1, 0, 0);
+  };
+  const uint32_t pitch = push.dp;
+  size_t i = 0;
+  while (i < tiles.size()) {
+    size_t j = i + 1;
+    while (j < tiles.size() && tiles[j] == tiles[j - 1] + 1) ++j;
+    uint32_t a = tiles[i], b = tiles[j - 1] + 1;  // tramo [a, b)
+    if (a % pitch) {
+      const uint32_t e = std::min(b, (a / pitch + 1) * pitch);
+      draw(a % pitch, a % pitch + (e - a), a / pitch, a / pitch + 1);
+      a = e;
+    }
+    if (a < b && b / pitch > a / pitch) {
+      draw(0, pitch, a / pitch, b / pitch);
+      a = b / pitch * pitch;
+    }
+    if (a < b) draw(0, b - a, a / pitch, a / pitch + 1);
+    i = j;
+  }
+  return true;
 }
 
 // Espera a que termine el envío de una ranura y anota su tiempo de GPU.
@@ -873,7 +1123,7 @@ void RequestDump(Renderer& r, const Cmd& c) {
   if (t < 0 || t - r.last_dump < every) return;
   uint32_t words[6];
   for (uint32_t i = 0; i < 6; ++i)
-    words[i] = rex::memory::load_and_swap<uint32_t>(g_memory->virtual_membase() + c.a + 0x1C + 4 * i);
+    words[i] = c.fetch[i];
   rex::graphics::xenos::xe_gpu_texture_fetch_t f;
   std::memcpy(&f, words, sizeof(f));
   const auto it = r.resolved.find((uint32_t(f.base_address) << 12) & 0x1FFFFFFFu);
@@ -996,6 +1246,8 @@ void ClearImage(Renderer& r, Image& img, const Cmd& c, bool clear_depth, bool cl
     if (rc.right > rc.left && rc.bottom > rc.top) rects[n++] = rc;
   }
   if (c.rect_count && !n) return;  // todos los rectángulos vacíos
+  if (n) ModelWrite(r, img);  // parcial: lo demás sigue siendo lo que había
+  else if (!r.tiled_keys.count(img.key)) TakeTiles(r, img, nullptr);
   plume::RenderCommandList& list = r.List();
   Transition(r, img, img.key.depth ? plume::RenderTextureLayout::DEPTH_WRITE
                                    : plume::RenderTextureLayout::COLOR_WRITE);
@@ -1181,14 +1433,14 @@ bool PrepareDepthPass(Renderer& r) {
       "}\n";
   static const char* kPs[2] = {
       "[[vk::binding(0, 0)]] Texture2D<float> g_Depth[] : register(t0, space0);\n"
-      "struct P { uint index; }; [[vk::push_constant]] P g_P;\n"
+      "struct P { uint index; int x; int y; }; [[vk::push_constant]] P g_P;\n"
       "float main(float4 pos : SV_Position) : SV_Target {\n"
-      "  return g_Depth[g_P.index].Load(int3(pos.xy, 0));\n"
+      "  return g_Depth[g_P.index].Load(int3(int2(pos.xy) + int2(g_P.x, g_P.y), 0));\n"
       "}\n",
       "[[vk::binding(0, 0)]] Texture2DMS<float> g_Depth[] : register(t0, space0);\n"
-      "struct P { uint index; }; [[vk::push_constant]] P g_P;\n"
+      "struct P { uint index; int x; int y; }; [[vk::push_constant]] P g_P;\n"
       "float main(float4 pos : SV_Position) : SV_Target {\n"
-      "  return g_Depth[g_P.index].Load(int2(pos.xy), 0);\n"
+      "  return g_Depth[g_P.index].Load(int2(pos.xy) + int2(g_P.x, g_P.y), 0);\n"
       "}\n"};
   std::vector<uint32_t> spirv;
   std::string errors;
@@ -1207,9 +1459,11 @@ bool PrepareDepthPass(Renderer& r) {
   const plume::RenderDescriptorRange range(plume::RenderDescriptorRangeType::TEXTURE, 0, kMaxImages);
   const plume::RenderDescriptorSetDesc set_desc(&range, 1, true, kMaxImages);
   p.set = r.device->createDescriptorSet(set_desc);
-  const plume::RenderPushConstantRange push(0, 0, 0, 4, plume::RenderShaderStageFlag::PIXEL);
+  const plume::RenderPushConstantRange push(0, 0, 0, 12, plume::RenderShaderStageFlag::PIXEL);
   p.layout = r.device->createPipelineLayout(plume::RenderPipelineLayoutDesc(&push, 1, &set_desc, 1, false, true));
-  if (!p.set || !p.layout) return false;
+  const plume::RenderPushConstantRange transfer_push(0, 0, 0, 36, plume::RenderShaderStageFlag::PIXEL);
+  p.transfer_layout = r.device->createPipelineLayout(plume::RenderPipelineLayoutDesc(&transfer_push, 1, &set_desc, 1, false, true));
+  if (!p.set || !p.layout || !p.transfer_layout) return false;
   for (uint32_t ms = 0; ms < 2; ++ms) {
     plume::RenderGraphicsPipelineDesc d;
     d.pipelineLayout = p.layout.get();
@@ -1228,15 +1482,66 @@ bool PrepareDepthPass(Renderer& r) {
   return true;
 }
 
+// Retira la textura de un destino de resolve y sus vistas.
+void RetireResolved(Renderer& r, Renderer::Resolved& d) {
+  for (auto& v : d.views) r.retired_textures.push_back({nullptr, std::move(v.view), v.descriptor, 0, r.frame_number});
+  d.views.clear();
+  if (d.framebuffer) r.retired_framebuffers.emplace_back(std::move(d.framebuffer), r.frame_number);
+  if (d.texture) r.retired_textures.push_back({std::move(d.texture), std::move(d.view), d.descriptor, 0, r.frame_number});
+  d.descriptor = 0;
+}
+
+// Descriptor de un destino de resolve con el swizzle de la constante de fetch que lo lee. Si el
+// resolve intercambia R y B, la imagen guarda el orden del render y el swizzle se deshace aquí.
+uint32_t ResolvedView(Renderer& r, Renderer::Resolved& d, uint32_t sw) {
+  const bool single = d.format == plume::RenderFormat::R32_FLOAT;
+  uint32_t eff = 0;
+  for (uint32_t k = 0; k < 4; ++k) {
+    uint32_t c = (sw >> (3 * k)) & 7;
+    if (single) c = c < 4 ? 0 : c;
+    else if (d.swap_rb && c == 0) c = 2;
+    else if (d.swap_rb && c == 2) c = 0;
+    eff |= c << (3 * k);
+  }
+  if (eff == (0u | 1u << 3 | 2u << 6 | 3u << 9)) return d.descriptor;
+  for (const auto& v : d.views)
+    if (v.swizzle == eff) return v.descriptor;
+  if (r.free_descriptors[0].empty()) return d.descriptor;
+  auto vd = plume::RenderTextureViewDesc::Texture2D(d.format);
+  vd.componentMapping = plume::RenderComponentMapping(SwizzleOf(eff), SwizzleOf(eff >> 3), SwizzleOf(eff >> 6),
+                                                      SwizzleOf(eff >> 9));
+  auto view = d.texture->createTextureView(vd);
+  if (!view) return d.descriptor;
+  const uint32_t descriptor = r.free_descriptors[0].back();
+  r.free_descriptors[0].pop_back();
+  r.sets[0]->setTexture(descriptor, d.texture.get(), plume::RenderTextureLayout::SHADER_READ, view.get());
+  d.views.push_back({eff, descriptor, std::move(view)});
+  return descriptor;
+}
+
+// Zona que copia un Resolve, en píxeles del juego: rectángulo de origen y punto de destino.
+struct ResolveArea { int32_t sx, sy, dx, dy, w, h; };
+ResolveArea AreaOf(const Cmd& c, const Image& src, uint32_t dw, uint32_t dh) {
+  ResolveArea a{0, 0, c.dest_x, c.dest_y, int32_t(src.key.pitch), int32_t(src.key.height)};
+  if (c.rect_count) {
+    a.sx = std::max(0, c.rects[0][0]);
+    a.sy = std::max(0, c.rects[0][1]);
+    a.w = std::min<int32_t>(c.rects[0][2], int32_t(src.key.pitch)) - a.sx;
+    a.h = std::min<int32_t>(c.rects[0][3], int32_t(src.key.height)) - a.sy;
+  }
+  a.w = std::min(a.w, int32_t(dw) - a.dx);
+  a.h = std::min(a.h, int32_t(dh) - a.dy);
+  return a;
+}
+
 // Resolve de la profundidad a la textura del juego (la muestra 0, como valor en R32_FLOAT; los
 // shaders de AC6 la leen como k_24_8 en .x).
 bool ResolveDepth(Renderer& r, const Cmd& c) {
   if (!(c.mask & 0x10) || !PrepareDepthPass(r)) return false;
   Image* src = Lookup(r, c.keys[4]);
   if (!src || !src->texture || src->index >= kMaxImages) return false;
-  const uint8_t* vbase = g_memory->virtual_membase();
   uint32_t words[6];
-  for (uint32_t i = 0; i < 6; ++i) words[i] = rex::memory::load_and_swap<uint32_t>(vbase + c.a + 0x1C + 4 * i);
+  for (uint32_t i = 0; i < 6; ++i) words[i] = c.fetch[i];
   rex::graphics::xenos::xe_gpu_texture_fetch_t f;
   std::memcpy(&f, words, sizeof(f));
   const uint32_t base = (uint32_t(f.base_address) << 12) & 0x1FFFFFFFu;
@@ -1245,28 +1550,29 @@ bool ResolveDepth(Renderer& r, const Cmd& c) {
     return true;
   }
   auto& p = r.depth_pass;
-  if (!src->depth_view) {
-    src->depth_view = src->texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(src->format));
-    if (!src->depth_view) return false;
-    p.set->setTexture(src->index, src->texture.get(), plume::RenderTextureLayout::SHADER_READ, src->depth_view.get());
+  if (!src->sampled_view) {
+    src->sampled_view = src->texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(src->format));
+    if (!src->sampled_view) return false;
+    p.set->setTexture(src->index, src->texture.get(), plume::RenderTextureLayout::SHADER_READ, src->sampled_view.get());
   }
   auto& d = r.resolved[base];
   d.used_frame = r.frame_number;
   constexpr auto kFormat = plume::RenderFormat::R32_FLOAT;
-  if (!d.texture || d.width != src->width || d.height != src->height || d.format != kFormat) {
-    if (d.texture) {
-      r.retired_textures.push_back({std::move(d.texture), std::move(d.view), d.descriptor, 0, r.frame_number});
-      d.descriptor = 0;
-    }
-    if (d.framebuffer) r.retired_framebuffers.emplace_back(std::move(d.framebuffer), r.frame_number);
+  const uint32_t gw = f.size_2d.width + 1, gh = f.size_2d.height + 1;
+  const uint32_t dw = std::max(1u, uint32_t(std::lround(gw * Scale()))), dh = std::max(1u, uint32_t(std::lround(gh * Scale())));
+  const ResolveArea area = AreaOf(c, *src, gw, gh);
+  if (area.w <= 0 || area.h <= 0) return true;
+  if (!d.texture || d.width != dw || d.height != dh || d.format != kFormat) {
+    RetireResolved(r, d);
     if (r.free_descriptors[0].empty()) return true;
-    d.texture = r.device->createTexture(plume::RenderTextureDesc::ColorTarget(src->width, src->height, kFormat));
+    d.swap_rb = false;
+    d.texture = r.device->createTexture(plume::RenderTextureDesc::ColorTarget(dw, dh, kFormat));
     if (!d.texture) return true;
     d.view = d.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(kFormat));
     const plume::RenderTexture* attachments[1] = {d.texture.get()};
     d.framebuffer = r.device->createFramebuffer(plume::RenderFramebufferDesc(attachments, 1, nullptr));
-    d.width = src->width;
-    d.height = src->height;
+    d.width = dw;
+    d.height = dh;
     d.format = kFormat;
     d.descriptor = r.free_descriptors[0].back();
     r.free_descriptors[0].pop_back();
@@ -1274,13 +1580,17 @@ bool ResolveDepth(Renderer& r, const Cmd& c) {
   }
   if (!d.framebuffer) return true;
   plume::RenderCommandList& list = r.List();
+  ModelRead(r, *src);
   Transition(r, *src, plume::RenderTextureLayout::SHADER_READ);
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(d.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
   list.setFramebuffer(d.framebuffer.get());
   r.current_fb = d.framebuffer.get();
   list.setViewports(plume::RenderViewport(0, 0, float(d.width), float(d.height)));
-  list.setScissors(plume::RenderRect(0, 0, int32_t(d.width), int32_t(d.height)));
+  const double sc = Scale();
+  const int32_t dx0 = int32_t(std::lround(area.dx * sc)), dy0 = int32_t(std::lround(area.dy * sc));
+  list.setScissors(plume::RenderRect(dx0, dy0, int32_t(std::lround((area.dx + area.w) * sc)),
+                                     int32_t(std::lround((area.dy + area.h) * sc))));
   r.current_viewport.fill(-1.0f);
   r.current_scissor.fill(-1);
   const uint32_t ms = src->key.samples != 0 ? 1 : 0;
@@ -1289,8 +1599,9 @@ bool ResolveDepth(Renderer& r, const Cmd& c) {
   list.setGraphicsPipelineLayout(p.layout.get());
   list.setGraphicsDescriptorSet(p.set.get(), 0);
   r.sets_bound = false;  // el siguiente draw vuelve a enlazar el layout y los conjuntos del juego
-  const uint32_t index = src->index;
-  list.setGraphicsPushConstants(0, &index, 0, 4);
+  const int32_t push[3] = {int32_t(src->index), int32_t(std::lround(area.sx * sc)) - dx0,
+                           int32_t(std::lround(area.sy * sc)) - dy0};
+  list.setGraphicsPushConstants(0, push, 0, sizeof(push));
   list.drawInstanced(3, 1, 0, 0);
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(d.texture.get(), plume::RenderTextureLayout::SHADER_READ));
@@ -1313,9 +1624,8 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
   Image* src = Lookup(r, c.keys[c.flags & 3]);
   if (!src) src = Lookup(r, c.keys[0]);
   if (!src) return;
-  const uint8_t* vbase = g_memory->virtual_membase();
   uint32_t words[6];
-  for (uint32_t i = 0; i < 6; ++i) words[i] = rex::memory::load_and_swap<uint32_t>(vbase + c.a + 0x1C + 4 * i);
+  for (uint32_t i = 0; i < 6; ++i) words[i] = c.fetch[i];
   rex::graphics::xenos::xe_gpu_texture_fetch_t f;
   std::memcpy(&f, words, sizeof(f));
   const uint32_t base = (uint32_t(f.base_address) << 12) & 0x1FFFFFFFu;  // física, como en la GPU
@@ -1330,32 +1640,52 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
     ++r.resolve_bad_dest;
     return;
   }
+  if (c.dest_level) return;  // solo el nivel base
   auto& d = r.resolved[base];
   d.used_frame = r.frame_number;
-  if (!d.texture || d.width != src->width || d.height != src->height || d.format != src->format) {
-    if (d.texture) {
-      r.retired_textures.push_back({std::move(d.texture), std::move(d.view), d.descriptor, 0, r.frame_number});
-      d.descriptor = 0;
-    }
+  const uint32_t gw = f.size_2d.width + 1, gh = f.size_2d.height + 1;
+  const double sc = Scale();
+  const uint32_t dw = std::max(1u, uint32_t(std::lround(gw * sc))), dh = std::max(1u, uint32_t(std::lround(gh * sc)));
+  const ResolveArea area = AreaOf(c, *src, gw, gh);
+  if (area.w <= 0 || area.h <= 0) return;
+  if (!d.texture || d.width != dw || d.height != dh || d.format != src->format) {
+    RetireResolved(r, d);
     if (r.free_descriptors[0].empty()) return;
-    d.texture = r.device->createTexture(plume::RenderTextureDesc::Texture2D(src->width, src->height, 1, src->format));
+    d.texture = r.device->createTexture(plume::RenderTextureDesc::Texture2D(dw, dh, 1, src->format));
     if (!d.texture) return;
     d.view = d.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(src->format));
-    d.width = src->width;
-    d.height = src->height;
+    d.width = dw;
+    d.height = dh;
     d.format = src->format;
     d.descriptor = r.free_descriptors[0].back();
     r.free_descriptors[0].pop_back();
     r.sets[0]->setTexture(d.descriptor, d.texture.get(), plume::RenderTextureLayout::SHADER_READ, d.view.get());
   }
+  {
+    const uint32_t sw = (f.dword_3 >> 1) & 0xFFF;
+    d.swap_rb = (sw & 7) == 2 && ((sw >> 6) & 7) == 0;
+  }
   plume::RenderCommandList& list = r.List();
+  ModelRead(r, *src);
   const bool msaa = src->key.samples != 0;
+  const int32_t sx0 = int32_t(std::lround(area.sx * sc)), sy0 = int32_t(std::lround(area.sy * sc));
+  const int32_t dx0 = int32_t(std::lround(area.dx * sc)), dy0 = int32_t(std::lround(area.dy * sc));
+  const int32_t w = std::min({int32_t(std::lround(area.w * sc)), int32_t(src->width) - sx0, int32_t(dw) - dx0});
+  const int32_t h = std::min({int32_t(std::lround(area.h * sc)), int32_t(src->height) - sy0, int32_t(dh) - dy0});
+  if (w <= 0 || h <= 0) return;
   Transition(r, *src, msaa ? plume::RenderTextureLayout::RESOLVE_SOURCE : plume::RenderTextureLayout::COPY_SOURCE);
   list.barriers(plume::RenderBarrierStage::COPY,
                 plume::RenderTextureBarrier(d.texture.get(), msaa ? plume::RenderTextureLayout::RESOLVE_DEST
                                                                   : plume::RenderTextureLayout::COPY_DEST));
-  if (msaa) list.resolveTexture(d.texture.get(), src->texture.get());
-  else list.copyTexture(d.texture.get(), src->texture.get());
+  if (msaa) {
+    const plume::RenderRect rect(sx0, sy0, sx0 + w, sy0 + h);
+    list.resolveTextureRegion(d.texture.get(), uint32_t(dx0), uint32_t(dy0), src->texture.get(), &rect);
+  } else {
+    const plume::RenderBox box(sx0, sy0, sx0 + w, sy0 + h);
+    list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(d.texture.get()),
+                           plume::RenderTextureCopyLocation::Subresource(src->texture.get()), uint32_t(dx0),
+                           uint32_t(dy0), 0, &box);
+  }
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(d.texture.get(), plume::RenderTextureLayout::SHADER_READ));
   ++r.resolve_copies;
@@ -1439,10 +1769,24 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     if (res != r.resolved.end() && res->second.texture) {
       res->second.used_frame = r.frame_number;
       ++r.tex_from_resolve;
-      return res->second.descriptor;
+      return ResolvedView(r, res->second, (f.dword_3 >> 1) & 0xFFF);
     }
   }
-  const auto vk_format = TextureFormatOf(uint32_t(f.format));
+  auto vk_format = TextureFormatOf(uint32_t(f.format));
+  if (vk_format && (f.dword_0 & 0xC) == 0x4) {  // X con signo: formato con signo del anfitrión
+    using F = plume::RenderFormat;
+    switch (*vk_format) {
+      case F::R8_UNORM: vk_format = F::R8_SNORM; break;
+      case F::R8G8_UNORM: vk_format = F::R8G8_SNORM; break;
+      case F::R8G8B8A8_UNORM: vk_format = F::R8G8B8A8_SNORM; break;
+      case F::R16_UNORM: vk_format = F::R16_SNORM; break;
+      case F::R16G16_UNORM: vk_format = F::R16G16_SNORM; break;
+      case F::R16G16B16A16_UNORM: vk_format = F::R16G16B16A16_SNORM; break;
+      case F::BC4_UNORM: vk_format = F::BC4_SNORM; break;
+      case F::BC5_UNORM: vk_format = F::BC5_SNORM; break;
+      default: break;
+    }
+  }
   const FormatInfo* info = FormatInfo::Get(uint32_t(f.format));
   if (!vk_format || !info || dim == 1 /* 3D: más adelante */) {
     static std::unordered_set<uint32_t> s_logged;
@@ -1469,7 +1813,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     return 0;
   }
   // Clave: dirección, formato, tamaño, pitch/tiling, swizzle y dimensión (no el sampler).
-  const uint32_t key_words[5] = {f.dword_0 & 0xFFC00000u, f.dword_1, f.dword_2, (f.dword_3 >> 1) & 0xFFF,
+  const uint32_t key_words[5] = {f.dword_0 & 0xFFC003FCu, f.dword_1, f.dword_2, (f.dword_3 >> 1) & 0xFFF,
                                  (f.dword_5 & 0xE00u) | dim};
   const uint64_t key = XXH3_64bits(key_words, sizeof(key_words));
   GuestTexture& t = r.textures[key];
@@ -1561,6 +1905,19 @@ void PrepareTextures(Renderer& r) {
       std::memcpy(&f, &r.state[kStateFetch + 6 * u.slot], sizeof(f));
       r.draw_tex[dim * 32 + u.slot] = GetTexture(r, f, dim);
       r.draw_tex[3 * 32 + u.slot] = GetSampler(r, f);
+      {
+        // Signos (0 sin signo, 1 con signo, 2 desplazado, 3 gamma) tras el swizzle, y exponente.
+        const uint32_t sw = (f.dword_3 >> 1) & 0xFFF, signs = (f.dword_0 >> 2) & 0xFF;
+        uint32_t info = ((f.dword_3 >> 13) & 63) << 8;
+        for (uint32_t k = 0; k < 4; ++k) {
+          const uint32_t comp = (sw >> (3 * k)) & 7;
+          if (comp < 4) info |= ((signs >> (2 * comp)) & 3) << (2 * k);
+        }
+        if (r.texture_info[u.slot] != info) {
+          r.texture_info[u.slot] = info;
+          r.shared_dirty = true;
+        }
+      }
       ++r.tex_binds;
     }
   }
@@ -1651,21 +2008,21 @@ uint32_t ExpandRects(Renderer& r, const Cmd& c) {
   auto index = [&](uint32_t i) -> uint32_t {
     if (!c.flags) return c.c + i;
     const uint8_t* src = pbase + r.draw_index_guest;
-    if (r.draw_index_32) return rex::memory::load_and_swap<uint32_t>(src + i * 4) & 0x00FFFFFFu;
-    return rex::memory::load_and_swap<uint16_t>(src + i * 2);
+    if (r.draw_index_32) return (rex::memory::load_and_swap<uint32_t>(src + i * 4) & 0x00FFFFFFu) + c.base_vertex;
+    return rex::memory::load_and_swap<uint16_t>(src + i * 2) + c.base_vertex;
   };
-  auto float_count = [](plume::RenderFormat f) -> uint32_t {
+  auto float_count = [](uint32_t f) -> uint32_t {
     switch (f) {
-      case plume::RenderFormat::R32_FLOAT: return 1;
-      case plume::RenderFormat::R32G32_FLOAT: return 2;
-      case plume::RenderFormat::R32G32B32_FLOAT: return 3;
-      case plume::RenderFormat::R32G32B32A32_FLOAT: return 4;
+      case 36: return 1;
+      case 37: return 2;
+      case 57: return 3;
+      case 38: return 4;
       default: return 0;
     }
   };
   const VertexAttribute* position = nullptr;
   for (const VertexAttribute& a : r.draw_attributes)
-    if (a.usage == 0 && float_count(a.format) >= 2) {
+    if (a.usage == 0 && float_count(a.guest_format) >= 2) {
       position = &a;
       break;
     }
@@ -1717,7 +2074,7 @@ uint32_t ExpandRects(Renderer& r, const Cmd& c) {
       std::memcpy(fourth, tmp[a], stride);
       for (const VertexAttribute& at : r.draw_attributes) {
         if (at.binding != bi) continue;
-        const uint32_t n = float_count(at.format);
+        const uint32_t n = float_count(at.guest_format);
         for (uint32_t comp = 0; comp < n && at.offset + comp * 4 + 4 <= stride; ++comp) {
           float fa, fb, fc;
           std::memcpy(&fa, tmp[a] + at.offset + comp * 4, 4);
@@ -1811,12 +2168,41 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   }
   uint32_t rect_vertices = 0;
   if (prim == 8) {
-    rect_vertices = ExpandRects(r, c);
+    rect_vertices = r.rect_vertices;
     if (!rect_vertices) {
       ++r.draws_skipped_prim;
       ++r.skipped_prims[8];
       return;
     }
+  }
+  if (r.trace) {
+    static uint32_t skip = 0;
+    static bool once = false;
+    if (!once) {
+      once = true;
+      skip = uint32_t(std::strtoul(REXCVAR_GET(ac6_vk_skip_ps).c_str(), nullptr, 16));
+    }
+    if (skip && (r.state[kStatePixelShader] == skip || r.state[kStateVertexShader] == skip)) return;
+    r.trace_log += fmt::format("  draw {} vs {:08X} ps {:08X} prim {} n {} ini {} base {} idx {} z {:08X} mezcla {:08X} cc {:08X} modo {:08X} ocl {:08X}\n", r.draws_done,
+                               r.state[kStateVertexShader], r.state[kStatePixelShader], prim, c.b, c.c, c.base_vertex, c.flags,
+                               Reg(r, 0x2200), Reg(r, 0x2201), Reg(r, 0x2202), Reg(r, 0x2205), Reg(r, 0x2104));
+  }
+  if (r.trace) {
+    const auto tvs = FindShader(r, r.state[kStateVertexShader]);
+    const auto tps = FindShader(r, r.state[kStatePixelShader]);
+    std::string t;
+    t += fmt::format(" reset {:08X}", Reg(r, 0x2103));
+    if (tvs)
+      for (size_t i = 0; i < r.vertex_fetches; ++i)
+        t += fmt::format(" v{}[info {:08X} fmt {} sg {} nm {} z{} +{} bytes {}]", i, r.vertex_info[i], (r.vertex_info[i] >> 12) & 63, (r.vertex_info[i] >> 18) & 1, (r.vertex_info[i] >> 19) & 1,
+                         r.vertex_fetch[4 * i + 3] >> 24, r.vertex_fetch[4 * i + 3] & 0xFFFFFF, r.vertex_fetch[4 * i + 2]);
+    for (const auto& sh : {tvs, tps})
+    if (sh)
+      for (const auto& u : sh->textures) {
+        const uint32_t* w = &r.state[kStateFetch + 6 * u.slot];
+        t += fmt::format(" t{}[{} d{} s{} info {:08X}: {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}]", u.slot, u.dimension, r.draw_tex[(u.dimension - 1) * 32 + u.slot], r.draw_tex[96 + u.slot], r.texture_info[u.slot], w[0], w[1], w[2], w[3], w[4], w[5]);
+      }
+    r.trace_log += "    " + t + "\n";
   }
   const uint32_t vte = Reg(r, 0x2206);  // PA_CL_VTE_CNTL
   if ((vte & 0x3F) != 0x3F) {
@@ -1825,7 +2211,8 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   }
   const auto vs = FindShader(r, r.state[kStateVertexShader]);
   const auto ps = FindShader(r, r.state[kStatePixelShader]);
-  if (!vs || !vs->ok || !ps || !ps->ok) {
+  const bool no_ps = r.state[kStatePixelShader] == 0;  // solo profundidad
+  if (!vs || !vs->ok || (!no_ps && (!ps || !ps->ok))) {
     ++r.draws_no_pipeline;
     return;
   }
@@ -1840,7 +2227,8 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   const uint32_t depth_control = Reg(r, 0x2200);  // RB_DEPTHCONTROL
   if (depth && !(depth_control & 0x7)) depth = nullptr;  // ni stencil ni Z
   const uint32_t color_mask = Reg(r, 0x2104) & 0xF;
-  if (color && !color_mask && depth) color = nullptr;
+  if (color && ((!color_mask && depth) || no_ps)) color = nullptr;
+  if (!color && !depth) return;
 
   rlap(0);
   // Clave del pipeline.
@@ -1848,40 +2236,27 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   // Los rectángulos no se descartan por cara en la consola (y al ampliarlos el sentido depende de
   // qué vértice es la esquina): sin culling.
   const uint32_t mode = prim == 8 ? (Reg(r, 0x2205) & ~3u) : Reg(r, 0x2205);
-  const bool alpha_test = (color_control & 8) && ((color_control & 7) == 4 || (color_control & 7) == 6);
+  const bool alpha_test = (color_control & 8) && (color_control & 7) != 7;
   uint32_t spec = 0;
-  for (const auto& in : vs->inputs)
-    if ((in.usage == 3 || in.usage == 6 || in.usage == 7) && (in.format == 16 || in.format == 17)) spec |= 1;
   if (alpha_test) spec |= 2;
-  spec &= vs->spec_constants_mask | ps->spec_constants_mask;
-  uint64_t key_words[24] = {vs->hash, ps->hash, uint64_t(prim), blend, color_control & 0x10,
+  spec &= vs->spec_constants_mask | (no_ps ? 0u : ps->spec_constants_mask);
+  uint64_t key_words[24] = {vs->hash, no_ps ? 0 : ps->hash, uint64_t(prim), blend, color_control & 0x10,
                             (mode & 0x7) | (uint64_t((color ? color : depth)->key.samples) << 8),
                             color ? uint64_t(color->format) : 0,
                             depth ? uint64_t(depth->format) : 0,
                             depth ? depth_control | ((depth_control & 1) ? uint64_t(Reg(r, 0x210D) & 0xFFFFFF) << 32 : 0) : 0,
                             color_mask | (uint64_t((Reg(r, 0x2204) >> 16) & 1) << 8), spec,
-                            r.draw_attributes.size()};
-  uint32_t n = 12;
-  for (const VertexAttribute& a : r.draw_attributes)
-    if (n < 24) key_words[n++] = (uint64_t(a.location) << 48) | (uint64_t(a.binding) << 40) |
-                                 (uint64_t(a.offset) << 16) | uint64_t(a.format);
-  uint64_t strides = 0;
-  for (const VertexBinding& b : r.draw_bindings) strides = strides * 1315423911ull + b.stride;
-  const uint64_t key = XXH3_64bits(key_words, n * 8) ^ (strides * 0x9E3779B97F4A7C15ull);
+                            0};
+  const uint64_t key = XXH3_64bits(key_words, 11 * 8);
   auto& pipeline = r.pipelines[key];
   if (!pipeline) {
     const auto t0 = std::chrono::steady_clock::now();
     plume::RenderShader* vsm = GetModule(r, *vs);
-    plume::RenderShader* psm = GetModule(r, *ps);
-    if (!vsm || !psm) {
+    plume::RenderShader* psm = no_ps ? nullptr : GetModule(r, *ps);
+    if (!vsm || (!psm && !no_ps)) {
       ++r.draws_no_pipeline;
       return;
     }
-    std::vector<plume::RenderInputSlot> slots;
-    for (uint32_t i = 0; i < r.draw_bindings.size(); ++i) slots.emplace_back(i, r.draw_bindings[i].stride);
-    std::vector<plume::RenderInputElement> elements;
-    for (const VertexAttribute& a : r.draw_attributes)
-      elements.emplace_back("TEXCOORD", a.location, a.location, a.format, a.binding, a.offset);
     plume::RenderGraphicsPipelineDesc d;
     d.pipelineLayout = r.layout.get();
     d.vertexShader = vsm;
@@ -1931,10 +2306,6 @@ void RecordDraw(Renderer& r, const Cmd& c) {
         d.stencilBackFace.depthFailOp = StencilOpOf(depth_control >> 29);
       }
     }
-    d.inputSlots = slots.data();
-    d.inputSlotsCount = uint32_t(slots.size());
-    d.inputElements = elements.data();
-    d.inputElementsCount = uint32_t(elements.size());
     const plume::RenderSpecConstant sc(0, spec);
     d.specConstants = &sc;
     d.specConstantsCount = 1;
@@ -1982,7 +2353,9 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   const float xs = RegF(r, 0x210F), xo = RegF(r, 0x2110), ys = RegF(r, 0x2111), yo = RegF(r, 0x2112),
               zs = RegF(r, 0x2113), zo = RegF(r, 0x2114);
   const float k = float(scale);
-  const std::array<float, 6> vp = {(xo - xs) * k, (yo + ys) * k, 2 * xs * k, -2 * ys * k,
+  // PA_SU_VTX_CNTL bit 0: 0 = centros de píxel en enteros (D3D9), medio píxel más que Vulkan.
+  const float hp = (Reg(r, 0x2302) & 1) ? 0.0f : 0.5f;
+  const std::array<float, 6> vp = {(xo - xs + hp) * k, (yo + ys + hp) * k, 2 * xs * k, -2 * ys * k,
                                    std::clamp(zo, 0.0f, 1.0f), std::clamp(zo + zs, 0.0f, 1.0f)};
   if (vp != r.current_viewport) {
     list.setViewports(plume::RenderViewport(vp[0], vp[1], vp[2], vp[3], vp[4], vp[5]));
@@ -2009,15 +2382,6 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   }
   const uint64_t push[3] = {r.draw_consts.vs, r.draw_consts.ps, r.draw_consts.shared};
   list.setGraphicsPushConstants(0, push, 0, sizeof(push));
-  std::array<plume::RenderVertexBufferView, 16> views;
-  std::array<plume::RenderInputSlot, 16> slots;
-  const uint32_t nb = std::min<uint32_t>(uint32_t(r.draw_bindings.size()), 16);
-  for (uint32_t i = 0; i < nb; ++i) {
-    const VertexBinding& b = r.draw_bindings[i];
-    views[i] = plume::RenderVertexBufferView(plume::RenderBufferReference(b.buffer, b.offset), b.size);
-    slots[i] = plume::RenderInputSlot(i, b.stride);
-  }
-  if (nb) list.setVertexBuffers(0, views.data(), nb, slots.data());
   rlap(3);
   if (rect_vertices) {
     list.drawInstanced(rect_vertices, 1, 0, 0);
@@ -2032,12 +2396,12 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   } else if (quad_index_count) {
     FrameSlot& fs = r.slots[r.slot];
     BindIndices(r, list, fs.indices.get(), plume::RenderFormat::R32_UINT);
-    list.drawIndexedInstanced(quad_index_count, 1, quad_index_offset / 4, 0, 0);
+    list.drawIndexedInstanced(quad_index_count, 1, quad_index_offset / 4, c.flags ? c.base_vertex : 0, 0);
   } else if (c.flags) {
     FrameSlot& fs = r.slots[r.slot];
     BindIndices(r, list, fs.indices.get(),
                 r.draw_index_32 ? plume::RenderFormat::R32_UINT : plume::RenderFormat::R16_UINT);
-    list.drawIndexedInstanced(c.b, 1, r.draw_index_offset / (r.draw_index_32 ? 4 : 2), 0, 0);
+    list.drawIndexedInstanced(c.b, 1, r.draw_index_offset / (r.draw_index_32 ? 4 : 2), c.base_vertex, 0);
   } else {
     list.drawInstanced(c.b, 1, c.c, 0);
   }
@@ -2045,39 +2409,15 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   ++r.draws_done;
 }
 
-// Paso 12: formato de Vulkan de un formato de vértice de Xenos (tras intercambiar bytes por
-// palabras de 32 bits). Las entradas uint4 del shader leen la palabra tal cual.
-std::optional<plume::RenderFormat> VertexFormatOf(const shaders::VertexInput& in) {
+// Formato de Vulkan con el que llega un elemento de vértice: siempre en crudo (uint); el shader lo
+// convierte (ac6Vertex) según el formato y el swizzle parcheados por D3D.
+std::optional<plume::RenderFormat> VertexFormatOf(uint32_t format) {
   using F = plume::RenderFormat;
-  const bool n = in.is_normalized, sg = in.is_signed;
-  if (in.is_uint) {
-    switch (in.format) {
-      case 6: case 7: case 16: case 17: case 25: case 33: case 36: return F::R32_UINT;
-      case 26: case 32: case 34: case 37: return F::R32G32_UINT;
-      case 31: return F::R32_UINT;
-      case 35: case 38: return F::R32G32B32A32_UINT;
-      case 57: return F::R32G32B32_UINT;
-      default: return std::nullopt;
-    }
-  }
-  switch (in.format) {
-    case 6:
-      return n ? (sg ? F::R8G8B8A8_SNORM : F::R8G8B8A8_UNORM) : (sg ? F::R8G8B8A8_SSCALED : F::R8G8B8A8_USCALED);
-    case 7: return F::R10G10B10A2_UNORM;
-    case 25:
-      return n ? (sg ? F::R16G16_SNORM : F::R16G16_UNORM) : (sg ? F::R16G16_SSCALED : F::R16G16_USCALED);
-    case 26:
-      return n ? (sg ? F::R16G16B16A16_SNORM : F::R16G16B16A16_UNORM)
-               : (sg ? F::R16G16B16A16_SSCALED : F::R16G16B16A16_USCALED);
-    case 31: return F::R16G16_FLOAT;
-    case 32: return F::R16G16B16A16_FLOAT;
-    case 33: return sg ? F::R32_SINT : F::R32_UINT;
-    case 34: return sg ? F::R32G32_SINT : F::R32G32_UINT;
-    case 35: return sg ? F::R32G32B32A32_SINT : F::R32G32B32A32_UINT;
-    case 36: return F::R32_FLOAT;
-    case 37: return F::R32G32_FLOAT;
-    case 38: return F::R32G32B32A32_FLOAT;
-    case 57: return F::R32G32B32_FLOAT;
+  switch (format) {
+    case 6: case 7: case 16: case 17: case 25: case 31: case 33: case 36: return F::R32_UINT;
+    case 26: case 32: case 34: case 37: return F::R32G32_UINT;
+    case 35: case 38: return F::R32G32B32A32_UINT;
+    case 57: return F::R32G32B32_UINT;
     default: return std::nullopt;
   }
 }
@@ -2206,7 +2546,7 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
     }
   }
   if (vb.buffer) r.retired.push_back({std::move(vb.buffer), r.frame_number});
-  vb.buffer = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(region, plume::RenderBufferFlag::VERTEX));
+  vb.buffer = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(region, plume::RenderBufferFlag::VERTEX | plume::RenderBufferFlag::DEVICE_ADDRESSABLE));
   if (!vb.buffer) return {};
   auto* dst = static_cast<uint8_t*>(vb.buffer->map());
   if (!dst) return {};
@@ -2225,7 +2565,7 @@ uint32_t NeededVertices(Renderer& r, const Cmd& c) {
   const uint32_t object = r.state[kStateIndexBuffer];
   const uint32_t address = r.state[kStateIndexAddress];
   if (!object || !address) return 0;
-  const bool i32 = (rex::memory::load_and_swap<uint32_t>(g_memory->virtual_membase() + object) >> 31) != 0;
+  const bool i32 = r.state[kStateIndex32] != 0;
   const uint32_t isize = i32 ? 4 : 2;
   const uint64_t first = uint64_t(address) + uint64_t(c.c) * isize, bytes = uint64_t(c.b) * isize;
   if (first + bytes > kPhysicalMemorySize) return 0;
@@ -2242,9 +2582,10 @@ uint32_t NeededVertices(Renderer& r, const Cmd& c) {
       if (v != 0xFFFF) top = std::max<uint32_t>(top, v);
     }
   }
-  return top + 1;
+  return uint32_t(std::max<int64_t>(0, int64_t(top) + 1 + c.base_vertex));
 }
 
+uint32_t ExpandRects(Renderer& r, const Cmd& c);
 // Paso 12: vértices e índices del draw. Deja r.draw_bindings, r.draw_attributes y el índice.
 void PrepareVertices(Renderer& r, const Cmd& c) {
   r.draw_vertices_ok = false;
@@ -2257,28 +2598,48 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
   }
   // Microcódigo físico del VS enlazado: D3D parchea en él formato, offset y zancada de cada vfetch
   // según la declaración de vértices vigente (lo traducido trae los del contenedor, a 0).
-  const uint8_t* vbase = g_memory->virtual_membase();
   const uint32_t object = r.state[kStateVertexShader];
   // Como XenosRecomp: el programa empieza en physicalOffset (primera palabra de la tabla Shader
   // del contenedor, cuyo offset está en +24 de la cabecera).
   const uint32_t header = object + native::kVsHeader;
-  const uint32_t shader_table = header + rex::memory::load_and_swap<uint32_t>(vbase + header + 24);
-  const uint32_t code_offset = rex::memory::load_and_swap<uint32_t>(vbase + shader_table);
+  const uint32_t shader_table = header + G32(header + 24);
+  const uint32_t code_offset = G32(shader_table);
   const uint32_t code =
-      rex::memory::load_and_swap<uint32_t>(vbase + object + native::kVsLiteralBase) + code_offset;
-  const uint32_t physical_size = rex::memory::load_and_swap<uint32_t>(vbase + header + 8);
+      G32(object + native::kVsLiteralBase) + code_offset;
+  const uint32_t physical_size = G32(header + 8);
   const uint32_t code_size = physical_size > code_offset ? physical_size - code_offset : 0;
   auto word = [&](uint32_t instr, uint32_t w) {
-    return rex::memory::load_and_swap<uint32_t>(vbase + code + instr * 12 + w * 4);
+    return G32(code + instr * 12 + w * 4);
   };
+  // Formato, signo, exponente y swizzle de cada vfetch (g_VertexInfo).
+  std::array<uint32_t, 32> vertex_info{};
+  for (size_t k = 0; k < vs->fetches.size() && k < vertex_info.size(); ++k) {
+    if ((vs->fetches[k] + 1) * 12 > code_size) continue;
+    const uint32_t i1 = word(vs->fetches[k], 1);
+    if (!((i1 >> 16) & 63)) continue;  // sin parchear: ceros
+    vertex_info[k] = (i1 & 0xFFF) | (((i1 >> 16) & 63) << 12) | (((i1 >> 12) & 1) << 18) |
+                     ((((i1 >> 13) & 1) ^ 1) << 19) | (((i1 >> 24) & 63) << 20);
+  }
+  if (vertex_info != r.vertex_info) {
+    r.vertex_info = vertex_info;
+    r.shared_dirty = true;
+  }
   std::array<int32_t, 96> slot_binding;
   slot_binding.fill(-1);
+  // Constantes de fetch que algún vfetch lee con un índice calculado: no se sabe qué vértices usa.
+  uint32_t indirect_slots[3] = {};
+  if (code)
+    for (const shaders::VertexInput& in : vs->inputs)
+      if (in.is_uint && (in.fetch_instr + 1) * 12 <= code_size) {
+        const uint32_t f0 = word(in.fetch_instr, 0);
+        const uint32_t slot = ((f0 >> 20) & 31) * 3 + ((f0 >> 25) & 3);
+        if (slot < 96) indirect_slots[slot / 32] |= 1u << (slot % 32);
+      }
   int64_t needed_cache = -1;  // NeededVertices, calculado una sola vez y solo si hace falta
   auto needed = [&]() -> uint32_t {
     if (needed_cache < 0) needed_cache = NeededVertices(r, c);
     return uint32_t(needed_cache);
   };
-  int32_t zero_binding = -1;
   for (shaders::VertexInput in : vs->inputs) {
     if (!code || (std::max(in.instr, in.fetch_instr) + 1) * 12 > code_size ||
         uint64_t(code) + code_size > 0xFFFFFFFFull) {
@@ -2303,27 +2664,6 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
     if (in.format == 0) {
       // D3D no parcheó esta vfetch (la declaración no tiene ese elemento): ceros, como un
       // elemento ausente en D3D9.
-      if (!r.zero_vertices) {
-        r.zero_vertices = r.device->createBuffer(
-            plume::RenderBufferDesc::UploadBuffer(64, plume::RenderBufferFlag::VERTEX));
-        if (r.zero_vertices) {
-          if (void* z = r.zero_vertices->map()) {
-            std::memset(z, 0, 64);
-            r.zero_vertices->unmap();
-          }
-        }
-      }
-      if (!r.zero_vertices) {
-        ++r.draws_bad_format;
-        return;
-      }
-      if (zero_binding < 0) {
-        zero_binding = int32_t(r.draw_bindings.size());
-        r.draw_bindings.push_back({r.zero_vertices.get(), 0, 0, 64});
-      }
-      r.draw_attributes.push_back({in.location, uint32_t(zero_binding), 0,
-                                   in.is_uint ? plume::RenderFormat::R32G32B32A32_UINT
-                                              : plume::RenderFormat::R32G32B32A32_FLOAT});
       ++r.unpatched_inputs;
       continue;
     }
@@ -2350,6 +2690,7 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
       }
       const uint32_t stride_bytes = in.stride * 4;
       const VertexSlice slice = GetVertexBuffer(r, address, size, endian, [&]() -> uint32_t {
+        if (indirect_slots[in.fetch_slot / 32] & (1u << (in.fetch_slot % 32))) return 0;
         const uint64_t used = uint64_t(needed()) * stride_bytes;
         return used && used < size ? uint32_t(used) : 0;
       });
@@ -2360,7 +2701,7 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
       slot_binding[in.fetch_slot] = int32_t(r.draw_bindings.size());
       r.draw_bindings.push_back({slice.buffer, in.stride * 4, slice.offset, slice.size, address, endian});
     }
-    const auto format = VertexFormatOf(in);
+    const auto format = VertexFormatOf(in.format);
     if (!format) {
       static std::unordered_set<uint32_t> s_formats;
       if (s_formats.size() < 32 && s_formats.insert(in.format | (in.is_uint << 8) | (in.usage << 16)).second)
@@ -2369,7 +2710,7 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
       ++r.draws_bad_format;
       return;
     }
-    r.draw_attributes.push_back({in.location, uint32_t(slot_binding[in.fetch_slot]), in.offset * 4, *format, in.usage});
+    r.draw_attributes.push_back({in.location, uint32_t(slot_binding[in.fetch_slot]), in.offset * 4, *format, in.usage, in.format});
   }
   if (c.flags) {
     const uint32_t object = r.state[kStateIndexBuffer];
@@ -2378,7 +2719,7 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
       ++r.draws_bad_fetch;
       return;
     }
-    r.draw_index_32 = (rex::memory::load_and_swap<uint32_t>(g_memory->virtual_membase() + object) >> 31) != 0;
+    r.draw_index_32 = r.state[kStateIndex32] != 0;
     const uint32_t isize = r.draw_index_32 ? 4 : 2;
     const uint64_t first = uint64_t(address) + uint64_t(c.c) * isize, bytes = uint64_t(c.b) * isize;
     FrameSlot& s = r.slots[r.slot];
@@ -2390,10 +2731,45 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
     r.draw_index_guest = first;
     CopySwapped(s.indices_map + at, g_memory->physical_membase() + first, size_t(bytes),
                 r.draw_index_32 ? 2 : 1);
+    // Índices de 24 bits y reinicio de tiras (VGT_MULTI_PRIM_IB_RESET_INDX, PA_SU_SC_MODE_CNTL 21).
+    const bool restart = (Reg(r, 0x2205) >> 21) & 1;
+    if (r.draw_index_32) {
+      const uint32_t reset = Reg(r, 0x2103) & 0xFFFFFFu;
+      auto* out = reinterpret_cast<uint32_t*>(s.indices_map + at);
+      const uint8_t* src = g_memory->physical_membase() + first;
+      for (uint32_t i = 0; i < c.b; ++i) {
+        const uint32_t v = rex::memory::load_and_swap<uint32_t>(src + 4 * i) & 0xFFFFFFu;
+        out[i] = restart && v == reset ? 0xFFFFFFFFu : v;
+      }
+    }
     s.indices_used = at + uint32_t(bytes);
     r.draw_index_offset = at;
     r.ib_bytes += bytes;
   }
+  r.rect_vertices = 0;
+  if (c.a == 8) {
+    r.rect_vertices = ExpandRects(r, c);
+    if (!r.rect_vertices) return;
+  }
+  // Tabla de vfetch para el shader.
+  std::array<uint32_t, 4 * 32> table{};
+  uint32_t count = 0;
+  for (const VertexAttribute& a : r.draw_attributes) {
+    if (a.location >= 32) continue;
+    const VertexBinding& b = r.draw_bindings[a.binding];
+    const uint64_t address = b.buffer->getDeviceAddress() + b.offset;
+    uint32_t* w = &table[a.location * 4];
+    w[0] = uint32_t(address);
+    w[1] = uint32_t(address >> 32);
+    w[2] = uint32_t(b.size);
+    w[3] = ((b.stride / 4) << 24) | ((a.offset / 4) & 0xFFFFFF);
+    count = std::max(count, a.location + 1);
+  }
+  if (count > r.vertex_fetches || std::memcmp(table.data(), r.vertex_fetch.data(), sizeof(table)) != 0) {
+    r.vertex_fetch = table;
+    r.shared_dirty = true;
+  }
+  r.vertex_fetches = count;
   r.draw_vertices_ok = true;
   ++r.draws_vertices_ok;
 }
@@ -2446,6 +2822,12 @@ void UploadConstants(Renderer& r) {
       // las palabras 0-3 y del PS, 128-255, en las 4-7).
       const uint32_t booleans = (r.bool_loop[0] & 0xFFFFu) | ((r.bool_loop[4] & 0xFFFFu) << 16);
       std::memcpy(p + 512, &booleans, 4);
+      std::memcpy(p + 528, &r.alpha_ref, 4);
+      std::memcpy(p + 532, &r.alpha_func, 4);
+      std::memcpy(p + 536, &r.color_scale, 4);
+      std::memcpy(p + 544, r.texture_info.data(), 128);
+      std::memcpy(p + 672, r.vertex_info.data(), 128);
+      std::memcpy(p + 800, r.vertex_fetch.data(), r.vertex_fetches * 16);
       // +516 g_SwappedTexcoords, +520 g_HalfPixelOffset, +528 g_AlphaThreshold: pasos 13-14.
       r.draw_consts.shared = a;
       ++r.shared_uploads;
@@ -2484,10 +2866,24 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
   lap(0);
   if (r.recording && g_memory) PrepareTextures(r);
   lap(1);
-  UploadConstants(r);
-  lap(2);
   if (r.recording && g_memory) PrepareVertices(r, c);
   lap(3);
+  {
+    // Prueba alfa (RB_COLORCONTROL y RB_ALPHA_REF) y sesgo de exponente de RB_COLOR_INFO.
+    const uint32_t control = Reg(r, 0x2202);
+    const uint32_t func = (control & 8) ? (control & 7) : 7;
+    const float ref = RegF(r, 0x210E);
+    const int32_t bias = int32_t(Reg(r, 0x2001) << 6) >> 26;
+    const float scale = std::ldexp(1.0f, bias);
+    if (func != r.alpha_func || ref != r.alpha_ref || scale != r.color_scale) {
+      r.alpha_func = func;
+      r.alpha_ref = ref;
+      r.color_scale = scale;
+      r.shared_dirty = true;
+    }
+  }
+  UploadConstants(r);
+  lap(2);
   const uint64_t done_before = r.draws_done;
   if (r.recording && r.draw_vertices_ok && r.layout && r.draw_consts.vs && r.draw_consts.ps &&
       r.draw_consts.shared && kDrawEnabled)
@@ -2579,6 +2975,11 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
   if (c.type == CmdType::kSwap || (c.type == CmdType::kFrame && !r.swap_seen)) {
     if (c.type == CmdType::kSwap) {
       ++r.swaps;
+      if (r.trace && !r.trace_dir.empty())
+        if (const auto it = r.resolved.find(c.fetch[1] & 0x1FFFF000u); it != r.resolved.end() && r.recording) {
+          const auto u8 = (std::filesystem::u8path(r.trace_dir) / "final.bmp").u8string();
+          DumpResolved(r, it->second, std::string(u8.begin(), u8.end()));
+        }
       if (r.trace && !r.trace_log.empty()) {
         TraceEvent(r, fmt::format("SWAP front 0x{:08X}", c.a));
         r.trace = false;
@@ -2604,9 +3005,6 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
       r.bound_mask = c.mask;
       for (uint32_t i = 0; i < 5; ++i) r.bound_raw[i] = c.keys[i];
       RebindKeys(r);
-      for (uint32_t i = 0; i < 5; ++i)
-        if ((c.mask >> i) & 1)
-          if (Image* img = Lookup(r, r.bound_keys[i])) ModelWrite(r, *img);
       break;
     case CmdType::kClear: {
       if (r.trace) TraceEvent(r, fmt::format("BORRADO flags 0x{:X} rects {} en [{}] (z {} stencil {} color 0x{:08X})", c.flags,
@@ -2838,6 +3236,8 @@ void Destroy(Renderer& r) {
   r.framebuffers.clear();
   r.resolved.clear();
   r.retired_framebuffers.clear();
+  r.transfer_pipelines.clear();
+  r.transfer_shaders.clear();
   r.depth_pass = Renderer::DepthPass{};
   r.dumps.clear();
   r.modules.clear();
@@ -2861,7 +3261,7 @@ void Destroy(Renderer& r) {
 // Paso 4: captura
 
 void WriteCapture(std::string path, std::vector<Cmd> cmds, std::vector<uint32_t> payload,
-                  std::vector<uint8_t> memory, uint32_t frames) {
+                  std::vector<uint8_t> memory, std::vector<uint8_t> patches, uint32_t frames) {
   CaptureHeader h;
   h.payload_words = payload.size();
   h.frames = frames;
@@ -2880,6 +3280,7 @@ void WriteCapture(std::string path, std::vector<Cmd> cmds, std::vector<uint32_t>
     if (ok && !cmds.empty()) ok = std::fwrite(cmds.data(), sizeof(Cmd), cmds.size(), f) == cmds.size();
     if (ok && !payload.empty())
       ok = std::fwrite(payload.data(), 4, payload.size(), f) == payload.size();
+    if (ok && !patches.empty()) ok = std::fwrite(patches.data(), 1, patches.size(), f) == patches.size();
     ok = (std::fclose(f) == 0) && ok;
   }
   if (ok)
@@ -2895,20 +3296,48 @@ void CaptureOnFrame() {
   std::lock_guard lock(g_queue_mutex);
   if (g_cap.path.empty() || g_cap.done) return;
   if (g_cap.on) {
+    if (!g_cap.shadow.empty()) {
+      const uint8_t* live = g_memory->physical_membase();
+      auto put = [](uint32_t v) {
+        const auto* b = reinterpret_cast<const uint8_t*>(&v);
+        g_cap.patches.insert(g_cap.patches.end(), b, b + 4);
+      };
+      put(g_cap.frame_first_cmd);
+      const size_t count_at = g_cap.patches.size();
+      put(0);
+      uint32_t pages = 0;
+      for (uint32_t page = 0; page < kPhysicalMemorySize / 4096; ++page) {
+        uint8_t* old = g_cap.shadow.data() + uint64_t(page) * 4096;
+        const uint8_t* now = live + uint64_t(page) * 4096;
+        if (!std::memcmp(old, now, 4096)) continue;
+        std::memcpy(old, now, 4096);
+        put(page);
+        g_cap.patches.insert(g_cap.patches.end(), old, old + 4096);
+        ++pages;
+      }
+      std::memcpy(g_cap.patches.data() + count_at, &pages, 4);
+      g_cap.frame_first_cmd = uint32_t(g_cap.cmds.size());
+    }
     if (++g_cap.frames < g_cap.wanted) return;
     g_cap.on = false;
     g_cap.done = true;
     g_cap_writer = std::thread(WriteCapture, g_cap.path, std::move(g_cap.cmds),
-                               std::move(g_cap.payload), std::move(g_cap.memory), g_cap.frames);
+                               std::move(g_cap.payload), std::move(g_cap.memory), std::move(g_cap.patches),
+                               g_cap.frames);
+    g_cap.shadow = {};
     return;
   }
   ++g_cap.frame;
   const double secs =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - g_cap.start_time).count();
   if (secs < REXCVAR_GET(ac6_vk_capture_start)) return;
+  if (REXCVAR_GET(ac6_vk_capture_flight) && !ac6::autotest::FlyingForCaptures()) return;
   // La memoria ya está reservada y tocada (Initialize): la copia es solo el memcpy.
   if (g_cap.memory.size() == kPhysicalMemorySize)
+{
     std::memcpy(g_cap.memory.data(), g_memory->physical_membase(), kPhysicalMemorySize);
+    g_cap.shadow = g_cap.memory;
+  }
   g_cap.on = true;
   g_force_consts = true;  // el primer draw capturado lleva las constantes completas
   REXLOG_WARN("AC6 VK: captura empezada a los {:.1f} s (cuadro {}; {} cuadros)", secs, g_cap.frame,
@@ -2991,6 +3420,16 @@ bool RunReplay(const std::string& path, rex::memory::Memory* memory) {
   ok = cmds.empty() || std::fread(cmds.data(), sizeof(Cmd), cmds.size(), f) == cmds.size();
   std::vector<uint32_t> payload(h.payload_words);
   ok = ok && (payload.empty() || std::fread(payload.data(), 4, payload.size(), f) == payload.size());
+  std::map<uint32_t, std::vector<std::pair<uint32_t, std::vector<uint8_t>>>> patches;
+  for (uint32_t head[2]; ok && std::fread(head, 8, 1, f) == 1;) {
+    auto& list = patches[head[0]];
+    for (uint32_t i = 0; i < head[1]; ++i) {
+      uint32_t page;
+      std::vector<uint8_t> data(4096);
+      if (std::fread(&page, 4, 1, f) != 1 || std::fread(data.data(), 4096, 1, f) != 1) break;
+      if (page < kPhysicalMemorySize / 4096) list.emplace_back(page, std::move(data));
+    }
+  }
   std::fclose(f);
   if (!ok) {
     REXLOG_ERROR("AC6 VK reproducción: {} está incompleta", path);
@@ -3000,14 +3439,59 @@ bool RunReplay(const std::string& path, rex::memory::Memory* memory) {
   auto r = CreateRenderer();
   if (!r) return false;
   r->report = false;
+  // Shaders: los objetos están en la memoria capturada.
+  if (memory_loaded) {
+    shaders::Start();
+    std::set<std::pair<uint32_t, bool>> objects;
+    for (const Cmd& c : cmds)
+      if (c.type == CmdType::kDraw && c.payload != kNoPayload) {
+        objects.emplace(payload[c.payload + kStateVertexShader], false);
+        objects.emplace(payload[c.payload + kStatePixelShader], true);
+      }
+    uint32_t bad = 0;
+    for (const auto& [object, pixel] : objects) {
+      if (!object) continue;
+      // Objetos en 0xA0000000-0xBFFFFFFF: la vista física desplazada da las mismas direcciones.
+      const uint8_t* shifted = memory->physical_membase() - 0xA0000000ull;
+      if (object < 0xA0000000u || object >= 0xC0000000u || !shaders::Submit(pixel, object, shifted)) ++bad;
+    }
+    shaders::WaitIdle();
+    REXLOG_WARN("AC6 VK reproducción: {} shaders, {} no disponibles; {}", objects.size(), bad, shaders::Summary());
+  }
+  const std::string dump_dir = REXCVAR_GET(ac6_vk_replay_dump);
+  uint32_t frame_marks = 0, marks_seen = 0;
+  for (const Cmd& c : cmds) frame_marks += c.type == CmdType::kSwap;
   const int32_t loops = std::max(1, REXCVAR_GET(ac6_vk_replay_loops));
   const bool renderdoc =
       debug::StartCapture(r->iface.get(), fs_path.parent_path().string() + "/" +
                                               fs_path.stem().string());
   const auto t0 = std::chrono::steady_clock::now();
   for (int32_t l = 0; l < loops; ++l)
-    for (const Cmd& c : cmds) Process(*r, c, payload.data());
-  if (r->recording) EndFrame(*r);
+    for (const Cmd& c : cmds) {
+      if (memory_loaded)
+        if (const auto it = patches.find(uint32_t(&c - cmds.data())); it != patches.end())
+          for (const auto& [page, data] : it->second)
+            std::memcpy(memory->physical_membase() + uint64_t(page) * 4096, data.data(), 4096);
+      Process(*r, c, payload.data());
+      if (c.type == CmdType::kSwap && ++marks_seen == frame_marks * loops - 1 && !dump_dir.empty()) {
+        r->trace = true;
+        r->trace_dir = dump_dir;
+        r->trace_log = "  (inicio)\n";
+      }
+    }
+  r->trace = false;
+  for (uint32_t i = 0; i < kFrameSlots + 1; ++i) {  // deja salir los volcados pendientes
+    if (!r->recording) BeginFrame(*r);
+    EndFrame(*r);
+  }
+  if (!r->trace_log.empty() && !dump_dir.empty()) {
+    std::error_code tec;
+    std::filesystem::create_directories(std::filesystem::u8path(dump_dir), tec);
+    if (FILE* tf = _wfopen((std::filesystem::u8path(dump_dir) / "traza.txt").c_str(), L"wb")) {
+      std::fwrite(r->trace_log.data(), 1, r->trace_log.size(), tf);
+      std::fclose(tf);
+    }
+  }
   WaitIdle(*r);
   const bool renderdoc_ok = renderdoc && debug::EndCapture(r->iface.get());
   const double wall_ms =
@@ -3124,7 +3608,7 @@ std::unique_ptr<Renderer> CreateRenderer() {
         plume::RenderBufferDesc::UploadBuffer(kIndexRing, plume::RenderBufferFlag::INDEX));
     if (s.indices) s.indices_map = static_cast<uint8_t*>(s.indices->map());
     s.vertices = r->device->createBuffer(
-        plume::RenderBufferDesc::UploadBuffer(kVertexRing, plume::RenderBufferFlag::VERTEX));
+        plume::RenderBufferDesc::UploadBuffer(kVertexRing, plume::RenderBufferFlag::VERTEX | plume::RenderBufferFlag::DEVICE_ADDRESSABLE));
     if (s.vertices) s.vertices_map = static_cast<uint8_t*>(s.vertices->map());
     if (!s.list || !s.fence || !s.queries || !s.consts_map || !s.consts_addr) {
       REXLOG_ERROR("AC6 VK: no se pudieron crear los recursos del renderer");
@@ -3310,7 +3794,7 @@ void ScanPm4(uint32_t device, const uint8_t* base) {
 }
 
 void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32_t count,
-            const uint8_t* base) {
+            const uint8_t* base, int32_t base_vertex) {
   if (!Active() || !device) return;
   g_draws.fetch_add(1, std::memory_order_relaxed);
   Cmd c{CmdType::kBind};
@@ -3332,6 +3816,7 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
   state[kStateVertexShader] = vs;
   state[kStatePixelShader] = ps;
   state[kStateIndexBuffer] = ib;
+  state[kStateIndex32] = indexed && ib ? U32(base, ib) >> 31 : 0;
   state[kStateIndexAddress] =
       indexed && ib ? native::GpuPhysical(U32(base, ib + native::kIndexBufferData)) : 0;
   uint32_t at = kStateRegs;
@@ -3368,6 +3853,7 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
   d.b = count;
   d.c = start;
   d.flags = indexed;
+  d.base_vertex = base_vertex;
   Push(d, state.data(), kStateWords, changed ? consts.data() : nullptr, changed ? kConstWords : 0);
 }
 
@@ -3394,18 +3880,31 @@ void ReadVector4(const uint8_t* base, uint32_t address, Cmd& c) {
   c.float_color = 1;
 }
 
+void ReadFetch(const uint8_t* base, uint32_t texture, Cmd& c) {
+  if (!texture) return;
+  for (uint32_t i = 0; i < 6; ++i) c.fetch[i] = U32(base, texture + 0x1C + 4 * i);
+}
+
 void OnResolve(uint32_t device, uint32_t flags, uint32_t source_rect, uint32_t dest_texture,
-               uint32_t clear_color, float z, uint32_t stencil, const uint8_t* base) {
+               uint32_t dest_point, uint32_t dest_level, uint32_t dest_slice, uint32_t clear_color,
+               float z, uint32_t stencil, const uint8_t* base) {
   if (!Active() || !device) return;
   Cmd c{CmdType::kResolve};
   ReadBound(device, base, c);
   c.flags = flags;
   c.a = dest_texture;
+  ReadFetch(base, dest_texture, c);
+  c.dest_level = dest_level;
+  c.dest_slice = dest_slice;
+  if (dest_point) {
+    c.dest_x = int32_t(U32(base, dest_point));
+    c.dest_y = int32_t(U32(base, dest_point + 4));
+  }
+  if (source_rect) {
+    c.rect_count = 1;
+    for (uint32_t j = 0; j < 4; ++j) c.rects[0][j] = int32_t(U32(base, source_rect + 4 * j));
+  }
   if (flags & 0x300) {
-    if (source_rect) {
-      c.rect_count = 1;
-      for (uint32_t j = 0; j < 4; ++j) c.rects[0][j] = int32_t(U32(base, source_rect + 4 * j));
-    }
     ReadVector4(base, clear_color, c);
     c.z = z;
     c.stencil = stencil;
@@ -3429,6 +3928,7 @@ void OnSwap(uint32_t device, uint32_t front_buffer, const uint8_t* base) {
   Cmd c{CmdType::kSwap};
   ReadBound(device, base, c);
   c.a = front_buffer;
+  ReadFetch(base, front_buffer, c);
   Push(c);
   g_have_last_bind = false;
   CaptureOnFrame();

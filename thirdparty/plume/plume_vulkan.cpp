@@ -1534,7 +1534,7 @@ namespace plume {
         VkPipelineInputAssemblyStateCreateInfo inputAssembly = {};
         inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
         inputAssembly.topology = toVk(desc.primitiveTopology);
-        if (desc.primitiveTopology == RenderPrimitiveTopology::LINE_STRIP || desc.primitiveTopology == RenderPrimitiveTopology::TRIANGLE_STRIP) {
+        if (desc.primitiveTopology == RenderPrimitiveTopology::LINE_STRIP || desc.primitiveTopology == RenderPrimitiveTopology::TRIANGLE_STRIP || desc.primitiveTopology == RenderPrimitiveTopology::TRIANGLE_FAN /* AC6Recomp */) {
             inputAssembly.primitiveRestartEnable = VK_TRUE;
         }
 

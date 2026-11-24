@@ -34,6 +34,8 @@
 
 REXCVAR_DEFINE_INT32(ac6_vk_shader_threads, 3, "AC6/Vulkan",
                      "Hilos que traducen los shaders del juego a SPIR-V (paso 10)");
+REXCVAR_DEFINE_STRING(ac6_vk_shader_dump, "", "AC6/Vulkan", "Depuración: carpeta donde dejar el HLSL de cada shader traducido (y sin caché)");
+REXCVAR_DEFINE_STRING(ac6_vk_shader_override, "", "AC6/Vulkan", "Depuración: carpeta con HLSL (p/v + hash) que sustituye al traducido");
 REXCVAR_DEFINE_STRING(ac6_vk_shader_cache, "cache/vk-shaders", "AC6/Vulkan",
                       "Carpeta de la caché de SPIR-V (vacío = sin caché en disco)");
 
@@ -42,7 +44,8 @@ namespace {
 
 // Versión de nuestra copia del traductor: cambia el nombre de los ficheros de la caché cuando
 // cambia lo que se genera (2: interpolantes ampliados, entradas sin repetir, 64 registros).
-constexpr int kTranslatorVersion = 7;  // 7: + texturas usadas
+constexpr int kTranslatorVersion = 11;  // 8: vértices en crudo, co-emisión, CondExec, signos
+//  // 7: + texturas usadas
 //  // 5: entradas de vértice tras el SPIR-V; 6: + posiciones
 
 // shader_common.h de XenosRecomp como texto (lo genera CMake).
@@ -53,6 +56,7 @@ constexpr const char kCommonInclude[] =
 struct Job {
   uint64_t hash;
   bool pixel;
+  uint32_t object = 0;
   std::vector<uint8_t> blob;  // parte virtual + física, como un contenedor de XDK
 };
 
@@ -142,7 +146,8 @@ bool CompileSpirv(IDxcCompiler3* dxc, const std::string& hlsl, bool pixel,
 }
 
 bool ReadFile(const std::filesystem::path& p, std::vector<uint32_t>& out, uint32_t& spec_mask,
-              std::vector<VertexInput>& inputs, std::vector<TextureUse>& textures) {
+              std::vector<VertexInput>& inputs, std::vector<TextureUse>& textures,
+              std::vector<uint32_t>& fetches) {
   FILE* f = _wfopen(p.c_str(), L"rb");
   if (!f) return false;
   std::fseek(f, 0, SEEK_END);
@@ -163,12 +168,18 @@ bool ReadFile(const std::filesystem::path& p, std::vector<uint32_t>& out, uint32
         const size_t n = data[2 + words];
         const size_t tex_at = 3 + words + 8 * n;
         ok = !out.empty() && out[0] == 0x07230203 && tex_at < data.size() &&
-             tex_at + 1 + data[tex_at] == data.size();
+             tex_at + 1 + data[tex_at] < data.size();
         inputs.clear();
         for (size_t i = 0; ok && i < n; ++i) {
           const uint32_t* w = &data[3 + words + 8 * i];
           inputs.push_back({w[0], w[1], w[2], w[3], w[4], uint8_t(w[5] & 1), uint8_t((w[5] >> 1) & 1),
                             uint8_t((w[5] >> 2) & 1), uint8_t(w[5] >> 8), w[6], w[7]});
+        }
+        fetches.clear();
+        if (ok) {
+          const size_t at = tex_at + 1 + data[tex_at];
+          ok = at + 1 + data[at] == data.size();
+          if (ok) fetches.assign(data.begin() + at + 1, data.end());
         }
         textures.clear();
         for (size_t i = 0; ok && i < data[tex_at]; ++i) {
@@ -202,6 +213,8 @@ void WriteFile(const std::filesystem::path& p, const Translated& t) {
   }
   d.push_back(uint32_t(t.textures.size()));
   for (const TextureUse& u : t.textures) d.push_back(u.slot | (u.dimension << 8));
+  d.push_back(uint32_t(t.fetches.size()));
+  d.insert(d.end(), t.fetches.begin(), t.fetches.end());
   bool ok = std::fwrite(d.data(), 4, d.size(), f) == d.size();
   ok = std::fclose(f) == 0 && ok;
   if (ok) std::filesystem::rename(tmp, p, ec);
@@ -236,7 +249,8 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
   const std::filesystem::path cache = CacheDir();
   const std::filesystem::path file =
       cache.empty() ? std::filesystem::path() : cache / fmt::format("{:016X}-v{}.spv", job.hash, kTranslatorVersion);
-  if (!file.empty() && ReadFile(file, t->spirv, t->spec_constants_mask, t->inputs, t->textures)) {
+  const std::string dump = REXCVAR_GET(ac6_vk_shader_dump);
+  if (dump.empty() && REXCVAR_GET(ac6_vk_shader_override).empty() && !file.empty() && ReadFile(file, t->spirv, t->spec_constants_mask, t->inputs, t->textures, t->fetches)) {
     t->ok = true;
     g_disk_hits.fetch_add(1, std::memory_order_relaxed);
   } else {
@@ -253,11 +267,28 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
       errors = e.what();
       recompiler.out.resize(std::min<size_t>(recompiler.out.size(), 1 << 20));
     }
+    if (!dump.empty()) {
+      std::error_code ec;
+      std::filesystem::create_directories(dump, ec);
+      if (FILE* df = _wfopen((std::filesystem::u8path(dump) / fmt::format("{}{:016X}-{:08X}.hlsl", job.pixel ? "p" : "v", job.hash, job.object)).c_str(), L"wb")) {
+        std::fwrite(recompiler.out.data(), 1, recompiler.out.size(), df);
+        std::fclose(df);
+      }
+    }
+    if (const std::string over = REXCVAR_GET(ac6_vk_shader_override); !over.empty())
+      if (FILE* of = _wfopen((std::filesystem::u8path(over) / fmt::format("{}{:016X}.hlsl", job.pixel ? "p" : "v", job.hash)).c_str(), L"rb")) {
+        std::string text;
+        char buf[4096];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), of)) > 0;) text.append(buf, n);
+        std::fclose(of);
+        recompiler.out = text;
+      }
     t->spec_constants_mask = recompiler.specConstantsMask;
     for (const auto& in : recompiler.vertexInputs)
       t->inputs.push_back({in.location, in.fetchSlot, in.offset, in.stride, in.format,
                            uint8_t(in.isSigned), uint8_t(in.isNormalized), uint8_t(in.isUint),
                            uint8_t(in.usage), in.instr, in.fetchInstr});
+    t->fetches = recompiler.vertexFetches;
     for (const auto& [slot, dim] : recompiler.textureFetches) t->textures.push_back({slot, dim});
     t->ok = translated && dxc && CompileSpirv(dxc, recompiler.out, job.pixel, t->spirv, errors);
     g_translate_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -361,6 +392,7 @@ uint64_t Submit(bool pixel, uint32_t object, const uint8_t* base) {
   }
   Job job;
   job.pixel = pixel;
+  job.object = object;
   job.blob.resize(size_t(virtual_size) + physical_size);
   std::memcpy(job.blob.data(), base + header, virtual_size);
   std::memcpy(job.blob.data() + virtual_size, base + physical, physical_size);
