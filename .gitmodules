@@ -2,3 +2,6 @@
 	path = thirdparty/rexglue-sdk
 	url = https://github.com/rapidsamphire/rexglue-sdk.git
 	branch = ac6recomp-fixes
+[submodule "thirdparty/fidelityfx-sdk"]
+	path = thirdparty/fidelityfx-sdk
+	url = https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git
