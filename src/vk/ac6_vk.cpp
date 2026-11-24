@@ -886,7 +886,7 @@ float4 main(float4 pos : SV_Position
   float2 fr = g - float2(gp);
   uint2 q = gp;
   if (g_P.dms == 1) q.y = gp.y * 2 + (s ^ 1);
-  else if (g_P.dms == 2) q = gp * 2 + uint2(s & 1, s >> 1);
+  else if (g_P.dms == 2) q = (gp & ~1u) * 2 + (gp & 1) + 2 * uint2(s & 1, s >> 1);  // por cuartetos (ver PENDIENTES)
   uint2 tile = q / uint2(80, 16), in_tile = q % uint2(80, 16);
   if ((g_P.dk >= 100) != (g_P.sk >= 100)) in_tile.x = (in_tile.x + 40) % 80;
   uint t = uint(int(tile.y * g_P.dp + tile.x) + g_P.delta) & 2047;
@@ -894,7 +894,7 @@ float4 main(float4 pos : SV_Position
   uint2 sp = o;
   uint ss = 0;
   if (g_P.sms == 1) { sp.y = o.y >> 1; ss = (o.y & 1) ^ 1; }
-  else if (g_P.sms == 2) { sp = o >> 1; ss = (o.x & 1) | ((o.y & 1) << 1); }
+  else if (g_P.sms == 2) { sp = ((o >> 2) << 1) + (o & 1); ss = ((o.x >> 1) & 1) | (o.y & 2); }
   int2 at = int2((float2(sp) + fr) * g_P.scale + 0.001);
   uint w, h;
 #if SRC_MS
