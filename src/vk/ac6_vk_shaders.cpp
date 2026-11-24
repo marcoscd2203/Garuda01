@@ -398,6 +398,19 @@ void WaitIdle() {
   g_idle_cv.wait(lock, [] { return g_stop || (g_jobs.empty() && g_busy == 0); });
 }
 
+bool CompileHlsl(const std::string& hlsl, bool pixel, std::vector<uint32_t>& out, std::string& errors) {
+  if (!LoadDxc()) {
+    errors = "dxcompiler.dll no encontrado";
+    return false;
+  }
+  IDxcCompiler3* dxc = nullptr;
+  g_dxc_create(CLSID_DxcCompiler, IID_PPV_ARGS(&dxc));
+  if (!dxc) return false;
+  const bool ok = CompileSpirv(dxc, hlsl, pixel, out, errors);
+  dxc->Release();
+  return ok;
+}
+
 std::string Summary() {
   size_t pending;
   {

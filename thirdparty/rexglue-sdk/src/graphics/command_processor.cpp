@@ -9,6 +9,8 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <bit>
+#include <chrono>
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
@@ -43,7 +45,12 @@ REXCVAR_DEFINE_BOOL(ac6_cp_literal_probe, false, "AC6/Testing",
 namespace {
 // Sonda AC6: origen de las constantes literales de los shaders (c240-c255).
 uint32_t g_ac6_vs_addr = 0, g_ac6_ps_addr = 0;
+uint8_t g_ac6_const_src[2048] = {};  // sonda: último paquete que escribió cada constante ALU
+void Ac6MarkConst(uint32_t index, uint32_t count, uint8_t src) {
+  for (uint32_t i = index; i < index + count && i < 2048; ++i) g_ac6_const_src[i] = src;
+}
 void Ac6LiteralProbe(const char* what, uint32_t index, uint32_t count, uint32_t address) {
+  Ac6MarkConst(index, count, what[0] == 'L' ? 3 : what[3] == '_' && what[4] == 'S' ? 4 : what[12] == '2' ? 2 : 1);
   if (!REXCVAR_GET(ac6_cp_literal_probe)) return;
   const auto hits = [&](uint32_t lo) { return index < lo + 64 && index + count > lo; };
   if (!hits(0x3C0) && !hits(0x7C0)) return;
@@ -855,6 +862,7 @@ bool CommandProcessor::ExecutePacketType0(memory::RingBuffer* reader, uint32_t p
   for (uint32_t m = 0; m < count; m++) {
     uint32_t reg_data = reader->ReadAndSwap<uint32_t>();
     uint32_t target_index = write_one_reg ? base_index : base_index + m;
+    if (target_index >= 0x4000 && target_index < 0x4800) Ac6MarkConst(target_index - 0x4000, 1, 5);
     WriteRegister(target_index, reg_data);
   }
 
@@ -1486,6 +1494,21 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
   vgt_draw_initiator.value = reader->ReadAndSwap<uint32_t>();
   --count_remaining;
   WriteRegister(XE_GPU_REG_VGT_DRAW_INITIATOR, vgt_draw_initiator.value);
+  if (REXCVAR_GET(ac6_cp_literal_probe)) {
+    static int logged = 0;
+    static const auto t0 = std::chrono::steady_clock::now();
+    const uint32_t vs = g_ac6_vs_addr;
+    if (logged < 80 && uint32_t(vgt_draw_initiator.prim_type) == 8 &&
+        std::chrono::steady_clock::now() - t0 > std::chrono::seconds(110)) {
+      ++logged;
+      auto f = [&](uint32_t i) { return std::bit_cast<float>(register_file_->values[0x4000 + i]); };
+      auto src = [&](uint32_t i) { return int(g_ac6_const_src[i / 4]); };
+      REXLOG_WARN("AC6 CP constantes VS 0x{:08X} PS 0x{:08X}: VS c0 ({:.3g},{:.3g},{:.3g},{:.3g}) [{}] c1 ({:.3g},{:.3g},{:.3g},{:.3g}) [{}] "
+                  "PS c0 ({:.3g},{:.3g},{:.3g},{:.3g}) [{}] PS c1 ({:.3g},{:.3g},{:.3g},{:.3g}) [{}]",
+                  vs, g_ac6_ps_addr, f(0), f(1), f(2), f(3), src(0), f(4), f(5), f(6), f(7), src(4), f(1024), f(1025),
+                  f(1026), f(1027), src(1024), f(1028), f(1029), f(1030), f(1031), src(1028));
+    }
+  }
 
   bool draw_succeeded = true;
   // TODO(Triang3l): Remove IndexBufferInfo and replace handling of all this

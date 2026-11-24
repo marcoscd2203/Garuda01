@@ -50,6 +50,10 @@ std::shared_ptr<const Translated> Find(uint64_t hash);
 // Paso 12: traducción del último shader creado en esa dirección de objeto del juego.
 std::shared_ptr<const Translated> FindObject(uint32_t object);
 
+// HLSL propio (pases internos del renderer) a SPIR-V, con los mismos argumentos que los shaders del
+// juego (el VS invierte Y). Requiere Start().
+bool CompileHlsl(const std::string& hlsl, bool pixel, std::vector<uint32_t>& out, std::string& errors);
+
 // Espera a que se vacíe la cola de traducción (reproducción y pruebas).
 void WaitIdle();
 
