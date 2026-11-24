@@ -32,7 +32,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-REXCVAR_DEFINE_INT32(ac6_vk_shader_threads, 3, "AC6/Vulkan",
+REXCVAR_DEFINE_INT32(ac6_vk_shader_threads, 0, "AC6/Vulkan",
                      "Hilos que traducen los shaders del juego a SPIR-V (paso 10)");
 REXCVAR_DEFINE_STRING(ac6_vk_shader_dump, "", "AC6/Vulkan", "Depuración: carpeta donde dejar el HLSL de cada shader traducido (y sin caché)");
 REXCVAR_DEFINE_STRING(ac6_vk_shader_override, "", "AC6/Vulkan", "Depuración: carpeta con HLSL (p/v + hash) que sustituye al traducido");
@@ -320,6 +320,7 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
 
 void Worker() {
   SetThreadDescription(GetCurrentThread(), L"AC6 VK shaders");
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
   IDxcCompiler3* dxc = nullptr;
   if (g_dxc_create) g_dxc_create(CLSID_DxcCompiler, IID_PPV_ARGS(&dxc));
   for (;;) {
@@ -356,7 +357,8 @@ bool Start() {
   g_started = true;
   g_stop = false;
   const bool dxc = LoadDxc();
-  const int n = std::clamp(REXCVAR_GET(ac6_vk_shader_threads), 1, 16);
+  const int asked = REXCVAR_GET(ac6_vk_shader_threads);
+  const int n = std::clamp(asked > 0 ? asked : int(std::thread::hardware_concurrency()) / 2, 2, 16);
   for (int i = 0; i < n; ++i) g_threads.emplace_back(Worker);
   REXLOG_WARN("AC6 VK shaders: {} hilos de traducción; DXC {}; caché {}", n,
               dxc ? "cargado" : "NO encontrado (dxcompiler.dll)",
@@ -428,12 +430,24 @@ std::shared_ptr<const Translated> Find(uint64_t hash) {
   return it == g_done.end() ? nullptr : it->second;
 }
 
-std::shared_ptr<const Translated> FindObject(uint32_t object) {
-  std::lock_guard lock(g_mutex);
-  const auto o = g_objects.find(object);
-  if (o == g_objects.end()) return nullptr;
-  const auto it = g_done.find(o->second);
-  return it == g_done.end() ? nullptr : it->second;
+std::shared_ptr<const Translated> FindObject(uint32_t object, uint32_t wait_ms) {
+  std::unique_lock lock(g_mutex);
+  const auto it = g_objects.find(object);
+  if (it == g_objects.end()) return nullptr;
+  const uint64_t hash = it->second;
+  if (const auto d = g_done.find(hash); d != g_done.end()) return d->second;
+  // Lo pide un draw: pasa delante de la cola (la primera vez hay miles por traducir).
+  for (auto job = g_jobs.begin(); job != g_jobs.end(); ++job)
+    if (job->hash == hash) {
+      Job first = std::move(*job);
+      g_jobs.erase(job);
+      g_jobs.push_front(std::move(first));
+      break;
+    }
+  if (wait_ms)
+    g_idle_cv.wait_for(lock, std::chrono::milliseconds(wait_ms), [&] { return g_stop || g_done.count(hash) != 0; });
+  const auto d = g_done.find(hash);
+  return d == g_done.end() ? nullptr : d->second;
 }
 
 void WaitIdle() {

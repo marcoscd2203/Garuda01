@@ -2254,7 +2254,8 @@ plume::RenderShader* GetModule(Renderer& r, const shaders::Translated& t) {
 // Puntero válido mientras no se vacíe la caché (hasta la próxima orden kShader).
 const shaders::Translated* FindShader(Renderer& r, uint32_t object) {
   if (const auto it = r.shader_cache.find(object); it != r.shader_cache.end()) return it->second.get();
-  auto t = shaders::FindObject(object);
+  // Sin motor emulado de respaldo, esperar a la traducción (una vez) es mejor que no dibujar.
+  auto t = shaders::FindObject(object, g_replaces ? 1000 : 0);
   if (!t) return nullptr;  // las aún sin traducir se vuelven a pedir
   return r.shader_cache.emplace(object, std::move(t)).first->second.get();
 }
