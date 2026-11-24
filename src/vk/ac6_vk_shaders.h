@@ -11,12 +11,23 @@
 
 namespace ac6::vk::shaders {
 
+// Paso 12: entrada de vértice de un VS (de sus vfetch). offset y stride en palabras de 32 bits;
+// fetch_slot = constante de fetch de vértices (0-95); format = formato de vértice de Xenos.
+struct VertexInput {
+  uint32_t location, fetch_slot, offset, stride, format;
+  uint8_t is_signed, is_normalized, is_uint, usage;
+  // Posición (instrucciones de 3 palabras) de la vfetch y de la última completa en el microcódigo
+  // físico: el paso 12 las lee ya parcheadas por D3D en cada draw.
+  uint32_t instr = 0, fetch_instr = 0;
+};
+
 struct Translated {
   uint64_t hash = 0;
   bool pixel = false;
   bool ok = false;
   uint32_t spec_constants_mask = 0;  // constantes de especialización que usa el shader
   std::vector<uint32_t> spirv;
+  std::vector<VertexInput> inputs;  // paso 12 (solo VS)
 };
 
 // Arranca los hilos de traducción y carga DXC (dxcompiler.dll junto al exe o del SDK de Vulkan).
@@ -29,6 +40,8 @@ uint64_t Submit(bool pixel, uint32_t object, const uint8_t* base);
 
 // Traducción, si ya está hecha (nullptr si no existe o aún se está traduciendo).
 std::shared_ptr<const Translated> Find(uint64_t hash);
+// Paso 12: traducción del último shader creado en esa dirección de objeto del juego.
+std::shared_ptr<const Translated> FindObject(uint32_t object);
 
 // Espera a que se vacíe la cola de traducción (reproducción y pruebas).
 void WaitIdle();

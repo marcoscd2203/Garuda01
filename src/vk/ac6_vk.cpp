@@ -27,6 +27,7 @@
 #include <plume_render_interface.h>
 
 #include <fmt/format.h>
+#include <xxhash.h>
 
 #include <algorithm>
 #include <array>
@@ -41,6 +42,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <unordered_map>
 #include <optional>
 #include <memory>
 #include <mutex>
@@ -278,6 +280,10 @@ struct FrameSlot {
   uint8_t* consts_map = nullptr;
   uint64_t consts_addr = 0;
   uint32_t consts_used = 0;
+  // Paso 12: anillo de índices del cuadro (con los bytes ya intercambiados).
+  std::unique_ptr<plume::RenderBuffer> indices;
+  uint8_t* indices_map = nullptr;
+  uint32_t indices_used = 0;
 };
 
 // Paso 11: bloques por draw. VS c0-c255 (4096 B), PS c0-c223 (3584 B; XenosRecomp no pasa de
@@ -288,6 +294,29 @@ constexpr uint32_t kVsConstBytes = 256 * 16, kPsConstBytes = 224 * 16, kSharedBy
 struct DrawConstants {
   uint64_t vs = 0, ps = 0, shared = 0;  // direcciones de dispositivo (las constantes push)
 };
+
+// Paso 12: búfer de vértices del juego ya con los bytes en el orden del PC. Se guarda entre
+// cuadros por (dirección, tamaño) y se comprueba su contenido con XXH3 una vez por cuadro.
+struct VertexBuffer {
+  std::unique_ptr<plume::RenderBuffer> buffer;
+  uint64_t hash = 0, checked_frame = ~0ull, used_frame = 0;
+  uint32_t size = 0;
+};
+// Búferes viejos que aún puede leer la GPU: se sueltan cuando su cuadro ha salido.
+struct RetiredBuffer {
+  std::unique_ptr<plume::RenderBuffer> buffer;
+  uint64_t frame;
+};
+// Descripción de vértices del draw actual (la usará el paso 14).
+struct VertexBinding {
+  plume::RenderBuffer* buffer;
+  uint32_t stride;  // bytes
+};
+struct VertexAttribute {
+  uint32_t location, binding, offset;  // offset en bytes
+  plume::RenderFormat format;
+};
+constexpr uint32_t kIndexRing = 32u << 20;
 
 struct Renderer {
   std::unique_ptr<plume::RenderInterface> iface;
@@ -331,6 +360,18 @@ struct Renderer {
   bool alu_dirty = true, shared_dirty = true;
   std::array<uint32_t, kBoolLoopWords> bool_loop{};
   uint64_t const_bytes = 0, shared_uploads = 0, ring_overflows = 0;
+  // Paso 12: vértices e índices.
+  std::unordered_map<uint64_t, VertexBuffer> vertex_buffers;
+  std::vector<RetiredBuffer> retired;
+  std::unique_ptr<plume::RenderBuffer> zero_vertices;  // 64 B a cero: vfetch sin parchear (formato 0)
+  uint64_t unpatched_inputs = 0;
+  std::vector<VertexBinding> draw_bindings;
+  std::vector<VertexAttribute> draw_attributes;
+  uint32_t draw_index_offset = 0;  // bytes en el anillo de índices
+  bool draw_index_32 = false, draw_vertices_ok = false;
+  uint64_t vb_uploaded_bytes = 0, vb_hashed_bytes = 0, vb_hash_us = 0, ib_bytes = 0,
+           draws_vertices_ok = 0, draws_no_vs = 0, draws_bad_fetch = 0, draws_bad_format = 0,
+           index_overflows = 0;
   bool lost = false;          // dispositivo perdido: no se graba nada más
   std::chrono::steady_clock::time_point last_report = std::chrono::steady_clock::now();
 
@@ -478,7 +519,10 @@ void BeginFrame(Renderer& r) {
   s.list->resetQueryPool(s.queries.get(), 0, 2);
   s.list->writeTimestamp(s.queries.get(), 0);
   s.consts_used = 0;
+  s.indices_used = 0;
   r.draw_consts = DrawConstants{};
+  // Búferes retirados cuyo cuadro ya terminó (Retire acaba de esperar a esta ranura).
+  std::erase_if(r.retired, [&](const RetiredBuffer& b) { return b.frame + kFrameSlots <= r.frame_number; });
   r.alu_dirty = r.shared_dirty = true;  // el anillo es por cuadro: el primer draw sube todo
   r.recording = true;
 }
@@ -538,6 +582,245 @@ void ClearImage(Renderer& r, Image& img, const Cmd& c, bool clear_depth, bool cl
   r.crumbs.End(&list, r.slot);
   if (c.rect_count) ++r.rect_clears;
   else img.pending_clear = true;  // un borrado parcial no evita traer el resto
+}
+
+// Paso 12: formato de Vulkan de un formato de vértice de Xenos (tras intercambiar bytes por
+// palabras de 32 bits). Las entradas uint4 del shader leen la palabra tal cual.
+std::optional<plume::RenderFormat> VertexFormatOf(const shaders::VertexInput& in) {
+  using F = plume::RenderFormat;
+  const bool n = in.is_normalized, sg = in.is_signed;
+  if (in.is_uint) {
+    switch (in.format) {
+      case 6: case 7: case 16: case 17: case 25: case 33: case 36: return F::R32_UINT;
+      case 26: case 32: case 34: case 37: return F::R32G32_UINT;
+      case 31: return F::R32_UINT;
+      case 35: case 38: return F::R32G32B32A32_UINT;
+      case 57: return F::R32G32B32_UINT;
+      default: return std::nullopt;
+    }
+  }
+  switch (in.format) {
+    case 6:
+      return n ? (sg ? F::R8G8B8A8_SNORM : F::R8G8B8A8_UNORM) : (sg ? F::R8G8B8A8_SINT : F::R8G8B8A8_UINT);
+    case 7: return F::R10G10B10A2_UNORM;
+    case 25:
+      return n ? (sg ? F::R16G16_SNORM : F::R16G16_UNORM) : (sg ? F::R16G16_SINT : F::R16G16_UINT);
+    case 26:
+      return n ? (sg ? F::R16G16B16A16_SNORM : F::R16G16B16A16_UNORM)
+               : (sg ? F::R16G16B16A16_SINT : F::R16G16B16A16_UINT);
+    case 31: return F::R16G16_FLOAT;
+    case 32: return F::R16G16B16A16_FLOAT;
+    case 33: return sg ? F::R32_SINT : F::R32_UINT;
+    case 34: return sg ? F::R32G32_SINT : F::R32G32_UINT;
+    case 35: return sg ? F::R32G32B32A32_SINT : F::R32G32B32A32_UINT;
+    case 36: return F::R32_FLOAT;
+    case 37: return F::R32G32_FLOAT;
+    case 38: return F::R32G32B32A32_FLOAT;
+    case 57: return F::R32G32B32_FLOAT;
+    default: return std::nullopt;
+  }
+}
+
+// Copia con intercambio de bytes (endian de Xenos: 0 nada, 1 8in16, 2 8in32, 3 16in32).
+void CopySwapped(uint8_t* dst, const uint8_t* src, size_t bytes, uint32_t endian) {
+  switch (endian) {
+    case 1:
+      for (size_t i = 0; i + 2 <= bytes; i += 2) {
+        uint16_t v;
+        std::memcpy(&v, src + i, 2);
+        v = uint16_t((v >> 8) | (v << 8));
+        std::memcpy(dst + i, &v, 2);
+      }
+      break;
+    case 2:
+      for (size_t i = 0; i + 4 <= bytes; i += 4) {
+        uint32_t v;
+        std::memcpy(&v, src + i, 4);
+        v = std::byteswap(v);
+        std::memcpy(dst + i, &v, 4);
+      }
+      break;
+    case 3:
+      for (size_t i = 0; i + 4 <= bytes; i += 4) {
+        uint32_t v;
+        std::memcpy(&v, src + i, 4);
+        v = (v >> 16) | (v << 16);
+        std::memcpy(dst + i, &v, 4);
+      }
+      break;
+    default:
+      std::memcpy(dst, src, bytes);
+  }
+}
+
+// Paso 12: búfer de vértices de una constante de fetch (cacheado entre cuadros).
+plume::RenderBuffer* GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32_t endian) {
+  const uint8_t* guest = g_memory->physical_membase() + address;
+  const uint64_t key = (uint64_t(address) << 32) | size;
+  VertexBuffer& vb = r.vertex_buffers[key];
+  vb.used_frame = r.frame_number;
+  if (vb.buffer && vb.checked_frame == r.frame_number) return vb.buffer.get();
+  const auto t0 = std::chrono::steady_clock::now();
+  const uint64_t hash = XXH3_64bits(guest, size) ^ endian;
+  r.vb_hash_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                               std::chrono::steady_clock::now() - t0).count());
+  r.vb_hashed_bytes += size;
+  vb.checked_frame = r.frame_number;
+  if (vb.buffer && vb.hash == hash) return vb.buffer.get();
+  if (vb.buffer) r.retired.push_back({std::move(vb.buffer), r.frame_number});
+  vb.buffer = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(size, plume::RenderBufferFlag::VERTEX));
+  if (!vb.buffer) return nullptr;
+  auto* dst = static_cast<uint8_t*>(vb.buffer->map());
+  if (!dst) return nullptr;
+  CopySwapped(dst, guest, size, endian);
+  vb.buffer->unmap();
+  vb.hash = hash;
+  vb.size = size;
+  r.vb_uploaded_bytes += size;
+  return vb.buffer.get();
+}
+
+// Paso 12: vértices e índices del draw. Deja r.draw_bindings, r.draw_attributes y el índice.
+void PrepareVertices(Renderer& r, const Cmd& c) {
+  r.draw_vertices_ok = false;
+  r.draw_bindings.clear();
+  r.draw_attributes.clear();
+  const auto vs = shaders::FindObject(r.state[kStateVertexShader]);
+  if (!vs || !vs->ok) {
+    ++r.draws_no_vs;
+    return;
+  }
+  // Microcódigo físico del VS enlazado: D3D parchea en él formato, offset y zancada de cada vfetch
+  // según la declaración de vértices vigente (lo traducido trae los del contenedor, a 0).
+  const uint8_t* vbase = g_memory->virtual_membase();
+  const uint32_t object = r.state[kStateVertexShader];
+  // Como XenosRecomp: el programa empieza en physicalOffset (primera palabra de la tabla Shader
+  // del contenedor, cuyo offset está en +24 de la cabecera).
+  const uint32_t header = object + native::kVsHeader;
+  const uint32_t shader_table = header + rex::memory::load_and_swap<uint32_t>(vbase + header + 24);
+  const uint32_t code_offset = rex::memory::load_and_swap<uint32_t>(vbase + shader_table);
+  const uint32_t code =
+      rex::memory::load_and_swap<uint32_t>(vbase + object + native::kVsLiteralBase) + code_offset;
+  const uint32_t physical_size = rex::memory::load_and_swap<uint32_t>(vbase + header + 8);
+  const uint32_t code_size = physical_size > code_offset ? physical_size - code_offset : 0;
+  auto word = [&](uint32_t instr, uint32_t w) {
+    return rex::memory::load_and_swap<uint32_t>(vbase + code + instr * 12 + w * 4);
+  };
+  std::array<int32_t, 96> slot_binding;
+  slot_binding.fill(-1);
+  int32_t zero_binding = -1;
+  for (shaders::VertexInput in : vs->inputs) {
+    if (!code || (std::max(in.instr, in.fetch_instr) + 1) * 12 > code_size ||
+        uint64_t(code) + code_size > 0xFFFFFFFFull) {
+      static int s_logged_code = 0;
+      if (s_logged_code++ < 6)
+        REXLOG_WARN("AC6 VK vértices: microcódigo fuera de rango: VS 0x{:08X}, código 0x{:08X} "
+                    "({} B), instr {}/{}", object, code, code_size, in.instr, in.fetch_instr);
+      ++r.draws_bad_fetch;
+      return;
+    }
+    {
+      // Palabras de la vfetch (ver VertexFetchInstruction en XenosRecomp/shader_code.h).
+      const uint32_t f0 = word(in.fetch_instr, 0), f2 = word(in.fetch_instr, 2);
+      const uint32_t i1 = word(in.instr, 1), i2 = word(in.instr, 2);
+      in.fetch_slot = ((f0 >> 20) & 31) * 3 + ((f0 >> 25) & 3);
+      in.stride = f2 & 0xFF;
+      in.offset = uint32_t(int32_t(i2 << 1) >> 9);
+      in.format = (i1 >> 16) & 63;
+      in.is_signed = (i1 >> 12) & 1;
+      in.is_normalized = !((i1 >> 13) & 1);
+    }
+    if (in.format == 0) {
+      // D3D no parcheó esta vfetch (la declaración no tiene ese elemento): ceros, como un
+      // elemento ausente en D3D9.
+      if (!r.zero_vertices) {
+        r.zero_vertices = r.device->createBuffer(
+            plume::RenderBufferDesc::UploadBuffer(64, plume::RenderBufferFlag::VERTEX));
+        if (r.zero_vertices) {
+          if (void* z = r.zero_vertices->map()) {
+            std::memset(z, 0, 64);
+            r.zero_vertices->unmap();
+          }
+        }
+      }
+      if (!r.zero_vertices) {
+        ++r.draws_bad_format;
+        return;
+      }
+      if (zero_binding < 0) {
+        zero_binding = int32_t(r.draw_bindings.size());
+        r.draw_bindings.push_back({r.zero_vertices.get(), 0});
+      }
+      r.draw_attributes.push_back({in.location, uint32_t(zero_binding), 0,
+                                   in.is_uint ? plume::RenderFormat::R32G32B32A32_UINT
+                                              : plume::RenderFormat::R32G32B32A32_FLOAT});
+      ++r.unpatched_inputs;
+      continue;
+    }
+    if (in.fetch_slot >= 96) {
+      ++r.draws_bad_fetch;
+      return;
+    }
+    if (slot_binding[in.fetch_slot] < 0) {
+      const uint32_t w0 = r.state[kStateFetch + 2 * in.fetch_slot];
+      const uint32_t w1 = r.state[kStateFetch + 2 * in.fetch_slot + 1];
+      const uint32_t address = w0 & 0xFFFFFFFCu, size = ((w1 >> 2) & 0xFFFFFFu) * 4,
+                     endian = w1 & 3;
+      static int s_logged = 0;
+      if (((w0 & 3) != 3 || !size) && s_logged < 8) {
+        ++s_logged;
+        REXLOG_WARN("AC6 VK vértices: fetch no válida en ranura {} (w0 0x{:08X} w1 0x{:08X}), "
+                    "instr {}/{}, formato {}, offset {}, zancada {}, código 0x{:08X} ({} B)",
+                    in.fetch_slot, w0, w1, in.instr, in.fetch_instr, in.format, in.offset,
+                    in.stride, code, code_size);
+      }
+      if ((w0 & 3) != 3 || !size || uint64_t(address) + size > kPhysicalMemorySize) {
+        ++r.draws_bad_fetch;
+        return;
+      }
+      plume::RenderBuffer* buffer = GetVertexBuffer(r, address, size, endian);
+      if (!buffer) {
+        ++r.draws_bad_fetch;
+        return;
+      }
+      slot_binding[in.fetch_slot] = int32_t(r.draw_bindings.size());
+      r.draw_bindings.push_back({buffer, in.stride * 4});
+    }
+    const auto format = VertexFormatOf(in);
+    if (!format) {
+      static std::unordered_set<uint32_t> s_formats;
+      if (s_formats.size() < 32 && s_formats.insert(in.format | (in.is_uint << 8) | (in.usage << 16)).second)
+        REXLOG_WARN("AC6 VK vértices: formato {} sin soportar (uint4 {}, uso {}, con signo {}, "
+                    "normalizado {})", in.format, in.is_uint, in.usage, in.is_signed, in.is_normalized);
+      ++r.draws_bad_format;
+      return;
+    }
+    r.draw_attributes.push_back({in.location, uint32_t(slot_binding[in.fetch_slot]), in.offset * 4, *format});
+  }
+  if (c.flags) {
+    const uint32_t object = r.state[kStateIndexBuffer];
+    const uint32_t address = r.state[kStateIndexAddress];
+    if (!object || !address) {
+      ++r.draws_bad_fetch;
+      return;
+    }
+    r.draw_index_32 = (rex::memory::load_and_swap<uint32_t>(g_memory->virtual_membase() + object) >> 31) != 0;
+    const uint32_t isize = r.draw_index_32 ? 4 : 2;
+    const uint64_t first = uint64_t(address) + uint64_t(c.c) * isize, bytes = uint64_t(c.b) * isize;
+    FrameSlot& s = r.slots[r.slot];
+    const uint32_t at = (s.indices_used + 3) & ~3u;
+    if (first + bytes > kPhysicalMemorySize || !s.indices_map || at + bytes > kIndexRing) {
+      ++r.index_overflows;
+      return;
+    }
+    CopySwapped(s.indices_map + at, g_memory->physical_membase() + first, size_t(bytes),
+                r.draw_index_32 ? 2 : 1);
+    s.indices_used = at + uint32_t(bytes);
+    r.draw_index_offset = at;
+    r.ib_bytes += bytes;
+  }
+  r.draw_vertices_ok = true;
+  ++r.draws_vertices_ok;
 }
 
 // Paso 11: reserva en el anillo del cuadro (alineado); 0 si no cabe.
@@ -614,6 +897,7 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
     r.shared_dirty = true;
   }
   UploadConstants(r);
+  if (r.recording && g_memory) PrepareVertices(r, c);
   if (!r.have_consts) ++r.draws_without_consts;
   if (!r.state[kStateVertexShader] || !r.state[kStatePixelShader]) ++r.draws_no_shader;
   if (r.shader_pairs.size() < 65536)
@@ -627,7 +911,15 @@ std::string StateSummary(const Renderer& r, double f) {
       "constantes {:.1f} KB por cuadro, compartidas subidas {:.1f} veces, {} sin sitio",
       r.state_draws / f, r.indexed_draws / f, r.draw_primitives / f, r.const_uploads / f,
       r.draws_without_consts / f, r.draws_no_shader / f, r.shader_pairs.size(),
-      r.const_bytes / f / 1024.0, r.shared_uploads / f, r.ring_overflows);
+      r.const_bytes / f / 1024.0, r.shared_uploads / f, r.ring_overflows) +
+      fmt::format(
+          "; vértices: {:.1f} draws listos, {:.1f} sin VS traducido, {:.1f} con fetch no válida, "
+          "{:.1f} con formato sin soportar, {:.1f} entradas sin parche a cero; {} búferes en caché, subidos {:.2f} MB y comprobados "
+          "{:.1f} MB por cuadro ({:.2f} ms de XXH3), índices {:.2f} MB por cuadro, {} sin sitio",
+          r.draws_vertices_ok / f, r.draws_no_vs / f, r.draws_bad_fetch / f, r.draws_bad_format / f,
+          r.unpatched_inputs / f, r.vertex_buffers.size(), r.vb_uploaded_bytes / f / 1048576.0,
+          r.vb_hashed_bytes / f / 1048576.0, r.vb_hash_us / f / 1000.0, r.ib_bytes / f / 1048576.0,
+          r.index_overflows);
 }
 
 void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
@@ -744,6 +1036,16 @@ void MaybeReport(Renderer& r) {
   r.gpu_ms_sum = r.gpu_ms_max = 0;
   r.state_draws = r.indexed_draws = r.draw_primitives = r.const_uploads = 0;
   r.draws_without_consts = r.draws_no_shader = r.const_bytes = r.shared_uploads = r.ring_overflows = 0;
+  r.vb_uploaded_bytes = r.vb_hashed_bytes = r.vb_hash_us = r.ib_bytes = r.draws_vertices_ok =
+      r.draws_no_vs = r.draws_bad_fetch = r.draws_bad_format = r.index_overflows = r.unpatched_inputs = 0;
+  for (auto it = r.vertex_buffers.begin(); it != r.vertex_buffers.end();) {
+    if (it->second.used_frame + 600 < r.frame_number) {
+      if (it->second.buffer) r.retired.push_back({std::move(it->second.buffer), r.frame_number});
+      it = r.vertex_buffers.erase(it);
+    } else {
+      ++it;
+    }
+  }
 }
 
 void ThreadMain() {
@@ -992,6 +1294,9 @@ std::unique_ptr<Renderer> CreateRenderer() {
       s.consts_map = static_cast<uint8_t*>(s.consts->map());
       s.consts_addr = s.consts->getDeviceAddress();
     }
+    s.indices = r->device->createBuffer(
+        plume::RenderBufferDesc::UploadBuffer(kIndexRing, plume::RenderBufferFlag::INDEX));
+    if (s.indices) s.indices_map = static_cast<uint8_t*>(s.indices->map());
     if (!s.list || !s.fence || !s.queries || !s.consts_map || !s.consts_addr) {
       REXLOG_ERROR("AC6 VK: no se pudieron crear los recursos del renderer");
       Destroy(*r);

@@ -203,6 +203,25 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
     auto findResult = vertexElements.find(address);
     assert(findResult != vertexElements.end());
 
+    // AC6Recomp: la mini-fetch usa la constante y la zancada de la última fetch completa.
+    if (!instr.isMiniFetch)
+    {
+        lastFetchSlot = instr.constIndex * 3 + instr.constIndexSelect;
+        lastFetchStride = instr.stride;
+        lastFetchInstr = address;
+    }
+    {
+        const uint32_t key = (uint32_t(findResult->second.usage) << 4) | uint32_t(findResult->second.usageIndex);
+        auto loc = inputLocations.find(key);
+        bool seen = false;
+        for (const auto& in : vertexInputs) seen |= loc != inputLocations.end() && in.location == loc->second;
+        if (loc != inputLocations.end() && !seen)
+            vertexInputs.push_back({loc->second, lastFetchSlot, uint32_t(instr.offset), lastFetchStride,
+                                    uint32_t(instr.format), bool(instr.formatCompAll), !instr.numFormatAll,
+                                    inputIsUint[key], uint32_t(findResult->second.usage),
+                                    uint32_t(findResult->second.usageIndex), address, lastFetchInstr});
+    }
+
     switch (findResult->second.usage)
     {
     case DeclUsage::Normal:
@@ -1378,18 +1397,25 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             out += '\t';
 
             bool locationFound = false;
+            uint32_t inputLocation = 0;
             for (auto& usageLocation : USAGE_LOCATIONS)
             {
                 if (usageLocation.usage == vertexElement.usage && usageLocation.usageIndex == vertexElement.usageIndex)
                 {
                     locationFound = true;
-                    print("[[vk::location({})]] ", usageLocation.location);
+                    inputLocation = usageLocation.location;
                     break;
                 }
             }
             // AC6Recomp: cualquier otra entrada va después de la tabla, en orden de aparición.
             if (!locationFound)
-                print("[[vk::location({})]] ", extraInputLocation++);
+                inputLocation = extraInputLocation++;
+            print("[[vk::location({})]] ", inputLocation);
+            {
+                const uint32_t key = (uint32_t(vertexElement.usage) << 4) | uint32_t(vertexElement.usageIndex);
+                inputLocations[key] = inputLocation;
+                inputIsUint[key] = usageType[0] == 'u';
+            }
 
             println("in {0} i{1}{2} : {3}{2},", usageType, USAGE_VARIABLES[uint32_t(vertexElement.usage)],
                 uint32_t(vertexElement.usageIndex), USAGE_SEMANTICS[uint32_t(vertexElement.usage)]);

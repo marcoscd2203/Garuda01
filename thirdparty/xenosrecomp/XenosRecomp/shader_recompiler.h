@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 
 #include "shader.h"
 #include "shader_code.h"
@@ -33,6 +34,22 @@ struct ShaderRecompiler : StringBuffer
     std::unordered_map<uint32_t, const char*> samplers;
     std::unordered_map<uint32_t, uint32_t> ifEndLabels;
     uint32_t specConstantsMask = 0;
+
+    // AC6Recomp: entradas de vértice para la descripción de Vulkan (una por ubicación, de la
+    // primera vfetch que la lee). fetchSlot = constante de fetch de vértices (0-95).
+    struct VertexInput
+    {
+        uint32_t location, fetchSlot, offset, stride, format;
+        bool isSigned, isNormalized, isUint;
+        uint32_t usage, usageIndex;
+        // AC6Recomp: posición (en instrucciones) de esta vfetch y de la última completa. D3D
+        // parchea formato, offset y zancada al enlazar la declaración: se leen en cada draw.
+        uint32_t instr, fetchInstr;
+    };
+    std::vector<VertexInput> vertexInputs;
+    std::unordered_map<uint32_t, uint32_t> inputLocations;  // (uso << 4 | índice) -> ubicación
+    std::unordered_map<uint32_t, bool> inputIsUint;
+    uint32_t lastFetchSlot = 0, lastFetchStride = 0, lastFetchInstr = 0;
 
 #ifdef UNLEASHED_RECOMP
     bool hasMtxProjection = false;
