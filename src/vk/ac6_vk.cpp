@@ -407,6 +407,18 @@ struct Renderer {
   uint64_t draws_done = 0, draws_skipped_prim = 0, draws_skipped_screen = 0, draws_no_target = 0,
            draws_no_pipeline = 0, pipelines_created = 0, pipeline_us = 0;
   std::array<uint64_t, 16> skipped_prims{};
+  // Paso 15: copias de los Resolve en la GPU, por dirección base de la textura de destino. Las
+  // lecturas de textura con esa dirección usan la copia (a la escala del renderer) en vez de la
+  // memoria del juego.
+  struct Resolved {
+    std::unique_ptr<plume::RenderTexture> texture;
+    std::unique_ptr<plume::RenderTextureView> view;
+    uint32_t descriptor = 0, width = 0, height = 0;
+    plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
+    uint64_t used_frame = 0;
+  };
+  std::unordered_map<uint32_t, Resolved> resolved;
+  uint64_t resolve_copies = 0, resolve_skipped_depth = 0, resolve_bad_dest = 0, tex_from_resolve = 0;
   std::unordered_map<uint64_t, uint32_t> sampler_index;
   std::vector<std::unique_ptr<plume::RenderSampler>> samplers;
   std::array<uint32_t, 4 * 32> draw_tex{};  // índices 2D, 3D, cubo (32 cada uno) y samplers
@@ -763,6 +775,65 @@ bool UntileBase(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t 
   return true;
 }
 
+// Paso 15: Resolve de RT0 a la textura del juego `dest` (objeto D3DTexture: la constante de fetch
+// está en +0x1C, tras D3DResource y MipFlush). Copia la imagen entera en la GPU.
+void ResolveToTexture(Renderer& r, const Cmd& c) {
+  if (!c.a || !g_memory || !r.sets[0]) return;
+  if ((c.flags & 7) == 4 || !(c.mask & 1)) {  // origen: profundidad (más adelante)
+    ++r.resolve_skipped_depth;
+    return;
+  }
+  Image* src = Lookup(r, c.keys[c.flags & 3]);
+  if (!src) src = Lookup(r, c.keys[0]);
+  if (!src) return;
+  const uint8_t* vbase = g_memory->virtual_membase();
+  uint32_t words[6];
+  for (uint32_t i = 0; i < 6; ++i) words[i] = rex::memory::load_and_swap<uint32_t>(vbase + c.a + 0x1C + 4 * i);
+  rex::graphics::xenos::xe_gpu_texture_fetch_t f;
+  std::memcpy(&f, words, sizeof(f));
+  const uint32_t base = (uint32_t(f.base_address) << 12) & 0x1FFFFFFFu;  // física, como en la GPU
+  static int s_logged = 0;
+  if (s_logged < 4) {
+    ++s_logged;
+    REXLOG_WARN("AC6 VK resolve: destino 0x{:08X}: tipo {}, formato {}, {}x{}, base 0x{:08X}; origen {}x{} "
+                "(formato plume {})", c.a, uint32_t(f.type), uint32_t(f.format), f.size_2d.width + 1,
+                f.size_2d.height + 1, base, src->width, src->height, uint32_t(src->format));
+  }
+  if (f.type != rex::graphics::xenos::FetchConstantType::kTexture || !base) {
+    ++r.resolve_bad_dest;
+    return;
+  }
+  auto& d = r.resolved[base];
+  d.used_frame = r.frame_number;
+  if (!d.texture || d.width != src->width || d.height != src->height || d.format != src->format) {
+    if (d.texture) {
+      r.retired_textures.push_back({std::move(d.texture), std::move(d.view), d.descriptor, 0, r.frame_number});
+      d.descriptor = 0;
+    }
+    if (r.free_descriptors[0].empty()) return;
+    d.texture = r.device->createTexture(plume::RenderTextureDesc::Texture2D(src->width, src->height, 1, src->format));
+    if (!d.texture) return;
+    d.view = d.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(src->format));
+    d.width = src->width;
+    d.height = src->height;
+    d.format = src->format;
+    d.descriptor = r.free_descriptors[0].back();
+    r.free_descriptors[0].pop_back();
+    r.sets[0]->setTexture(d.descriptor, d.texture.get(), plume::RenderTextureLayout::SHADER_READ, d.view.get());
+  }
+  plume::RenderCommandList& list = r.List();
+  const bool msaa = src->key.samples != 0;
+  Transition(r, *src, msaa ? plume::RenderTextureLayout::RESOLVE_SOURCE : plume::RenderTextureLayout::COPY_SOURCE);
+  list.barriers(plume::RenderBarrierStage::COPY,
+                plume::RenderTextureBarrier(d.texture.get(), msaa ? plume::RenderTextureLayout::RESOLVE_DEST
+                                                                  : plume::RenderTextureLayout::COPY_DEST));
+  if (msaa) list.resolveTexture(d.texture.get(), src->texture.get());
+  else list.copyTexture(d.texture.get(), src->texture.get());
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(d.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+  ++r.resolve_copies;
+}
+
 // Paso 13: textura de una constante de fetch (cacheada por su descripción y comprobada con XXH3
 // una vez por cuadro). Devuelve el índice de descriptor (0: textura negra).
 uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t dim) {
@@ -770,6 +841,14 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   if (f.type != xenos::FetchConstantType::kTexture) {
     ++r.tex_bad;
     return 0;
+  }
+  if (dim == 0) {
+    const auto res = r.resolved.find((uint32_t(f.base_address) << 12) & 0x1FFFFFFFu);
+    if (res != r.resolved.end() && res->second.texture) {
+      res->second.used_frame = r.frame_number;
+      ++r.tex_from_resolve;
+      return res->second.descriptor;
+    }
   }
   const auto vk_format = TextureFormatOf(uint32_t(f.format));
   const FormatInfo* info = FormatInfo::Get(uint32_t(f.format));
@@ -1546,6 +1625,10 @@ std::string StateSummary(const Renderer& r, double f) {
           "de pantalla, {:.1f} sin destino, {:.1f} sin pipeline); {} pipelines ({} nuevos, {:.1f} ms)",
           r.draws_done / f, r.draws_skipped_prim / f, r.draws_skipped_screen / f, r.draws_no_target / f,
           r.draws_no_pipeline / f, r.pipelines.size(), r.pipelines_created, r.pipeline_us / 1000.0) +
+      fmt::format("; resolves: {:.1f} copiados en la GPU, {:.1f} de profundidad sin hacer, {:.1f} con "
+                  "destino no válido, {} destinos, {:.1f} lecturas de textura desde ellos",
+                  r.resolve_copies / f, r.resolve_skipped_depth / f, r.resolve_bad_dest / f,
+                  r.resolved.size(), r.tex_from_resolve / f) +
       fmt::format(" (primitivas sin hacer: 1 puntos {:.1f}, 8 rectángulos {:.1f}, otras {:.1f})",
                   r.skipped_prims[1] / f, r.skipped_prims[8] / f,
                   (r.draws_skipped_prim - r.skipped_prims[1] - r.skipped_prims[8]) / f);
@@ -1582,6 +1665,7 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
     }
     case CmdType::kResolve:
       ++r.resolves;
+      if (r.recording) ResolveToTexture(r, c);
       // Paso 8: el Resolve copia y luego borra la EDRAM de origen con los valores del juego
       // (0x100: color con pClearColor; 0x200: profundidad y stencil con ClearZ/ClearStencil),
       // limitado al rectángulo de origen si lo hay.
@@ -1673,6 +1757,7 @@ void MaybeReport(Renderer& r) {
   r.draws_done = r.draws_skipped_prim = r.draws_skipped_screen = r.draws_no_target = r.draws_no_pipeline =
       r.pipelines_created = r.pipeline_us = 0;
   r.skipped_prims.fill(0);
+  r.resolve_copies = r.resolve_skipped_depth = r.resolve_bad_dest = r.tex_from_resolve = 0;
   for (auto it = r.textures.begin(); it != r.textures.end();) {
     if (it->second.used_frame + 600 < r.frame_number) {
       if (it->second.texture)
@@ -1719,6 +1804,7 @@ void Destroy(Renderer& r) {
   // Pasos 12-14: todo lo creado con el dispositivo, antes que él.
   r.pipelines.clear();
   r.framebuffers.clear();
+  r.resolved.clear();
   r.modules.clear();
   r.layout.reset();
   r.vertex_buffers.clear();
