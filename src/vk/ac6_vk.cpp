@@ -434,6 +434,11 @@ struct Renderer {
     std::string name;
   };
   std::vector<Dump> dumps;
+  // Depuración: traza de un cuadro entero (superficies, draws, borrados y resolves).
+  bool trace = false, trace_done = false;
+  std::string trace_target;
+  uint32_t trace_draws = 0, trace_skipped = 0;
+  std::string trace_log;
   double last_dump = -1e9;
   std::unordered_map<uint64_t, uint32_t> sampler_index;
   std::vector<std::unique_ptr<plume::RenderSampler>> samplers;
@@ -680,6 +685,23 @@ void WriteDump(Renderer::Dump& d) {
   }
 }
 
+void TraceFlush(Renderer& r) {
+  if (!r.trace || (!r.trace_draws && !r.trace_skipped)) return;
+  r.trace_log += fmt::format("  {} draws ({} sin hacer) en {}\n", r.trace_draws, r.trace_skipped, r.trace_target);
+  r.trace_draws = r.trace_skipped = 0;
+}
+void TraceEvent(Renderer& r, const std::string& what) {
+  if (!r.trace) return;
+  TraceFlush(r);
+  r.trace_log += "  " + what + "\n";
+}
+std::string BoundText(const Cmd& c) {
+  std::string t;
+  for (uint32_t i = 0; i < 5; ++i)
+    if ((c.mask >> i) & 1) t += (t.empty() ? "" : " + ") + Describe(c.keys[i]);
+  return t.empty() ? "nada" : t;
+}
+
 // Paso 17: en el Swap, pide la lectura de la imagen presentada (la copia del Resolve del front
 // buffer) cada ac6_vk_dump_seconds.
 void RequestDump(Renderer& r, const Cmd& c) {
@@ -699,6 +721,11 @@ void RequestDump(Renderer& r, const Cmd& c) {
   const uint32_t bpp = plume::RenderFormatSize(res.format);
   if (bpp != 4 && bpp != 8) return;
   r.last_dump = t;
+  if (!r.trace_done && ac6::autotest::FlyingForCaptures() && t > 120) {
+    r.trace = true;  // el cuadro siguiente
+    r.trace_done = true;
+    r.trace_log.clear();
+  }
   Renderer::Dump d;
   d.width = res.width;
   d.height = res.height;
@@ -1752,9 +1779,11 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
   if (r.recording && g_memory) PrepareTextures(r);
   UploadConstants(r);
   if (r.recording && g_memory) PrepareVertices(r, c);
+  const uint64_t done_before = r.draws_done;
   if (r.recording && r.draw_vertices_ok && r.layout && r.draw_consts.vs && r.draw_consts.ps &&
       r.draw_consts.shared && kDrawEnabled)
     RecordDraw(r, c);
+  if (r.trace) (r.draws_done != done_before ? r.trace_draws : r.trace_skipped)++;
   if (!r.have_consts) ++r.draws_without_consts;
   if (!r.state[kStateVertexShader] || !r.state[kStatePixelShader]) ++r.draws_no_shader;
   if (r.shader_pairs.size() < 65536)
@@ -1804,6 +1833,13 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
   if (c.type == CmdType::kSwap || (c.type == CmdType::kFrame && !r.swap_seen)) {
     if (c.type == CmdType::kSwap) {
       ++r.swaps;
+      if (r.trace && !r.trace_log.empty()) {
+        TraceEvent(r, fmt::format("SWAP front 0x{:08X}", c.a));
+        r.trace = false;
+        REXLOG_WARN("AC6 VK traza de un cuadro:\n{}", r.trace_log);
+      } else if (r.trace) {
+        r.trace_log = "  (inicio)\n";
+      }
       RequestDump(r, c);
     }
     if (!r.recording) BeginFrame(r);  // también los cuadros sin órdenes cuentan
@@ -1814,6 +1850,10 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
   if (!r.recording) BeginFrame(r);
   switch (c.type) {
     case CmdType::kBind:
+      if (r.trace) {
+        TraceFlush(r);
+        r.trace_target = BoundText(c);
+      }
       ++r.binds;
       r.bound_mask = c.mask;
       for (uint32_t i = 0; i < 5; ++i) r.bound_keys[i] = c.keys[i];
@@ -1822,6 +1862,7 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
           if (Image* img = Lookup(r, c.keys[i])) ModelWrite(r, *img);
       break;
     case CmdType::kClear: {
+      if (r.trace) TraceEvent(r, fmt::format("BORRADO flags 0x{:X} rects {} en [{}]", c.flags, c.rect_count, BoundText(c)));
       for (uint32_t i = 0; i < 4; ++i)
         if (((c.mask >> i) & 1) && ((c.flags >> i) & 1))
           if (Image* img = Lookup(r, c.keys[i])) ClearImage(r, *img, c, false, false);
@@ -1831,6 +1872,8 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
       break;
     }
     case CmdType::kResolve:
+      if (r.trace)
+        TraceEvent(r, fmt::format("RESOLVE flags 0x{:X} de [{}] a textura 0x{:08X}", c.flags, BoundText(c), c.a));
       ++r.resolves;
       if (r.recording) ResolveToTexture(r, c);
       // Paso 8: el Resolve copia y luego borra la EDRAM de origen con los valores del juego
@@ -1845,6 +1888,7 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
       }
       break;
     case CmdType::kTilingBegin: {
+      if (r.trace) TraceEvent(r, fmt::format("TILING inicio {} bloques, flags 0x{:X} en [{}]", c.a, c.flags, BoundText(c)));
       ++r.tiling_begins;
       r.tiles += c.a;
       // Borrado al empezar el tiling (mismos bits que Clear), a superficie completa: los
@@ -1860,6 +1904,7 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
       break;
     }
     case CmdType::kTilingEnd:
+      if (r.trace) TraceEvent(r, "TILING fin");
       ++r.tiling_ends;
       break;
     case CmdType::kGpuWait:
