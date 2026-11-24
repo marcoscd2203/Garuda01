@@ -132,6 +132,7 @@ enum StateWord : uint32_t {
   kStateIndexBuffer,   // objeto de índices (+0x308C)
   kStateIndexAddress,  // dirección física de los índices (0 sin índices)
   kStateIndex32,       // 1: índices de 32 bits
+  kStateVsCodeWords,   // palabras del microcódigo parcheado del VS que van tras el estado (0: el del objeto)
   kStateHeaderWords
 };
 constexpr uint32_t kStateRegs = kStateHeaderWords;  // registros de contexto (kRegBlocks)
@@ -172,7 +173,7 @@ static_assert(std::is_trivially_copyable_v<Cmd>);
 // Formato de captura (.ac6vk): cabecera, memoria física (si la hay) y los Cmd tal cual.
 struct CaptureHeader {
   char magic[8] = {'A', 'C', '6', 'V', 'K', 'C', 'A', 'P'};
-  uint32_t version = 8;  // 2: tipos del paso 7; 3: colores de borrado (paso 8); 4: estado (paso 9);
+  uint32_t version = 9;  // 2: tipos del paso 7; 3: colores de borrado (paso 8); 4: estado (paso 9);
                          // 5: bool y loop en la instantánea (paso 11)
   uint32_t cmd_size = sizeof(Cmd);
   uint32_t frames = 0;
@@ -461,6 +462,7 @@ struct Renderer {
   // Paso 9: estado del draw actual (del payload) y constantes ALU vigentes, ya en el orden del
   // anfitrión; contadores para el informe.
   std::array<uint32_t, kStateWords> state{};
+  std::vector<uint32_t> vs_code;  // microcódigo del anillo del draw (big-endian), vacío si no hay
   std::array<uint32_t, kConstWords> consts{};
   bool have_consts = false;
   uint64_t state_draws = 0, const_uploads = 0, draws_without_consts = 0, draws_no_shader = 0;
@@ -2748,7 +2750,11 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
       G32(object + native::kVsLiteralBase) + code_offset;
   const uint32_t physical_size = G32(header + 8);
   const uint32_t code_size = physical_size > code_offset ? physical_size - code_offset : 0;
-  auto word = [&](uint32_t instr, uint32_t w) {
+  auto word = [&](uint32_t instr, uint32_t w) -> uint32_t {
+    if (!r.vs_code.empty()) {
+      const size_t k = size_t(instr) * 3 + w;
+      return k < r.vs_code.size() ? Swap32(r.vs_code[k]) : 0;
+    }
     return G32(code + instr * 12 + w * 4);
   };
   // Formato, signo, exponente y swizzle de cada vfetch (g_VertexInfo).
@@ -2996,6 +3002,7 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
   const uint32_t* s = payload + c.payload;
   for (uint32_t i = 0; i < kStateHeaderWords; ++i) r.state[i] = s[i];
   for (uint32_t i = kStateHeaderWords; i < kStateWords; ++i) r.state[i] = Swap32(s[i]);
+  r.vs_code.assign(s + kStateWords, s + kStateWords + s[kStateVsCodeWords]);
   if (c.const_payload != kNoPayload) {
     const uint32_t* k = payload + c.const_payload;
     for (uint32_t i = 0; i < kConstWords; ++i) r.consts[i] = Swap32(k[i]);
@@ -3967,6 +3974,21 @@ void ScanPm4(uint32_t device, const uint8_t* base) {
   g_pm4_parse = at;
 }
 
+// Microcódigo del VS que D3D copió, ya parcheado, al anillo (hilo del juego).
+std::vector<uint32_t> g_inline_vs;
+uint32_t g_inline_vs_object = 0;
+
+void OnVsLoad(uint32_t header) {
+  if (header && header - native::kVsHeader == g_inline_vs_object) g_inline_vs_object = 0;
+}
+
+void OnVsInline(uint32_t object, uint32_t code, uint32_t bytes, const uint8_t* base) {
+  if (!Active() || !object || !code || !bytes || bytes > 0x8000) return;
+  g_inline_vs.resize(bytes / 4);
+  std::memcpy(g_inline_vs.data(), base + code, g_inline_vs.size() * 4);
+  g_inline_vs_object = object;
+}
+
 void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32_t count,
             const uint8_t* base, int32_t base_vertex) {
   if (!Active() || !device) return;
@@ -3983,12 +4005,15 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
   }
 
   // Instantánea: copias en bloque sin intercambiar bytes (eso lo hace el hilo de grabación).
-  std::array<uint32_t, kStateWords> state;
+  static std::vector<uint32_t> state;
+  state.resize(kStateWords);
   const uint32_t vs = U32(base, device + native::kDevVertexShader);
   const uint32_t ps = U32(base, device + native::kDevPixelShader);
   const uint32_t ib = U32(base, device + native::kDevIndexBuffer);
   state[kStateVertexShader] = vs;
   state[kStatePixelShader] = ps;
+  const bool inline_vs = vs && vs == g_inline_vs_object;
+  state[kStateVsCodeWords] = inline_vs ? uint32_t(g_inline_vs.size()) : 0;
   state[kStateIndexBuffer] = ib;
   state[kStateIndex32] = indexed && ib ? U32(base, ib) >> 31 : 0;
   state[kStateIndexAddress] =
@@ -4028,7 +4053,8 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
   d.c = start;
   d.flags = indexed;
   d.base_vertex = base_vertex;
-  Push(d, state.data(), kStateWords, changed ? consts.data() : nullptr, changed ? kConstWords : 0);
+  if (inline_vs) state.insert(state.end(), g_inline_vs.begin(), g_inline_vs.end());
+  Push(d, state.data(), uint32_t(state.size()), changed ? consts.data() : nullptr, changed ? kConstWords : 0);
 }
 
 void ReadVector4(const uint8_t* base, uint32_t address, Cmd& c);

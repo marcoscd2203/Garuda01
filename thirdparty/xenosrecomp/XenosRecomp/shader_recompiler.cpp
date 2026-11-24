@@ -452,6 +452,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         SCALAR_CONSTANT_1
     };
 
+    uint32_t maskOverride = 0;
     auto op = [&](size_t operand)
         {
             size_t reg = 0;
@@ -594,6 +595,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                     mask = instr.vectorWriteMask != 0 ? instr.vectorWriteMask : 0b1;
                     break;
                 }
+                // AC6Recomp: componentes fijas (predicados push, kill), como en el hardware.
+                if (maskOverride != 0)
+                    mask = maskOverride;
 
                 for (size_t i = 0; i < 4; i++)
                 {
@@ -621,6 +625,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             return result;
         };
 
+    maskOverride = 0b1111;
     switch (instr.vectorOpcode)
     {
     case AluVectorOpcode::KillEq:
@@ -643,6 +648,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         println("clip(any({} != {}) ? -1 : 1);", op(VECTOR_0), op(VECTOR_1));
         break;
     }
+    maskOverride = 0;
 
     bool closeIfBracket = false;
 
@@ -709,7 +715,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
     if (instr.vectorOpcode >= AluVectorOpcode::SetpEqPush && instr.vectorOpcode <= AluVectorOpcode::SetpGePush)
     {
         indent();
+        maskOverride = 0b1000;
         print("p0 = {} == 0.0 && {} ", op(VECTOR_0), op(VECTOR_1));
+        maskOverride = 0;
 
         switch (instr.vectorOpcode)
         {
@@ -732,7 +740,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
     else if (instr.vectorOpcode >= AluVectorOpcode::MaxA)
     {
         indent();
-        println("a0 = (int)clamp(floor(({}).w + 0.5), -256.0, 255.0);", op(VECTOR_0));
+        maskOverride = 0b1000;
+        println("a0 = (int)clamp(floor({} + 0.5), -256.0, 255.0);", op(VECTOR_0));
+        maskOverride = 0;
     }
 
     uint32_t vectorWriteMask = instr.vectorWriteMask;
@@ -849,23 +859,33 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         case AluVectorOpcode::SetpNePush:
         case AluVectorOpcode::SetpGtPush:
         case AluVectorOpcode::SetpGePush:
+            maskOverride = 0b1;
             print("p0 ? 0.0 : {} + 1.0", op(VECTOR_0));
+            maskOverride = 0;
             break;
 
         case AluVectorOpcode::KillEq:
+            maskOverride = 0b1111;
             print("any({} == {})", op(VECTOR_0), op(VECTOR_1));
+            maskOverride = 0;
             break;
 
         case AluVectorOpcode::KillGt:
+            maskOverride = 0b1111;
             print("any({} > {})", op(VECTOR_0), op(VECTOR_1));
+            maskOverride = 0;
             break;
 
         case AluVectorOpcode::KillGe:
+            maskOverride = 0b1111;
             print("any({} >= {})", op(VECTOR_0), op(VECTOR_1));
+            maskOverride = 0;
             break;
 
         case AluVectorOpcode::KillNe:
+            maskOverride = 0b1111;
             print("any({} != {})", op(VECTOR_0), op(VECTOR_1));
+            maskOverride = 0;
             break;
 
         case AluVectorOpcode::Dst:
@@ -996,14 +1016,20 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             print("clamp(log2({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
 
+        case AluScalarOpcode::Rcpf:  // AC6Recomp: infinito -> 0
+            print("ac6Flush(rcp({}))", op(SCALAR_0));
+            break;
+
         case AluScalarOpcode::Rcpc:
-        case AluScalarOpcode::Rcpf:
         case AluScalarOpcode::Rcp:
             print("clamp(rcp({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
 
-        case AluScalarOpcode::Rsqc:
         case AluScalarOpcode::Rsqf:
+            print("ac6Flush(rsqrt({}))", op(SCALAR_0));
+            break;
+
+        case AluScalarOpcode::Rsqc:
         case AluScalarOpcode::Rsq:
             print("clamp(rsqrt({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
@@ -1024,7 +1050,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             break;
 
         case AluScalarOpcode::SetpInv:
-            print("{0} == 0.0 ? 1.0 : {0}", op(SCALAR_0));
+            print("p0 ? 0.0 : ({0} == 0.0 ? 1.0 : {0})", op(SCALAR_0));
             break;
 
         case AluScalarOpcode::SetpPop:

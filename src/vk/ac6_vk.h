@@ -27,6 +27,9 @@ void Initialize(rex::graphics::GraphicsSystem* graphics_system, rex::memory::Mem
 // Antes de destruir el sistema gráfico (OnShutdown).
 void Shutdown();
 bool Active();
+// Microcódigo parcheado del VS: D3D lo copia al anillo si la GPU usa el del objeto (0x821ECEB0).
+void OnVsLoad(uint32_t header);  // 0x821ED020: se carga un shader
+void OnVsInline(uint32_t object, uint32_t code, uint32_t bytes, const uint8_t* base);
 // Paso 3: sonda de la base plume + XenosRecomp (cvar ac6_vk_probe; ac6_vk_base.cpp).
 void ProbeBase();
 

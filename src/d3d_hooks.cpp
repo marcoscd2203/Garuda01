@@ -376,6 +376,26 @@ PPC_EXTERN_FUNC(__imp__rex_sub_821DEED0);  // quads en línea
 PPC_EXTERN_FUNC(__imp__rex_sub_821E10C8);  // SetTextureFetchConstant
 PPC_EXTERN_FUNC(__imp__rex_sub_821E2BB8);  // Resolve
 
+// Carga del VS: 0x821ED020 pone sus literales (r4 = cabecera) y 0x821ECEB0 (r5 = objeto, r10 = variante)
+// deja el microcódigo parcheado en el anillo; [dispositivo+48] queda en su última palabra.
+PPC_EXTERN_FUNC(__imp__rex_sub_821ED020);
+PPC_EXTERN_FUNC(__imp__rex_sub_821ECEB0);
+PPC_FUNC_IMPL(rex_sub_821ED020) {
+    PPC_FUNC_PROLOGUE();
+    ac6::vk::OnVsLoad(ctx.r4.u32);
+    __imp__rex_sub_821ED020(ctx, base);
+}
+PPC_FUNC_IMPL(rex_sub_821ECEB0) {
+    PPC_FUNC_PROLOGUE();
+    const uint32_t device = ctx.r3.u32, object = ctx.r5.u32, variant = ctx.r10.u32;
+    const uint32_t before = PPC_LOAD_U32(device + 48);
+    __imp__rex_sub_821ECEB0(ctx, base);
+    const uint32_t after = PPC_LOAD_U32(device + 48);
+    if (after == before || variant > 1) return;
+    const uint32_t bytes = PPC_LOAD_U32(object + PPC_LOAD_U32(object + 896 + 8 * variant) + 876);
+    if (variant == 0) ac6::vk::OnVsInline(object, after + 4 - (bytes & ~3u), bytes, base);
+}
+
 // D3DDevice_DrawVertices (0x821DEF18): sin índices (r4 primitiva, r5 primer vértice, r6 vértices)
 PPC_FUNC_IMPL(rex_sub_821DEF18) {
     PPC_FUNC_PROLOGUE();

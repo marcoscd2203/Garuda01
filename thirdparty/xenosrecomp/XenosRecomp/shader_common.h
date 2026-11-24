@@ -214,6 +214,8 @@ float ac6Degamma(float v)
          : v < 192.0 / 255.0 ? v - 64.0 / 255.0 : min(1.0, v * 2.0 - 256.0 / 255.0);
 }
 
+float ac6Flush(float v) { return isinf(v) ? 0.0 : v; }
+
 float4 ac6Texel(float4 v, uint info)
 {
     if (info == 0) return v;
