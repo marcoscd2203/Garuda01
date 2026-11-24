@@ -81,7 +81,14 @@ REXCVAR_DEFINE_STRING(ac6_vk_renderer, "off", "AC6/Vulkan",
                       "una cola aparte, sin presentar)");
 REXCVAR_DEFINE_DOUBLE(ac6_vk_scale, 0.0, "AC6/Vulkan",
                       "Escala de las superficies del renderer propio (1.5 = 1080p nativo; 0 = la de los ajustes)");
+REXCVAR_DEFINE_STRING(ac6_upscale_quality, "manual", "AC6/Vulkan",
+                      "Resolución interna según la pantalla con FSR: manual | native | quality (1.5) | "
+                      "balanced (1.7) | performance (2) | ultra (3)");
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
+REXCVAR_DECLARE(int32_t, window_height);
+REXCVAR_DECLARE(bool, fullscreen);
+REXCVAR_DECLARE(std::string, present_effect);
+REXCVAR_DECLARE(std::string, ac6_fsr3_output);
 REXCVAR_DECLARE(int32_t, anisotropic_override);
 REXCVAR_DEFINE_STRING(ac6_vk_capture, "", "AC6/Vulkan",
                       "Archivo de captura del renderer propio (vacío = sin captura; requiere modo sombra)");
@@ -667,11 +674,40 @@ plume::RenderFormat ColorFormat(uint32_t f) {
 
 bool Is64bpp(const SurfKey& k) { return !k.depth && (k.format == 5 || k.format == 7 || k.format == 15); }
 
+// Altura de la salida: la forzada en pruebas, el monitor en pantalla completa o la ventana.
+int OutputHeight() {
+  unsigned w = 0, h = 0;
+  if (std::sscanf(REXCVAR_GET(ac6_fsr3_output).c_str(), "%ux%u", &w, &h) == 2 && h) return int(h);
+  const int window = REXCVAR_GET(window_height);
+#if defined(_WIN32)
+  if (REXCVAR_GET(fullscreen) || window <= 0) {
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsHeight)
+      return int(mode.dmPelsHeight);
+  }
+#endif
+  return window > 0 ? window : 1080;
+}
+
+// Fija durante la ejecución: las imágenes se crean a esta escala.
 double Scale() {
-  const double s = REXCVAR_GET(ac6_vk_scale);
-  if (s > 0.0) return std::clamp(s, 0.25, 8.0);
-  static const double auto_scale = std::clamp(double(REXCVAR_GET(draw_resolution_scale_x)), 1.0, 8.0);
-  return auto_scale;
+  static const double scale = [] {
+    const std::string q = REXCVAR_GET(ac6_upscale_quality), effect = REXCVAR_GET(present_effect);
+    double s = 0.0;
+    if (effect == "fsr" || effect == "fsr2" || effect == "fsr3") {
+      const double ratio = q == "native" ? 1.0 : q == "quality" ? 1.5 : q == "balanced" ? 1.7
+                         : q == "performance" ? 2.0 : q == "ultra" ? 3.0 : 0.0;
+      if (ratio > 0.0) s = OutputHeight() / 720.0 / ratio;
+    }
+    if (s <= 0.0) s = REXCVAR_GET(ac6_vk_scale);
+    if (s <= 0.0) s = std::max(1.0, double(REXCVAR_GET(draw_resolution_scale_x)));
+    s = std::clamp(s, 0.5, 8.0);
+    s = std::lround(s * 720.0 / 2.0) * 2 / 720.0;  // altura par
+    REXLOG_INFO("AC6 VK: escala {:.3f} ({}x{})", s, std::lround(1280 * s), std::lround(720 * s));
+    return s;
+  }();
+  return scale;
 }
 
 void Transition(Renderer& r, Image& img, plume::RenderTextureLayout layout) {
@@ -2105,10 +2141,11 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   const uint32_t bpb = info->bytes_per_block();
   // Remasterización: el mismo contenido en alta resolución, con el formato del anfitrión.
   std::shared_ptr<const remaster::Image> hd;
-  if (dim == 0 && layers == 1 && remaster::Active()) {
-    uint64_t content = base_size ? XXH3_64bits(guest, base_size) : 0;
+  uint64_t content = 0;
+  if (dim == 0 && layers == 1 && (remaster::Active() || remaster::ReplaceActive() || remaster::DumpActive())) {
+    content = base_size ? XXH3_64bits(guest, base_size) : 0;
     if (mip_size) content = XXH3_64bits_withSeed(guest_mips, mip_size, content);
-    hd = remaster::Find(content, width, height, uint32_t(f.mip_max_level) + 1, uint32_t(f.format));
+    if (remaster::Active()) hd = remaster::Find(content, width, height, uint32_t(f.mip_max_level) + 1, uint32_t(f.format));
     if (hd && (DxgiOf(*vk_format) != hd->dxgi_format || hd->mips.size() != shape.levels)) {
       static std::unordered_set<uint64_t> s_bad;
       if (s_bad.size() < 16 && s_bad.insert(content).second)
@@ -2116,6 +2153,11 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
                     DxgiOf(*vk_format), hd->mips.size(), shape.levels);
       hd.reset();
     }
+  }
+  const bool signed_format = (f.dword_0 & 0xC) == 0x4;
+  if (dim == 0 && layers == 1 && remaster::ReplaceActive()) {  // un mod manda sobre la remasterización
+    if (auto mod = remaster::FindReplacement(f, signed_format, DxgiOf(*vk_format), width, height, shape.levels, content))
+      hd = std::move(mod);
   }
   const uint32_t out_width = hd ? hd->width : width, out_height = hd ? hd->height : height;
   uint64_t bytes = 0;
@@ -2146,6 +2188,15 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   }
   for (uint32_t l = 0; !hd && l < shape.levels; ++l)
     if (l || base_size) UntileLevel(f, shape, dim, l, *info, r.untile_scratch.data() + offsets[l]);
+  if (!hd && dim == 0 && layers == 1 && base_size && remaster::DumpActive()) {
+    std::vector<remaster::Mip> mips;
+    for (uint32_t l = 0; l < shape.levels; ++l) {
+      const uint32_t row = (std::max(width >> l, 1u) + info->block_width - 1) / info->block_width * bpb;
+      const uint32_t rows = (std::max(height >> l, 1u) + info->block_height - 1) / info->block_height;
+      mips.push_back({r.untile_scratch.data() + offsets[l], size_t(row) * rows, row});
+    }
+    remaster::Dump(f, signed_format, DxgiOf(*vk_format), width, height, content, mips, r.frame_number);
+  }
   ParallelBands(uint32_t((bytes + 0xFFFFF) >> 20), 1, bytes > (4u << 20) ? bytes : 0, [&](uint32_t a, uint32_t b) {
     const size_t from = size_t(a) << 20, to = std::min(size_t(b) << 20, size_t(bytes));
     std::memcpy(map + from, r.untile_scratch.data() + from, to - from);
@@ -2289,6 +2340,214 @@ plume::RenderShader* GetModule(Renderer& r, const shaders::Translated& t) {
   if (!m && !t.spirv.empty())
     m = r.device->createShader(t.spirv.data(), t.spirv.size() * 4, "main", plume::RenderShaderFormat::SPIRV);
   return m.get();
+}
+
+plume::RenderPrimitiveTopology TopologyOf(uint32_t prim, bool terrain_hd) {
+  using T = plume::RenderPrimitiveTopology;
+  switch (prim) {
+    case 2: return T::LINE_LIST;
+    case 3: return T::LINE_STRIP;
+    case 5: return terrain_hd ? T::TRIANGLE_LIST : T::TRIANGLE_FAN;
+    case 6: return T::TRIANGLE_STRIP;
+    default: return T::TRIANGLE_LIST;
+  }
+}
+
+// Pipeline de una clave (ver Draw): solo depende de ella y de los módulos, para poder precrearlo.
+constexpr size_t kPipelineWords = 14;
+std::unique_ptr<plume::RenderPipeline> BuildPipeline(plume::RenderDevice* device, plume::RenderPipelineLayout* layout,
+                                                     const uint64_t* kw, plume::RenderShader* vsm,
+                                                     plume::RenderShader* psm) {
+  const uint32_t blend = uint32_t(kw[3]), mode = uint32_t(kw[5]) & 7, depth_control = uint32_t(kw[8]);
+  const uint32_t color_mask = uint32_t(kw[9]) & 0xF, spec = uint32_t(kw[10]);
+  const bool color = kw[6] != 0, depth = kw[7] != 0;
+  const float offset_scale = std::bit_cast<float>(uint32_t(kw[13]));
+  const float offset = std::bit_cast<float>(uint32_t(kw[13] >> 32));
+  plume::RenderGraphicsPipelineDesc d;
+  d.pipelineLayout = layout;
+  d.vertexShader = vsm;
+  d.pixelShader = psm;
+  d.primitiveTopology = TopologyOf(uint32_t(kw[2] & 0xFF), (kw[2] >> 8) != 0);
+  d.depthBias = int32_t(std::lround(offset * 16777216.0f));
+  d.slopeScaledDepthBias = offset_scale;
+  for (uint32_t i = 0; i < 4; ++i)
+    d.blendFactor[i] = std::bit_cast<float>(uint32_t(kw[11 + i / 2] >> (32 * (i & 1))));
+  // PA_SU_SC_MODE_CNTL: bit 0 descarta las caras delanteras, bit 1 las traseras; bit 2: las
+  // delanteras van en el sentido de las agujas del reloj.
+  d.cullMode = (mode & 3) == 1 ? plume::RenderCullMode::FRONT
+             : (mode & 3) == 2 ? plume::RenderCullMode::BACK
+                               : plume::RenderCullMode::NONE;
+  d.frontFace = (mode & 4) ? plume::RenderFrontFace::CLOCKWISE : plume::RenderFrontFace::COUNTER_CLOCKWISE;
+  // PA_CL_CLIP_CNTL bit 16 (CLIP_DISABLE): sin recorte (tampoco en Z).
+  d.depthClipEnabled = ((kw[9] >> 8) & 1) == 0;
+  d.multisampling = plume::RenderMultisampling(plume::RenderSampleCounts(1u << uint32_t(kw[5] >> 8)));
+  if (color) {
+    d.renderTargetCount = 1;
+    d.renderTargetFormat[0] = plume::RenderFormat(kw[6]);
+    plume::RenderBlendDesc& b = d.renderTargetBlend[0];
+    b.srcBlend = BlendOf(blend & 0x1F);
+    b.blendOp = BlendOpOf((blend >> 5) & 7);
+    b.dstBlend = BlendOf((blend >> 8) & 0x1F);
+    b.srcBlendAlpha = BlendOf((blend >> 16) & 0x1F);
+    b.blendOpAlpha = BlendOpOf((blend >> 21) & 7);
+    b.dstBlendAlpha = BlendOf((blend >> 24) & 0x1F);
+    b.blendEnabled = (blend & 0x1FFF1FFF) != 0x00010001;
+    b.renderTargetWriteMask = uint8_t(color_mask);
+  }
+  if (depth) {
+    d.depthTargetFormat = plume::RenderFormat(kw[7]);
+    d.depthEnabled = (depth_control & 2) != 0;
+    d.depthWriteEnabled = (depth_control & 4) != 0;
+    d.depthFunction = CompareOf(depth_control >> 4);
+    d.stencilEnabled = (depth_control & 1) != 0;
+    const uint32_t ref_mask = uint32_t(kw[8] >> 32);  // RB_STENCILREFMASK
+    d.stencilReference = ref_mask & 0xFF;
+    d.stencilReadMask = (ref_mask >> 8) & 0xFF;
+    d.stencilWriteMask = (ref_mask >> 16) & 0xFF;
+    d.stencilFrontFace.compareFunction = CompareOf(depth_control >> 8);
+    d.stencilFrontFace.failOp = StencilOpOf(depth_control >> 11);
+    d.stencilFrontFace.passOp = StencilOpOf(depth_control >> 14);
+    d.stencilFrontFace.depthFailOp = StencilOpOf(depth_control >> 17);
+    d.stencilBackFace = d.stencilFrontFace;
+    if (depth_control & 0x80) {
+      d.stencilBackFace.compareFunction = CompareOf(depth_control >> 20);
+      d.stencilBackFace.failOp = StencilOpOf(depth_control >> 23);
+      d.stencilBackFace.passOp = StencilOpOf(depth_control >> 26);
+      d.stencilBackFace.depthFailOp = StencilOpOf(depth_control >> 29);
+    }
+  }
+  const plume::RenderSpecConstant sc(0, spec);
+  d.specConstants = &sc;
+  d.specConstantsCount = 1;
+  return device->createGraphicsPipeline(d);
+}
+
+// Claves usadas, en disco: en cada arranque unos hilos crean los pipelines en cuanto sus shaders están
+// traducidos, para que no se creen a mitad del vuelo. Registro: las 14 palabras de la clave.
+struct PipelineStore {
+  std::mutex mutex;
+  std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> ready;
+  std::unordered_set<uint64_t> known, taken;
+  std::vector<std::array<uint64_t, kPipelineWords>> pending;
+  std::unordered_map<uint64_t, std::unique_ptr<plume::RenderShader>> modules;
+  std::vector<std::thread> threads;
+  std::atomic<bool> stop{false};
+  std::atomic<uint32_t> built{0}, used{0}, busy{0};
+  FILE* file = nullptr;
+};
+PipelineStore g_pipes;
+constexpr uint64_t kPipelineMagic = 0x31304B5650364341ull;  // "AC6PVK01"
+
+std::unique_ptr<plume::RenderPipeline> TakePrebuilt(uint64_t key) {
+  std::lock_guard lock(g_pipes.mutex);
+  g_pipes.taken.insert(key);
+  const auto it = g_pipes.ready.find(key);
+  if (it == g_pipes.ready.end()) return nullptr;
+  auto p = std::move(it->second);
+  g_pipes.ready.erase(it);
+  ++g_pipes.used;
+  return p;
+}
+
+void RecordPipeline(uint64_t key, const uint64_t* kw) {
+  std::lock_guard lock(g_pipes.mutex);
+  if (!g_pipes.file || !g_pipes.known.insert(key).second) return;
+  std::fwrite(kw, 8, kPipelineWords, g_pipes.file);
+  std::fflush(g_pipes.file);
+}
+
+void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* layout) {
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+  auto module = [&](const shaders::Translated& t) -> plume::RenderShader* {
+    std::lock_guard lock(g_pipes.mutex);
+    auto& m = g_pipes.modules[t.hash];
+    if (!m && !t.spirv.empty())
+      m = device->createShader(t.spirv.data(), t.spirv.size() * 4, "main", plume::RenderShaderFormat::SPIRV);
+    return m.get();
+  };
+  uint32_t waited = 0;
+  while (!g_pipes.stop) {
+    std::array<uint64_t, kPipelineWords> kw{};
+    std::shared_ptr<const shaders::Translated> vs, ps;
+    bool found = false;
+    {
+      std::lock_guard lock(g_pipes.mutex);
+      if (g_pipes.pending.empty()) return;
+      for (size_t i = 0; i < g_pipes.pending.size(); ++i) {
+        const auto& c = g_pipes.pending[i];
+        vs = shaders::Find(c[0]);
+        ps = c[1] ? shaders::Find(c[1]) : nullptr;
+        if (!vs || !vs->ok || (c[1] && (!ps || !ps->ok))) continue;
+        kw = c;
+        g_pipes.pending[i] = g_pipes.pending.back();
+        g_pipes.pending.pop_back();
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      // Shaders que el juego aún no ha creado: cada 2 s, durante 10 minutos.
+      for (int i = 0; i < 20 && !g_pipes.stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      if (++waited > 300) return;
+      continue;
+    }
+    const uint64_t key = XXH3_64bits(kw.data(), kPipelineWords * 8);
+    {
+      std::lock_guard lock(g_pipes.mutex);
+      if (g_pipes.taken.count(key)) continue;
+    }
+    plume::RenderShader* vsm = module(*vs);
+    plume::RenderShader* psm = kw[1] ? module(*ps) : nullptr;
+    if (!vsm || (kw[1] && !psm)) continue;
+    auto p = BuildPipeline(device, layout, kw.data(), vsm, psm);
+    ++g_pipes.built;
+    std::lock_guard lock(g_pipes.mutex);
+    if (p && !g_pipes.taken.count(key)) g_pipes.ready.emplace(key, std::move(p));
+  }
+}
+
+void StartPipelineStore(Renderer& r) {
+  const std::filesystem::path path = shaders::PipelineCacheFile();
+  if (path.empty() || !r.layout) return;
+  auto load = [](const std::filesystem::path& from) {
+    FILE* f = _wfopen(from.c_str(), L"rb");
+    if (!f) return false;
+    uint64_t magic = 0;
+    bool ok = std::fread(&magic, 8, 1, f) == 1 && magic == kPipelineMagic;
+    std::array<uint64_t, kPipelineWords> kw;
+    while (ok && g_pipes.pending.size() < 20000 && std::fread(kw.data(), 8, kPipelineWords, f) == kPipelineWords) {
+      // Archivo dañado: formatos y muestras fuera de rango.
+      if (kw[6] > 200 || kw[7] > 200 || (!kw[6] && !kw[7]) || (kw[5] >> 8) > 2 || !kw[0]) continue;
+      if (g_pipes.known.insert(XXH3_64bits(kw.data(), kPipelineWords * 8)).second) g_pipes.pending.push_back(kw);
+    }
+    std::fclose(f);
+    return ok;
+  };
+  const bool valid = load(path);
+  const size_t own = g_pipes.pending.size();
+  load(shaders::PipelineSeedFile());
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+  g_pipes.file = _wfopen(path.c_str(), valid ? L"ab" : L"wb");
+  if (g_pipes.file) {
+    if (!valid) std::fwrite(&kPipelineMagic, 8, 1, g_pipes.file);
+    for (size_t i = own; i < g_pipes.pending.size(); ++i) std::fwrite(g_pipes.pending[i].data(), 8, kPipelineWords, g_pipes.file);
+    std::fflush(g_pipes.file);
+  }
+  REXLOG_WARN("AC6 VK pipelines: {} por precrear", g_pipes.pending.size());
+  const int n = std::clamp(int(std::thread::hardware_concurrency()) / 4, 1, 4);
+  for (int i = 0; i < n && !g_pipes.pending.empty(); ++i)
+    g_pipes.threads.emplace_back(PipelineWorker, r.device.get(), r.layout.get());
+}
+
+void StopPipelineStore() {
+  g_pipes.stop = true;
+  for (auto& t : g_pipes.threads) t.join();
+  g_pipes.threads.clear();
+  g_pipes.ready.clear();
+  g_pipes.modules.clear();
+  if (g_pipes.file) std::fclose(g_pipes.file);
+  g_pipes.file = nullptr;
 }
 
 // Paso 14: graba el draw (tras los pasos 11-13). Primero lo más sencillo: RT0 y profundidad.
@@ -2622,63 +2881,9 @@ void RecordDraw(Renderer& r, const Cmd& c) {
       ++r.draws_no_pipeline;
       return;
     }
-    plume::RenderGraphicsPipelineDesc d;
-    d.pipelineLayout = r.layout.get();
-    d.vertexShader = vsm;
-    d.pixelShader = psm;
-    d.primitiveTopology = topology;
-    d.depthBias = int32_t(std::lround(offset * 16777216.0f));
-    d.slopeScaledDepthBias = offset_scale;
-    if (uses_factor)
-      for (uint32_t i = 0; i < 4; ++i) d.blendFactor[i] = RegF(r, 0x2105 + i);
-    // PA_SU_SC_MODE_CNTL: bit 0 descarta las caras delanteras, bit 1 las traseras; bit 2: las
-    // delanteras van en el sentido de las agujas del reloj.
-    d.cullMode = (mode & 3) == 1 ? plume::RenderCullMode::FRONT
-               : (mode & 3) == 2 ? plume::RenderCullMode::BACK
-                                 : plume::RenderCullMode::NONE;
-    d.frontFace = (mode & 4) ? plume::RenderFrontFace::CLOCKWISE : plume::RenderFrontFace::COUNTER_CLOCKWISE;
-    // PA_CL_CLIP_CNTL bit 16 (CLIP_DISABLE): sin recorte (tampoco en Z).
-    d.depthClipEnabled = ((Reg(r, 0x2204) >> 16) & 1) == 0;
-    d.multisampling = plume::RenderMultisampling(plume::RenderSampleCounts(1u << (color ? color : depth)->key.samples));
-    if (color) {
-      d.renderTargetCount = 1;
-      d.renderTargetFormat[0] = color->format;
-      plume::RenderBlendDesc& b = d.renderTargetBlend[0];
-      b.srcBlend = BlendOf(blend & 0x1F);
-      b.blendOp = BlendOpOf((blend >> 5) & 7);
-      b.dstBlend = BlendOf((blend >> 8) & 0x1F);
-      b.srcBlendAlpha = BlendOf((blend >> 16) & 0x1F);
-      b.blendOpAlpha = BlendOpOf((blend >> 21) & 7);
-      b.dstBlendAlpha = BlendOf((blend >> 24) & 0x1F);
-      b.blendEnabled = (blend & 0x1FFF1FFF) != 0x00010001;
-      b.renderTargetWriteMask = uint8_t(color_mask);
-    }
-    if (depth) {
-      d.depthTargetFormat = depth->format;
-      d.depthEnabled = (depth_control & 2) != 0;
-      d.depthWriteEnabled = (depth_control & 4) != 0;
-      d.depthFunction = CompareOf(depth_control >> 4);
-      d.stencilEnabled = (depth_control & 1) != 0;
-      const uint32_t ref_mask = Reg(r, 0x210D);  // RB_STENCILREFMASK
-      d.stencilReference = ref_mask & 0xFF;
-      d.stencilReadMask = (ref_mask >> 8) & 0xFF;
-      d.stencilWriteMask = (ref_mask >> 16) & 0xFF;
-      d.stencilFrontFace.compareFunction = CompareOf(depth_control >> 8);
-      d.stencilFrontFace.failOp = StencilOpOf(depth_control >> 11);
-      d.stencilFrontFace.passOp = StencilOpOf(depth_control >> 14);
-      d.stencilFrontFace.depthFailOp = StencilOpOf(depth_control >> 17);
-      d.stencilBackFace = d.stencilFrontFace;
-      if (depth_control & 0x80) {
-        d.stencilBackFace.compareFunction = CompareOf(depth_control >> 20);
-        d.stencilBackFace.failOp = StencilOpOf(depth_control >> 23);
-        d.stencilBackFace.passOp = StencilOpOf(depth_control >> 26);
-        d.stencilBackFace.depthFailOp = StencilOpOf(depth_control >> 29);
-      }
-    }
-    const plume::RenderSpecConstant sc(0, spec);
-    d.specConstants = &sc;
-    d.specConstantsCount = 1;
-    pipeline = r.device->createGraphicsPipeline(d);
+    pipeline = TakePrebuilt(key);
+    if (!pipeline) pipeline = BuildPipeline(r.device.get(), r.layout.get(), key_words, vsm, psm);
+    RecordPipeline(key, key_words);
     ++r.pipelines_created;
     r.pipeline_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
                                   std::chrono::steady_clock::now() - t0).count());
@@ -3854,13 +4059,20 @@ void ThreadMain() {
       before = after;
       if (us > worst_us) worst_us = us, worst = c.type, worst_at = &c - local.data();
     }
-    if (g_r->report && before - t0 > std::chrono::milliseconds(30))
+    if (g_r->report && before - t0 > std::chrono::milliseconds(30)) {
+      size_t left = 0;
+      {
+        std::lock_guard lock(g_pipes.mutex);
+        left = g_pipes.pending.size();
+      }
+      REXLOG_WARN("AC6 VK pipelines: {} precreados, {} usados, {} en espera", g_pipes.built.load(), g_pipes.used.load(), left);
       REXLOG_WARN("AC6 VK lote lento: {} ms, {} órdenes; la peor {} ms (tipo {}, n.º {}); texturas {} ({:.1f} MB), "
                   "pipelines {} ({:.1f} ms)",
                   std::chrono::duration_cast<std::chrono::milliseconds>(before - t0).count(), local.size(),
                   worst_us / 1000.0, int(worst), worst_at, g_r->tex_created - tex0,
                   (g_r->tex_uploaded_bytes - up0) / 1048576.0, g_r->pipelines_created - pipe0,
                   (g_r->pipeline_us - pus0) / 1000.0);
+    }
     { std::lock_guard lock(g_done_mutex); }
     g_done_cv.notify_all();
     g_r->busy_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -3872,6 +4084,7 @@ void ThreadMain() {
 }
 
 void Destroy(Renderer& r) {
+  StopPipelineStore();
   if (r.queue) WaitIdle(r);
   if (r.device) present::Shutdown(r.device.get());
   r.crumbs.Shutdown();
@@ -4306,6 +4519,7 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
     }
   }
   shaders::Start();
+  StartPipelineStore(*r);
   g_r = r.release();
   g_stop = false;
   g_thread = std::thread(ThreadMain);

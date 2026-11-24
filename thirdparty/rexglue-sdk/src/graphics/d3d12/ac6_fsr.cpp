@@ -448,7 +448,10 @@ bool PlanOutput(uint32_t render_width, uint32_t render_height, uint32_t& output_
     w = sw;
     h = uint64_t(sw) * render_height / render_width;
   }
-  if (w <= render_width || h <= render_height) return false;  // nada que ampliar
+  if (w <= render_width || h <= render_height) {  // nada que ampliar: antialiasing temporal nativo
+    w = render_width;
+    h = render_height;
+  }
   output_width = uint32_t(w);
   output_height = uint32_t(h);
   return true;

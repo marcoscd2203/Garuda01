@@ -403,6 +403,12 @@ uint32_t U32(const uint8_t* base, uint32_t a) {
 
 }  // namespace
 
+std::filesystem::path PipelineCacheFile() {
+  const auto dir = CacheDir();
+  return dir.empty() ? dir : dir / "pipelines.bin";
+}
+std::filesystem::path PipelineSeedFile() { return ExeDir() / "cache-seed" / "vk-pipelines.bin"; }
+
 bool Start() {
   std::lock_guard lock(g_mutex);
   if (g_started) return g_dxc_create != nullptr;

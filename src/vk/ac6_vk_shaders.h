@@ -5,6 +5,7 @@
 // Código propio; XenosRecomp (hedge-dev) y DXC (Microsoft) son MIT/LLVM.
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -57,6 +58,10 @@ bool CompileHlsl(const std::string& hlsl, bool pixel, std::vector<uint32_t>& out
 
 // Espera a que se vacíe la cola de traducción (reproducción y pruebas).
 void WaitIdle();
+
+// Lista de pipelines usados (junto a los shaders) y la que viene con el port.
+std::filesystem::path PipelineCacheFile();
+std::filesystem::path PipelineSeedFile();
 
 std::string Summary();
 

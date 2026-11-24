@@ -81,6 +81,7 @@ REXCVAR_DEFINE_STRING(dlc_dir, "", "Runtime",
                       "Override the DLC container folder. Empty = 'dlc' next to the "
                       "executable.");
 
+REXCVAR_DECLARE(std::string, ac6_vk_renderer);
 REXCVAR_DEFINE_BOOL(ac6_precache_only, false, "GPU",
                     "AC6Recomp: precarga de shaders y pipelines (semilla + caché) y cierra; lo "
                     "usa el compilador por PC para dejar lista la caché del controlador");
@@ -730,7 +731,10 @@ bool ReXApp::OnInitialize() {
     // loaded (title_id known) and the GPU is set up: blocking, so previously
     // recorded pipelines are pre-created during the initial load rather than
     // mid-play, and new ones are recorded for next time.
-    if (REXCVAR_GET(use_shader_disk_cache) && runtime_->graphics_system() &&
+    // AC6 Vulkan: con el renderer propio no se usan los pipelines de D3D12.
+    const bool own_renderer =
+        REXCVAR_GET(ac6_vk_renderer) == "todo" && !REXCVAR_GET(ac6_precache_only);
+    if (REXCVAR_GET(use_shader_disk_cache) && !own_renderer && runtime_->graphics_system() &&
         runtime_->kernel_state()) {
       uint32_t shader_cache_title_id = runtime_->kernel_state()->title_id();
       if (shader_cache_title_id != 0) {

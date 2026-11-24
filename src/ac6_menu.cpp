@@ -149,10 +149,19 @@ const Language kLanguages[] = {
     {{"Italiano (texto del disco)", "Italian (disc text)"}, 1, "italian"},
 };
 
-const Tr kScales[] = {{"1x · 1280x720 (consola)", "1x · 1280x720 (console)"},
-                      {"2x · 2560x1440", "2x · 2560x1440"},
-                      {"3x · 3840x2160 (4K)", "3x · 3840x2160 (4K)"},
-                      {"4x · 5120x2880", "4x · 5120x2880"}};
+struct ScaleOption {
+  double scale;
+  Tr label;
+};
+// Las fraccionarias son del motor Vulkan; en D3D12 equivalen al entero inferior.
+const ScaleOption kScales[] = {
+    {1.0, {"1x · 1280x720 (consola)", "1x · 1280x720 (console)"}},
+    {1.25, {"1.25x · 1600x900 (Vulkan)", "1.25x · 1600x900 (Vulkan)"}},
+    {1.5, {"1.5x · 1920x1080 (Vulkan)", "1.5x · 1920x1080 (Vulkan)"}},
+    {2.0, {"2x · 2560x1440", "2x · 2560x1440"}},
+    {2.5, {"2.5x · 3200x1800 (Vulkan)", "2.5x · 3200x1800 (Vulkan)"}},
+    {3.0, {"3x · 3840x2160 (4K)", "3x · 3840x2160 (4K)"}},
+    {4.0, {"4x · 5120x2880", "4x · 5120x2880"}}};
 
 enum Page { kPantalla, kGraficos, kRendimiento, kJuego, kMods, kControles, kAudio, kSistema };
 struct PageInfo {
@@ -295,15 +304,28 @@ const std::vector<Item>& Items() {
       true);
     c("present_effect", {"Escalado", "Upscaling"},
       {"Cómo se lleva la imagen a tu pantalla. CAS realza la nitidez; FSR 1.0 reescala con "
-       "bordes nítidos; FSR 3.1 es temporal (combina cuadros): úsalo con resolución 1x y una "
-       "ventana mayor que 720p.",
+       "bordes nítidos; FSR 3.1 es temporal (combina cuadros): si la resolución interna ya es la "
+       "de la pantalla, hace de antialiasing. Lanczos conserva detalle al ampliar o reducir.",
        "How the image reaches your screen. CAS sharpens; FSR 1.0 upscales with crisp edges; "
-       "FSR 3.1 is temporal (combines frames): use it with 1x resolution and a window larger "
-       "than 720p."},
+       "FSR 3.1 is temporal (combines frames): when the internal resolution already matches the "
+       "screen it acts as antialiasing. Lanczos keeps detail when enlarging or shrinking."},
       {{"bilinear", {"Bilineal (suave)", "Bilinear (soft)"}},
+       {"lanczos", {"Lanczos", "Lanczos"}},
        {"cas", {"AMD CAS", "AMD CAS"}},
        {"fsr", {"AMD FSR 1.0", "AMD FSR 1.0"}},
        {"fsr3", {"AMD FSR 3.1 (temporal)", "AMD FSR 3.1 (temporal)"}}},
+      true);
+    c("ac6_upscale_quality", {"Calidad de FSR", "FSR quality"},
+      {"Con FSR y el motor Vulkan, fija la resolución interna según tu pantalla (menos resolución, "
+       "más rendimiento). Manual: usa la resolución interna elegida arriba.",
+       "With FSR and the Vulkan engine, sets the internal resolution from your screen (lower "
+       "resolution, more performance). Manual: uses the internal resolution chosen above."},
+      {{"manual", {"Manual", "Manual"}},
+       {"native", {"Nativa (solo antialiasing)", "Native (antialiasing only)"}},
+       {"quality", {"Calidad (1.5x)", "Quality (1.5x)"}},
+       {"balanced", {"Equilibrado (1.7x)", "Balanced (1.7x)"}},
+       {"performance", {"Rendimiento (2x)", "Performance (2x)"}},
+       {"ultra", {"Ultrarrendimiento (3x)", "Ultra performance (3x)"}}},
       true);
     n("present_cas_additional_sharpness", {"Nitidez de CAS", "CAS sharpness"},
       {"Nitidez adicional de AMD CAS.", "Extra AMD CAS sharpness."}, Kind::kDouble, 0.0, 1.0,
@@ -585,7 +607,7 @@ bool MenuInEnglish() {
 
 std::vector<const char*> CvarsOf(const Item& it) {
   if (it.kind == Kind::kLanguage) return {"user_language", "ac6_disc_text_language"};
-  if (it.kind == Kind::kScale) return {"draw_resolution_scale_x", "draw_resolution_scale_y"};
+  if (it.kind == Kind::kScale) return {"draw_resolution_scale_x", "draw_resolution_scale_y", "ac6_vk_scale"};
   return {it.cvar};
 }
 
@@ -629,14 +651,27 @@ int Options(const Item& it, std::vector<const char*>& labels) {
       for (const auto& l : kLanguages) labels.push_back(L(l.label));
       return LanguageIndex();
     case Kind::kScale: {
-      for (const auto& s : kScales) labels.push_back(L(s));
-      const int x = int(GetNum("draw_resolution_scale_x"));
-      const int y = int(GetNum("draw_resolution_scale_y"));
-      return (x == y && x >= 1 && x <= 4) ? x - 1 : -1;
+      double cur = GetNum("ac6_vk_scale");
+      if (cur <= 0 && GetNum("draw_resolution_scale_x") == GetNum("draw_resolution_scale_y"))
+        cur = GetNum("draw_resolution_scale_x");
+      int sel = -1, n = 0;
+      for (const auto& s : kScales) {
+        labels.push_back(L(s.label));
+        if (std::abs(cur - s.scale) < 0.005) sel = n;
+        ++n;
+      }
+      return sel;
     }
     default:
       return -1;
   }
+}
+
+void SetScale(double scale) {
+  const int whole = int(scale);
+  Set("draw_resolution_scale_x", std::to_string(whole));
+  Set("draw_resolution_scale_y", std::to_string(whole));
+  Set("ac6_vk_scale", scale == whole ? "0" : (scale == 1.25 ? "1.25" : scale == 1.5 ? "1.5" : "2.5"));
 }
 
 void ApplyOption(const Item& it, int i) {
@@ -657,8 +692,7 @@ void ApplyOption(const Item& it, int i) {
       Set("ac6_disc_text_language", kLanguages[i].disc);
       break;
     case Kind::kScale:
-      Set("draw_resolution_scale_x", std::to_string(i + 1));
-      Set("draw_resolution_scale_y", std::to_string(i + 1));
+      SetScale(kScales[i].scale);
       break;
     default:
       break;
@@ -679,9 +713,8 @@ const Preset kPresets[] = {
 
 void ApplyPreset(int preset) {
   // 0 Consola, 1 Rendimiento, 2 Temporal (FSR 3.1), 3 Mejorado
-  const char* scale = preset == 3 ? "2" : "1";
-  Set("draw_resolution_scale_x", scale);
-  Set("draw_resolution_scale_y", scale);
+  SetScale(preset == 3 ? 2.0 : 1.0);
+  Set("ac6_upscale_quality", "manual");
   const char* effects[] = {"bilinear", "fsr", "fsr3", "cas"};
   const char* aniso[] = {"-1", "3", "5", "5"};
   Set("present_effect", effects[preset]);

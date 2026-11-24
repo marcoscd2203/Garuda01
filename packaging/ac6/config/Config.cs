@@ -411,7 +411,7 @@ partial class ConfigForm : Form
     CheckBox ckPerf, ckStamp, ckFps, ckLossless, ckSkipIntro, ckQuickSlots, ckQuickRetry;
     ComboBox cbFpsCorner;
     // gráficos
-    ComboBox cbRes, cbEffect, cbAniso, cbSync, cbLod;
+    ComboBox cbRes, cbEffect, cbQuality, cbEngine, cbAniso, cbSync, cbLod;
     static readonly string[] SyncModes = { "inmediato", "mailbox", "fifo", "adaptativo" };
     NumericUpDown nuScaleX, nuScaleY;
     TrackBar tbSharp;
@@ -427,10 +427,11 @@ partial class ConfigForm : Form
     // audio y mods
     CheckBox ckMute, ckTexSwaps, ckTexReplace;
 
-    static readonly int[] Scales = { 1, 2, 3, 4 };
+    static readonly double[] Scales = { 1, 1.25, 1.5, 2, 2.5, 3, 4 };   // las fraccionarias, solo con Vulkan
+    static readonly string[] Qualities = { "manual", "native", "quality", "balanced", "performance", "ultra" };
     static readonly int[] Aniso = { -1, 0, 1, 2, 3, 4, 5 };
     static readonly double[] LodScales = { 1, 1.5, 2, 3, 4 };
-    static readonly string[] Effects = { "bilinear", "cas", "fsr", "fsr3" };
+    static readonly string[] Effects = { "bilinear", "cas", "fsr", "fsr3", "lanczos" };
     // Opción del combo de idioma: user_language y ac6_disc_text_language (texto europeo del disco).
     static readonly int[] Langs = { 1, 2, 5, 1, 1, 1, 1 };
     static readonly string[] DiscLangs = { "", "", "", "spanish", "french", "german", "italian" };
@@ -1093,7 +1094,9 @@ partial class ConfigForm : Form
     {
         var t = Grid();
         Header(t, "Resolución");
-        cbRes = Combo("1x - 1280x720 (como la consola)", "2x - 2560x1440", "3x - 3840x2160 (4K)", "4x - 5120x2880", "Personalizada");
+        cbEngine = Combo("Vulkan - motor propio, más ligero", "D3D12 - motor anterior");
+        Row(t, "Motor gráfico", cbEngine, "Las resoluciones fraccionarias y la calidad de FSR son del motor Vulkan.");
+        cbRes = Combo("1x - 1280x720 (como la consola)", "1.25x - 1600x900 (Vulkan)", "1.5x - 1920x1080 (Vulkan)", "2x - 2560x1440", "2.5x - 3200x1800 (Vulkan)", "3x - 3840x2160 (4K)", "4x - 5120x2880", "Personalizada");
         Row(t, "Resolución interna", cbRes, "Resolución a la que se dibuja el juego. Cuanto más alta, mayor es la carga de la GPU.");
         nuScaleX = Num(1, 8); nuScaleY = Num(1, 8);
         nuScaleX.ValueChanged += delegate { ScaleTyped(); };
@@ -1104,8 +1107,10 @@ partial class ConfigForm : Form
         Row(t, "Escala personalizada", xy, "Para pantallas ultrapanorámicas: p. ej. 3 de ancho y 2 de alto para 1440p 21:9.");
         cbRes.SelectedIndexChanged += delegate { SyncScaleBoxes(); };
         Header(t, "Escalado y nitidez");
-        cbEffect = Combo("Bilineal - suave", "AMD CAS - realce de nitidez", "AMD FSR 1.0 - reescalado con bordes nítidos", "AMD FSR 3.1 - reescalado temporal");
+        cbEffect = Combo("Bilineal - suave", "AMD CAS - realce de nitidez", "AMD FSR 1.0 - reescalado con bordes nítidos", "AMD FSR 3.1 - reescalado temporal", "Lanczos - nítido al ampliar o reducir");
         Row(t, "Filtro de escalado", cbEffect, "FSR amplía la imagen cuando la salida es mayor que la resolución interna. Por ejemplo, amplía 2x (1440p) a 4K. FSR 3.1 combina varios cuadros (más detalle, puede dejar estelas en objetos rápidos) y solo actúa si la ventana es mayor que el render.");
+        cbQuality = Combo("Manual - la resolución interna elegida", "Nativa - solo antialiasing", "Calidad - 1.5x", "Equilibrado - 1.7x", "Rendimiento - 2x", "Ultrarrendimiento - 3x");
+        Row(t, "Calidad de FSR", cbQuality, "Con FSR y el motor Vulkan, fija la resolución interna según tu pantalla.");
         tbSharp = Slider(0, 100);
         Row(t, "Nitidez", tbSharp, "Intensidad del realce de CAS, FSR 1.0 o FSR 3.1.");
         ckDither = Check("Tramado de color (reduce bandas en degradados)");
@@ -1207,17 +1212,18 @@ partial class ConfigForm : Form
         // pasa la resolución a "Personalizada" (ScaleTyped).
         bool custom = cbRes.SelectedIndex == Scales.Length;
         syncingScale = true;
-        if (!custom && cbRes.SelectedIndex >= 0) nuScaleX.Value = nuScaleY.Value = Scales[cbRes.SelectedIndex];
+        if (!custom && cbRes.SelectedIndex >= 0) nuScaleX.Value = nuScaleY.Value = (int)Scales[cbRes.SelectedIndex];
         syncingScale = false;
     }
 
     bool syncingScale;
+    double customScale;
 
     void ScaleTyped()
     {
         if (syncingScale) return;
         int x = (int)nuScaleX.Value, y = (int)nuScaleY.Value;
-        int preset = x == y ? Array.IndexOf(Scales, x) : -1;
+        int preset = x == y ? Array.IndexOf(Scales, (double)x) : -1;
         int want = preset >= 0 ? preset : Scales.Length;
         if (cbRes.SelectedIndex != want) cbRes.SelectedIndex = want;
     }
@@ -1282,7 +1288,8 @@ partial class ConfigForm : Form
 
     void LightMode(int scale)
     {
-        cbRes.SelectedIndex = Array.IndexOf(Scales, scale);
+        cbRes.SelectedIndex = Array.IndexOf(Scales, (double)scale);
+        cbQuality.SelectedIndex = 0;
         cbEffect.SelectedIndex = 2;
         if (tbSharp.Value < 40) tbSharp.Value = 50;
         ckFullFx.Checked = false;
@@ -1297,7 +1304,8 @@ partial class ConfigForm : Form
     void Recommended()
     {
         Size s = Display.Native();
-        cbRes.SelectedIndex = s.Height >= 2160 ? 1 : 0;
+        cbRes.SelectedIndex = Array.IndexOf(Scales, s.Height >= 2160 ? 2.0 : 1.0);
+        cbQuality.SelectedIndex = 0;
         cbEffect.SelectedIndex = s.Height > 720 * Scales[cbRes.SelectedIndex] ? 2 : 0;
         tbSharp.Value = 50;
         ckDither.Checked = false;
@@ -1344,7 +1352,12 @@ partial class ConfigForm : Form
         int shared = cfg.GetInt("resolution_scale", 1);
         int sx = cfg.GetInt("draw_resolution_scale_x", shared), sy = cfg.GetInt("draw_resolution_scale_y", shared);
         nuScaleX.Value = Clamp(sx, nuScaleX); nuScaleY.Value = Clamp(sy, nuScaleY);
-        cbRes.SelectedIndex = sx == sy && Array.IndexOf(Scales, sx) >= 0 ? Array.IndexOf(Scales, sx) : Scales.Length;
+        double vk = cfg.GetDouble("ac6_vk_scale", 0.0);
+        double cur = vk > 0 ? vk : sx == sy ? sx : -1;
+        customScale = vk > 0 && Array.IndexOf(Scales, vk) < 0 ? vk : 0;   // otro valor puesto a mano: se conserva
+        cbRes.SelectedIndex = Array.IndexOf(Scales, cur) >= 0 ? Array.IndexOf(Scales, cur) : Scales.Length;
+        cbEngine.SelectedIndex = cfg.GetString("ac6_vk_renderer", "off") == "todo" ? 0 : 1;
+        cbQuality.SelectedIndex = Math.Max(0, Array.IndexOf(Qualities, cfg.GetString("ac6_upscale_quality", "manual")));
         SyncScaleBoxes();
         string eff = cfg.GetString("present_effect", "bilinear");
         cbEffect.SelectedIndex = IndexOf(Effects, eff, 0);
@@ -1424,6 +1437,13 @@ partial class ConfigForm : Form
 
             cfg.SetInt("draw_resolution_scale_x", (int)nuScaleX.Value);
             cfg.SetInt("draw_resolution_scale_y", (int)nuScaleY.Value);
+            double vkScale = cbRes.SelectedIndex < Scales.Length ? Scales[cbRes.SelectedIndex] : customScale;
+            if (vkScale != Math.Floor(vkScale) || (customScale > 0 && cbRes.SelectedIndex == Scales.Length)) cfg.SetDouble("ac6_vk_scale", vkScale);
+            else cfg.Remove("ac6_vk_scale");
+            cfg.SetString("ac6_vk_renderer", cbEngine.SelectedIndex == 0 ? "todo" : "off");
+            cfg.SetString("ac6_graphics_backend", "d3d12");   // la ventana siempre es D3D12
+            if (cbQuality.SelectedIndex > 0) cfg.SetString("ac6_upscale_quality", Qualities[cbQuality.SelectedIndex]);
+            else cfg.Remove("ac6_upscale_quality");
             cfg.Remove("resolution_scale");   // X e Y mandan; evita valores contradictorios
             string eff = Effects[cbEffect.SelectedIndex];
             cfg.SetString("present_effect", eff);

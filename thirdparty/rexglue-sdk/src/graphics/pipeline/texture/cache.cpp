@@ -71,6 +71,7 @@ REXCVAR_DEFINE_INT32(anisotropic_override, 3, "GPU",
     .range(-1, 5)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
+REXCVAR_DECLARE(std::string, ac6_vk_renderer);
 REXCVAR_DEFINE_INT32(draw_resolution_scale_x, 1, "GPU", "Draw resolution scale X (1 = no scaling)")
     .range(1, 8)
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
@@ -235,6 +236,11 @@ TextureCache::~TextureCache() {
 }
 
 bool TextureCache::GetConfigDrawResolutionScale(uint32_t& x_out, uint32_t& y_out) {
+  // AC6 Vulkan: el renderer propio lleva su escala; D3D12 solo presenta, sin recursos ampliados.
+  if (REXCVAR_GET(ac6_vk_renderer) == "todo") {
+    x_out = y_out = 1;
+    return true;
+  }
   uint32_t shared_scale = uint32_t(std::max(INT32_C(1), REXCVAR_GET(resolution_scale)));
   bool use_shared_scale = rex::cvar::HasNonDefaultValue("resolution_scale");
   uint32_t config_x = use_shared_scale && !rex::cvar::HasNonDefaultValue("draw_resolution_scale_x")

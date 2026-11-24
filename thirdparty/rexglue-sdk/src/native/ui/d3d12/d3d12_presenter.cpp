@@ -54,12 +54,16 @@ REXCVAR_DEFINE_INT32(d3d12_max_frame_latency, 1, "UI/D3D12",
                      "Maximum queued DXGI frames for D3D12 presentation")
     .range(1, 3);
 
+REXCVAR_DECLARE(std::string, present_effect);
+
 namespace rex::ui::d3d12 {
 
 // Generated with `xb buildshaders`.
 namespace shaders {
 #include "ui/shaders/bytecode/d3d12_5_1/guest_output_bilinear_dither_ps.h"
 #include "ui/shaders/bytecode/d3d12_5_1/guest_output_bilinear_ps.h"
+#include "ui/shaders/bytecode/d3d12_5_1/guest_output_lanczos_dither_ps.h"
+#include "ui/shaders/bytecode/d3d12_5_1/guest_output_lanczos_ps.h"
 #if defined(REX_HAS_FIDELITYFX_SDK)
 #include "ui/shaders/bytecode/d3d12_5_1/guest_output_ffx_cas_resample_dither_ps.h"
 #include "ui/shaders/bytecode/d3d12_5_1/guest_output_ffx_cas_resample_ps.h"
@@ -1476,19 +1480,22 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
   guest_output_paint_pipeline_desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
   guest_output_paint_pipeline_desc.NumRenderTargets = 1;
   guest_output_paint_pipeline_desc.SampleDesc.Count = 1;
+  // AC6: "lanczos" sustituye al estirado bilineal (misma firma raíz).
+  const bool ac6_lanczos = REXCVAR_GET(present_effect) == "lanczos";
   for (size_t i = 0; i < size_t(GuestOutputPaintEffect::kCount); ++i) {
     GuestOutputPaintEffect guest_output_paint_effect = GuestOutputPaintEffect(i);
     switch (guest_output_paint_effect) {
       case GuestOutputPaintEffect::kBilinear:
-        guest_output_paint_pipeline_desc.PS.pShaderBytecode = shaders::guest_output_bilinear_ps;
+        guest_output_paint_pipeline_desc.PS.pShaderBytecode =
+            ac6_lanczos ? shaders::guest_output_lanczos_ps : shaders::guest_output_bilinear_ps;
         guest_output_paint_pipeline_desc.PS.BytecodeLength =
-            sizeof(shaders::guest_output_bilinear_ps);
+            ac6_lanczos ? sizeof(shaders::guest_output_lanczos_ps) : sizeof(shaders::guest_output_bilinear_ps);
         break;
       case GuestOutputPaintEffect::kBilinearDither:
         guest_output_paint_pipeline_desc.PS.pShaderBytecode =
-            shaders::guest_output_bilinear_dither_ps;
+            ac6_lanczos ? shaders::guest_output_lanczos_dither_ps : shaders::guest_output_bilinear_dither_ps;
         guest_output_paint_pipeline_desc.PS.BytecodeLength =
-            sizeof(shaders::guest_output_bilinear_dither_ps);
+            ac6_lanczos ? sizeof(shaders::guest_output_lanczos_dither_ps) : sizeof(shaders::guest_output_bilinear_dither_ps);
         break;
 #if defined(REX_HAS_FIDELITYFX_SDK)
       case GuestOutputPaintEffect::kCasSharpen:
