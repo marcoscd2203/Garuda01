@@ -148,6 +148,8 @@ struct State {
 State g_state;
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_active_checked{false};
+std::atomic<bool> g_accumulating{false};  // FSR acumuló el último cuadro
+std::atomic<uint32_t> g_phases{8};
 
 }  // namespace
 
@@ -180,10 +182,27 @@ bool GetJitter(float& x_pixels, float& y_pixels) {
   return true;
 }
 
+bool NextExternalJitter(float& x_pixels, float& y_pixels) {
+  static uint32_t index = 0;
+  if (!Active() || !g_accumulating.load(std::memory_order_relaxed)) return false;
+  index = (index + 1) % g_phases.load(std::memory_order_relaxed);
+  x_pixels = float(Halton(index + 1, 2) - 0.5);
+  y_pixels = float(Halton(index + 1, 3) - 0.5);
+  return true;
+}
+
 }  // namespace ac6fsr
 
 namespace d3d12::ac6fsr {
 namespace {
+
+struct External {
+  bool valid = false;
+  ID3D12Resource* depth = nullptr;
+  ID3D12Resource* prehud = nullptr;
+  float jitter_x = 0.0f, jitter_y = 0.0f;
+};
+External g_ext;
 
 struct Gpu {
   bool init_tried = false, ok = false;
@@ -516,6 +535,7 @@ bool ComputeReprojection(Mat4& r_out, uint32_t& candidates, uint32_t& inliers,
   struct Cand {
     Mat4 r;
     double disp[8];
+    double fov = 0.0;
   };
   std::vector<Cand> cands;
   const double min_w = REXCVAR_GET(ac6_fsr3_static_distance);
@@ -536,10 +556,10 @@ bool ComputeReprojection(Mat4& r_out, uint32_t& candidates, uint32_t& inliers,
       c.disp[i * 2 + 1] -= pts[i][1];
     }
     if (!ok) continue;
-    if (fov_y == 0.0) {
+    {
       double sy = std::sqrt(cur.m[0][1] * cur.m[0][1] + cur.m[1][1] * cur.m[1][1] +
                             cur.m[2][1] * cur.m[2][1]);
-      if (sy > 1e-6) fov_y = 2.0 * std::atan(1.0 / sy);
+      if (sy > 1e-6) c.fov = 2.0 * std::atan(1.0 / sy);
     }
     cands.push_back(c);
     if (cands.size() >= 96) break;
@@ -585,11 +605,20 @@ bool ComputeReprojection(Mat4& r_out, uint32_t& candidates, uint32_t& inliers,
     if (dist(c, cands[best]) < 0.01) ++inliers;
   }
   if (inliers < 2 && cands.size() > 2) return false;
+  fov_y = cands[best].fov;
   r_out = cands[best].r;
   return true;
 }
 
 }  // namespace
+
+void SetExternalFrame(ID3D12Resource* depth, ID3D12Resource* prehud, float jitter_x, float jitter_y,
+                      const ExternalDraws& draws) {
+  g_ext = {true, depth, prehud, jitter_x, jitter_y};
+  g_state.draws_cur.clear();
+  for (const auto& [key, m] : draws) rex::graphics::ac6fsr::RecordDraw(key, m.data());
+  if (depth) ++g_state.log_depth;
+}
 
 bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
               const D3D12_SHADER_RESOURCE_VIEW_DESC& swap_srv_desc, uint32_t frontbuffer_ptr,
@@ -620,7 +649,13 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   } else {
     r = Identity();
   }
-  const bool have_depth = g.depth_frame == g.frame;
+  auto fits = [&](ID3D12Resource* t) {
+    if (!t) return false;
+    const D3D12_RESOURCE_DESC td = t->GetDesc();
+    return td.Width == render_width && td.Height == render_height;
+  };
+  ID3D12Resource* depth = g_ext.valid && fits(g_ext.depth) ? g_ext.depth : g.depth.Get();
+  const bool have_depth = g_ext.valid ? fits(g_ext.depth) : g.depth_frame == g.frame;
   if (!have_depth) reset = true;
 
   // Color antes del HUD: el último resolve 1x a pantalla completa que no es el front buffer.
@@ -632,6 +667,11 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
       break;
     }
   }
+  ID3D12Resource* prehud_texture = g.prehud[prehud >= 0 ? prehud : 0].Get();
+  if (g_ext.valid) {
+    prehud = fits(g_ext.prehud) ? 0 : -1;
+    if (prehud >= 0) prehud_texture = g_ext.prehud;
+  }
 
   // Vectores de movimiento y máscara.
   ui::d3d12::util::DescriptorCpuGpuHandlePair d[5];
@@ -642,11 +682,10 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
   srv.Texture2D.MipLevels = 1;
   srv.Format = DXGI_FORMAT_R32_FLOAT;
-  device->CreateShaderResourceView(g.depth.Get(), &srv, d[0].first);
+  device->CreateShaderResourceView(depth, &srv, d[0].first);
   device->CreateShaderResourceView(swap_texture, &swap_srv_desc, d[1].first);
   srv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-  device->CreateShaderResourceView(g.prehud[prehud >= 0 ? prehud : 0].Get(), &srv,
-                                   d[2].first);
+  device->CreateShaderResourceView(prehud_texture, &srv, d[2].first);
   D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
   uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
   uav.Format = DXGI_FORMAT_R16G16_FLOAT;
@@ -657,7 +696,12 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   Transition(cp, g.mask.Get(), g.mask_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
   float jx = 0.0f, jy = 0.0f;
-  rex::graphics::ac6fsr::GetJitter(jx, jy);
+  if (g_ext.valid) {
+    jx = g_ext.jitter_x;
+    jy = g_ext.jitter_y;
+  } else {
+    rex::graphics::ac6fsr::GetJitter(jx, jy);
+  }
   uint32_t c[kConstantDwords] = {};
   float* cf = reinterpret_cast<float*>(c);
   for (int i = 0; i < 4; ++i) {
@@ -701,7 +745,7 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   u = {};
   u.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
   u.color = ffxApiGetResourceDX12(g.color.Get(), FFX_API_RESOURCE_STATE_COMPUTE_READ);
-  u.depth = ffxApiGetResourceDX12(g.depth.Get(), FFX_API_RESOURCE_STATE_COMPUTE_READ);
+  u.depth = ffxApiGetResourceDX12(depth, FFX_API_RESOURCE_STATE_COMPUTE_READ);
   u.motionVectors = ffxApiGetResourceDX12(g.mv.Get(), FFX_API_RESOURCE_STATE_COMPUTE_READ);
   u.exposure = ffxApiGetResourceDX12(nullptr);
   u.reactive = ffxApiGetResourceDX12(nullptr);
@@ -765,6 +809,8 @@ void EndFrame() {
   std::swap(g_state.draws_prev, g_state.draws_cur);
   g_state.draws_cur.clear();
   ++g.frame;
+  g_ext = External{};
+  g_accumulating.store(g.dispatched, std::memory_order_relaxed);
   if (!rex::graphics::ac6fsr::Active()) {
     g_state.jitter_on = false;
     return;
@@ -776,6 +822,7 @@ void EndFrame() {
     phases = std::max<uint32_t>(8, uint32_t(std::ceil(8.0 * s * s)));
   }
   g_state.jitter_phases = phases;
+  g_phases.store(phases, std::memory_order_relaxed);
   g_state.jitter_index = (g_state.jitter_index + 1) % phases;
   g_state.jitter_x = float(Halton(g_state.jitter_index + 1, 2) - 0.5);
   g_state.jitter_y = float(Halton(g_state.jitter_index + 1, 3) - 0.5);

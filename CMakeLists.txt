@@ -44,6 +44,7 @@ set(AC6RECOMP_SOURCES
     src/ac6_issue_log.cpp
     src/ac6_optimizations.cpp
     src/ac6_pad_cheats.cpp
+    src/ac6_quick.cpp
     src/ac6_ammo.cpp
     src/ac6_pac_decode_dump.cpp
     src/ac6_pac_decoder_probe.cpp

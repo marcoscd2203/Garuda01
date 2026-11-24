@@ -3,7 +3,10 @@
 // anillo de texturas D3D12 compartidas, importadas en Vulkan, y una barrera D3D12 compartida. Así se
 // conservan la ventana, los menús del port, la gamma y las capturas. Código propio.
 
+#include <array>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 struct ID3D12Device;
 struct ID3D12CommandQueue;
@@ -17,16 +20,35 @@ struct RenderTexture;
 
 namespace ac6::vk::present {
 
+// Lo que FSR 3.1 (en D3D12) necesita de cada cuadro: profundidad R32_FLOAT, imagen sin HUD, jitter
+// y matrices de los draws de escena.
+struct FsrFrame {
+  bool wanted = false;
+  plume::RenderTexture* depth = nullptr;
+  plume::RenderTexture* prehud = nullptr;  // R8G8B8A8
+  uint32_t width = 0, height = 0;          // de las dos
+  float jitter_x = 0.0f, jitter_y = 0.0f;
+  std::vector<std::pair<uint64_t, std::array<float, 16>>> draws;
+};
+// Igual, del lado de D3D12.
+struct FsrShared {
+  bool valid = false;
+  ID3D12Resource* depth = nullptr;
+  ID3D12Resource* prehud = nullptr;
+  float jitter_x = 0.0f, jitter_y = 0.0f;
+  std::vector<std::pair<uint64_t, std::array<float, 16>>> draws;
+};
+
 // Hilo de grabación: copia `source` (en SHADER_READ; R8G8B8A8 o R10G10B10A2) a la siguiente textura
 // del anillo. Falso si el CP aún no ha dado su dispositivo o no se pudo compartir.
 bool Copy(plume::RenderDevice* device, plume::RenderCommandList* list, plume::RenderTexture* source,
-          uint32_t width, uint32_t height, bool ten_bits);
+          uint32_t width, uint32_t height, bool ten_bits, FsrFrame* fsr);
 // Tras enviar el cuadro: señala la barrera y publica la imagen (o un cuadro sin imagen).
 void Submitted(plume::RenderCommandQueue* queue, bool copied);
 void Shutdown(plume::RenderDevice* device);
 
 // Hilo del CP, en cada intercambio: imagen del cuadro correspondiente; deja en la cola D3D12 la
 // espera a que Vulkan la termine. nullptr: no hay imagen propia.
-ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& ten_bits);
+ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& ten_bits, FsrShared& fsr);
 
 }  // namespace ac6::vk::present

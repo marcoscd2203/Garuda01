@@ -2443,12 +2443,17 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   ID3D12Resource* swap_texture_resource = nullptr;
   bool ac6_ten_bits = false;
   // AC6 Vulkan, paso 18: imagen del renderer propio (textura D3D12 compartida).
+  ac6::vk::present::FsrShared ac6_fsr_frame;
   ID3D12Resource* ac6_own =
       ac6::vk::Presenting()
-          ? ac6::vk::present::Acquire(GetD3D12Provider().GetDevice(), GetD3D12Provider().GetDirectQueue(), ac6_ten_bits)
+          ? ac6::vk::present::Acquire(GetD3D12Provider().GetDevice(), GetD3D12Provider().GetDirectQueue(), ac6_ten_bits,
+                                      ac6_fsr_frame)
           : nullptr;
   if (ac6_own) {
     swap_texture_resource = ac6_own;
+    if (ac6_fsr_frame.valid)
+      ac6fsr::SetExternalFrame(ac6_fsr_frame.depth, ac6_fsr_frame.prehud, ac6_fsr_frame.jitter_x,
+                               ac6_fsr_frame.jitter_y, ac6_fsr_frame.draws);
     const D3D12_RESOURCE_DESC own_desc = ac6_own->GetDesc();
     swap_texture_srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     swap_texture_srv_desc.Format = own_desc.Format;
@@ -2585,7 +2590,7 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   // AC6Recomp (FSR 3.1): con el reescalado temporal, la salida al presentador ya va a
   // resolución de pantalla.
   uint32_t ac6_fsr_width = 0, ac6_fsr_height = 0;
-  const bool ac6_fsr = !ac6_own && ac6fsr::PlanOutput(guest_output_width, guest_output_height,
+  const bool ac6_fsr = ac6fsr::PlanOutput(guest_output_width, guest_output_height,
                                           ac6_fsr_width, ac6_fsr_height);
 
   bool refreshed = presenter->RefreshGuestOutput(

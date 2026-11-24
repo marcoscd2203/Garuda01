@@ -408,7 +408,7 @@ partial class ConfigForm : Form
     readonly TextBox tbDlc = new TextBox { ReadOnly = true, Width = 330 };
     readonly TextBox tbSaves = new TextBox { ReadOnly = true, Width = 330 };
     ComboBox cbLang, cbWait;
-    CheckBox ckPerf, ckStamp, ckFps, ckLossless, ckSkipIntro;
+    CheckBox ckPerf, ckStamp, ckFps, ckLossless, ckSkipIntro, ckQuickSlots, ckQuickRetry;
     ComboBox cbFpsCorner;
     // gráficos
     ComboBox cbRes, cbEffect, cbAniso, cbSync, cbLod;
@@ -1066,6 +1066,11 @@ partial class ConfigForm : Form
         ckSkipIntro = Check("Saltar la intro hasta la pantalla de título");
         Row(t, "", ckSkipIntro, null);
         GameExtras(t);
+        Header(t, "Guardado rápido");
+        ckQuickSlots = Check("Ranuras de guardado rápido: F5 guarda, F9 restaura la última");
+        Row(t, "", ckQuickSlots, "F5 copia tu partida en una ranura con fecha (carpeta ranuras-rapidas de las partidas). F9 restaura la última, guardando antes la actual, y se carga desde la pantalla de título. Guarda el progreso entre misiones, no el vuelo.");
+        ckQuickRetry = Check("Reintento rápido de misión: F7 en vuelo");
+        Row(t, "", ckQuickRetry, "Reinicia la misión desde el principio, como RETRY del menú de pausa.");
         Header(t, "Idioma");
         cbLang = Combo("English", "日本語 (japonés)", "Español (neutro, traducción propia)", "Español (España, texto del disco)", "Français (texto del disco)", "Deutsch (texto del disco)", "Italiano (texto del disco)");
         Row(t, "Idioma del juego", cbLang, "Los idiomas «texto del disco» son los textos europeos que trae el disco USA: solo cambian los textos; las voces y los vídeos siguen en inglés.");
@@ -1329,6 +1334,8 @@ partial class ConfigForm : Form
         ckPerf.Checked = cfg.GetBool("ac6_performance_mode", true);
         cbWait.SelectedIndex = Math.Max(0, Math.Min(cbWait.Items.Count - 1, cfg.GetInt("ac6_gpu_wait_yield", 0)));
         ckSkipIntro.Checked = cfg.GetBool("ac6_skip_intro", false);
+        ckQuickSlots.Checked = cfg.GetBool("ac6_quick_slots", true);
+        ckQuickRetry.Checked = cfg.GetBool("ac6_quick_retry", true);
         ckStamp.Checked = cfg.GetBool("show_build_stamp", false);
         ckFps.Checked = cfg.GetBool("show_fps", false);
         cbFpsCorner.SelectedIndex = Math.Max(0, Math.Min(3, cfg.GetInt("show_fps_corner", 1)));
@@ -1409,6 +1416,8 @@ partial class ConfigForm : Form
             cfg.SetBool("ac6_performance_mode", ckPerf.Checked);
             cfg.SetInt("ac6_gpu_wait_yield", cbWait.SelectedIndex);
             cfg.SetBool("ac6_skip_intro", ckSkipIntro.Checked);
+            cfg.SetBool("ac6_quick_slots", ckQuickSlots.Checked);
+            cfg.SetBool("ac6_quick_retry", ckQuickRetry.Checked);
             cfg.SetBool("show_build_stamp", ckStamp.Checked);
             cfg.SetBool("show_fps", ckFps.Checked);
             cfg.SetInt("show_fps_corner", cbFpsCorner.SelectedIndex);

@@ -11,7 +11,10 @@
 //    a resolución de pantalla en la textura del presentador.
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 #include <rex/ui/d3d12/d3d12_api.h>
 
@@ -32,9 +35,19 @@ void RecordDraw(uint64_t key, const float* rows16);
 // Jitter del cuadro actual en píxeles host (x a la derecha, y hacia abajo).
 bool GetJitter(float& x_pixels, float& y_pixels);
 
+// Renderer propio (AC6 Vulkan): jitter del cuadro que empieza a grabarse (lo lleva él mismo). Falso
+// si FSR no está acumulando.
+bool NextExternalJitter(float& x_pixels, float& y_pixels);
+
 }  // namespace ac6fsr
 
 namespace d3d12::ac6fsr {
+
+// Cuadro del renderer propio: lo que aquí se captura de la EDRAM, ya hecho. Vale para el próximo
+// Dispatch. depth: R32_FLOAT; prehud: R8G8B8A8 o nullptr; los dos a tamaño de render y legibles.
+using ExternalDraws = std::vector<std::pair<uint64_t, std::array<float, 16>>>;
+void SetExternalFrame(ID3D12Resource* depth, ID3D12Resource* prehud, float jitter_x, float jitter_y,
+                      const ExternalDraws& draws);
 
 // Copia (sub)rectángulos en píxeles host del render target a las texturas de escena. El
 // llamador deja el render target en NON_PIXEL_SHADER_RESOURCE.

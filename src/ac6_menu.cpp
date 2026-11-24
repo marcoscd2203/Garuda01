@@ -12,6 +12,7 @@
 // (ac6_menu_language: auto sigue el idioma del juego).
 
 #include "ac6_menu.h"
+#include "ac6_quick.h"
 
 #include <imgui.h>
 #include <rex/cvar.h>
@@ -287,6 +288,11 @@ const std::vector<Item>& Items() {
                   "Multiplies the game's render resolution (1x = 1280x720). It's the biggest "
                   "GPU cost."},
                  Kind::kScale, true});
+    c("ac6_vk_renderer", {"Motor gráfico", "Graphics engine"},
+      {"Vulkan: motor propio, más ligero. D3D12: el motor anterior.",
+       "Vulkan: own engine, lighter. D3D12: the previous engine."},
+      {{"todo", {"Vulkan", "Vulkan"}}, {"off", {"D3D12", "D3D12"}}},
+      true);
     c("present_effect", {"Escalado", "Upscaling"},
       {"Cómo se lleva la imagen a tu pantalla. CAS realza la nitidez; FSR 1.0 reescala con "
        "bordes nítidos; FSR 3.1 es temporal (combina cuadros): úsalo con resolución 1x y una "
@@ -427,6 +433,22 @@ const std::vector<Item>& Items() {
     sec(kJuego, {"INICIO", "STARTUP"});
     b("ac6_skip_intro", {"Saltar la intro", "Skip intro"},
       {"Va directo a la pantalla de título.", "Goes straight to the title screen."}, true);
+    sec(kJuego, {"GUARDADO RÁPIDO", "QUICK SAVE"});
+    b("ac6_quick_slots", {"Ranuras de guardado rápido (F5 / F9)", "Quick save slots (F5 / F9)"},
+      {"F5 copia tu partida en una ranura con fecha; F9 restaura la última (lo actual queda en "
+       "otra ranura) y se carga desde la pantalla de título. Guarda lo que guarda el juego: el "
+       "progreso entre misiones, no el vuelo.",
+       "F5 copies your save into a dated slot; F9 restores the latest one (the current save is "
+       "kept in another slot) and it loads from the title screen. It stores what the game saves: "
+       "progress between missions, not the flight."});
+    n("ac6_quick_slots_max", {"Ranuras que se conservan", "Slots kept"},
+      {"Las ranuras más viejas se borran al pasar de este número.",
+       "The oldest slots are deleted beyond this number."},
+      Kind::kInt, 1, 50, "%d");
+    when("ac6_quick_slots", "true");
+    b("ac6_quick_retry", {"Reintento rápido de misión (F7)", "Quick mission retry (F7)"},
+      {"En vuelo, F7 reinicia la misión desde el principio (como RETRY del menú de pausa).",
+       "In flight, F7 restarts the mission from the beginning (like RETRY in the pause menu)."});
 
     // ------------------------------------------------ Mods
     sec(kMods, {"HUD", "HUD"});
@@ -1187,6 +1209,7 @@ SettingsMenu::SettingsMenu(rex::ui::ImGuiDrawer* drawer, std::filesystem::path c
       return;
     QuitGame("ESC");
   });
+  ac6::quick::RegisterBinds();
   rex::ui::RegisterBind("bind_ac6_quit_end", "End", "Cerrar el juego (siempre)", [] {
     if (!REXCVAR_GET(ac6_end_quits) || g_visible.load()) return;
     QuitGame("Fin");
@@ -1197,11 +1220,28 @@ SettingsMenu::~SettingsMenu() {
   rex::ui::UnregisterBind("bind_ac6_menu");
   rex::ui::UnregisterBind("bind_ac6_quit");
   rex::ui::UnregisterBind("bind_ac6_quit_end");
+  ac6::quick::UnregisterBinds();
 }
 
-bool SettingsMenu::IsVisible() const { return g_visible.load(); }
+bool SettingsMenu::IsVisible() const { return g_visible.load() || !ac6::quick::Toast().empty(); }
+
+// Aviso del guardado rápido (abajo, centrado, sin quitar el mando ni el teclado al juego).
+void DrawQuickToast(ImGuiIO& io) {
+  const std::string text = ac6::quick::Toast();
+  if (text.empty()) return;
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.88f),
+                          ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowBgAlpha(0.8f);
+  ImGui::Begin("##ac6_quick_toast", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                   ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
+  ImGui::TextUnformatted(text.c_str());
+  ImGui::End();
+}
 
 void SettingsMenu::OnDraw(ImGuiIO& io) {
+  DrawQuickToast(io);
   if (!g_visible.load()) {
     io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
     g_ms_count = 0;

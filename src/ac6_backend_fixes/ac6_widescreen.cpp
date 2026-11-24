@@ -50,6 +50,8 @@
 #include "../render_hooks.h"
 #include "ac6_widescreen.h"
 
+REXCVAR_DEFINE_DOUBLE(ac6_widescreen_test_aspect, 0.0, "AC6/Enhancements",
+                      "Pruebas: proporción forzada de la panorámica (0 = la de la ventana)");
 REXCVAR_DEFINE_BOOL(ac6_widescreen, false, "AC6/Enhancements",
                     "Ultrawide support (hor+), in missions only. The aspect follows "
                     "the window size; menus and the front end stay vanilla 16:9.");
@@ -524,6 +526,7 @@ DWORD WINAPI WidescreenThread(LPVOID) {
         }
       }
       // No surface yet (very early boot): retry next sweep.
+      if (REXCVAR_GET(ac6_widescreen_test_aspect) > 0) target = float(REXCVAR_GET(ac6_widescreen_test_aspect));
     }
     bool target_valid =
         target > 0.5f && target < 8.0f && std::fabs(target - kNativeAspect) >= 1e-4f;

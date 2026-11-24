@@ -54,6 +54,10 @@
 #endif
 
 #include <filesystem>
+#include <cstdio>
+#include <cstring>
+#include <unordered_set>
+#include <vector>
 
 REXCVAR_DEFINE_STRING(user_data_root, "", "Runtime", "Override user data path");
 REXCVAR_DEFINE_STRING(update_data_root, "", "Runtime", "Override update data path");
@@ -77,6 +81,9 @@ REXCVAR_DEFINE_STRING(dlc_dir, "", "Runtime",
                       "Override the DLC container folder. Empty = 'dlc' next to the "
                       "executable.");
 
+REXCVAR_DEFINE_BOOL(ac6_precache_only, false, "GPU",
+                    "AC6Recomp: precarga de shaders y pipelines (semilla + caché) y cierra; lo "
+                    "usa el compilador por PC para dejar lista la caché del controlador");
 REXCVAR_DEFINE_BOOL(use_shader_disk_cache, true, "GPU",
                     "Pre-compile the game's GPU pipelines from a persistent on-disk cache at "
                     "launch (during load) and record new ones, so pipelines do not compile "
@@ -87,6 +94,95 @@ REXCVAR_DEFINE_BOOL(use_shader_disk_cache, true, "GPU",
 namespace rex {
 
 namespace {
+
+// AC6Recomp: registros de un archivo de caché de shaders (.xsh: {u64 hash, u32 dwords:31|tipo:1,
+// microcódigo}) o de pipelines (.xpso: 72 bytes {u64 hash, descripción}) tras su cabecera.
+// Devuelve {clave, inicio, tamaño}; se para en el primer registro cortado, como el juego.
+struct CacheRecord {
+  uint64_t key;
+  size_t offset, size;
+};
+std::vector<CacheRecord> ParseCacheRecords(const std::vector<uint8_t>& b, size_t header,
+                                           bool shaders) {
+  std::vector<CacheRecord> out;
+  size_t pos = header;
+  while (true) {
+    uint64_t hash;
+    if (shaders) {
+      if (pos + 12 > b.size()) break;
+      uint32_t count;
+      std::memcpy(&hash, &b[pos], 8);
+      std::memcpy(&count, &b[pos + 8], 4);
+      const size_t size = 12 + 4 * size_t(count & 0x7FFFFFFFu);
+      if (pos + size > b.size()) break;
+      out.push_back({hash ^ (uint64_t(count >> 31) << 63), pos, size});
+      pos += size;
+    } else {
+      constexpr size_t kPipelineRecord = 72;
+      if (pos + kPipelineRecord > b.size()) break;
+      std::memcpy(&hash, &b[pos], 8);
+      out.push_back({hash, pos, kPipelineRecord});
+      pos += kPipelineRecord;
+    }
+  }
+  return out;
+}
+
+std::vector<uint8_t> ReadWholeFile(const std::filesystem::path& p) {
+  std::vector<uint8_t> b;
+  if (FILE* f = _wfopen(p.c_str(), L"rb")) {
+    std::fseek(f, 0, SEEK_END);
+    const long n = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    if (n > 0) {
+      b.resize(size_t(n));
+      if (std::fread(b.data(), 1, b.size(), f) != b.size()) b.clear();
+    }
+    std::fclose(f);
+  }
+  return b;
+}
+
+// Añade a `target` los registros de `pack` que le faltan. -1 si falla; si no, cuántos añadió.
+int MergeShaderCacheFile(const std::filesystem::path& pack, const std::filesystem::path& target,
+                         size_t header, bool shaders) {
+  const std::vector<uint8_t> p = ReadWholeFile(pack);
+  if (p.size() < header) return -1;
+  std::vector<uint8_t> t = ReadWholeFile(target);
+  const auto pack_records = ParseCacheRecords(p, header, shaders);
+  std::vector<uint8_t> out;
+  int added = 0;
+  if (t.size() < header || std::memcmp(t.data(), p.data(), header) != 0) {
+    out = p;  // sin caché o de otro formato: el pack entero
+    added = int(pack_records.size());
+  } else {
+    const auto target_records = ParseCacheRecords(t, header, shaders);
+    std::unordered_set<uint64_t> have;
+    for (const auto& r : target_records) have.insert(r.key);
+    const size_t valid = target_records.empty()
+                             ? header
+                             : target_records.back().offset + target_records.back().size;
+    out.assign(t.begin(), t.begin() + valid);
+    for (const auto& r : pack_records)
+      if (have.insert(r.key).second) {
+        out.insert(out.end(), p.begin() + r.offset, p.begin() + r.offset + r.size);
+        ++added;
+      }
+    if (!added && valid == t.size()) return 0;  // nada que escribir
+  }
+  const auto tmp = std::filesystem::path(target).concat(".tmp");
+  FILE* f = _wfopen(tmp.c_str(), L"wb");
+  if (!f) return -1;
+  const bool ok = std::fwrite(out.data(), 1, out.size(), f) == out.size();
+  std::fclose(f);
+  std::error_code error;
+  if (ok) std::filesystem::rename(tmp, target, error);
+  if (!ok || error) {
+    std::filesystem::remove(tmp, error);
+    return -1;
+  }
+  return added;
+}
 
 // A fatal setup problem the user must fix (missing/wrong game data). The log
 // carries the details; the box exists so a double-clicked exe does not just
@@ -656,13 +752,18 @@ bool ReXApp::OnInitialize() {
             std::filesystem::create_directories(destination, error);
             if (!error) {
               for (const auto& file : {shaders, pipelines}) {
-                if (std::filesystem::copy_file(file, destination / file.filename(),
-                                               std::filesystem::copy_options::skip_existing,
-                                               error)) {
-                  REXLOG_INFO("Shader disk cache: seeded {}", rex::path_to_utf8(file.filename()));
-                } else if (error) {
-                  REXLOG_WARN("Shader disk cache: could not seed {}: {}",
-                              rex::path_to_utf8(file.filename()), error.message());
+                // AC6Recomp: pack de pipelines. Se añaden a la caché los registros del pack que
+                // no tiene (nada de lo que grabó el jugador se pierde); si la caché no existe o
+                // es de otra versión del formato, se copia el pack entero.
+                const auto target = destination / file.filename();
+                const bool is_shaders = file == shaders;
+                const int added = MergeShaderCacheFile(file, target, is_shaders ? 8 : 12, is_shaders);
+                if (added >= 0) {
+                  REXLOG_INFO("Shader disk cache: pack {}: {} registros añadidos",
+                              rex::path_to_utf8(file.filename()), added);
+                } else {
+                  REXLOG_WARN("Shader disk cache: no se pudo aplicar el pack {}",
+                              rex::path_to_utf8(file.filename()));
                 }
               }
             } else {
@@ -677,6 +778,9 @@ bool ReXApp::OnInitialize() {
         // lives on the concrete GraphicsSystem (always a rex::graphics::GraphicsSystem here).
         static_cast<rex::graphics::GraphicsSystem*>(runtime_->graphics_system())
             ->InitializeShaderStorage(cache_root, shader_cache_title_id, true);
+        if (REXCVAR_GET(ac6_precache_only)) {
+          REXLOG_WARN("AC6 precarga: shaders y pipelines creados; se cierra el juego");
+        }
       } else {
         REXLOG_WARN("Shader disk cache: title_id unavailable, skipping");
       }
@@ -689,6 +793,13 @@ bool ReXApp::OnInitialize() {
         app_context().CallInUIThread([this]() { app_context().QuitFromUIThread(); });
       }
     });
+    if (REXCVAR_GET(ac6_precache_only)) {
+      // La precarga no escribe nada; cerrar el título recién arrancado corrompe el heap
+      // (0xC0000374), así que se termina el proceso tras vaciar el registro.
+      rex::diag::crash::NotifyOrderlyShutdown();
+      spdlog::shutdown();
+      TerminateProcess(GetCurrentProcess(), 0);
+    }
   });
 
   return true;

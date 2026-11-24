@@ -21,6 +21,11 @@
 #include "../ac6_autotest.h"
 #include "../ac6_native_state.h"
 #include "../render_hooks.h"
+namespace rex::graphics::ac6fsr {  // ac6_fsr.h trae windows.h
+bool Active();
+bool NextExternalJitter(float& x_pixels, float& y_pixels);
+}  // namespace rex::graphics::ac6fsr
+#include "../ac6_backend_fixes/ac6_widescreen.h"
 
 #include <rex/cvar.h>
 #include <rex/graphics/graphics_system.h>
@@ -38,6 +43,7 @@
 #include <xxhash.h>
 
 #include <algorithm>
+#include <execution>
 #include <array>
 #include <unordered_set>
 #include <bit>
@@ -60,6 +66,7 @@
 #include <vector>
 
 REXCVAR_DECLARE(bool, ac6_terrain_hd);
+REXCVAR_DECLARE(bool, ac6_widescreen);
 REXCVAR_DECLARE(bool, ac6_flare_drop_quad2);
 REXCVAR_DECLARE(std::string, ac6_screenshot_dir);
 REXCVAR_DEFINE_DOUBLE(ac6_vk_dump_seconds, 0.0, "AC6/Vulkan",
@@ -575,7 +582,14 @@ struct Renderer {
     std::string name;
   };
   std::vector<Dump> dumps;
-  bool terrain_hd = false, trail_mask = false;  // arreglos del draw actual
+  bool terrain_hd = false, trail_mask = false;
+  bool marker_quads = false;  // pantalla ancha: estrechar los marcadores de este draw  // arreglos del draw actual
+  // FSR 3.1 temporal (lo aplica D3D12 al presentar): jitter, matrices y fuentes del cuadro.
+  bool jitter_on = false;
+  float jitter_x = 0, jitter_y = 0;
+  present::FsrFrame fsr;
+  uint32_t fsr_depth = 0, fsr_color[2] = {};  // direcciones de los resolves
+  std::unordered_map<uint32_t, std::pair<uint64_t, bool>> fsr_matrix;  // VS -> si usa c218-c221
   bool present_frame = false, present_copied = false;  // el cuadro lleva la copia para el presentador
   // Depuración: traza de un cuadro entero (superficies, draws, borrados y resolves).
   bool trace = false, trace_done = false;
@@ -1485,6 +1499,18 @@ uint32_t GetSampler(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
 }
 
 thread_local std::vector<uint8_t> r_scratch;
+// Reparte [0, count) en tandas entre los núcleos (solo merece la pena con bastantes datos).
+template <typename F>
+void ParallelBands(uint32_t count, uint32_t band, uint64_t bytes, F&& fn) {
+  if (bytes < 256 * 1024 || count <= band) {
+    fn(0u, count);
+    return;
+  }
+  std::vector<uint32_t> starts;
+  for (uint32_t i = 0; i < count; i += band) starts.push_back(i);
+  std::for_each(std::execution::par, starts.begin(), starts.end(),
+                [&](uint32_t i) { fn(i, std::min(i + band, count)); });
+}
 // Tamaños de una textura del juego y de sus niveles.
 struct TextureShape {
   uint32_t width, height, depth, layers;  // del nivel 0
@@ -1537,7 +1563,8 @@ bool UntileLevel(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, const Te
   for (uint32_t layer = 0; layer < slices; ++layer) {
     const uint8_t* src = dim == 1 ? base : base + size_t(layer) * lay.array_slice_stride_bytes;
     uint8_t* dst = out + size_t(layer) * row_bytes * bh;
-    for (uint32_t y = 0; y < bh; ++y) {
+    ParallelBands(bh, 16, uint64_t(row_bytes) * bh, [&](uint32_t y0, uint32_t y1) {
+    for (uint32_t y = y0; y < y1; ++y) {
       uint8_t* row = dst + size_t(y) * row_bytes;
       if (f.tiled) {
         // Los bloques contiguos de una fila van de dos en dos como mínimo: se copian uno a uno.
@@ -1567,6 +1594,7 @@ bool UntileLevel(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, const Te
         CopySwapped(row, from + size_t(y + py) * lay.row_pitch_bytes + size_t(px) * bpb, row_bytes, endian);
       }
     }
+    });
   }
   return true;
 }
@@ -1787,6 +1815,7 @@ bool ResolveDepth(Renderer& r, const Cmd& c) {
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(d.texture.get(), plume::RenderTextureLayout::SHADER_READ));
   ++r.resolve_depth;
+  if (gw == 1280 && gh == 720) r.fsr_depth = base;
   return true;
 }
 
@@ -1878,6 +1907,11 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(d.texture.get(), plume::RenderTextureLayout::SHADER_READ));
   ++r.resolve_copies;
+  if (!msaa && fw == 1280 && fh == 720 && !level && d.format == plume::RenderFormat::R8G8B8A8_UNORM &&
+      r.fsr_color[0] != base) {
+    r.fsr_color[1] = r.fsr_color[0];
+    r.fsr_color[0] = base;
+  }
   // Depuración: en el cuadro de la traza, cada resolve se vuelca en orden (la cadena entera).
   if (r.trace && !r.trace_dir.empty() && r.trace_seq < 200) {
     char n[96];
@@ -2101,7 +2135,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     return 0;
   }
   // En memoria normal y después de una vez: la de subida no tiene caché de lectura.
-  r.untile_scratch.assign(size_t(bytes), 0);
+  if (r.untile_scratch.size() < bytes) r.untile_scratch.resize(size_t(bytes));
   for (uint32_t l = 0; hd && l < shape.levels; ++l) {
     const uint32_t row = (std::max(out_width >> l, 1u) + info->block_width - 1) / info->block_width * bpb;
     const uint32_t rows = (std::max(out_height >> l, 1u) + info->block_height - 1) / info->block_height;
@@ -2112,7 +2146,10 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   }
   for (uint32_t l = 0; !hd && l < shape.levels; ++l)
     if (l || base_size) UntileLevel(f, shape, dim, l, *info, r.untile_scratch.data() + offsets[l]);
-  std::memcpy(map, r.untile_scratch.data(), size_t(bytes));
+  ParallelBands(uint32_t((bytes + 0xFFFFF) >> 20), 1, bytes > (4u << 20) ? bytes : 0, [&](uint32_t a, uint32_t b) {
+    const size_t from = size_t(a) << 20, to = std::min(size_t(b) << 20, size_t(bytes));
+    std::memcpy(map + from, r.untile_scratch.data() + from, to - from);
+  });
   staging->unmap();
   auto desc = dim == 1 ? plume::RenderTextureDesc::Texture3D(width, height, shape.depth, shape.levels, *vk_format)
                        : plume::RenderTextureDesc::Texture2D(out_width, out_height, shape.levels, *vk_format);
@@ -2694,8 +2731,23 @@ void RecordDraw(Renderer& r, const Cmd& c) {
     ax = float(t[0]);
     ay = float(t[1]) * float(target.key.height) / float(r.tile_height);
   }
-  const std::array<float, 6> vp = {(xo + ax - xs + hp) * k, (yo + ay + ys + hp) * k, 2 * xs * k, -2 * ys * k,
+  std::array<float, 6> vp = {(xo + ax - xs + hp) * k, (yo + ay + ys + hp) * k, 2 * xs * k, -2 * ys * k,
                                    std::clamp(zo, 0.0f, 1.0f), std::clamp(zo + zs, 0.0f, 1.0f)};
+  // FSR 3.1: desplazamiento subpíxel de los draws de escena.
+  if (r.jitter_on && (depth_control & 2) && !((Reg(r, 0x2204) >> 16) & 1)) {
+    vp[0] += r.jitter_x;
+    vp[1] += r.jitter_y;
+  }
+  // Pantalla ancha: las ventanas 2D (radar, recuadros) se recolocan como la interfaz.
+  float shrink = 1.0f, shrink_center = 0.0f;
+  if (const float f = g_replaces ? ac6::WidescreenViewportShrinkX() : 1.0f;
+      f != 1.0f && !(depth_control & 2) && (vp[0] >= 8.0f || vp[1] >= 8.0f) && vp[2] >= 1.0f &&
+      vp[2] < 1280.0f * k * 0.35f) {
+    shrink = f;
+    shrink_center = 640.0f * k;
+    vp[0] = shrink_center + (vp[0] - shrink_center) * f;
+    vp[2] *= f;
+  }
   if (vp != r.current_viewport) {
     list.setViewports(plume::RenderViewport(vp[0], vp[1], vp[2], vp[3], vp[4], vp[5]));
     r.current_viewport = vp;
@@ -2704,10 +2756,14 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   auto sc = [&](uint32_t v, uint32_t limit) {
     return std::clamp<int32_t>(int32_t(std::lround(v * scale)), 0, int32_t(limit));
   };
-  const std::array<int32_t, 4> sr = {sc((tl & 0x7FFF) + uint32_t(ax), target.width),
+  std::array<int32_t, 4> sr = {sc((tl & 0x7FFF) + uint32_t(ax), target.width),
                                      sc(((tl >> 16) & 0x7FFF) + uint32_t(ay), target.height),
                                      sc((br & 0x7FFF) + uint32_t(ax), target.width),
                                      sc(((br >> 16) & 0x7FFF) + uint32_t(ay), target.height)};
+  if (shrink != 1.0f) {
+    sr[0] = int32_t(shrink_center + (float(sr[0]) - shrink_center) * shrink);
+    sr[2] = int32_t(shrink_center + (float(sr[2]) - shrink_center) * shrink + 0.5f);
+  }
   if (sr != r.current_scissor) {
     list.setScissors(plume::RenderRect(sr[0], sr[1], sr[2], sr[3]));
     r.current_scissor = sr;
@@ -3033,6 +3089,17 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
                     in.fetch_slot, w0, w1, in.instr, in.fetch_instr, in.format, in.offset,
                     in.stride, code, code_size);
       }
+      if (r.marker_quads && in.stride && address < kPhysicalMemorySize) {
+        // Marcadores de objetivos: se estrecha cada elemento, sin mover su centro.
+        r.marker_quads = false;
+        const uint32_t step = in.stride * 4, isize = r.state[kStateIndex32] ? 4 : 2;
+        const int64_t at = int64_t(address) + (c.flags ? int64_t(c.base_vertex) : int64_t(c.c)) * step;
+        const uint64_t index_at = uint64_t(r.state[kStateIndexAddress]) + uint64_t(c.c) * isize;
+        if (at >= 0 && at < kPhysicalMemorySize && (!c.flags || index_at + c.b * isize <= kPhysicalMemorySize))
+          ac6::WidescreenShrinkMarkerQuads(g_memory->physical_membase() + at, step, 0,
+                                           c.flags ? g_memory->physical_membase() + index_at : nullptr, isize == 4,
+                                           c.b, address);
+      }
       if (!r.inline_data.empty()) {
         const uint32_t bytes = uint32_t(r.inline_data.size() * 4);
         const uint32_t at = RingVertices(r, reinterpret_cast<const uint8_t*>(r.inline_data.data()), bytes, 2);
@@ -3248,14 +3315,73 @@ uint64_t VsCodeHash(Renderer& r) {
   return XXH3_64bits(w.data(), w.size() * 4);
 }
 
+// FSR 3.1: fuentes del cuadro (profundidad de escena e imagen sin HUD) antes de presentar.
+void PrepareFsr(Renderer& r, uint32_t front, uint32_t width, uint32_t height) {
+  r.fsr.wanted = g_replaces && rex::graphics::ac6fsr::Active();
+  r.fsr.depth = r.fsr.prehud = nullptr;
+  if (!r.fsr.wanted) return;
+  r.fsr.width = width;
+  r.fsr.height = height;
+  r.fsr.jitter_x = r.jitter_on ? r.jitter_x : 0.0f;
+  r.fsr.jitter_y = r.jitter_on ? r.jitter_y : 0.0f;
+  auto find = [&](uint32_t base) -> plume::RenderTexture* {
+    const auto it = base ? r.resolved.find(base) : r.resolved.end();
+    return it != r.resolved.end() && it->second.texture && it->second.width == width && it->second.height == height
+               ? it->second.texture.get() : nullptr;
+  };
+  r.fsr.depth = find(r.fsr_depth);
+  r.fsr.prehud = find(r.fsr_color[0] != front ? r.fsr_color[0] : r.fsr_color[1]);
+  r.fsr_depth = r.fsr_color[0] = r.fsr_color[1] = 0;
+}
+
+// Matriz c218-c221 de los draws de escena que escriben profundidad: movimiento de la cámara.
+void RecordFsrDraw(Renderer& r, const Cmd& c) {
+  if ((Reg(r, 0x2200) & 6) != 6 || !r.have_consts) return;
+  const auto* vs = FindShader(r, r.state[kStateVertexShader]);
+  if (!vs) return;
+  auto& m = r.fsr_matrix[r.state[kStateVertexShader]];
+  if (m.first != vs->hash) {
+    m = {vs->hash, false};
+    // Tabla de constantes del contenedor (D3DXSHADER_CONSTANTTABLE).
+    const uint32_t header = r.state[kStateVertexShader] + native::kVsHeader, at = G32(header + 16);
+    if (at && at < 0x10000) {
+      const uint32_t table = header + at + 4, count = G32(table + 12), info = G32(table + 16);
+      uint32_t covered = 0;
+      for (uint32_t i = 0; i < std::min(count, 256u) && info < 0x10000; ++i) {
+        const uint32_t set_index = G32(table + info + i * 20 + 4), n = G32(table + info + i * 20 + 8) >> 16;
+        if ((set_index >> 16) != 2) continue;
+        for (uint32_t k = 0; k < 4; ++k)
+          if (218 + k >= (set_index & 0xFFFF) && 218 + k < (set_index & 0xFFFF) + n) covered |= 1u << k;
+      }
+      m.second = covered == 15;
+    }
+  }
+  if (!m.second || r.fsr.draws.size() >= 4096) return;
+  std::array<float, 16> rows;
+  std::memcpy(rows.data(), &r.consts[218 * 4], sizeof(rows));
+  const uint64_t key = vs->hash ^ (uint64_t(r.state[kStateIndexAddress] + c.c * 2) * 0x9E3779B97F4A7C15ull) ^
+                       (uint64_t(c.b) << 37) ^ (uint64_t(c.a) << 21);
+  r.fsr.draws.emplace_back(key, rows);
+}
+
 // Arreglos del juego que el motor D3D12 hace en el procesador de órdenes: cambian la instantánea.
 void ApplyGameFixes(Renderer& r, Cmd& c) {
   r.terrain_hd = r.trail_mask = false;
   if (!g_memory) return;
   const auto* ps = FindShader(r, r.state[kStatePixelShader]);
   const uint64_t ph = ps ? ps->hash : 0;
+  if (g_replaces && rex::graphics::ac6fsr::Active()) RecordFsrDraw(r, c);
   if (ph == kCompositorPs && g_replaces) ac6::NotifyWorldCompositorDraw();
   if (c.a == 1 && ph == kTrailPs) r.trail_mask = true;
+  r.marker_quads = false;
+  if (REXCVAR_GET(ac6_widescreen) && g_replaces) {
+    // Pantalla ancha: la interfaz 2D se encoge en X (la ventana la estira de vuelta).
+    const uint64_t code = VsCodeHash(r);
+    const float half = std::abs(RegF(r, 0x210F));
+    if (r.have_consts && ac6::WidescreenPatchUiOrtho(r.consts.data(), code, half >= 1.0f && half < 576.0f))
+      r.alu_dirty = true;
+    r.marker_quads = c.a == 13 && r.inline_data.empty() && ac6::WidescreenWantsMarkerQuadFix(code);
+  }
   if (c.a == 5 && c.flags && REXCVAR_GET(ac6_terrain_hd)) {
     const auto* vs = FindShader(r, r.state[kStateVertexShader]);
     if (vs && (vs->hash == kTerrainVs[0] || vs->hash == kTerrainVs[1]))
@@ -3460,17 +3586,23 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
       }
       RequestDump(r, c);
       r.present_frame = g_presenting;
+      if (g_replaces) ac6::WidescreenNotifySwapSource(r.resolved.count(c.fetch[1] & 0x1FFFF000u) != 0, true);
       if (g_presenting && r.recording) {
         using F = plume::RenderFormat;
         const auto it = r.resolved.find(c.fetch[1] & 0x1FFFF000u);
         if (it != r.resolved.end() && it->second.texture &&
             (it->second.format == F::R8G8B8A8_UNORM || it->second.format == F::R10G10B10A2_UNORM))
+        {
+          PrepareFsr(r, it->first, it->second.width, it->second.height);
           r.present_copied = present::Copy(r.device.get(), &r.List(), it->second.texture.get(), it->second.width,
-                                           it->second.height, it->second.format == F::R10G10B10A2_UNORM);
+                                           it->second.height, it->second.format == F::R10G10B10A2_UNORM, &r.fsr);
+        }
       }
     }
     if (!r.recording) BeginFrame(r);  // también los cuadros sin órdenes cuentan
     EndFrame(r);
+    r.fsr.draws.clear();
+    r.jitter_on = g_replaces && rex::graphics::ac6fsr::NextExternalJitter(r.jitter_x, r.jitter_y);
     return;
   }
   if (c.type == CmdType::kFrame) return;
@@ -3708,10 +3840,27 @@ void ThreadMain() {
       local_payload.swap(g_payload);
     }
     const auto t0 = std::chrono::steady_clock::now();
+    // Lotes lentos (tirones): qué orden los retuvo y qué se creó.
+    const uint64_t tex0 = g_r->tex_created, up0 = g_r->tex_uploaded_bytes, pipe0 = g_r->pipelines_created,
+                   pus0 = g_r->pipeline_us;
+    int64_t worst_us = 0, worst_at = 0;
+    CmdType worst = CmdType::kSwap;
+    auto before = t0;
     for (const Cmd& c : local) {
       Process(*g_r, c, local_payload.data());
       ++g_processed;
+      const auto after = std::chrono::steady_clock::now();
+      const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(after - before).count();
+      before = after;
+      if (us > worst_us) worst_us = us, worst = c.type, worst_at = &c - local.data();
     }
+    if (g_r->report && before - t0 > std::chrono::milliseconds(30))
+      REXLOG_WARN("AC6 VK lote lento: {} ms, {} órdenes; la peor {} ms (tipo {}, n.º {}); texturas {} ({:.1f} MB), "
+                  "pipelines {} ({:.1f} ms)",
+                  std::chrono::duration_cast<std::chrono::milliseconds>(before - t0).count(), local.size(),
+                  worst_us / 1000.0, int(worst), worst_at, g_r->tex_created - tex0,
+                  (g_r->tex_uploaded_bytes - up0) / 1048576.0, g_r->pipelines_created - pipe0,
+                  (g_r->pipeline_us - pus0) / 1000.0);
     { std::lock_guard lock(g_done_mutex); }
     g_done_cv.notify_all();
     g_r->busy_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(

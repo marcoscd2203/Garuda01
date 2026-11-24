@@ -2,8 +2,8 @@
 //
 // "Compilar para esta PC" (pestaña Compilación de Configurar AC6) compila Garuda.exe para el
 // procesador de este equipo (-march=native) desde el código del port, en una carpeta de
-// compilación propia, y lo instala junto al juego (el anterior queda como
-// Garuda.anterior.exe). Una marca (ac6_build.stamp) guarda para qué procesador, herramientas y
+// compilación propia, y lo instala junto al juego (el anterior se guarda como
+// Garuda.anterior.exe mientras se instala y se borra al terminar). Una marca (ac6_build.stamp) guarda para qué procesador, herramientas y
 // código se compiló, y la pestaña avisa cuando conviene recompilar.
 //
 // Código: Source del port, junto al juego (AC6Recomp-desarrollo\Source) o en source\ dentro de
@@ -359,7 +359,8 @@ class BuildJob
 
     void Log(string s)
     {
-        if (log != null) lock (log) log.WriteLine(s);
+        var l = log;
+        if (l != null) lock (l) { try { l.WriteLine(s); } catch (ObjectDisposedException) { } }
         if (Line != null) Line(s);
     }
 
@@ -377,6 +378,7 @@ class BuildJob
     // Ejecuta un proceso con el entorno de compilación; onLine recibe cada línea.
     int Exec(string exe, string args, Action<string> onLine)
     {
+        if (Cancel) throw new OperationCanceledException();
         Log("> " + exe + " " + args);
         var psi = new ProcessStartInfo(exe, args) {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Builder.Src,
@@ -385,9 +387,10 @@ class BuildJob
         if (env != null) foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
         using (var p = new Process { StartInfo = psi })
         {
+            int abiertas = 2;
             DataReceivedEventHandler h = (o, e) =>
             {
-                if (e.Data == null) return;
+                if (e.Data == null) { Interlocked.Decrement(ref abiertas); return; }
                 Log(e.Data);
                 if (onLine != null) onLine(e.Data);
             };
@@ -396,7 +399,10 @@ class BuildJob
             lock (procLock) { p.Start(); current = p; }
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
-            p.WaitForExit();
+            // WaitForExit() sin plazo espera además a que se cierre la salida, y un proceso auxiliar
+            // que la herede puede dejarla abierta: la ventana no avanzaría nunca.
+            while (!p.WaitForExit(500)) { }
+            for (int i = 0; i < 50 && Thread.VolatileRead(ref abiertas) > 0; i++) Thread.Sleep(100);
             lock (procLock) current = null;
             if (Cancel) throw new OperationCanceledException();
             return p.ExitCode;
@@ -437,6 +443,10 @@ class BuildJob
                          " -DCMAKE_C_COMPILER=" + Q(Fwd(clang)) + " -DCMAKE_CXX_COMPILER=" + Q(Fwd(clangxx)) +
                          " \"-DCMAKE_C_FLAGS=" + Builder.Flags + "\" \"-DCMAKE_CXX_FLAGS=" + Builder.Flags + "\"" +
                          " -DPYTHON_EXECUTABLE=" + Q(Fwd(tools[4].Path)) + " -DREXSDK_DIR=" + Q(Fwd(sdk));
+
+            // Contenido del juego que el repositorio no lleva (xex, datos del disco, texturas HD,
+            // traducción y pack de shaders): se genera desde la ISO la primera vez.
+            GenerateContent(tools[4].Path);
 
             if (Builder.NeedsGenerate)
             {
@@ -480,14 +490,134 @@ class BuildJob
             File.Copy(built, Builder.GameExe, true);
             string pdb = Path.ChangeExtension(built, ".pdb");
             if (File.Exists(pdb)) File.Copy(pdb, Path.Combine(Builder.Root, "Garuda.pdb"), true);
+            InstallContent();
             Builder.WriteStamp();
             Log("Instalado: " + Builder.GameExe);
+            Report(0.98, "Precargando shaders y pipelines");
+            Precache();
+            // El exe anterior solo hace falta si algo falla durante la instalación.
+            string anterior = Path.Combine(Builder.Root, "Garuda.anterior.exe");
+            try { if (File.Exists(anterior)) { File.Delete(anterior); Log("Borrado " + anterior); } }
+            catch (Exception e) { Log("Aviso: no se pudo borrar " + anterior + ": " + e.Message); }
             Report(1, "Listo");
         }
+        catch (OperationCanceledException) { Log("CANCELADA por el usuario."); throw; }
+        catch (Exception e) { Log("ERROR: " + e.Message); throw; }
         finally
         {
             if (log != null) { log.Dispose(); log = null; }
         }
+    }
+
+    // herramientas\contenido\generar.py: cada paso se salta si su resultado ya existe, así que
+    // solo tarda la primera vez (sobre todo la remasterización con Real-ESRGAN). Lo que ya está
+    // instalado junto al juego (--instalado) tampoco se genera.
+    void GenerateContent(string python)
+    {
+        string dev = Path.GetDirectoryName(Builder.Src);
+        string gen = Path.Combine(dev, "herramientas", "contenido", "generar.py");
+        if (!File.Exists(gen)) { Log("Sin generador de contenido (" + gen + "): se usa lo que haya."); return; }
+        string iso = null;
+        try { iso = new Toml(Launcher.TomlPath(Builder.Root)).GetString("game_iso", ""); } catch { }
+        if (string.IsNullOrEmpty(iso) || !File.Exists(iso)) iso = Launcher.FindIso(Builder.Root);
+        if (string.IsNullOrEmpty(iso) || !File.Exists(iso)) iso = Launcher.FindIso(dev);
+        Report(0.01, "Preparando Python para el contenido del juego");
+        if (Exec(python, "-c \"import numpy, PIL, xxhash\"", null) != 0)
+            Must(Exec(python, "-m pip install --user numpy pillow xxhash", null), "La instalación de los módulos de Python");
+        string args = "-u -X utf8 " + Q(gen) + (string.IsNullOrEmpty(iso) ? "" : " --iso " + Q(iso)) +
+                      " --instalado " + Q(Builder.Root);
+        string[] pasos = { "Disco", "Traducción", "Texturas", "Remasterización", "Pack" };
+        string fase = "";
+        double en = 0.01;
+        var cuenta = new Regex(@"^\s+(\d+)/(\d+)$");
+        Must(Exec(python, args, line =>
+        {
+            var m = cuenta.Match(line);
+            if (m.Success)
+            {
+                double n = double.Parse(m.Groups[1].Value), t = double.Parse(m.Groups[2].Value);
+                if (t > 0) Report(en + 0.01 * n / t, fase + " (" + m.Groups[1].Value + " de " + m.Groups[2].Value + ")");
+                return;
+            }
+            if (!line.StartsWith("== ")) return;
+            string nombre = line.Substring(3);
+            en = 0.01 + 0.01 * Math.Max(0, Array.FindIndex(pasos, x => nombre.StartsWith(x)));
+            fase = "Contenido desde tu disco: " + nombre;
+            Report(en, fase);
+        }), "La generación del contenido desde la ISO");
+    }
+
+    // Copia solo lo que falta o ha cambiado: lo instalado igual o más nuevo no se toca.
+    static void CopyIfNew(string src, string dst)
+    {
+        var s = new FileInfo(src);
+        var d = new FileInfo(dst);
+        if (d.Exists && (d.LastWriteTimeUtc >= s.LastWriteTimeUtc || (d.Length == s.Length && SameBytes(src, dst)))) return;
+        File.Copy(src, dst, true);
+    }
+
+    static bool SameBytes(string a, string b)
+    {
+        using (var sha = SHA1.Create())
+        using (var fa = File.OpenRead(a))
+        using (var fb = File.OpenRead(b))
+            return sha.ComputeHash(fa).SequenceEqual(sha.ComputeHash(fb));
+    }
+
+    // Copia junto al juego lo generado: texturas HD, traducción y pack de shaders (cache-seed).
+    void InstallContent()
+    {
+        string dev = Path.GetDirectoryName(Builder.Src);
+        string rem = Path.Combine(dev, "remaster", "texturas");
+        if (Directory.Exists(rem))
+            foreach (string f in Directory.GetFiles(rem, "*.dds", SearchOption.AllDirectories))
+            {
+                string dst = Path.Combine(Builder.Root, "remaster", f.Substring(rem.Length).TrimStart('\\'));
+                Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                CopyIfNew(f, dst);
+            }
+        string pak = Path.Combine(dev, "traduccion", "es-419", "ac6_es419.pak");
+        if (File.Exists(pak))
+        {
+            string d = Path.Combine(Builder.Root, "traduccion", "es-419");
+            Directory.CreateDirectory(d);
+            CopyIfNew(pak, Path.Combine(d, "ac6_es419.pak"));
+        }
+        string pack = Path.Combine(dev, "pack-pipelines");
+        string[] seed = { "4E4D07D1.xsh", "4E4D07D1.rtv.d3d12.xpso" };
+        if (seed.All(n => File.Exists(Path.Combine(pack, n))))
+        {
+            string d = Path.Combine(Builder.Root, "cache-seed");
+            Directory.CreateDirectory(d);
+            foreach (string n in seed) CopyIfNew(Path.Combine(pack, n), Path.Combine(d, n));
+        }
+        Log("Contenido instalado (texturas HD, traducción y pack de shaders).");
+    }
+
+    // Arranca el juego recién instalado en modo precarga (oculto y sin sonido): crea todos los
+    // shaders y pipelines de la semilla y la caché, y así el controlador de la GPU los deja en su
+    // caché para este exe. Si falla, solo se avisa: el juego los creará al arrancar.
+    void Precache()
+    {
+        string args = "--ac6_precache_only=true --hidden=true --audio_mute=true";
+        Log("> " + Builder.GameExe + " " + args);
+        try
+        {
+            var psi = new ProcessStartInfo(Builder.GameExe, args) {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Builder.Root };
+            using (var p = new Process { StartInfo = psi })
+            {
+                lock (procLock) { p.Start(); current = p; }
+                bool done = p.WaitForExit(180000);
+                lock (procLock) current = null;
+                if (Cancel) throw new OperationCanceledException();
+                if (!done) { try { p.Kill(); } catch { } Log("Aviso: la precarga no terminó en 3 minutos."); }
+                else if (p.ExitCode != 0) Log("Aviso: la precarga terminó con el código " + p.ExitCode + ".");
+                else Log("Precarga de shaders y pipelines hecha.");
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e) { Log("Aviso: no se pudo precargar: " + e.Message); }
     }
 
     void Report(double f, string phase) { if (Progress != null) Progress(f, phase); }
@@ -599,7 +729,9 @@ class BuildForm : Form
         if (Ok)
         {
             phase.Text = "Listo: Garuda.exe compilado para esta PC e instalado (" + Fmt(clock.Elapsed.TotalSeconds) + ").";
+            fraction = 1;
             bar.Value = 1000;
+            time.Text = "100 %  ·  " + Fmt(clock.Elapsed.TotalSeconds);
         }
         else if (cancelled)
             phase.Text = "Compilación cancelada. El juego instalado no ha cambiado.";

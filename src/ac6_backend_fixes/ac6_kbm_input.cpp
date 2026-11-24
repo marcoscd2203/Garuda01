@@ -50,6 +50,7 @@
 #include <toml++/toml.hpp>
 
 #include "ac6_autotest.h"
+#include "ac6_quick.h"
 #include "ac6_pad_cheats.h"
 #include "ac6_menu.h"
 
@@ -1271,6 +1272,12 @@ PPC_FUNC_IMPL(rex_sub_82390CE0) {
     }
     rex::memory::store_and_swap<uint32_t>(base + state_ptr + 0, ++s_packet);
     ctx.r3.u64 = 0;
+  }
+
+  // AC6Recomp: reintento rápido de misión (F7, ac6_quick.cpp).
+  if (user == 0) {
+    uint32_t ret = ctx.r3.u32;
+    ac6::quick::ApplyPad(base, state_ptr, ret);
   }
 
   // Device-level keyboard injection (user 0 only, successful polls only).
