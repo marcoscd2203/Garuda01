@@ -44,7 +44,7 @@ namespace {
 
 // Versión de nuestra copia del traductor: cambia el nombre de los ficheros de la caché cuando
 // cambia lo que se genera (2: interpolantes ampliados, entradas sin repetir, 64 registros).
-constexpr int kTranslatorVersion = 13;  // 8: vértices en crudo, co-emisión, CondExec, signos
+constexpr int kTranslatorVersion = 14;  // 8: vértices en crudo, co-emisión, CondExec, signos
 //  // 7: + texturas usadas
 //  // 5: entradas de vértice tras el SPIR-V; 6: + posiciones
 
@@ -267,6 +267,17 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
       errors = e.what();
       recompiler.out.resize(std::min<size_t>(recompiler.out.size(), 1 << 20));
     }
+    // El juego reordena a mano los píxeles de 4x vista como 1x (1 <-> 2 de cada 4, la disposición de la
+    // EDRAM). Aquí las transferencias son directas, así que ese reordenado se anula (a cualquier escala).
+    auto replace = [&](const char* from, const char* to) {
+      if (const size_t at = recompiler.out.find(from); at != std::string::npos)
+        recompiler.out.replace(at, std::strlen(from), to);
+      else
+        REXLOG_WARN("AC6 VK shaders: {:016X}: no se encontró el reordenado", job.hash);
+    };
+    if (job.pixel && job.hash == 0xC0C77517859EBA95ull) replace("r0.xy = r1.xy + abs(r0.xy);", "r0.xy = abs(r0.xy);");
+    if (job.pixel && job.hash == 0x24B2D8392DE1D3F6ull)
+      replace("r0.xy = select(r1.zw == 0.0, r1.zw, r0.zw);", "r0.xy = 0.0;");
     if (!dump.empty()) {
       std::error_code ec;
       std::filesystem::create_directories(dump, ec);

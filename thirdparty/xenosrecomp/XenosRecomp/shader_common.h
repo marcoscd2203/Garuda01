@@ -53,6 +53,8 @@ struct PushConstants
 // AC6Recomp: puntos ampliados a quads: {2 / ancho, 2 / alto del viewport, tamaño por defecto, activo}.
 #define g_Point                    vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 1312)
 #define g_PointLimits              vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 1328)
+// Escala de render: la posición de pantalla se da en píxeles del juego.
+#define g_Scale                    vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 1336)
 #define g_VertexInfo(INDEX)        vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 672 + (INDEX) * 4)
 
 [[vk::constant_id(0)]] const uint g_SpecConstants = 0;

@@ -60,6 +60,7 @@ set(AC6RECOMP_SOURCES
     src/vk/ac6_vk_base.cpp
     src/vk/ac6_vk_debug.cpp
     src/vk/ac6_vk_present.cpp
+    src/vk/ac6_vk_remaster.cpp
     src/vk/ac6_vk_shaders.cpp
     src/ac6_native_graphics.cpp
     src/ac6_native_graphics_overlay.cpp
