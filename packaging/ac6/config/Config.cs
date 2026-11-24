@@ -440,7 +440,11 @@ partial class ConfigForm : Form
     public ConfigForm(string root)
     {
         this.root = root;
+#if AC6_VULKAN
+        Text = "AC6Recomp Vulkan - Configuración (Ace Combat 6)";
+#else
         Text = "AC6Recomp - Configuración (Ace Combat 6)";
+#endif
         Font = Theme.Body;
         FormBorderStyle = FormBorderStyle.None;
         BackColor = Theme.Base;
@@ -853,7 +857,7 @@ partial class ConfigForm : Form
 
         using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, 28, 30, 26, 3);
         Theme.DrawSpaced(g, "AC6RECOMP  ·  ACE COMBAT 6  ·  FIRES OF LIBERATION", Theme.Label, Theme.Muted, 64, 23, 1.5f);
-        using (var b = new SolidBrush(Theme.Ink)) g.DrawString("Configuración", Theme.Title, b, 25, 44);
+        using (var b = new SolidBrush(Theme.Ink)) g.DrawString(Edition.Title, Theme.Title, b, 25, 44);
         using (var b = new SolidBrush(Theme.Accent2))
             g.DrawString("Juego, gráficos, pantalla, controles, audio y mods", Theme.Body, b, 29, 84);
         using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, 0, HeaderH - 1, W, HeaderH - 1);
@@ -1554,4 +1558,13 @@ static class Program
         Application.Run(new ConfigForm(root));
         return 0;
     }
+}
+
+static class Edition
+{
+#if AC6_VULKAN
+    public const string Title = "Configuración Vulkan";
+#else
+    public const string Title = "Configuración";
+#endif
 }
