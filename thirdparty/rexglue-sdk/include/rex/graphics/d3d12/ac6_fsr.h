@@ -75,5 +75,8 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
 // Fin de cuadro: rota los draws registrados y avanza el jitter.
 void EndFrame();
 
+// Cierre: libera DLSS antes que el dispositivo (si no, su hilo falla al salir).
+void Shutdown(ID3D12Device* device);
+
 }  // namespace d3d12::ac6fsr
 }  // namespace rex::graphics

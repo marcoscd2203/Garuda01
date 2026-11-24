@@ -1,0 +1,36 @@
+#pragma once
+// AC6Recomp: entrega a pantalla por Vulkan. El presentador sigue componiendo en D3D12 (reescalado y
+// menús) sobre texturas compartidas; un dispositivo Vulkan propio, en la misma tarjeta, las copia a
+// su swapchain. Código propio.
+
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include <native/ui/d3d12/d3d12_provider.h>
+
+namespace rex::ui::d3d12 {
+
+class Ac6VkSwapchain {
+ public:
+  static constexpr uint32_t kBuffers = 3;
+
+  // nullptr: no hay Vulkan en esta tarjeta o no se pudo compartir (se usa DXGI).
+  static std::unique_ptr<Ac6VkSwapchain> Create(ID3D12Device* device, HWND hwnd);
+  ~Ac6VkSwapchain();
+
+  // Crea las texturas en las que dibuja D3D12 (estado inicial PRESENT); el swapchain, al presentar.
+  bool Resize(uint32_t width, uint32_t height, DXGI_FORMAT format);
+  ID3D12Resource* buffer(uint32_t i) const;
+  // Búfer en el que pintar; espera a que Vulkan haya terminado de copiarlo y limita los cuadros en cola.
+  uint32_t BeginFrame(uint32_t max_latency);
+  // Presenta el búfer actual, tras lo ya enviado a la cola. lost: se perdió el dispositivo.
+  bool Present(ID3D12CommandQueue* queue, const std::string& sync, bool allow_tearing, bool& lost);
+
+ private:
+  struct Impl;
+  explicit Ac6VkSwapchain(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace rex::ui::d3d12

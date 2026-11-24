@@ -94,12 +94,8 @@ D3D12Provider::~D3D12Provider() {
   if (library_d3dcompiler_ != nullptr) {
     FreeLibrary(library_d3dcompiler_);
   }
-  if (library_d3d12_ != nullptr) {
-    FreeLibrary(library_d3d12_);
-  }
-  if (library_dxgi_ != nullptr) {
-    FreeLibrary(library_dxgi_);
-  }
+  // AC6Recomp: d3d12.dll y dxgi.dll no se descargan; los objetos globales (DLSS, XeSS, FSR) se liberan
+  // al salir del proceso y entrarían en código descargado.
 }
 
 bool D3D12Provider::EnableIncreaseBasePriorityPrivilege() {

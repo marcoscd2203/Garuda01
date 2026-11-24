@@ -16,6 +16,7 @@
 #include <utility>
 
 #include <rex/math.h>
+#include <native/ui/d3d12/ac6_vk_swapchain.h>
 #include <native/ui/d3d12/d3d12_provider.h>
 #include <native/ui/d3d12/d3d12_submission_tracker.h>
 #include <rex/ui/presenter.h>
@@ -172,7 +173,7 @@ class D3D12Presenter final : public Presenter {
     PaintContext(const PaintContext& paint_context) = delete;
     PaintContext& operator=(const PaintContext& paint_context) = delete;
 
-    static constexpr uint32_t kSwapChainBufferCount = 3;
+    static constexpr uint32_t kSwapChainBufferCount = Ac6VkSwapchain::kBuffers;
 
     enum RTVIndex : UINT {
       // Swap chain buffers - updated when creating the swap chain
@@ -258,6 +259,8 @@ class D3D12Presenter final : public Presenter {
     HANDLE swap_chain_latency_waitable_object = nullptr;
     UINT swap_chain_maximum_frame_latency = 0;
     Microsoft::WRL::ComPtr<IDXGISwapChain3> swap_chain;
+    // AC6Recomp: entrega por Vulkan, en lugar de swap_chain.
+    std::unique_ptr<Ac6VkSwapchain> vk_swapchain;
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, kSwapChainBufferCount> swap_chain_buffers;
   };
 
@@ -285,6 +288,7 @@ class D3D12Presenter final : public Presenter {
   // particular on the Windows 10 version and hardware support), primarily for
   // variable refresh rate support.
   bool dxgi_supports_tearing_ = false;
+  bool ac6_vk_present_failed_ = false;  // AC6Recomp: se sigue con DXGI
 
   // Static objects for guest output presentation, used only when painting the
   // main target (can be destroyed only after awaiting main target usage

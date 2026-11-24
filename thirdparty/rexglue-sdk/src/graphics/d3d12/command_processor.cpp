@@ -2124,6 +2124,7 @@ bool D3D12CommandProcessor::SetupContext() {
 
 void D3D12CommandProcessor::ShutdownContext() {
   AwaitAllQueueOperationsCompletion();
+  ac6fsr::Shutdown(GetD3D12Provider().GetDevice());
   InvalidateAllVertexBufferResidency();
   ShutdownOcclusionQueryResources();
 

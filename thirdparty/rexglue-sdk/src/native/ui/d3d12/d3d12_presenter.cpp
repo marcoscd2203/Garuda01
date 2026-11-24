@@ -55,6 +55,10 @@ REXCVAR_DEFINE_INT32(d3d12_max_frame_latency, 1, "UI/D3D12",
     .range(1, 3);
 
 REXCVAR_DECLARE(std::string, present_effect);
+REXCVAR_DECLARE(std::string, ac6_vk_renderer);
+REXCVAR_DEFINE_STRING(ac6_present_api, "vulkan", "UI/D3D12",
+                      "Entrega de la imagen a la pantalla con el motor Vulkan: vulkan o d3d12")
+    .allowed({"vulkan", "d3d12"});
 
 namespace rex::ui::d3d12 {
 
@@ -372,7 +376,22 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_sur
   // ConnectOrReconnectPaintingToSurfaceFromUIThread may be called only for the
   // surface of the current swap chain or when the old swap chain has already
   // been destroyed, if the surface is the same, try resizing.
-  if (paint_context_.swap_chain) {
+  if (paint_context_.vk_swapchain) {
+    if (was_paintable && paint_context_.swap_chain_width == new_swap_chain_width &&
+        paint_context_.swap_chain_height == new_swap_chain_height) {
+      is_vsync_implicit_out = false;
+      return SurfacePaintConnectResult::kSuccessUnchanged;
+    }
+    paint_context_.AwaitSwapChainUsageCompletion();
+    for (auto& buffer : paint_context_.swap_chain_buffers) {
+      buffer.Reset();
+    }
+    if (!paint_context_.vk_swapchain->Resize(new_swap_chain_width, new_swap_chain_height,
+                                             kSwapChainFormat)) {
+      paint_context_.DestroySwapChain();
+      ac6_vk_present_failed_ = true;
+    }
+  } else if (paint_context_.swap_chain) {
     if (was_paintable && paint_context_.swap_chain_width == new_swap_chain_width &&
         paint_context_.swap_chain_height == new_swap_chain_height) {
       is_vsync_implicit_out = false;
@@ -409,7 +428,27 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_sur
     }
   }
 
-  if (!paint_context_.swap_chain) {
+  if (!paint_context_.swap_chain && !paint_context_.vk_swapchain && !ac6_vk_present_failed_ &&
+      REXCVAR_GET(ac6_vk_renderer) == "todo" && REXCVAR_GET(ac6_present_api) == "vulkan" &&
+      new_surface.GetType() == Surface::kTypeIndex_Win32Hwnd) {
+    paint_context_.vk_swapchain = Ac6VkSwapchain::Create(
+        provider_.GetDevice(), static_cast<const Win32HwndSurface&>(new_surface).hwnd());
+    if (paint_context_.vk_swapchain &&
+        !paint_context_.vk_swapchain->Resize(new_swap_chain_width, new_swap_chain_height,
+                                             kSwapChainFormat)) {
+      paint_context_.DestroySwapChain();
+    }
+    ac6_vk_present_failed_ = !paint_context_.vk_swapchain;
+  }
+  if (paint_context_.vk_swapchain) {
+    paint_context_.swap_chain_width = new_swap_chain_width;
+    paint_context_.swap_chain_height = new_swap_chain_height;
+    for (uint32_t i = 0; i < PaintContext::kSwapChainBufferCount; ++i) {
+      paint_context_.swap_chain_buffers[i] = paint_context_.vk_swapchain->buffer(i);
+    }
+  }
+
+  if (!paint_context_.swap_chain && !paint_context_.vk_swapchain) {
     // Create a new swap chain.
     Surface::TypeIndex surface_type = new_surface.GetType();
     DXGI_SWAP_CHAIN_DESC1 swap_chain_desc;
@@ -585,7 +624,7 @@ bool D3D12Presenter::RefreshGuestOutputImpl(
 }
 
 void D3D12Presenter::PaintContext::DestroySwapChain() {
-  if (!swap_chain) {
+  if (!swap_chain && !vk_swapchain) {
     return;
   }
   AwaitSwapChainUsageCompletion();
@@ -596,6 +635,7 @@ void D3D12Presenter::PaintContext::DestroySwapChain() {
   for (Microsoft::WRL::ComPtr<ID3D12Resource>& swap_chain_buffer_ref : swap_chain_buffers) {
     swap_chain_buffer_ref.Reset();
   }
+  vk_swapchain.reset();
   swap_chain.Reset();
   swap_chain_flags = 0;
   swap_chain_maximum_frame_latency = 0;
@@ -604,7 +644,15 @@ void D3D12Presenter::PaintContext::DestroySwapChain() {
 }
 
 Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawers) {
-  if (paint_context_.HasFrameLatencyWaitableObject()) {
+  UINT vk_buffer_index = 0;
+  if (paint_context_.vk_swapchain) {
+    auto wait_begin = std::chrono::steady_clock::now();
+    vk_buffer_index = paint_context_.vk_swapchain->BeginFrame(
+        uint32_t(std::clamp(REXCVAR_GET(d3d12_max_frame_latency), 1, 3)));
+    ui::SetLastPresentWaitMs(
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_begin)
+            .count());
+  } else if (paint_context_.HasFrameLatencyWaitableObject()) {
     auto wait_begin = std::chrono::steady_clock::now();
     DWORD wait_result =
         WaitForSingleObjectEx(paint_context_.swap_chain_latency_waitable_object, 1000, FALSE);
@@ -637,7 +685,9 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
   // Obtain the RTV heap and the back buffer.
   D3D12_CPU_DESCRIPTOR_HANDLE rtv_heap_start =
       paint_context_.rtv_heap->GetCPUDescriptorHandleForHeapStart();
-  UINT back_buffer_index = paint_context_.swap_chain->GetCurrentBackBufferIndex();
+  UINT back_buffer_index = paint_context_.vk_swapchain
+                               ? vk_buffer_index
+                               : paint_context_.swap_chain->GetCurrentBackBufferIndex();
   D3D12_CPU_DESCRIPTOR_HANDLE back_buffer_rtv = provider_.OffsetRTVDescriptor(
       rtv_heap_start, PaintContext::kRTVIndexSwapChainBuffer0 + back_buffer_index);
   ID3D12Resource* back_buffer = paint_context_.swap_chain_buffers[back_buffer_index].Get();
@@ -1225,7 +1275,9 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
   bool present_tear = paint_context_.SwapChainAllowsTearing();
   {
     const std::string& sync_mode = REXCVAR_GET(present_sync);
-    if (sync_mode == "fifo") {
+    if (paint_context_.vk_swapchain) {
+      // Lo decide su swapchain.
+    } else if (sync_mode == "fifo") {
       present_interval = 1;
       present_flags = 0;
       present_tear = false;
@@ -1266,8 +1318,17 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
       }
     }
   }
-  HRESULT present_result = paint_context_.swap_chain->Present(
-      present_interval, present_flags | (present_tear ? DXGI_PRESENT_ALLOW_TEARING : 0));
+  HRESULT present_result;
+  if (paint_context_.vk_swapchain) {
+    bool lost = false;
+    const bool presented = paint_context_.vk_swapchain->Present(
+        provider_.GetDirectQueue(), REXCVAR_GET(present_sync),
+        REXCVAR_GET(d3d12_allow_variable_refresh_rate_and_tearing), lost);
+    present_result = lost ? DXGI_ERROR_DEVICE_REMOVED : presented ? S_OK : E_FAIL;
+  } else {
+    present_result = paint_context_.swap_chain->Present(
+        present_interval, present_flags | (present_tear ? DXGI_PRESENT_ALLOW_TEARING : 0));
+  }
   {
     // AC6Recomp: ritmo real de presentación para el registro de rendimiento.
     namespace ss = rex::graphics::stall_stats;

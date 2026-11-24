@@ -86,6 +86,9 @@ HMONITOR GetMonitorByIndex(int32_t index) {
 
 }  // namespace
 
+// AC6Recomp: pruebas que presentan de verdad sin mostrar nada (ventana fuera de la pantalla).
+REXCVAR_DEFINE_BOOL(ac6_test_offscreen, false, "AC6/Testing", "Ventana fuera de la pantalla, sin foco");
+
 namespace rex {
 namespace ui {
 
@@ -182,6 +185,9 @@ bool Win32Window::OpenImpl() {
   dpi_ = GetCurrentSystemDpi();
   DWORD window_style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
   DWORD window_ex_style = WS_EX_APPWINDOW | WS_EX_CONTROLPARENT;
+  if (REXCVAR_GET(ac6_test_offscreen)) {
+    window_ex_style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;  // ni barra de tareas ni foco
+  }
   RECT window_size_rect;
   window_size_rect.left = 0;
   window_size_rect.top = 0;
@@ -299,7 +305,9 @@ bool Win32Window::OpenImpl() {
     }
   }
 
-  if (IsFullscreen()) {
+  if (REXCVAR_GET(ac6_test_offscreen)) {
+    SetWindowPos(hwnd_, nullptr, -20000, -20000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  } else if (IsFullscreen()) {
     // Go fullscreen after setting up everything related to the placement of the
     // non-fullscreen window.
     WindowDestructionReceiver destruction_receiver(this);
@@ -314,7 +322,7 @@ bool Win32Window::OpenImpl() {
   }
 
   // Finally show the window.
-  ShowWindow(hwnd_, SW_SHOWNORMAL);
+  ShowWindow(hwnd_, REXCVAR_GET(ac6_test_offscreen) ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
 
   // Report the initial actual state after opening, messages for which might
   // have missed if they were processed during CreateWindowExW when the HWND was

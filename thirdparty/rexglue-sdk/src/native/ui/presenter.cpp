@@ -29,6 +29,8 @@ REXCVAR_DEFINE_BOOL(host_present_from_non_ui_thread, true, "UI/Presenter",
 REXCVAR_DEFINE_BOOL(present_letterbox, true, "UI/Presenter",
                     "Enable letterboxing for non-native aspect ratios");
 
+REXCVAR_DECLARE(bool, ac6_test_offscreen);
+
 namespace rex::ui {
 namespace {
 std::atomic<double> g_last_present_wait_ms{0.0};
@@ -1484,7 +1486,8 @@ void Presenter::UpdateSurfaceMonitorFromUIThread(bool old_monitor_potentially_di
     // The HWND may be non-existent if the window has been closed and destroyed
     // (the HWND, not the rex::ui::Window) already.
     if (hwnd) {
-      surface_new_win32_monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+      surface_new_win32_monitor = MonitorFromWindow(
+          hwnd, REXCVAR_GET(ac6_test_offscreen) ? MONITOR_DEFAULTTONEAREST : MONITOR_DEFAULTTONULL);
     }
   }
   if (old_monitor_potentially_disconnected || surface_win32_monitor_ != surface_new_win32_monitor) {

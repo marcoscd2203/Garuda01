@@ -1156,5 +1156,16 @@ void EndFrame() {
   g.dispatched = false;
 }
 
+void Shutdown(ID3D12Device* device) {
+#if defined(REX_AC6_DLSS)
+  if (g_dlss.handle) NVSDK_NGX_D3D12_ReleaseFeature(g_dlss.handle);
+  if (g_dlss.params) {
+    NVSDK_NGX_D3D12_DestroyParameters(g_dlss.params);
+    NVSDK_NGX_D3D12_Shutdown1(device);
+  }
+  g_dlss = Dlss{};
+#endif
+}
+
 }  // namespace d3d12::ac6fsr
 }  // namespace rex::graphics
