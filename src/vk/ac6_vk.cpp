@@ -23,6 +23,9 @@
 #include <rex/logging/api.h>
 #include <rex/memory/utils.h>
 #include <rex/system/xmemory.h>
+#include <rex/graphics/pipeline/texture/info.h>
+#include <rex/graphics/pipeline/texture/util.h>
+#include <rex/graphics/xenos.h>
 
 #include <plume_render_interface.h>
 
@@ -318,6 +321,23 @@ struct VertexAttribute {
 };
 constexpr uint32_t kIndexRing = 32u << 20;
 
+// Paso 13: texturas del juego. Índices en 4 conjuntos de descriptores sin límite (2D, 3D, cubo y
+// samplers, como espera shader_common.h); el 0 de cada uno es una textura negra de 1x1.
+constexpr uint32_t kTextureDescriptors = 8192, kSamplerDescriptors = 1024, kTexDims = 3;
+struct GuestTexture {
+  std::unique_ptr<plume::RenderTexture> texture;
+  std::unique_ptr<plume::RenderTextureView> view;
+  uint32_t descriptor = 0, dim = 0;  // dim: 0 2D, 1 3D, 2 cubo
+  uint64_t hash = 0, checked_frame = ~0ull, used_frame = 0;
+  uint32_t base_address = 0, base_bytes = 0;
+};
+struct RetiredTexture {
+  std::unique_ptr<plume::RenderTexture> texture;
+  std::unique_ptr<plume::RenderTextureView> view;
+  uint32_t descriptor, dim;
+  uint64_t frame;
+};
+
 struct Renderer {
   std::unique_ptr<plume::RenderInterface> iface;
   std::unique_ptr<plume::RenderDevice> device;
@@ -365,6 +385,20 @@ struct Renderer {
   std::vector<RetiredBuffer> retired;
   std::unique_ptr<plume::RenderBuffer> zero_vertices;  // 64 B a cero: vfetch sin parchear (formato 0)
   uint64_t unpatched_inputs = 0;
+  // Paso 13: texturas.
+  std::array<std::unique_ptr<plume::RenderDescriptorSet>, kTexDims + 1> sets;  // 2D, 3D, cubo, samplers
+  std::array<std::vector<uint32_t>, kTexDims> free_descriptors;
+  std::array<std::unique_ptr<plume::RenderTexture>, kTexDims> dummy;
+  std::array<std::unique_ptr<plume::RenderTextureView>, kTexDims> dummy_view;
+  std::unordered_map<uint64_t, GuestTexture> textures;
+  std::vector<RetiredTexture> retired_textures;
+  bool dummies_ready = false;
+  std::unordered_map<uint64_t, uint32_t> sampler_index;
+  std::vector<std::unique_ptr<plume::RenderSampler>> samplers;
+  std::array<uint32_t, 4 * 32> draw_tex{};  // índices 2D, 3D, cubo (32 cada uno) y samplers
+  std::array<uint32_t, 4 * 32> last_tex{};
+  uint64_t tex_uploaded_bytes = 0, tex_hashed_bytes = 0, tex_created = 0, tex_bad = 0,
+           tex_unsupported = 0, tex_binds = 0;
   std::vector<VertexBinding> draw_bindings;
   std::vector<VertexAttribute> draw_attributes;
   uint32_t draw_index_offset = 0;  // bytes en el anillo de índices
@@ -517,12 +551,23 @@ void BeginFrame(Renderer& r) {
   r.crumbs.BeginSlot(r.slot, r.frame_number);
   r.crumbs.Begin(s.list.get(), r.slot, "cuadro");
   s.list->resetQueryPool(s.queries.get(), 0, 2);
+  if (!r.dummies_ready && r.dummy[0]) {
+    r.dummies_ready = true;
+    for (auto& d : r.dummy)
+      if (d) s.list->barriers(plume::RenderBarrierStage::GRAPHICS,
+                              plume::RenderTextureBarrier(d.get(), plume::RenderTextureLayout::SHADER_READ));
+  }
   s.list->writeTimestamp(s.queries.get(), 0);
   s.consts_used = 0;
   s.indices_used = 0;
   r.draw_consts = DrawConstants{};
   // Búferes retirados cuyo cuadro ya terminó (Retire acaba de esperar a esta ranura).
   std::erase_if(r.retired, [&](const RetiredBuffer& b) { return b.frame + kFrameSlots <= r.frame_number; });
+  std::erase_if(r.retired_textures, [&](RetiredTexture& t) {
+    if (t.frame + kFrameSlots > r.frame_number) return false;
+    if (t.descriptor) r.free_descriptors[t.dim].push_back(t.descriptor);
+    return true;
+  });
   r.alu_dirty = r.shared_dirty = true;  // el anillo es por cuadro: el primer draw sube todo
   r.recording = true;
 }
@@ -582,6 +627,246 @@ void ClearImage(Renderer& r, Image& img, const Cmd& c, bool clear_depth, bool cl
   r.crumbs.End(&list, r.slot);
   if (c.rect_count) ++r.rect_clears;
   else img.pending_clear = true;  // un borrado parcial no evita traer el resto
+}
+
+void CopySwapped(uint8_t* dst, const uint8_t* src, size_t bytes, uint32_t endian);
+
+// Paso 13: formato de Vulkan de una textura de Xenos (tras intercambiar bytes; los componentes
+// de Xenos van de X en los bits bajos, como en R8G8B8A8). nullopt: sin soportar todavía.
+std::optional<plume::RenderFormat> TextureFormatOf(uint32_t format) {
+  using F = plume::RenderFormat;
+  switch (format) {
+    case 2: case 8: case 9: return F::R8_UNORM;                // k_8, k_8_A, k_8_B
+    case 10: return F::R8G8_UNORM;                             // k_8_8
+    case 6: case 14: return F::R8G8B8A8_UNORM;                 // k_8_8_8_8(_A)
+    case 7: return F::R10G10B10A2_UNORM;                       // k_2_10_10_10
+    case 18: return F::BC1_UNORM;                              // k_DXT1
+    case 19: return F::BC2_UNORM;                              // k_DXT2_3
+    case 20: return F::BC3_UNORM;                              // k_DXT4_5
+    case 49: return F::BC5_UNORM;                              // k_DXN
+    case 59: return F::BC4_UNORM;                              // k_DXT5A
+    case 24: return F::R16_UNORM;
+    case 25: return F::R16G16_UNORM;
+    case 26: return F::R16G16B16A16_UNORM;
+    case 30: return F::R16_FLOAT;
+    case 31: return F::R16G16_FLOAT;
+    case 32: return F::R16G16B16A16_FLOAT;
+    case 36: return F::R32_FLOAT;
+    case 37: return F::R32G32_FLOAT;
+    case 38: return F::R32G32B32A32_FLOAT;
+    default: return std::nullopt;
+  }
+}
+
+plume::RenderSwizzle SwizzleOf(uint32_t s) {
+  using S = plume::RenderSwizzle;
+  switch (s & 7) {
+    case 0: return S::R;
+    case 1: return S::G;
+    case 2: return S::B;
+    case 3: return S::A;
+    case 4: return S::ZERO;
+    default: return S::ONE;
+  }
+}
+
+// Sampler de la constante de fetch (filtros y modos de borde), cacheado por su clave.
+uint32_t GetSampler(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetch_t& f) {
+  using rex::graphics::xenos::ClampMode;
+  using rex::graphics::xenos::TextureFilter;
+  const uint64_t key = (uint64_t(f.dword_0 >> 10) & 0x1FF) | (uint64_t((f.dword_3 >> 19) & 0x1FF) << 9) |
+                       (uint64_t(f.dword_5 & 3) << 18);
+  if (const auto it = r.sampler_index.find(key); it != r.sampler_index.end()) return it->second;
+  if (r.samplers.size() >= kSamplerDescriptors) return 0;
+  auto address = [](ClampMode m) {
+    switch (m) {
+      case ClampMode::kRepeat: return plume::RenderTextureAddressMode::WRAP;
+      case ClampMode::kMirroredRepeat: return plume::RenderTextureAddressMode::MIRROR;
+      case ClampMode::kClampToBorder: return plume::RenderTextureAddressMode::BORDER;
+      case ClampMode::kMirrorClampToEdge:
+      case ClampMode::kMirrorClampToHalfway:
+      case ClampMode::kMirrorClampToBorder: return plume::RenderTextureAddressMode::MIRROR_ONCE;
+      default: return plume::RenderTextureAddressMode::CLAMP;
+    }
+  };
+  auto filter = [](TextureFilter t) {
+    return t == TextureFilter::kPoint ? plume::RenderFilter::NEAREST : plume::RenderFilter::LINEAR;
+  };
+  plume::RenderSamplerDesc d;
+  d.addressU = address(f.clamp_x);
+  d.addressV = address(f.clamp_y);
+  d.addressW = address(f.clamp_z);
+  d.magFilter = filter(f.mag_filter);
+  d.minFilter = filter(f.min_filter);
+  d.mipmapMode = f.mip_filter == TextureFilter::kPoint ? plume::RenderMipmapMode::NEAREST
+                                                       : plume::RenderMipmapMode::LINEAR;
+  const uint32_t aniso = uint32_t(f.aniso_filter);
+  d.anisotropyEnabled = aniso >= 2 && aniso <= 5;
+  d.maxAnisotropy = d.anisotropyEnabled ? (1u << (aniso - 1)) : 1;
+  d.borderColor = (f.dword_5 & 3) == 0 ? plume::RenderBorderColor::TRANSPARENT_BLACK
+                                       : plume::RenderBorderColor::OPAQUE_WHITE;
+  auto sampler = r.device->createSampler(d);
+  if (!sampler) return 0;
+  const uint32_t index = uint32_t(r.samplers.size());
+  r.sets[kTexDims]->setSampler(index, sampler.get());
+  r.samplers.push_back(std::move(sampler));
+  r.sampler_index[key] = index;
+  return index;
+}
+
+// Copia el nivel base (2D o caras del cubo) de la memoria del juego a un búfer de subida, sin
+// tiling y con los bytes ya intercambiados. Devuelve los bytes por fila de bloques.
+bool UntileBase(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t width, uint32_t height,
+                uint32_t layers, const rex::graphics::FormatInfo& info, uint8_t* out, uint32_t& row_bytes) {
+  using namespace rex::graphics;
+  const uint32_t bw = (width + info.block_width - 1) / info.block_width;
+  const uint32_t bh = (height + info.block_height - 1) / info.block_height;
+  const uint32_t bpb = info.bytes_per_block();
+  const uint32_t bpb_log2 = uint32_t(std::countr_zero(bpb));
+  row_bytes = bw * bpb;
+  const auto layout = texture_util::GetGuestTextureLayout(
+      xenos::DataDimension(f.dimension), f.pitch, width, height, layers, f.tiled != 0, f.format,
+      f.packed_mips != 0, true, 0);
+  const uint8_t* base = g_memory->physical_membase() + (uint32_t(f.base_address) << 12);
+  const uint32_t pitch_blocks = ((uint32_t(f.pitch) * 32) / info.block_width + 31) & ~31u;
+  for (uint32_t layer = 0; layer < layers; ++layer) {
+    const uint8_t* src = base + size_t(layer) * layout.base.array_slice_stride_bytes;
+    uint8_t* dst = out + size_t(layer) * row_bytes * bh;
+    for (uint32_t y = 0; y < bh; ++y) {
+      if (f.tiled) {
+        for (uint32_t x = 0; x < bw; ++x) {
+          const int32_t off = texture_util::GetTiledOffset2D(int32_t(x), int32_t(y), pitch_blocks, bpb_log2);
+          CopySwapped(dst + size_t(y) * row_bytes + size_t(x) * bpb, src + off, bpb, uint32_t(f.endianness));
+        }
+      } else {
+        CopySwapped(dst + size_t(y) * row_bytes, src + size_t(y) * layout.base.row_pitch_bytes,
+                    row_bytes, uint32_t(f.endianness));
+      }
+    }
+  }
+  return true;
+}
+
+// Paso 13: textura de una constante de fetch (cacheada por su descripción y comprobada con XXH3
+// una vez por cuadro). Devuelve el índice de descriptor (0: textura negra).
+uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t dim) {
+  using namespace rex::graphics;
+  if (f.type != xenos::FetchConstantType::kTexture) {
+    ++r.tex_bad;
+    return 0;
+  }
+  const auto vk_format = TextureFormatOf(uint32_t(f.format));
+  const FormatInfo* info = FormatInfo::Get(uint32_t(f.format));
+  if (!vk_format || !info || dim == 1 /* 3D: más adelante */) {
+    static std::unordered_set<uint32_t> s_logged;
+    if (s_logged.size() < 32 && s_logged.insert(uint32_t(f.format) | (dim << 8)).second)
+      REXLOG_WARN("AC6 VK texturas: formato {} ({}) sin soportar en dimensión {}", uint32_t(f.format),
+                  info ? info->name : "?", dim);
+    ++r.tex_unsupported;
+    return 0;
+  }
+  const bool cube = dim == 2;
+  const uint32_t width = f.size_2d.width + 1, height = f.size_2d.height + 1;
+  const uint32_t layers = cube ? 6 : 1;
+  const uint32_t bw = (width + info->block_width - 1) / info->block_width;
+  const uint32_t bh = (height + info->block_height - 1) / info->block_height;
+  const uint64_t bytes = uint64_t(bw) * bh * info->bytes_per_block() * layers;
+  const uint32_t base_size =
+      texture_util::GetGuestTextureLayout(xenos::DataDimension(f.dimension), f.pitch, width, height, layers,
+                                          f.tiled != 0, f.format, f.packed_mips != 0, true, 0)
+          .base.level_data_extent_bytes;
+  const uint32_t base_address = uint32_t(f.base_address) << 12;
+  if (!f.base_address || !bytes || bytes > (64u << 20) ||
+      uint64_t(base_address) + base_size > kPhysicalMemorySize) {
+    ++r.tex_bad;
+    return 0;
+  }
+  // Clave: dirección, formato, tamaño, pitch/tiling, swizzle y dimensión (no el sampler).
+  const uint32_t key_words[5] = {f.dword_0 & 0xFFC00000u, f.dword_1, f.dword_2, (f.dword_3 >> 1) & 0xFFF,
+                                 (f.dword_5 & 0xE00u) | dim};
+  const uint64_t key = XXH3_64bits(key_words, sizeof(key_words));
+  GuestTexture& t = r.textures[key];
+  t.used_frame = r.frame_number;
+  if (t.texture && t.checked_frame == r.frame_number) return t.descriptor;
+  const uint8_t* guest = g_memory->physical_membase() + base_address;
+  const uint64_t hash = XXH3_64bits(guest, base_size);
+  r.tex_hashed_bytes += base_size;
+  t.checked_frame = r.frame_number;
+  if (t.texture && t.hash == hash) return t.descriptor;
+  if (t.texture) {
+    r.retired_textures.push_back({std::move(t.texture), std::move(t.view), t.descriptor, t.dim, r.frame_number});
+    t.descriptor = 0;
+  }
+  if (r.free_descriptors[dim].empty()) {
+    ++r.tex_bad;
+    return 0;
+  }
+  // Datos a un búfer de subida temporal (se retira con el cuadro).
+  auto staging = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(bytes));
+  uint8_t* map = staging ? static_cast<uint8_t*>(staging->map()) : nullptr;
+  if (!map) {
+    ++r.tex_bad;
+    return 0;
+  }
+  uint32_t row_bytes = 0;
+  UntileBase(f, width, height, layers, *info, map, row_bytes);
+  staging->unmap();
+  auto desc = plume::RenderTextureDesc::Texture2D(width, height, 1, *vk_format);
+  desc.arraySize = layers;
+  if (cube) desc.flags = plume::RenderTextureFlag::CUBE;
+  t.texture = r.device->createTexture(desc);
+  if (!t.texture) {
+    ++r.tex_bad;
+    return 0;
+  }
+  plume::RenderTextureViewDesc vd = cube ? plume::RenderTextureViewDesc::TextureCube(*vk_format)
+                                         : plume::RenderTextureViewDesc::Texture2D(*vk_format);
+  const uint32_t sw = (f.dword_3 >> 1) & 0xFFF;
+  vd.componentMapping = plume::RenderComponentMapping(SwizzleOf(sw), SwizzleOf(sw >> 3), SwizzleOf(sw >> 6),
+                                                      SwizzleOf(sw >> 9));
+  t.view = t.texture->createTextureView(vd);
+  plume::RenderCommandList& list = r.List();
+  list.barriers(plume::RenderBarrierStage::COPY,
+                plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::COPY_DEST));
+  const uint32_t layer_bytes = row_bytes * bh;
+  for (uint32_t layer = 0; layer < layers; ++layer)
+    list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(t.texture.get(), 0, layer),
+                           plume::RenderTextureCopyLocation::PlacedFootprint(
+                               staging.get(), *vk_format, width, height, 1, bw * info->block_width,
+                               uint64_t(layer) * layer_bytes));
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+  r.retired.push_back({std::move(staging), r.frame_number});
+  t.dim = dim;
+  t.descriptor = r.free_descriptors[dim].back();
+  r.free_descriptors[dim].pop_back();
+  r.sets[dim]->setTexture(t.descriptor, t.texture.get(), plume::RenderTextureLayout::SHADER_READ, t.view.get());
+  t.hash = hash;
+  t.base_address = base_address;
+  t.base_bytes = base_size;
+  r.tex_uploaded_bytes += bytes;
+  ++r.tex_created;
+  return t.descriptor;
+}
+
+// Paso 13: índices de textura y sampler de las ranuras que usan el VS y el PS del draw.
+void PrepareTextures(Renderer& r) {
+  r.draw_tex.fill(0);
+  if (!r.sets[0]) return;
+  for (const uint32_t object : {r.state[kStateVertexShader], r.state[kStatePixelShader]}) {
+    const auto sh = shaders::FindObject(object);
+    if (!sh || !sh->ok) continue;
+    for (const shaders::TextureUse& u : sh->textures) {
+      if (u.slot >= 32 || u.dimension == 0) continue;  // 1D: no aparece en AC6
+      const uint32_t dim = u.dimension - 1;  // 2D 0, 3D 1, cubo 2
+      rex::graphics::xenos::xe_gpu_texture_fetch_t f;
+      std::memcpy(&f, &r.state[kStateFetch + 6 * u.slot], sizeof(f));
+      r.draw_tex[dim * 32 + u.slot] = GetTexture(r, f, dim);
+      r.draw_tex[3 * 32 + u.slot] = GetSampler(r, f);
+      ++r.tex_binds;
+    }
+  }
+  if (r.draw_tex != r.last_tex) r.shared_dirty = true;
 }
 
 // Paso 12: formato de Vulkan de un formato de vértice de Xenos (tras intercambiar bytes por
@@ -863,7 +1148,10 @@ void UploadConstants(Renderer& r) {
   }
   if (r.shared_dirty) {
     if (const uint64_t a = RingAlloc(r, kSharedBytes, p)) {
-      std::memset(p, 0, kSharedBytes);  // índices de textura y sampler: paso 13
+      std::memset(p, 0, kSharedBytes);
+      // Paso 13: índices de textura (2D, 3D y cubo, 32 ranuras cada uno) y de sampler.
+      std::memcpy(p, r.draw_tex.data(), sizeof(r.draw_tex));
+      r.last_tex = r.draw_tex;
       // XenosRecomp: bit i = bool i del VS, bit 16 + i = bool i del PS (bools 0-127 del VS en
       // las palabras 0-3 y del PS, 128-255, en las 4-7).
       const uint32_t booleans = (r.bool_loop[0] & 0xFFFFu) | ((r.bool_loop[4] & 0xFFFFu) << 16);
@@ -896,6 +1184,7 @@ void ProcessDraw(Renderer& r, const Cmd& c, const uint32_t* payload) {
     std::copy_n(r.state.begin() + kStateBoolLoop, kBoolLoopWords, r.bool_loop.begin());
     r.shared_dirty = true;
   }
+  if (r.recording && g_memory) PrepareTextures(r);
   UploadConstants(r);
   if (r.recording && g_memory) PrepareVertices(r, c);
   if (!r.have_consts) ++r.draws_without_consts;
@@ -919,7 +1208,12 @@ std::string StateSummary(const Renderer& r, double f) {
           r.draws_vertices_ok / f, r.draws_no_vs / f, r.draws_bad_fetch / f, r.draws_bad_format / f,
           r.unpatched_inputs / f, r.vertex_buffers.size(), r.vb_uploaded_bytes / f / 1048576.0,
           r.vb_hashed_bytes / f / 1048576.0, r.vb_hash_us / f / 1000.0, r.ib_bytes / f / 1048576.0,
-          r.index_overflows);
+          r.index_overflows) +
+      fmt::format(
+          "; texturas: {:.1f} usos por cuadro, {} en caché, {:.1f} creadas y {:.2f} MB subidos por "
+          "cuadro, {:.1f} MB comprobados, {:.1f} sin soportar, {:.1f} no válidas, {} samplers",
+          r.tex_binds / f, r.textures.size(), r.tex_created / f, r.tex_uploaded_bytes / f / 1048576.0,
+          r.tex_hashed_bytes / f / 1048576.0, r.tex_unsupported / f, r.tex_bad / f, r.samplers.size());
 }
 
 void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
@@ -1038,6 +1332,17 @@ void MaybeReport(Renderer& r) {
   r.draws_without_consts = r.draws_no_shader = r.const_bytes = r.shared_uploads = r.ring_overflows = 0;
   r.vb_uploaded_bytes = r.vb_hashed_bytes = r.vb_hash_us = r.ib_bytes = r.draws_vertices_ok =
       r.draws_no_vs = r.draws_bad_fetch = r.draws_bad_format = r.index_overflows = r.unpatched_inputs = 0;
+  r.tex_uploaded_bytes = r.tex_hashed_bytes = r.tex_created = r.tex_bad = r.tex_unsupported = r.tex_binds = 0;
+  for (auto it = r.textures.begin(); it != r.textures.end();) {
+    if (it->second.used_frame + 600 < r.frame_number) {
+      if (it->second.texture)
+        r.retired_textures.push_back({std::move(it->second.texture), std::move(it->second.view),
+                                      it->second.descriptor, it->second.dim, r.frame_number});
+      it = r.textures.erase(it);
+    } else {
+      ++it;
+    }
+  }
   for (auto it = r.vertex_buffers.begin(); it != r.vertex_buffers.end();) {
     if (it->second.used_frame + 600 < r.frame_number) {
       if (it->second.buffer) r.retired.push_back({std::move(it->second.buffer), r.frame_number});
@@ -1071,6 +1376,16 @@ void Destroy(Renderer& r) {
   if (r.queue) WaitIdle(r);
   r.crumbs.Shutdown();
   r.images.clear();
+  // Pasos 12-13: todo lo creado con el dispositivo, antes que él.
+  r.vertex_buffers.clear();
+  r.retired.clear();
+  r.zero_vertices.reset();
+  r.textures.clear();
+  r.retired_textures.clear();
+  for (auto& v : r.dummy_view) v.reset();
+  for (auto& t : r.dummy) t.reset();
+  r.samplers.clear();
+  for (auto& s : r.sets) s.reset();
   for (FrameSlot& s : r.slots) s = FrameSlot{};
   r.queue.reset();
   r.device.reset();
@@ -1283,6 +1598,42 @@ std::unique_ptr<Renderer> CreateRenderer() {
     REXLOG_ERROR("AC6 VK: plume no pudo crear el dispositivo del renderer propio");
     Destroy(*r);
     return nullptr;
+  }
+  // Paso 13: conjuntos de descriptores sin límite y texturas negras en el índice 0.
+  {
+    const plume::RenderDescriptorRange tex(plume::RenderDescriptorRangeType::TEXTURE, 0, kTextureDescriptors);
+    const plume::RenderDescriptorRange smp(plume::RenderDescriptorRangeType::SAMPLER, 0, kSamplerDescriptors);
+    for (uint32_t d = 0; d < kTexDims; ++d)
+      r->sets[d] = r->device->createDescriptorSet(plume::RenderDescriptorSetDesc(&tex, 1, true, kTextureDescriptors));
+    r->sets[kTexDims] = r->device->createDescriptorSet(plume::RenderDescriptorSetDesc(&smp, 1, true, kSamplerDescriptors));
+    bool ok = r->sets[0] && r->sets[1] && r->sets[2] && r->sets[3];
+    for (uint32_t d = 0; ok && d < kTexDims; ++d) {
+      auto desc = d == 1 ? plume::RenderTextureDesc::Texture3D(1, 1, 1, 1, plume::RenderFormat::R8G8B8A8_UNORM)
+                         : plume::RenderTextureDesc::Texture2D(1, 1, 1, plume::RenderFormat::R8G8B8A8_UNORM);
+      if (d == 2) {
+        desc.arraySize = 6;
+        desc.flags = plume::RenderTextureFlag::CUBE;
+      }
+      r->dummy[d] = r->device->createTexture(desc);
+      ok = r->dummy[d] != nullptr;
+      if (!ok) break;
+      plume::RenderTextureViewDesc vd = d == 0 ? plume::RenderTextureViewDesc::Texture2D(plume::RenderFormat::R8G8B8A8_UNORM)
+                                      : d == 1 ? plume::RenderTextureViewDesc::Texture3D(plume::RenderFormat::R8G8B8A8_UNORM)
+                                               : plume::RenderTextureViewDesc::TextureCube(plume::RenderFormat::R8G8B8A8_UNORM);
+      r->dummy_view[d] = r->dummy[d]->createTextureView(vd);
+      // Con un solo descriptor válido basta: los demás índices libres no se leen.
+      r->sets[d]->setTexture(0, r->dummy[d].get(), plume::RenderTextureLayout::SHADER_READ, r->dummy_view[d].get());
+      for (uint32_t i = kTextureDescriptors - 1; i >= 1; --i) r->free_descriptors[d].push_back(i);
+    }
+    if (ok) {
+      plume::RenderSamplerDesc sd;
+      r->samplers.push_back(r->device->createSampler(sd));
+      if (r->samplers[0]) r->sets[kTexDims]->setSampler(0, r->samplers[0].get());
+      r->sampler_index[~0ull] = 0;
+    } else {
+      REXLOG_WARN("AC6 VK: sin conjuntos de descriptores para texturas");
+      for (auto& set : r->sets) set.reset();
+    }
   }
   for (FrameSlot& s : r->slots) {
     s.list = r->queue->createCommandList();

@@ -21,6 +21,12 @@ struct VertexInput {
   uint32_t instr = 0, fetch_instr = 0;
 };
 
+// Paso 13: textura que lee el shader (constante de fetch 0-31 y dimensión de XenosRecomp:
+// 0 1D, 1 2D, 2 3D, 3 cubo).
+struct TextureUse {
+  uint32_t slot, dimension;
+};
+
 struct Translated {
   uint64_t hash = 0;
   bool pixel = false;
@@ -28,6 +34,7 @@ struct Translated {
   uint32_t spec_constants_mask = 0;  // constantes de especialización que usa el shader
   std::vector<uint32_t> spirv;
   std::vector<VertexInput> inputs;  // paso 12 (solo VS)
+  std::vector<TextureUse> textures;  // paso 13
 };
 
 // Arranca los hilos de traducción y carga DXC (dxcompiler.dll junto al exe o del SDK de Vulkan).

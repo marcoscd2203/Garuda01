@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <stdexcept>
 #include "shader_recompiler.h"
 #include "shader_common.h"
@@ -272,6 +273,11 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     if (out.size() > (16u << 20)) throw std::length_error("XenosRecomp: salida demasiado grande");
     if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights)
         return;
+    {
+        const std::pair<uint32_t, uint32_t> use{uint32_t(instr.constIndex), uint32_t(instr.dimension)};
+        if (std::find(textureFetches.begin(), textureFetches.end(), use) == textureFetches.end())
+            textureFetches.push_back(use);
+    }
 
     if (instr.isPredicated)
     {

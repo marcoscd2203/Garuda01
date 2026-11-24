@@ -42,7 +42,8 @@ namespace {
 
 // Versión de nuestra copia del traductor: cambia el nombre de los ficheros de la caché cuando
 // cambia lo que se genera (2: interpolantes ampliados, entradas sin repetir, 64 registros).
-constexpr int kTranslatorVersion = 6;  // 5: entradas de vértice tras el SPIR-V; 6: + posiciones
+constexpr int kTranslatorVersion = 7;  // 7: + texturas usadas
+//  // 5: entradas de vértice tras el SPIR-V; 6: + posiciones
 
 // shader_common.h de XenosRecomp como texto (lo genera CMake).
 constexpr const char kCommonInclude[] =
@@ -141,7 +142,7 @@ bool CompileSpirv(IDxcCompiler3* dxc, const std::string& hlsl, bool pixel,
 }
 
 bool ReadFile(const std::filesystem::path& p, std::vector<uint32_t>& out, uint32_t& spec_mask,
-              std::vector<VertexInput>& inputs) {
+              std::vector<VertexInput>& inputs, std::vector<TextureUse>& textures) {
   FILE* f = _wfopen(p.c_str(), L"rb");
   if (!f) return false;
   std::fseek(f, 0, SEEK_END);
@@ -160,12 +161,19 @@ bool ReadFile(const std::filesystem::path& p, std::vector<uint32_t>& out, uint32
       if (ok) {
         out.assign(data.begin() + 2, data.begin() + 2 + words);
         const size_t n = data[2 + words];
-        ok = !out.empty() && out[0] == 0x07230203 && 3 + words + 8 * n == data.size();
+        const size_t tex_at = 3 + words + 8 * n;
+        ok = !out.empty() && out[0] == 0x07230203 && tex_at < data.size() &&
+             tex_at + 1 + data[tex_at] == data.size();
         inputs.clear();
         for (size_t i = 0; ok && i < n; ++i) {
           const uint32_t* w = &data[3 + words + 8 * i];
           inputs.push_back({w[0], w[1], w[2], w[3], w[4], uint8_t(w[5] & 1), uint8_t((w[5] >> 1) & 1),
                             uint8_t((w[5] >> 2) & 1), uint8_t(w[5] >> 8), w[6], w[7]});
+        }
+        textures.clear();
+        for (size_t i = 0; ok && i < data[tex_at]; ++i) {
+          const uint32_t v = data[tex_at + 1 + i];
+          textures.push_back({v & 0xFF, v >> 8});
         }
       }
     } else {
@@ -192,6 +200,8 @@ void WriteFile(const std::filesystem::path& p, const Translated& t) {
                        uint32_t(in.is_signed) | (uint32_t(in.is_normalized) << 1) |
                            (uint32_t(in.is_uint) << 2) | (uint32_t(in.usage) << 8), in.instr, in.fetch_instr});
   }
+  d.push_back(uint32_t(t.textures.size()));
+  for (const TextureUse& u : t.textures) d.push_back(u.slot | (u.dimension << 8));
   bool ok = std::fwrite(d.data(), 4, d.size(), f) == d.size();
   ok = std::fclose(f) == 0 && ok;
   if (ok) std::filesystem::rename(tmp, p, ec);
@@ -226,7 +236,7 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
   const std::filesystem::path cache = CacheDir();
   const std::filesystem::path file =
       cache.empty() ? std::filesystem::path() : cache / fmt::format("{:016X}-v{}.spv", job.hash, kTranslatorVersion);
-  if (!file.empty() && ReadFile(file, t->spirv, t->spec_constants_mask, t->inputs)) {
+  if (!file.empty() && ReadFile(file, t->spirv, t->spec_constants_mask, t->inputs, t->textures)) {
     t->ok = true;
     g_disk_hits.fetch_add(1, std::memory_order_relaxed);
   } else {
@@ -248,6 +258,7 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
       t->inputs.push_back({in.location, in.fetchSlot, in.offset, in.stride, in.format,
                            uint8_t(in.isSigned), uint8_t(in.isNormalized), uint8_t(in.isUint),
                            uint8_t(in.usage), in.instr, in.fetchInstr});
+    for (const auto& [slot, dim] : recompiler.textureFetches) t->textures.push_back({slot, dim});
     t->ok = translated && dxc && CompileSpirv(dxc, recompiler.out, job.pixel, t->spirv, errors);
     g_translate_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
                                           std::chrono::steady_clock::now() - t0)
