@@ -295,6 +295,10 @@ struct FrameSlot {
   std::unique_ptr<plume::RenderBuffer> indices;
   uint8_t* indices_map = nullptr;
   uint32_t indices_used = 0;
+  // Anillo de vértices dinámicos del cuadro (ya intercambiados).
+  std::unique_ptr<plume::RenderBuffer> vertices;
+  uint8_t* vertices_map = nullptr;
+  uint32_t vertices_used = 0;
 };
 
 // Paso 11: bloques por draw. VS c0-c255 (4096 B), PS c0-c223 (3584 B; XenosRecomp no pasa de
@@ -312,6 +316,20 @@ struct VertexBuffer {
   std::unique_ptr<plume::RenderBuffer> buffer;
   uint64_t hash = 0, checked_frame = ~0ull, used_frame = 0;
   uint32_t size = 0;
+  // Contenido que difiere del búfer persistente: copia en el anillo del cuadro (sin crear búferes
+  // de Vulkan por cada cambio).
+  uint64_t ring_hash = 0, ring_frame = ~0ull;
+  uint32_t ring_offset = 0;
+  bool in_ring = false;  // el último uso fue el anillo
+  // La clave es la dirección final: el juego enlaza el mismo búfer empezando en el primer
+  // vértice de cada draw (base que avanza). `base` es la dirección más baja vista.
+  uint32_t base = 0;
+  uint32_t last_start = 0;
+  uint64_t start_frame = ~0ull;
+  uint32_t starts_in_frame = 0;
+  uint64_t dyn_hash = 0, dyn_frame = ~0ull;  // contenido cambiado, copiado al anillo
+  uint32_t dyn_offset = 0;
+  bool streaming = false;  // varios comienzos en un cuadro: se copia solo lo que usa cada draw
 };
 // Búferes viejos que aún puede leer la GPU: se sueltan cuando su cuadro ha salido.
 struct RetiredBuffer {
@@ -322,12 +340,22 @@ struct RetiredBuffer {
 struct VertexBinding {
   plume::RenderBuffer* buffer;
   uint32_t stride;  // bytes
+  uint64_t offset = 0;
+  uint32_t size = 0;
+};
+// Trozo de vértices listo para enlazar.
+struct VertexSlice {
+  plume::RenderBuffer* buffer = nullptr;
+  uint64_t offset = 0;
+  uint32_t size = 0;
 };
 struct VertexAttribute {
   uint32_t location, binding, offset;  // offset en bytes
   plume::RenderFormat format;
 };
 constexpr uint32_t kIndexRing = 32u << 20;
+constexpr uint32_t kVertexRing = 64u << 20;     // vértices dinámicos por cuadro
+constexpr uint32_t kVertexRingMax = 4u << 20;   // más grandes: búfer persistente nuevo
 
 // Paso 13: texturas del juego. Índices en 4 conjuntos de descriptores sin límite (2D, 3D, cubo y
 // samplers, como espera shader_common.h); el 0 de cada uno es una textura negra de 1x1.
@@ -407,7 +435,17 @@ struct Renderer {
   std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> pipelines;
   std::unordered_map<uint64_t, std::unique_ptr<plume::RenderFramebuffer>> framebuffers;
   SurfKey bound_keys[5];
+  SurfKey bound_raw[5];  // claves tal como las enlaza el juego (bound_keys: ya ampliadas por el tiling)
   uint8_t bound_mask = 0;
+  // Tiling predicado: entre BeginTiling y EndTiling la GPU repite los draws por bloque con un
+  // desplazamiento de ventana; aquí llegan una sola vez, así que las superficies enlazadas al
+  // empezar se tratan a tamaño completo (unión de los rectángulos de bloque).
+  bool tiling = false;
+  SurfKey tile_keys[5];
+  uint8_t tile_mask = 0;
+  uint32_t tile_width = 0, tile_height = 0;
+  uint64_t tiling_expanded = 0;
+  std::set<SurfKey> tiled_keys;  // claves ampliadas: no se modelan en la EDRAM
   const plume::RenderFramebuffer* current_fb = nullptr;
   const plume::RenderPipeline* current_pipeline = nullptr;
   uint64_t draws_done = 0, draws_skipped_prim = 0, draws_skipped_screen = 0, draws_no_target = 0,
@@ -450,9 +488,12 @@ struct Renderer {
   std::vector<VertexAttribute> draw_attributes;
   uint32_t draw_index_offset = 0;  // bytes en el anillo de índices
   bool draw_index_32 = false, draw_vertices_ok = false;
+  uint64_t vb_ring_bytes = 0, vb_ring_overflows = 0, vb_created = 0;
+  std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> ring_by_key;  // bytes y veces
   uint64_t vb_uploaded_bytes = 0, vb_hashed_bytes = 0, vb_hash_us = 0, ib_bytes = 0,
            draws_vertices_ok = 0, draws_no_vs = 0, draws_bad_fetch = 0, draws_bad_format = 0,
            index_overflows = 0;
+  uint64_t busy_us = 0;       // tiempo del hilo de grabación procesando órdenes
   bool lost = false;          // dispositivo perdido: no se graba nada más
   std::chrono::steady_clock::time_point last_report = std::chrono::steady_clock::now();
 
@@ -593,6 +634,12 @@ void CopySurface(Renderer& r, Image& dst, Image& src) {
 // Dibujo en una superficie: si sus bloques de EDRAM los escribió otra, se trae ese contenido (una
 // copia por origen, paso 16), salvo que se haya borrado antes.
 void ModelWrite(Renderer& r, Image& img) {
+  // La superficie del tiling a tamaño completo no cabe en la EDRAM: su contenido sale por los
+  // Resolve, no por los bloques que comparte con otras.
+  if (r.tiled_keys.count(img.key)) {
+    img.pending_clear = false;
+    return;
+  }
   std::map<uint32_t, uint32_t> sources;
   for (uint32_t t = 0; t < img.tiles; ++t) {
     uint32_t& o = r.owner[(img.key.base + t) % kEdramTiles];
@@ -768,6 +815,7 @@ void BeginFrame(Renderer& r) {
   s.list->writeTimestamp(s.queries.get(), 0);
   s.consts_used = 0;
   s.indices_used = 0;
+  s.vertices_used = 0;
   r.draw_consts = DrawConstants{};
   r.current_fb = nullptr;
   r.current_pipeline = nullptr;
@@ -1433,14 +1481,10 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   std::array<plume::RenderInputSlot, 16> slots;
   const uint32_t nb = std::min<uint32_t>(uint32_t(r.draw_bindings.size()), 16);
   for (uint32_t i = 0; i < nb; ++i) {
-    plume::RenderBuffer* b = r.draw_bindings[i].buffer;
-    views[i] = plume::RenderVertexBufferView(b, b == r.zero_vertices.get() ? 64 : 0xFFFFFFFFu);
-    slots[i] = plume::RenderInputSlot(i, r.draw_bindings[i].stride);
+    const VertexBinding& b = r.draw_bindings[i];
+    views[i] = plume::RenderVertexBufferView(plume::RenderBufferReference(b.buffer, b.offset), b.size);
+    slots[i] = plume::RenderInputSlot(i, b.stride);
   }
-  for (uint32_t i = 0; i < nb; ++i)
-    if (views[i].size == 0xFFFFFFFFu)
-      for (const auto& [kk, vb] : r.vertex_buffers)
-        if (vb.buffer.get() == r.draw_bindings[i].buffer) views[i].size = vb.size;
   if (nb) list.setVertexBuffers(0, views.data(), nb, slots.data());
   if (quad_index_count) {
     FrameSlot& fs = r.slots[r.slot];
@@ -1529,32 +1573,131 @@ void CopySwapped(uint8_t* dst, const uint8_t* src, size_t bytes, uint32_t endian
 }
 
 // Paso 12: búfer de vértices de una constante de fetch (cacheado entre cuadros).
-plume::RenderBuffer* GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32_t endian) {
-  const uint8_t* guest = g_memory->physical_membase() + address;
-  const uint64_t key = (uint64_t(address) << 32) | size;
+// Copia en el anillo del cuadro; devuelve el desplazamiento o ~0u si no cabe.
+uint32_t RingVertices(Renderer& r, const uint8_t* guest, uint32_t size, uint32_t endian) {
+  FrameSlot& fs = r.slots[r.slot];
+  const uint32_t at = (fs.vertices_used + 255) & ~255u;
+  if (!fs.vertices_map || size > kVertexRingMax || at + uint64_t(size) > kVertexRing) {
+    ++r.vb_ring_overflows;
+    return ~0u;
+  }
+  CopySwapped(fs.vertices_map + at, guest, size, endian);
+  fs.vertices_used = at + size;
+  r.vb_ring_bytes += size;
+  return at;
+}
+
+// Paso 12: vértices de una constante de fetch [address, address + size). `used` son los bytes
+// desde `address` que lee el draw (0: no se sabe, todo).
+VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32_t endian, uint32_t used) {
+  const uint8_t* pbase = g_memory->physical_membase();
+  const uint32_t end = address + size;
+  const uint64_t key = (uint64_t(end) << 2) | endian;
   VertexBuffer& vb = r.vertex_buffers[key];
   vb.used_frame = r.frame_number;
-  // Los búferes pequeños suelen ser dinámicos y el juego los reescribe varias veces por cuadro
-  // (HUD): se comprueban en cada uso; los grandes, una vez por cuadro.
-  if (vb.buffer && vb.checked_frame == r.frame_number && size > (64u << 10)) return vb.buffer.get();
+  if (vb.start_frame != r.frame_number) {
+    vb.start_frame = r.frame_number;
+    vb.starts_in_frame = 0;
+  }
+  if (vb.starts_in_frame == 0 || vb.last_start != address) {
+    ++vb.starts_in_frame;
+    vb.last_start = address;
+    if (vb.starts_in_frame >= 3) vb.streaming = true;
+  }
+  const bool grew = vb.buffer && address < vb.base;
+  if (!vb.buffer || grew) vb.base = vb.buffer ? std::min(vb.base, address) : address;
+  const uint32_t region = end - vb.base;
+  const uint32_t offset = address - vb.base;
+  const uint8_t* guest = pbase + vb.base;
+
+  // Búfer que se rellena durante el cuadro: copia entera al anillo la primera vez del cuadro y,
+  // en cada draw, solo los bytes que lee (el juego los acaba de escribir).
+  if (vb.streaming && region <= kVertexRingMax) {
+    FrameSlot& fs = r.slots[r.slot];
+    if (vb.ring_frame != r.frame_number || vb.ring_hash != vb.base) {
+      const uint32_t at = RingVertices(r, guest, region, endian);
+      if (at != ~0u) {
+        vb.ring_frame = r.frame_number;
+        vb.ring_hash = vb.base;  // la copia empieza en esta base
+        vb.ring_offset = at;
+        auto& top = r.ring_by_key[key];
+        top.first += region;
+        ++top.second;
+      }
+    } else {
+      const uint32_t n = used ? std::min(used, size) : size;
+      CopySwapped(fs.vertices_map + vb.ring_offset + offset, pbase + address, n, endian);
+      r.vb_ring_bytes += n;
+    }
+    if (vb.ring_frame == r.frame_number)
+      return {fs.vertices.get(), uint64_t(vb.ring_offset) + offset, size};
+  }
+
+  // Estático o poco cambiante: búfer persistente comprobado con XXH3 (los pequeños en cada uso;
+  // los grandes, una vez por cuadro).
+  if (vb.buffer && !grew && vb.checked_frame == r.frame_number && region > (64u << 10))
+    return {vb.buffer.get(), offset, size};
   const auto t0 = std::chrono::steady_clock::now();
-  const uint64_t hash = XXH3_64bits(guest, size) ^ endian;
+  const uint64_t hash = XXH3_64bits(guest, region);
   r.vb_hash_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
                                std::chrono::steady_clock::now() - t0).count());
-  r.vb_hashed_bytes += size;
+  r.vb_hashed_bytes += region;
   vb.checked_frame = r.frame_number;
-  if (vb.buffer && vb.hash == hash) return vb.buffer.get();
+  if (vb.buffer && !grew && vb.hash == hash) return {vb.buffer.get(), offset, size};
+  // Ya existía y cambió: el contenido nuevo va al anillo del cuadro (sin crear búferes).
+  if (vb.buffer && !grew) {
+    FrameSlot& fs = r.slots[r.slot];
+    if (vb.dyn_frame == r.frame_number && vb.dyn_hash == hash)
+      return {fs.vertices.get(), uint64_t(vb.dyn_offset) + offset, size};
+    const uint32_t at = RingVertices(r, guest, region, endian);
+    if (at != ~0u) {
+      vb.dyn_frame = r.frame_number;
+      vb.dyn_hash = hash;
+      vb.dyn_offset = at;
+      auto& top = r.ring_by_key[key];
+      top.first += region;
+      ++top.second;
+      return {fs.vertices.get(), uint64_t(at) + offset, size};
+    }
+  }
   if (vb.buffer) r.retired.push_back({std::move(vb.buffer), r.frame_number});
-  vb.buffer = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(size, plume::RenderBufferFlag::VERTEX));
-  if (!vb.buffer) return nullptr;
+  vb.buffer = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(region, plume::RenderBufferFlag::VERTEX));
+  if (!vb.buffer) return {};
   auto* dst = static_cast<uint8_t*>(vb.buffer->map());
-  if (!dst) return nullptr;
-  CopySwapped(dst, guest, size, endian);
+  if (!dst) return {};
+  CopySwapped(dst, guest, region, endian);
   vb.buffer->unmap();
   vb.hash = hash;
-  vb.size = size;
-  r.vb_uploaded_bytes += size;
-  return vb.buffer.get();
+  vb.size = region;
+  r.vb_uploaded_bytes += region;
+  ++r.vb_created;
+  return {vb.buffer.get(), offset, size};
+}
+
+// Vértices que lee un draw (máximo índice + 1, o inicio + cuenta sin índices); 0 si no se sabe.
+uint32_t NeededVertices(Renderer& r, const Cmd& c) {
+  if (!c.flags) return c.c + c.b;
+  const uint32_t object = r.state[kStateIndexBuffer];
+  const uint32_t address = r.state[kStateIndexAddress];
+  if (!object || !address) return 0;
+  const bool i32 = (rex::memory::load_and_swap<uint32_t>(g_memory->virtual_membase() + object) >> 31) != 0;
+  const uint32_t isize = i32 ? 4 : 2;
+  const uint64_t first = uint64_t(address) + uint64_t(c.c) * isize, bytes = uint64_t(c.b) * isize;
+  if (first + bytes > kPhysicalMemorySize) return 0;
+  const uint8_t* p = g_memory->physical_membase() + first;
+  uint32_t top = 0;
+  if (i32) {
+    for (uint32_t i = 0; i < c.b; ++i) {
+      const uint32_t v = rex::memory::load_and_swap<uint32_t>(p + 4 * i) & 0x00FFFFFFu;
+      if (v != 0x00FFFFFFu) top = std::max(top, v);
+    }
+  } else {
+    for (uint32_t i = 0; i < c.b; ++i) {
+      const uint16_t v = rex::memory::load_and_swap<uint16_t>(p + 2 * i);
+      if (v != 0xFFFF) top = std::max<uint32_t>(top, v);
+    }
+  }
+  return top + 1;
 }
 
 // Paso 12: vértices e índices del draw. Deja r.draw_bindings, r.draw_attributes y el índice.
@@ -1585,6 +1728,7 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
   };
   std::array<int32_t, 96> slot_binding;
   slot_binding.fill(-1);
+  const uint32_t needed = NeededVertices(r, c);
   int32_t zero_binding = -1;
   for (shaders::VertexInput in : vs->inputs) {
     if (!code || (std::max(in.instr, in.fetch_instr) + 1) * 12 > code_size ||
@@ -1626,7 +1770,7 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
       }
       if (zero_binding < 0) {
         zero_binding = int32_t(r.draw_bindings.size());
-        r.draw_bindings.push_back({r.zero_vertices.get(), 0});
+        r.draw_bindings.push_back({r.zero_vertices.get(), 0, 0, 64});
       }
       r.draw_attributes.push_back({in.location, uint32_t(zero_binding), 0,
                                    in.is_uint ? plume::RenderFormat::R32G32B32A32_UINT
@@ -1655,13 +1799,15 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
         ++r.draws_bad_fetch;
         return;
       }
-      plume::RenderBuffer* buffer = GetVertexBuffer(r, address, size, endian);
-      if (!buffer) {
+      const uint64_t used = uint64_t(needed) * in.stride * 4;
+      const VertexSlice slice =
+          GetVertexBuffer(r, address, size, endian, used && used < size ? uint32_t(used) : 0);
+      if (!slice.buffer) {
         ++r.draws_bad_fetch;
         return;
       }
       slot_binding[in.fetch_slot] = int32_t(r.draw_bindings.size());
-      r.draw_bindings.push_back({buffer, in.stride * 4});
+      r.draw_bindings.push_back({slice.buffer, in.stride * 4, slice.offset, slice.size});
     }
     const auto format = VertexFormatOf(in);
     if (!format) {
@@ -1806,6 +1952,8 @@ std::string StateSummary(const Renderer& r, double f) {
           r.unpatched_inputs / f, r.vertex_buffers.size(), r.vb_uploaded_bytes / f / 1048576.0,
           r.vb_hashed_bytes / f / 1048576.0, r.vb_hash_us / f / 1000.0, r.ib_bytes / f / 1048576.0,
           r.index_overflows) +
+      fmt::format(" (anillo de dinámicos {:.2f} MB por cuadro, {:.1f} búferes nuevos, {} sin sitio)",
+                  r.vb_ring_bytes / f / 1048576.0, r.vb_created / f, r.vb_ring_overflows) +
       fmt::format(
           "; texturas: {:.1f} usos por cuadro, {} en caché, {:.1f} creadas y {:.2f} MB subidos por "
           "cuadro, {:.1f} MB comprobados, {:.1f} sin soportar, {:.1f} no válidas, {} samplers",
@@ -1827,8 +1975,39 @@ std::string StateSummary(const Renderer& r, double f) {
                   (r.draws_skipped_prim - r.skipped_prims[1] - r.skipped_prims[8]) / f);
 }
 
-void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
+// Clave a usar para una superficie: durante el tiling, las enlazadas al empezar pasan a tamaño
+// completo.
+SurfKey Expand(Renderer& r, const SurfKey& k) {
+  if (!r.tiling) return k;
+  for (uint32_t i = 0; i < 5; ++i)
+    if (((r.tile_mask >> i) & 1) && r.tile_keys[i] == k) {
+      SurfKey e = k;
+      e.pitch = std::max(k.pitch, r.tile_width);
+      e.height = std::max(k.height, r.tile_height);
+      if (e == k) return k;
+      r.tiled_keys.insert(e);
+      return e;
+    }
+  return k;
+}
+
+// Copia de la orden con las claves ampliadas (borrados y resolves).
+Cmd Expanded(Renderer& r, const Cmd& c) {
+  Cmd e = c;
+  for (uint32_t i = 0; i < 5; ++i)
+    if ((c.mask >> i) & 1) e.keys[i] = Expand(r, c.keys[i]);
+  return e;
+}
+
+void RebindKeys(Renderer& r) {
+  for (uint32_t i = 0; i < 5; ++i) r.bound_keys[i] = Expand(r, r.bound_raw[i]);
+}
+
+void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
   if (r.lost) return;
+  // Borrados y resolves dentro del tiling: sobre las superficies a tamaño completo.
+  const Cmd c = (r.tiling && (c_in.type == CmdType::kClear || c_in.type == CmdType::kResolve))
+                    ? Expanded(r, c_in) : c_in;
   if (c.type == CmdType::kSwap) r.swap_seen = true;
   if (c.type == CmdType::kSwap || (c.type == CmdType::kFrame && !r.swap_seen)) {
     if (c.type == CmdType::kSwap) {
@@ -1856,10 +2035,11 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
       }
       ++r.binds;
       r.bound_mask = c.mask;
-      for (uint32_t i = 0; i < 5; ++i) r.bound_keys[i] = c.keys[i];
+      for (uint32_t i = 0; i < 5; ++i) r.bound_raw[i] = c.keys[i];
+      RebindKeys(r);
       for (uint32_t i = 0; i < 5; ++i)
         if ((c.mask >> i) & 1)
-          if (Image* img = Lookup(r, c.keys[i])) ModelWrite(r, *img);
+          if (Image* img = Lookup(r, r.bound_keys[i])) ModelWrite(r, *img);
       break;
     case CmdType::kClear: {
       if (r.trace) TraceEvent(r, fmt::format("BORRADO flags 0x{:X} rects {} en [{}]", c.flags, c.rect_count, BoundText(c)));
@@ -1881,31 +2061,57 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
       // limitado al rectángulo de origen si lo hay.
       if (c.flags & 0x300) {
         ++r.resolve_clears;
+        // En el tiling el rectángulo de origen es el del bloque: se borra la superficie entera
+        // (el Resolve llega una vez por bloque y cubre entre todos la superficie completa).
+        Cmd clear = c;
+        if (r.tiling) clear.rect_count = 0;
         if ((c.flags & 0x100) && (c.mask & 1))
-          if (Image* img = Lookup(r, c.keys[0])) ClearImage(r, *img, c, false, false);
+          if (Image* img = Lookup(r, c.keys[0])) ClearImage(r, *img, clear, false, false);
         if ((c.flags & 0x200) && (c.mask & 0x10))
-          if (Image* img = Lookup(r, c.keys[4])) ClearImage(r, *img, c, true, true);
+          if (Image* img = Lookup(r, c.keys[4])) ClearImage(r, *img, clear, true, true);
       }
       break;
     case CmdType::kTilingBegin: {
-      if (r.trace) TraceEvent(r, fmt::format("TILING inicio {} bloques, flags 0x{:X} en [{}]", c.a, c.flags, BoundText(c)));
+      if (r.trace) {
+        std::string rects;
+        for (uint32_t i = 0; i < c.rect_count; ++i)
+          rects += fmt::format(" ({},{})-({},{})", c.rects[i][0], c.rects[i][1], c.rects[i][2], c.rects[i][3]);
+        TraceEvent(r, fmt::format("TILING inicio {} bloques{}, flags 0x{:X} en [{}]", c.a, rects, c.flags, BoundText(c)));
+      }
       ++r.tiling_begins;
       r.tiles += c.a;
+      // Tamaño completo: unión de los rectángulos de bloque.
+      uint32_t w = 0, h = 0;
+      for (uint32_t i = 0; i < c.rect_count; ++i) {
+        w = std::max<uint32_t>(w, uint32_t(std::max(0, c.rects[i][2])));
+        h = std::max<uint32_t>(h, uint32_t(std::max(0, c.rects[i][3])));
+      }
+      r.tiling = c.rect_count > 1 && w && h && w <= 8192 && h <= 8192;
+      if (r.tiling) {
+        ++r.tiling_expanded;
+        r.tile_mask = c.mask;
+        for (uint32_t i = 0; i < 5; ++i) r.tile_keys[i] = c.keys[i];
+        r.tile_width = w;
+        r.tile_height = h;
+        RebindKeys(r);
+      }
       // Borrado al empezar el tiling (mismos bits que Clear), a superficie completa: los
       // rectángulos de c.rects son los bloques de tiling, no zonas de borrado.
-      Cmd whole = c;
+      Cmd whole = r.tiling ? Expanded(r, c) : c;
       whole.rect_count = 0;
       for (uint32_t i = 0; i < 4; ++i)
         if (((c.mask >> i) & 1) && ((c.flags >> i) & 1))
-          if (Image* img = Lookup(r, c.keys[i])) ClearImage(r, *img, whole, false, false);
+          if (Image* img = Lookup(r, whole.keys[i])) ClearImage(r, *img, whole, false, false);
       const bool depth = c.flags & 0x10, stencil = c.flags & 0x20;
       if ((depth || stencil) && (c.mask & 0x10))
-        if (Image* img = Lookup(r, c.keys[4])) ClearImage(r, *img, whole, depth, stencil);
+        if (Image* img = Lookup(r, whole.keys[4])) ClearImage(r, *img, whole, depth, stencil);
       break;
     }
     case CmdType::kTilingEnd:
-      if (r.trace) TraceEvent(r, "TILING fin");
+      if (r.trace) TraceEvent(r, fmt::format("TILING fin (flags 0x{:X}, textura 0x{:08X})", c.flags, c.b));
       ++r.tiling_ends;
+      r.tiling = false;
+      RebindKeys(r);
       break;
     case CmdType::kGpuWait:
       ++r.gpu_waits;
@@ -1930,10 +2136,12 @@ void Process(Renderer& r, const Cmd& c, const uint32_t* payload) {
 
 std::string HookSummary(const Renderer& r, double f) {
   return fmt::format(
-      "Swap {:.2f}, tiling {:.1f} ({:.1f} rectángulos) / fin {:.1f}, esperas a la GPU {:.1f}, "
-      "gamma {:.2f}, quads en línea {:.1f} ({:.0f} vértices); shaders creados VS {} PS {}",
-      r.swaps / f, r.tiling_begins / f, r.tiles / f, r.tiling_ends / f, r.gpu_waits / f,
-      r.gammas / f, r.inline_quads / f, r.inline_vertices / f, r.vs_created, r.ps_created);
+      "Swap {:.2f}, tiling {:.1f} ({:.1f} rectángulos, {:.1f} a tamaño completo {}x{}) / fin {:.1f}, "
+      "esperas a la GPU {:.1f}, gamma {:.2f}, quads en línea {:.1f} ({:.0f} vértices); shaders "
+      "creados VS {} PS {}",
+      r.swaps / f, r.tiling_begins / f, r.tiles / f, r.tiling_expanded / f, r.tile_width,
+      r.tile_height, r.tiling_ends / f, r.gpu_waits / f, r.gammas / f, r.inline_quads / f,
+      r.inline_vertices / f, r.vs_created, r.ps_created);
 }
 
 void MaybeReport(Renderer& r) {
@@ -1947,15 +2155,28 @@ void MaybeReport(Renderer& r) {
       "AC6 VK sombra: {:.1f} cuadros/s; {} imágenes ({:.1f} MB); por cuadro: {:.0f} draws, {:.1f} "
       "enlaces, {:.1f} borrados de color, {:.1f} de Z/stencil ({:.1f} por rectángulos), {:.1f} "
       "resolves ({:.1f} con borrado), {:.1f} copias entre superficies, {:.1f} ahorradas por un "
-      "borrado; GPU {:.3f} ms de media, {:.3f} máx; {} registros descartados",
+      "borrado; GPU {:.3f} ms de media, {:.3f} máx; hilo de grabación ocupado {:.2f} ms por "
+      "cuadro; {} registros descartados",
       r.frames / secs, r.images.size(), double(r.image_bytes) / (1024.0 * 1024.0),
       double(g_draws.exchange(0)) / f, r.binds / f, r.color_clears / f, r.depth_clears / f,
       r.rect_clears / f, r.resolves / f, r.resolve_clears / f, r.copies / f, r.copies_saved / f,
       r.gpu_samples ? r.gpu_ms_sum / double(r.gpu_samples) : 0.0, r.gpu_ms_max,
-      g_dropped.load());
+      r.busy_us / f / 1000.0, g_dropped.load());
+  r.busy_us = 0;
   REXLOG_WARN("AC6 VK ganchos por cuadro: {}", HookSummary(r, f));
+  if (!r.ring_by_key.empty()) {
+    std::vector<std::pair<uint64_t, std::pair<uint64_t, uint64_t>>> top(r.ring_by_key.begin(), r.ring_by_key.end());
+    std::sort(top.begin(), top.end(), [](auto& a, auto& b) { return a.second.first > b.second.first; });
+    std::string t;
+    for (size_t i = 0; i < top.size() && i < 8; ++i)
+      t += fmt::format(" fin 0x{:08X}: {:.2f} MB y {:.1f} veces por cuadro;", uint32_t(top[i].first >> 2),
+                       top[i].second.first / f / 1048576.0, top[i].second.second / f);
+    REXLOG_WARN("AC6 VK vértices dinámicos ({} búferes):{}", top.size(), t);
+    r.ring_by_key.clear();
+  }
   REXLOG_WARN("AC6 VK estado por draw: {}", StateSummary(r, f));
   REXLOG_WARN("AC6 VK shaders: {}", shaders::Summary());
+  r.tiling_expanded = 0;
   r.swaps = r.tiling_begins = r.tiling_ends = r.tiles = r.gpu_waits = r.gammas = r.inline_quads =
       r.inline_vertices = 0;
   r.frames = r.binds = r.copies = r.copies_saved = r.color_clears = r.depth_clears =
@@ -1963,6 +2184,7 @@ void MaybeReport(Renderer& r) {
   r.gpu_ms_sum = r.gpu_ms_max = 0;
   r.state_draws = r.indexed_draws = r.draw_primitives = r.const_uploads = 0;
   r.draws_without_consts = r.draws_no_shader = r.const_bytes = r.shared_uploads = r.ring_overflows = 0;
+  r.vb_ring_bytes = r.vb_created = 0;
   r.vb_uploaded_bytes = r.vb_hashed_bytes = r.vb_hash_us = r.ib_bytes = r.draws_vertices_ok =
       r.draws_no_vs = r.draws_bad_fetch = r.draws_bad_format = r.index_overflows = r.unpatched_inputs = 0;
   r.tex_uploaded_bytes = r.tex_hashed_bytes = r.tex_created = r.tex_bad = r.tex_unsupported = r.tex_binds = 0;
@@ -2003,7 +2225,10 @@ void ThreadMain() {
       local.swap(g_queue);
       local_payload.swap(g_payload);
     }
+    const auto t0 = std::chrono::steady_clock::now();
     for (const Cmd& c : local) Process(*g_r, c, local_payload.data());
+    g_r->busy_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                                 std::chrono::steady_clock::now() - t0).count());
     local.clear();
     local_payload.clear();
     MaybeReport(*g_r);
@@ -2302,6 +2527,9 @@ std::unique_ptr<Renderer> CreateRenderer() {
     s.indices = r->device->createBuffer(
         plume::RenderBufferDesc::UploadBuffer(kIndexRing, plume::RenderBufferFlag::INDEX));
     if (s.indices) s.indices_map = static_cast<uint8_t*>(s.indices->map());
+    s.vertices = r->device->createBuffer(
+        plume::RenderBufferDesc::UploadBuffer(kVertexRing, plume::RenderBufferFlag::VERTEX));
+    if (s.vertices) s.vertices_map = static_cast<uint8_t*>(s.vertices->map());
     if (!s.list || !s.fence || !s.queries || !s.consts_map || !s.consts_addr) {
       REXLOG_ERROR("AC6 VK: no se pudieron crear los recursos del renderer");
       Destroy(*r);
