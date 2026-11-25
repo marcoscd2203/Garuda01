@@ -388,6 +388,15 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
       DumpFailure(job, recompiler.out, errors);
     }
   }
+  // Destino de cada vfetch sin parchear: D3D puede reordenarlas al enlazar la declaración de vértices.
+  if (!job.pixel && t->ok) {
+    auto be = [&](size_t at) -> uint32_t {
+      return at + 4 <= job.blob.size() ? uint32_t(job.blob[at]) << 24 | uint32_t(job.blob[at + 1]) << 16 |
+                                             uint32_t(job.blob[at + 2]) << 8 | job.blob[at + 3] : 0;
+    };
+    const size_t code = size_t(be(4)) + be(be(24));
+    for (uint32_t a : t->fetches) t->fetch_dst.push_back(FetchDestination(be(code + a * 12), be(code + a * 12 + 4)));
+  }
   std::lock_guard lock(g_mutex);
   g_done[job.hash] = std::move(t);
 }

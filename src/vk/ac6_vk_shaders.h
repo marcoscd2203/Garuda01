@@ -28,6 +28,14 @@ struct TextureUse {
   uint32_t slot, dimension;
 };
 
+// Registro de destino y máscara (componentes que escribe) de una vfetch, de sus dos primeras palabras.
+inline uint32_t FetchDestination(uint32_t w0, uint32_t w1) {
+  uint32_t mask = 0;
+  for (uint32_t i = 0; i < 4; ++i)
+    if (((w1 >> (i * 3)) & 7) != 7) mask |= 1u << i;
+  return ((w0 >> 12) & 63) | (mask << 8);
+}
+
 struct Translated {
   uint64_t hash = 0;
   bool pixel = false;
@@ -37,6 +45,7 @@ struct Translated {
   std::vector<VertexInput> inputs;  // paso 12 (solo VS)
   std::vector<TextureUse> textures;  // paso 13
   std::vector<uint32_t> fetches;     // posición de cada vfetch, en el orden de g_VertexInfo
+  std::vector<uint32_t> fetch_dst;   // registro de destino | máscara << 8 de cada una (contenedor)
 };
 
 // Arranca los hilos de traducción y carga DXC (dxcompiler.dll junto al exe o del SDK de Vulkan).

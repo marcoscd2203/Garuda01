@@ -73,6 +73,8 @@ REXCVAR_DECLARE(bool, ac6_terrain_hd);
 REXCVAR_DECLARE(bool, ac6_widescreen);
 REXCVAR_DECLARE(bool, ac6_flare_drop_quad2);
 REXCVAR_DECLARE(std::string, ac6_screenshot_dir);
+REXCVAR_DEFINE_DOUBLE(ac6_vk_trace_at, 0.0, "AC6/Vulkan",
+                      "Segundo de la prueba en que se saca la traza de un cuadro (0: en vuelo)");
 REXCVAR_DEFINE_DOUBLE(ac6_vk_dump_seconds, 0.0, "AC6/Vulkan",
                       "Paso 17: cada cuántos segundos se vuelca a BMP la imagen del renderer propio "
                       "(junto a las capturas de ac6_screenshot_dir, como vk-t*.bmp; 0 = no)");
@@ -1339,7 +1341,8 @@ void RequestDump(Renderer& r, const Cmd& c) {
   const uint32_t bpp = plume::RenderFormatSize(res.format);
   if (bpp != 4 && bpp != 8) return;
   r.last_dump = t;
-  if (!r.trace_done && ac6::autotest::FlyingForCaptures() && t > 120) {
+  const double trace_at = REXCVAR_GET(ac6_vk_trace_at);
+  if (!r.trace_done && (trace_at > 0 ? t > trace_at : ac6::autotest::FlyingForCaptures() && t > 120)) {
     r.trace = true;  // el cuadro siguiente
     r.trace_done = true;
     r.trace_log.clear();
@@ -2632,6 +2635,67 @@ std::unique_ptr<plume::RenderPipeline> TakePrebuilt(uint64_t key) {
   return p;
 }
 
+// Pipelines de las pasadas extra de los escaladores (HUD aparte e identificadores de objetos): se crean en
+// un hilo y, hasta que están, esa pasada se salta. Crearlos al momento paraba el vuelo hasta 80 ms.
+struct AsyncPipelines {
+  struct Job {
+    uint64_t key;
+    std::array<uint64_t, kPipelineWords> kw;
+    plume::RenderShader *vs, *ps;
+  };
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::vector<Job> jobs;
+  std::unordered_set<uint64_t> asked;
+  std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> ready;
+  std::thread thread;
+  bool stop = false;
+};
+AsyncPipelines g_async_pipes;
+
+std::unique_ptr<plume::RenderPipeline> AsyncPipeline(plume::RenderDevice* device, plume::RenderPipelineLayout* layout,
+                                                     uint64_t key, const uint64_t* kw, plume::RenderShader* vs,
+                                                     plume::RenderShader* ps) {
+  AsyncPipelines& a = g_async_pipes;
+  std::lock_guard lock(a.mutex);
+  if (const auto it = a.ready.find(key); it != a.ready.end()) {
+    auto p = std::move(it->second);
+    a.ready.erase(it);
+    return p;
+  }
+  if (a.stop || !vs || !a.asked.insert(key).second) return nullptr;
+  AsyncPipelines::Job job{key, {}, vs, ps};
+  std::copy(kw, kw + kPipelineWords, job.kw.begin());
+  a.jobs.push_back(job);
+  if (!a.thread.joinable())
+    a.thread = std::thread([device, layout] {
+      AsyncPipelines& q = g_async_pipes;
+      std::unique_lock guard(q.mutex);
+      for (;;) {
+        q.cv.wait(guard, [&] { return q.stop || !q.jobs.empty(); });
+        if (q.stop) return;
+        const AsyncPipelines::Job j = q.jobs.front();
+        q.jobs.erase(q.jobs.begin());
+        guard.unlock();
+        auto p = BuildPipeline(device, layout, j.kw.data(), j.vs, j.ps);
+        guard.lock();
+        if (p) q.ready[j.key] = std::move(p);
+      }
+    });
+  a.cv.notify_one();
+  return nullptr;
+}
+
+void StopAsyncPipelines() {
+  {
+    std::lock_guard lock(g_async_pipes.mutex);
+    g_async_pipes.stop = true;
+  }
+  g_async_pipes.cv.notify_all();
+  if (g_async_pipes.thread.joinable()) g_async_pipes.thread.join();
+  g_async_pipes.ready.clear();
+}
+
 void RecordPipeline(uint64_t key, const uint64_t* kw) {
   std::lock_guard lock(g_pipes.mutex);
   if (!g_pipes.file || !g_pipes.known.insert(key).second) return;
@@ -2799,6 +2863,7 @@ void PrecacheAndExit() {
 }
 
 void StopPipelineStore() {
+  StopAsyncPipelines();
   g_pipes.stop = true;
   for (auto& t : g_pipes.threads) t.join();
   g_pipes.threads.clear();
@@ -3392,9 +3457,9 @@ void RecordDraw(Renderer& r, const Cmd& c) {
     auto& p2 = r.pipelines[k2];
     if (!p2) {
       if (save) p2 = TakePrebuilt(k2);
-      if (!p2) p2 = BuildPipeline(r.device.get(), r.layout.get(), kw, GetModule(r, *vs), pixel);
+      if (!p2) p2 = AsyncPipeline(r.device.get(), r.layout.get(), k2, kw, GetModule(r, *vs), pixel);
       if (save) RecordPipeline(k2, kw);
-      ++r.pipelines_created;
+      if (p2) ++r.pipelines_created;
     }
     return p2.get();
   };
@@ -3715,11 +3780,28 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
     }
     return G32(code + instr * 12 + w * 4);
   };
+  // D3D puede haber reordenado las vfetch (p. ej. la piel de las cinemáticas, con dos flujos de
+  // vértices): cada una se busca por el registro que escribe.
+  std::array<uint32_t, 32> placed{};
+  bool moved = false;
+  const size_t fetch_count = std::min(vs->fetches.size(), placed.size());
+  for (size_t k = 0; k < fetch_count; ++k) {
+    placed[k] = vs->fetches[k];
+    if (k >= vs->fetch_dst.size() || (vs->fetches[k] + 1) * 12 > code_size) continue;
+    auto dst = [&](uint32_t a) { return shaders::FetchDestination(word(a, 0), word(a, 1)); };
+    if (dst(placed[k]) == vs->fetch_dst[k]) continue;
+    for (uint32_t a : vs->fetches)
+      if ((a + 1) * 12 <= code_size && dst(a) == vs->fetch_dst[k]) {
+        placed[k] = a;
+        moved = true;
+        break;
+      }
+  }
   // Formato, signo, exponente y swizzle de cada vfetch (g_VertexInfo).
   std::array<uint32_t, 32> vertex_info{};
-  for (size_t k = 0; k < vs->fetches.size() && k < vertex_info.size(); ++k) {
-    if ((vs->fetches[k] + 1) * 12 > code_size) continue;
-    const uint32_t i1 = word(vs->fetches[k], 1);
+  for (size_t k = 0; k < fetch_count; ++k) {
+    if ((placed[k] + 1) * 12 > code_size) continue;
+    const uint32_t i1 = word(placed[k], 1);
     if (!((i1 >> 16) & 63)) continue;  // sin parchear: ceros
     vertex_info[k] = (i1 & 0xFFF) | (((i1 >> 16) & 63) << 12) | (((i1 >> 12) & 1) << 18) |
                      ((((i1 >> 13) & 1) ^ 1) << 19) | (((i1 >> 24) & 63) << 20);
@@ -3755,6 +3837,20 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
       return;
     }
     {
+      if (moved && in.location < fetch_count && placed[in.location] != in.instr) {
+        // La completa (ranura y zancada) es la última sin el bit de vfetch abreviada hasta ella.
+        in.instr = in.fetch_instr = placed[in.location];
+        if (word(in.instr, 1) >> 30 & 1) {
+          uint32_t full = 0;
+          bool found = false;
+          for (uint32_t a : vs->fetches)
+            if (a < in.instr && (!found || a > full) && (a + 1) * 12 <= code_size && !((word(a, 1) >> 30) & 1)) {
+              full = a;
+              found = true;
+            }
+          if (found) in.fetch_instr = full;
+        }
+      }
       // Palabras de la vfetch (ver VertexFetchInstruction en XenosRecomp/shader_code.h).
       const uint32_t f0 = word(in.fetch_instr, 0), f2 = word(in.fetch_instr, 2);
       const uint32_t i1 = word(in.instr, 1), i2 = word(in.instr, 2);
@@ -4387,14 +4483,19 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
       // limitado al rectángulo de origen si lo hay.
       if (c.flags & 0x300) {
         ++r.resolve_clears;
-        // En el tiling el rectángulo de origen es el del bloque: se borra la superficie entera
-        // (el Resolve llega una vez por bloque y cubre entre todos la superficie completa).
+        // En el tiling el Resolve llega una vez por bloque: la superficie entera se borra con el último.
+        // Antes, los bloques que faltan por resolver (cinemáticas de campaña) saldrían negros.
         Cmd clear = c;
+        bool last_block = true;  // un bloque que no es el último: no se borra todavía
+        if (r.tiling && c.rect_count == 1)
+          for (uint32_t i = 0; i + 1 < r.tile_count; ++i)
+            if (!std::memcmp(&c.rects[0], &r.tile_rects[i], sizeof(r.tile_rects[i]))) last_block = false;
         if (r.tiling) {
           const Image* src = (c.mask & 1) ? Lookup(r, c.keys[0]) : (c.mask & 0x10) ? Lookup(r, c.keys[4]) : nullptr;
-          if (src && r.alias_keys.count(src->key)) clear = AliasResolve(r, c, *src);
-          else clear.rect_count = 0;
+          if (src && r.alias_keys.count(src->key)) clear = AliasResolve(r, c, *src), last_block = true;
+          else if (last_block) clear.rect_count = 0;
         }
+        if (!last_block) break;
         if ((c.flags & 0x100) && (c.mask & 1))
           if (Image* img = Lookup(r, c.keys[0])) ClearImage(r, *img, clear, false, false);
         if ((c.flags & 0x200) && (c.mask & 0x10))
@@ -5070,6 +5171,16 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
   }
   shaders::Start();
   StartPipelineStore(*r);
+  // Subida de texturas: al entrar en escena llegan unos 140 MB de golpe; la memoria se reserva y se toca ya.
+  for (int i = 0; i < 9 && g_replaces; ++i) {
+    StagingChunk c;
+    c.size = 16ull << 20;
+    c.buffer = r->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(c.size));
+    c.map = c.buffer ? static_cast<uint8_t*>(c.buffer->map()) : nullptr;
+    if (!c.map) break;
+    std::memset(c.map, 0, c.size);
+    r->staging.push_back(std::move(c));
+  }
   // Pases propios listos antes de que hagan falta (los de transferencia, a la caché en disco).
   PrepareDepthPass(*r);
   std::thread([] {
@@ -5406,8 +5517,43 @@ void OnFrameEnd() {
 // ---------------------------------------------------------------------------------------------
 // Paso 7: ganchos restantes
 
+std::atomic<int64_t> g_wait_recorded_us{0};  // lo que esperó el juego al hilo de grabación
+
+// Tirones: si el hilo de render del juego estuvo calculando, esperando a la grabación o parado por otra cosa.
+void ReportSlowSwap() {
+  using Clock = std::chrono::steady_clock;
+  static Clock::time_point last;
+  static uint64_t last_cpu = 0, last_proc = 0;
+  static IO_COUNTERS last_io{};
+  IO_COUNTERS io{};
+  GetProcessIoCounters(GetCurrentProcess(), &io);
+  auto cpu_of = [](bool process) -> uint64_t {
+    FILETIME a, b, k, u;
+    if (!(process ? GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u)
+                  : GetThreadTimes(GetCurrentThread(), &a, &b, &k, &u))) return 0;
+    auto n = [](const FILETIME& f) { return (uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 10; };
+    return n(k) + n(u);
+  };
+  const auto now = Clock::now();
+  const uint64_t cpu = cpu_of(false), proc = cpu_of(true);
+  const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(now - last).count();
+  const int64_t waited = g_wait_recorded_us.exchange(0);
+  if (last != Clock::time_point{} && us > 50000 && us < 2000000)
+    REXLOG_WARN("AC6 VK cuadro lento: {:.1f} ms entre Swaps; el hilo de render del juego usó {:.1f} ms de CPU y esperó "
+                "{:.1f} ms a la grabación; proceso {:.1f} ms de CPU; {} órdenes en cola; disco: {} lecturas ({} KB), {} escrituras ({} KB), {} otras", us / 1000.0,
+                (cpu - last_cpu) / 1000.0, waited / 1000.0, (proc - last_proc) / 1000.0,
+                g_pushed.load() - g_processed.load(), io.ReadOperationCount - last_io.ReadOperationCount,
+                (io.ReadTransferCount - last_io.ReadTransferCount) >> 10, io.WriteOperationCount - last_io.WriteOperationCount,
+                (io.WriteTransferCount - last_io.WriteTransferCount) >> 10, io.OtherOperationCount - last_io.OtherOperationCount);
+  last_io = io;
+  last = now;
+  last_cpu = cpu;
+  last_proc = proc;
+}
+
 void OnSwap(uint32_t device, uint32_t front_buffer, const uint8_t* base) {
   if (!Active() || !device) return;
+  ReportSlowSwap();
   g_swap_seen.store(true, std::memory_order_relaxed);
   Cmd c{CmdType::kSwap};
   ReadBound(device, base, c);
@@ -5493,9 +5639,11 @@ void WaitRecorded() {
   const uint64_t target = g_pushed.load();
   if (g_processed.load() >= target) return;
   g_queue_cv.notify_one();
+  const auto t0 = std::chrono::steady_clock::now();
   std::unique_lock lock(g_done_mutex);
   g_done_cv.wait_for(lock, std::chrono::milliseconds(500),
                      [&] { return g_processed.load() >= target || !Active(); });
+  g_wait_recorded_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
 }
 
 }  // namespace ac6::vk
