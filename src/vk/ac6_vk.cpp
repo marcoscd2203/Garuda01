@@ -102,6 +102,8 @@ REXCVAR_DECLARE(bool, fullscreen);
 REXCVAR_DECLARE(std::string, present_effect);
 REXCVAR_DECLARE(std::string, ac6_fsr3_output);
 REXCVAR_DECLARE(int32_t, anisotropic_override);
+REXCVAR_DEFINE_BOOL(ac6_vk_pass_times, false, "AC6/Vulkan",
+                    "Diagnóstico: tiempo de GPU por pase y resolves que nadie lee, en el registro");
 REXCVAR_DEFINE_STRING(ac6_vk_capture, "", "AC6/Vulkan",
                       "Archivo de captura del renderer propio (vacío = sin captura; requiere modo sombra)");
 REXCVAR_DEFINE_DOUBLE(ac6_vk_capture_start, 60.0, "AC6/Vulkan",
@@ -133,6 +135,7 @@ extern bool (*ac6_replaces_gpu)();
 namespace ac6::vk {
 namespace {
 
+constexpr uint32_t kPassQueries = 256;
 constexpr uint32_t kEdramTiles = 2048;  // bloques de 80x16 muestras de 32 bits
 constexpr uint32_t kFrameSlots = 3;
 constexpr uint32_t kMaxImages = 512;
@@ -148,6 +151,13 @@ struct SurfKey {
   auto Tie() const { return std::tie(base, pitch, height, samples, format, depth); }
   bool operator<(const SurfKey& o) const { return Tie() < o.Tie(); }
   bool operator==(const SurfKey& o) const { return Tie() == o.Tie(); }
+};
+struct SurfKeyHash {
+  size_t operator()(const SurfKey& k) const {
+    const uint64_t a = uint64_t(k.base) | uint64_t(k.pitch) << 16 | uint64_t(k.height) << 32 | uint64_t(k.samples) << 48;
+    const uint64_t h = (a ^ ((uint64_t(k.format) << 1 | k.depth) * 0x9E3779B97F4A7C15ull)) * 0xC2B2AE3D27D4EB4Full;
+    return size_t(h ^ (h >> 29));
+  }
 };
 
 // kFrame: frontera de cuadro del SDK (salta ~2 veces por cuadro; solo cuenta si el juego aún no
@@ -371,6 +381,7 @@ struct FrameSlot {
   std::unique_ptr<plume::RenderCommandList> list;
   std::unique_ptr<plume::RenderCommandFence> fence;
   std::unique_ptr<plume::RenderQueryPool> queries;
+  std::vector<std::string> pass_names;  // ac6_vk_pass_times: pase que empieza en cada marca
   bool submitted = false;
   // Paso 11: anillo de constantes del cuadro (búfer de subida con dirección de dispositivo; los
   // shaders lo leen con vk::RawBufferLoad desde las constantes push).
@@ -405,6 +416,7 @@ struct DrawConstants {
 struct VertexBuffer {
   std::unique_ptr<plume::RenderBuffer> buffer;
   uint64_t hash = 0, checked_frame = ~0ull, used_frame = 0, sample = 0, changed_frame = 0;
+  bool recheck = false;  // el hilo comprobador vio un cambio
   uint32_t size = 0;
   // Contenido que difiere del búfer persistente: copia en el anillo del cuadro (sin crear búferes
   // de Vulkan por cada cambio).
@@ -469,7 +481,8 @@ struct GuestTexture {
   std::unique_ptr<plume::RenderTextureView> view;
   uint32_t descriptor = 0, dim = 0;  // dim: 0 2D, 1 3D, 2 cubo
   uint64_t hash = 0, checked_frame = ~0ull, used_frame = 0;
-  uint64_t sample = 0, changed_frame = 0;  // muestra rápida y último cuadro con cambios
+  uint64_t sample = 0, changed_frame = 0;
+  bool recheck = false;  // muestra rápida y último cuadro con cambios
   uint32_t base_address = 0, base_bytes = 0;
 };
 struct RetiredTexture {
@@ -479,7 +492,67 @@ struct RetiredTexture {
   uint64_t frame;
 };
 
+std::atomic<int64_t> g_gpu_wait_us{0};  // lo que esperó la grabación a la GPU (para los cuadros lentos)
 std::atomic<uint64_t> g_session_gpu_us{0}, g_session_gpu_samples{0}, g_session_busy_us{0};
+
+// Comprobación entera de lo estable en otro hilo (leer 20 MB por cuadro era lo más caro del draw): si
+// algo cambió, el cuadro siguiente lo mira entero en el acto.
+class Checker {
+ public:
+  struct Job {
+    uint64_t key;
+    const uint8_t *a, *b;  // b: mips (puede no haber)
+    uint32_t a_bytes, b_bytes;
+    uint64_t hash;
+    bool vertices;
+  };
+  void Push(const Job& j) {
+    if (jobs_.size() < 4096) jobs_.push_back(j);
+  }
+  // Al acabar el cuadro: entrega los trabajos y recoge lo que cambió.
+  template <class F>
+  void Frame(F&& changed) {
+    std::vector<Job> done;
+    {
+      std::lock_guard lock(mutex_);
+      done.swap(changed_);
+      if (queue_.size() < 4096) queue_.insert(queue_.end(), jobs_.begin(), jobs_.end());
+    }
+    jobs_.clear();
+    if (!thread_.joinable()) thread_ = std::jthread([this](std::stop_token st) { Run(st); });
+    ready_.notify_one();
+    for (const Job& j : done) changed(j);
+  }
+  static uint64_t Hash(const uint8_t* a, uint32_t an, const uint8_t* b, uint32_t bn) {
+    uint64_t h = an ? XXH3_64bits(a, an) : 0;
+    if (bn) h = XXH3_64bits_withSeed(b, bn, h);
+    return h;
+  }
+
+ private:
+  void Run(std::stop_token st) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    std::vector<Job> work;
+    while (!st.stop_requested()) {
+      {
+        std::unique_lock lock(mutex_);
+        ready_.wait(lock, st, [&] { return !queue_.empty(); });
+        work.swap(queue_);
+      }
+      for (const Job& j : work) {
+        if (st.stop_requested()) return;
+        if (Hash(j.a, j.a_bytes, j.b, j.b_bytes) == j.hash) continue;
+        std::lock_guard lock(mutex_);
+        changed_.push_back(j);
+      }
+      work.clear();
+    }
+  }
+  std::vector<Job> jobs_, queue_, changed_;
+  std::mutex mutex_;
+  std::condition_variable_any ready_;
+  std::jthread thread_;
+};
 
 struct Renderer {
   std::unique_ptr<plume::RenderInterface> iface;
@@ -491,7 +564,7 @@ struct Renderer {
   uint32_t slot = 0;
   bool recording = false;
 
-  std::map<SurfKey, uint32_t> index;
+  std::unordered_map<SurfKey, uint32_t, SurfKeyHash> index;
   std::set<std::array<uint32_t, 4>> jitter_seen;
   std::vector<std::unique_ptr<Image>> images;
   std::array<uint32_t, kEdramTiles> owner;
@@ -501,6 +574,9 @@ struct Renderer {
   // Contadores de la ventana de 5 s.
   uint64_t frames = 0, binds = 0, copies = 0, copies_saved = 0, color_clears = 0,
            depth_clears = 0, rect_clears = 0, resolves = 0, resolve_clears = 0;
+  std::map<std::string, std::pair<double, uint64_t>> pass_times;
+  std::map<std::string, uint64_t> unread;
+  uint64_t pass_frames = 0;  // resolves sobrescritos sin que nadie los leyera
   double gpu_ms_sum = 0, gpu_ms_max = 0;
   uint64_t gpu_samples = 0;
   bool report = true;  // informe cada 5 s (no en la reproducción)
@@ -540,6 +616,7 @@ struct Renderer {
   std::array<std::unique_ptr<plume::RenderTexture>, kTexDims> dummy;
   std::array<std::unique_ptr<plume::RenderTextureView>, kTexDims> dummy_view;
   std::unordered_map<uint64_t, GuestTexture> textures;
+  Checker checker;
   std::vector<RetiredTexture> retired_textures;
   bool dummies_ready = false;
   // Paso 14: pipelines y draws.
@@ -561,11 +638,11 @@ struct Renderer {
   // Alias del tiling: la misma EDRAM de un bloque vista sin MSAA (640x720 2x = 640x1440 1x). Se
   // amplía igual y su contenido se trae de la otra vista al usarla. El origen de cada bloque sale
   // del punto de destino (Resolve) o del turno del draw (uno por bloque).
-  std::set<SurfKey> alias_keys;
+  std::unordered_set<SurfKey, SurfKeyHash> alias_keys;
   std::map<std::pair<uint32_t, bool>, SurfKey> alias_latest;  // (base, profundidad) -> vista al día
   std::array<std::array<int32_t, 4>, kMaxClearRects> tile_rects{};
   uint32_t tile_count = 0, alias_draws = 0;
-  std::set<SurfKey> tiled_keys;  // claves ampliadas: no se modelan en la EDRAM
+  std::unordered_set<SurfKey, SurfKeyHash> tiled_keys;  // claves ampliadas: no se modelan en la EDRAM
   const plume::RenderFramebuffer* current_fb = nullptr;
   // Estado ya enlazado en la lista del cuadro (para no repetirlo en cada draw).
   bool sets_bound = false;
@@ -586,6 +663,7 @@ struct Renderer {
     uint32_t descriptor = 0, width = 0, height = 0, levels = 1;
     plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
     uint64_t used_frame = 0, checked_frame = 0, sample = 0;
+    uint32_t reads = 0, writes = 0;  // ac6_vk_pass_times
     uint32_t guest_base = 0, guest_bytes = 0;  // memoria del juego: si la CPU la reescribe, deja de valer
     std::unique_ptr<plume::RenderFramebuffer> framebuffer;  // solo los de profundidad (se dibujan)
     bool swap_rb = false;  // el resolve intercambia R y B (formato A8R8G8B8 de D3D)
@@ -714,6 +792,7 @@ struct Renderer {
   // Shaders ya traducidos por objeto (sin el mutex de shaders::FindObject en cada draw). Se vacía
   // cuando el juego crea un shader (la dirección del objeto puede reutilizarse).
   std::unordered_map<uint32_t, std::shared_ptr<const shaders::Translated>> shader_cache;
+  std::array<std::pair<uint32_t, const shaders::Translated*>, 256> shader_memo{};  // delante de shader_cache
   uint64_t rec_ns[6] = {};  // RecordDraw: preparación, clave+pipeline, destino, enlaces, draw, total sin dibujar
   uint64_t prof_tick = 0;
   bool lost = false;          // dispositivo perdido: no se graba nada más
@@ -1079,7 +1158,10 @@ std::string TransferHlsl(bool dms, bool sms, bool depth) {
 // Trae a `dst` los bloques `tiles` (relativos a su base) cuyo contenido escribió `src`, con la
 // disposición de muestras de la EDRAM: sirve entre MSAA, pitch y formatos de 32 bits distintos. El
 // stencil no se transfiere.
+void PassMark(Renderer& r, const std::string& name);
+bool PassTimes();
 bool TransferTiles(Renderer& r, Image& dst, Image& src, const std::vector<uint32_t>& tiles) {
+  if (PassTimes()) PassMark(r, "copia " + Describe(src.key) + " -> " + Describe(dst.key));
   auto& p = r.depth_pass;
   if (!PrepareDepthPass(r) || dst.index >= kMaxImages || src.index >= kMaxImages) return false;
   const uint32_t dk = TransferKind(dst.key), sk = TransferKind(src.key);
@@ -1189,10 +1271,22 @@ bool TransferTiles(Renderer& r, Image& dst, Image& src, const std::vector<uint32
 }
 
 // Espera a que termine el envío de una ranura y anota su tiempo de GPU.
+void PassMark(Renderer& r, const std::string& name) {
+  FrameSlot& s = r.slots[r.slot];
+  if (s.pass_names.size() + 2 >= kPassQueries || (!s.pass_names.empty() && s.pass_names.back() == name)) return;
+  s.list->writeTimestamp(s.queries.get(), uint32_t(2 + s.pass_names.size()));
+  s.pass_names.push_back(name);
+}
+bool PassTimes() {
+  static const bool on = REXCVAR_GET(ac6_vk_pass_times);
+  return on;
+}
+
 void Retire(Renderer& r, FrameSlot& s) {
   if (!s.submitted) return;
   const auto wait0 = std::chrono::steady_clock::now();
   r.queue->waitForCommandFence(s.fence.get());  // también la reinicia
+  g_gpu_wait_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - wait0).count();
   r.wait_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - wait0).count();
   if (const int32_t error = debug::DeviceError(); error && !r.lost) {
     r.lost = true;
@@ -1214,6 +1308,16 @@ void Retire(Renderer& r, FrameSlot& s) {
   }
   s.queries->queryResults();
   const uint64_t* ts = s.queries->getResults();  // en nanosegundos
+  if (!s.pass_names.empty()) {
+    ++r.pass_frames;
+    for (size_t i = 0; i < s.pass_names.size(); ++i) {
+      const uint64_t a = ts[2 + i], b = i + 1 < s.pass_names.size() ? ts[3 + i] : ts[1];
+      auto& p = r.pass_times[s.pass_names[i]];
+      if (b > a) p.first += double(b - a) * 1e-6;
+      ++p.second;
+    }
+    s.pass_names.clear();
+  }
   if (ts[1] >= ts[0]) {
     const double ms = double(ts[1] - ts[0]) * 1e-6;
     r.gpu_ms_sum += ms;
@@ -1454,7 +1558,8 @@ void BeginFrame(Renderer& r) {
   debug::BeginLabel(s.list.get(), fmt::format("AC6 cuadro {}", r.frame_number), 0x3070C0);
   r.crumbs.BeginSlot(r.slot, r.frame_number);
   r.crumbs.Begin(s.list.get(), r.slot, "cuadro");
-  s.list->resetQueryPool(s.queries.get(), 0, 2);
+  s.list->resetQueryPool(s.queries.get(), 0, PassTimes() ? kPassQueries : 2);
+  s.pass_names.clear();
   if (!r.dummies_ready && r.dummy[0]) {
     r.dummies_ready = true;
     for (auto& d : r.dummy)
@@ -1506,6 +1611,8 @@ void BeginFrame(Renderer& r) {
 void EndFrame(Renderer& r) {
   FrameSlot& s = r.slots[r.slot];
   s.list->setFramebuffer(nullptr);
+  if (PassTimes())
+    for (uint32_t i = uint32_t(2 + s.pass_names.size()); i < kPassQueries; ++i) s.list->writeTimestamp(s.queries.get(), i);
   s.list->writeTimestamp(s.queries.get(), 1);
   r.crumbs.End(s.list.get(), r.slot);
   debug::EndLabel(s.list.get());
@@ -1518,6 +1625,13 @@ void EndFrame(Renderer& r) {
   r.recording = false;
   r.slot = (r.slot + 1) % kFrameSlots;
   ++r.frames;
+  r.checker.Frame([&](const Checker::Job& j) {
+    if (j.vertices) {
+      if (const auto it = r.vertex_buffers.find(j.key); it != r.vertex_buffers.end()) it->second.recheck = true;
+    } else if (const auto it = r.textures.find(j.key); it != r.textures.end()) {
+      it->second.recheck = true;
+    }
+  });
   ++r.frame_number;
 }
 
@@ -1938,6 +2052,7 @@ void NoteGuest(Renderer& r, Renderer::Resolved& d, const rex::graphics::xenos::x
 // Resolve de la profundidad a la textura del juego (la muestra 0, como valor en R32_FLOAT; los
 // shaders de AC6 la leen como k_24_8 en .x).
 bool ResolveDepth(Renderer& r, const Cmd& c) {
+  if (PassTimes()) PassMark(r, "resolve Z " + Describe(c.keys[4]));
   if (!(c.mask & 0x10) || !PrepareDepthPass(r)) return false;
   Image* src = Lookup(r, c.keys[4]);
   if (!src || !src->texture || src->index >= kMaxImages) return false;
@@ -2061,6 +2176,12 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
   const uint32_t gw = std::max(fw >> level, 1u), gh = std::max(fh >> level, 1u);
   const uint32_t dw = std::max(tw >> level, 1u), dh = std::max(th >> level, 1u);
   const ResolveArea area = AreaOf(AliasResolve(r, c, *src), *src, gw, gh);
+  if (PassTimes()) {
+    PassMark(r, fmt::format("resolve {}", Describe(src->key)));
+    if (!d.reads && d.writes) ++r.unread[fmt::format("{:08X} {}x{} <- {}", base, fw, fh, Describe(src->key))];
+    d.reads = 0;
+    ++d.writes;
+  }
   if (area.w <= 0 || area.h <= 0) return;
   if (!d.texture || d.width != tw || d.height != th || d.format != src->format || d.levels < levels) {
     RetireResolved(r, d);
@@ -2273,6 +2394,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
       if (!break_resolve) {
       res->second.used_frame = r.frame_number;
       ++r.tex_from_resolve;
+      ++res->second.reads;
       r.tex_scaled = true;
       return ResolvedView(r, res->second, (f.dword_3 >> 1) & 0xFFF);
       }
@@ -2333,13 +2455,17 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   uint64_t sample = base_size ? SampleHash(guest, base_size) : 0;
   if (mip_size) sample ^= SampleHash(guest_mips, mip_size) * 0x9E3779B97F4A7C15ull;
   const bool stable = t.texture && r.frame_number - t.changed_frame > 60;
-  if (stable && ((key ^ r.frame_number) & (r.frame_number - t.changed_frame > 600 ? 15 : 7)) != 0 && sample == t.sample) {
+  if (stable && sample == t.sample && !t.recheck) {
+    if (((key ^ r.frame_number) & (r.frame_number - t.changed_frame > 600 ? 15 : 7)) == 0)
+      r.checker.Push({key, guest, guest_mips, base_size, mip_size, t.hash, false});
     ++r.tex_sampled;
     return t.descriptor;
   }
+  // La misma huella que usa la remasterización: así no se recorre dos veces una textura nueva.
   uint64_t hash = base_size ? XXH3_64bits(guest, base_size) : 0;
-  if (mip_size) hash ^= XXH3_64bits(guest_mips, mip_size) * 0x9E3779B97F4A7C15ull;
+  if (mip_size) hash = XXH3_64bits_withSeed(guest_mips, mip_size, hash);
   r.tex_hashed_bytes += base_size + mip_size;
+  t.recheck = false;
   t.sample = sample;
   if (t.texture && t.hash == hash) return t.descriptor;
   t.changed_frame = r.frame_number;
@@ -2357,8 +2483,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   std::shared_ptr<const remaster::Image> hd;
   uint64_t content = 0;
   if (dim == 0 && layers == 1 && (remaster::Active() || remaster::ReplaceActive() || remaster::DumpActive())) {
-    content = base_size ? XXH3_64bits(guest, base_size) : 0;
-    if (mip_size) content = XXH3_64bits_withSeed(guest_mips, mip_size, content);
+    content = hash;
     if (remaster::Active()) hd = remaster::Find(content, width, height, uint32_t(f.mip_max_level) + 1, uint32_t(f.format));
     if (hd && (DxgiOf(*vk_format) != hd->dxgi_format || hd->mips.size() != shape.levels)) {
       static std::unordered_set<uint64_t> s_bad;
@@ -2498,12 +2623,15 @@ void PrepareTextures(Renderer& r) {
 
 // Paso 14: valor de un registro de contexto de la instantánea (orden del anfitrión).
 uint32_t Reg(const Renderer& r, uint32_t reg) {
-  uint32_t pos = 0;
-  for (const native::RegBlock& b : native::kRegBlocks) {
-    if (reg >= b.first && reg < b.first + b.count) return r.state[kStateRegs + pos + (reg - b.first)];
-    pos += b.count;
-  }
-  return 0;
+  static constexpr auto kPos = [] {
+    std::array<uint16_t, 0x400> t{};
+    uint16_t pos = uint16_t(kStateRegs);
+    for (const native::RegBlock& b : native::kRegBlocks)
+      for (uint32_t i = 0; i < b.count; ++i) t[b.first - 0x2000 + i] = pos++;
+    return t;
+  }();
+  const uint16_t at = reg - 0x2000 < kPos.size() ? kPos[reg - 0x2000] : 0;  // 0: no está en la instantánea
+  return at ? r.state[at] : 0;
 }
 float RegF(const Renderer& r, uint32_t reg) { return std::bit_cast<float>(Reg(r, reg)); }
 
@@ -2905,7 +3033,12 @@ void StopPipelineStore() {
 // Paso 14: graba el draw (tras los pasos 11-13). Primero lo más sencillo: RT0 y profundidad.
 // Puntero válido mientras no se vacíe la caché (hasta la próxima orden kShader).
 const shaders::Translated* FindShader(Renderer& r, uint32_t object) {
-  if (const auto it = r.shader_cache.find(object); it != r.shader_cache.end()) return it->second.get();
+  auto& memo = r.shader_memo[(object >> 4) & 255];
+  if (memo.first == object && memo.second) return memo.second;
+  if (const auto it = r.shader_cache.find(object); it != r.shader_cache.end()) {
+    memo = {object, it->second.get()};
+    return memo.second;
+  }
   // Sin motor emulado de respaldo, esperar a la traducción (una vez) es mejor que no dibujar.
   auto t = shaders::FindObject(object, g_replaces ? 1000 : 0);
   if (!t) return nullptr;  // las aún sin traducir se vuelven a pedir
@@ -3195,32 +3328,58 @@ void RecordDraw(Renderer& r, const Cmd& c) {
     const uint8_t* src = g_memory->physical_membase() + r.draw_index_guest;
     const bool restart = (Reg(r, 0x2205) >> 21) & 1;
     const uint32_t reset = Reg(r, 0x2103) & (r.draw_index_32 ? 0xFFFFFFu : 0xFFFFu);
-    static std::vector<uint32_t> out, range;
-    out.clear();
-    range.clear();
-    auto flush = [&] {
-      static constexpr uint8_t kHd[24] = {0, 3, 4, 0, 4, 1, 1, 4, 5, 1, 5, 2, 3, 6, 7, 3, 7, 4, 4, 7, 8, 4, 8, 5};
-      if (range.size() == 10)
-        for (const uint8_t k : kHd) out.push_back(range[k]);
-      else
-        for (size_t k = 2; k < range.size(); ++k) out.insert(out.end(), {range[0], range[k - 1], range[k]});
-      range.clear();
-    };
-    for (uint32_t i = 0; i < c.b; ++i) {
-      const uint32_t v = r.draw_index_32 ? rex::memory::load_and_swap<uint32_t>(src + i * 4) & 0xFFFFFFu
-                                         : rex::memory::load_and_swap<uint16_t>(src + i * 2);
-      if (restart && v == reset) flush();
-      else range.push_back(v);
-    }
-    flush();
-    if (out.empty() || !fs.indices_map || at + out.size() * 4 > kIndexRing) {
+    if (!c.b || !fs.indices_map || at + uint64_t(c.b) * 12 > kIndexRing) {  // abanico: menos de 3 por índice
       ++r.index_overflows;
       return;
     }
-    std::memcpy(fs.indices_map + at, out.data(), out.size() * 4);
-    fs.indices_used = at + uint32_t(out.size()) * 4;
+    auto* out = reinterpret_cast<uint32_t*>(fs.indices_map + at);  // memoria de subida: solo escribir, y seguido
+    uint32_t written = 0;
+    auto expand = [&](auto get) {
+      static constexpr uint8_t kHd[24] = {0, 3, 4, 0, 4, 1, 1, 4, 5, 1, 5, 2, 3, 6, 7, 3, 7, 4, 4, 7, 8, 4, 8, 5};
+      uint32_t run[16], n = 0, first = 0, previous = 0;
+      bool opened = false;  // más de 10: se escribe como abanico
+      auto fan = [&](uint32_t v) {
+        const uint32_t t[3] = {first, previous, v};
+        std::memcpy(out + written, t, sizeof(t));
+        written += 3;
+        previous = v;
+      };
+      auto open = [&] {
+        first = run[0];
+        previous = run[1];
+        for (uint32_t k = 2; k < n; ++k) fan(run[k]);
+      };
+      auto flush = [&] {
+        if (!opened && n == 10) {
+          uint32_t t[24];
+          for (uint32_t k = 0; k < 24; ++k) t[k] = run[kHd[k]];
+          std::memcpy(out + written, t, sizeof(t));
+          written += 24;
+        } else if (!opened && n > 2) {
+          open();
+        }
+        n = 0;
+        opened = false;
+      };
+      for (uint32_t i = 0; i < c.b; ++i) {
+        const uint32_t v = get(i);
+        if (restart && v == reset) {
+          flush();
+        } else if (opened) {
+          fan(v);
+        } else {
+          run[n++] = v;
+          if (n == 11) open(), opened = true;
+        }
+      }
+      flush();
+    };
+    if (r.draw_index_32) expand([&](uint32_t i) { return rex::memory::load_and_swap<uint32_t>(src + i * 4) & 0xFFFFFFu; });
+    else expand([&](uint32_t i) { return uint32_t(rex::memory::load_and_swap<uint16_t>(src + i * 2)); });
+    if (!written) return;
+    fs.indices_used = at + written * 4;
     quad_index_offset = at;
-    quad_index_count = uint32_t(out.size());
+    quad_index_count = written;
   }
   uint32_t rect_vertices = 0;
   if (prim == 8) {
@@ -3367,6 +3526,7 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   // Solo si cambia: en plume, setFramebuffer cierra el render pass (los borrados lo anotan en
   // current_fb, y las barreras y copias lo cierran sin cambiar el destino).
   if (r.current_fb != fb.get()) {
+    if (PassTimes()) PassMark(r, "draw " + Describe((color ? color : depth)->key) + (color && depth ? " +Z" : ""));
     list.setFramebuffer(fb.get());
     r.current_fb = fb.get();
   }
@@ -3705,8 +3865,9 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
   uint64_t sample = 0;
   if (region > (32u << 10)) {
     sample = SampleHash(guest, region);
-    if (vb.buffer && !grew && vb.sample == sample && r.frame_number - vb.changed_frame > 120 &&
-        ((key ^ (key >> 12) ^ r.frame_number) & 3) != 0) {
+    if (vb.buffer && !grew && !vb.recheck && vb.sample == sample && r.frame_number - vb.changed_frame > 120) {
+      if (((key ^ (key >> 12) ^ r.frame_number) & 3) == 0)
+        r.checker.Push({key, guest, nullptr, region, 0, vb.hash, true});
       vb.checked_frame = r.frame_number;
       return {vb.buffer.get(), offset, size};
     }
@@ -3714,6 +3875,7 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
   const auto t0 = std::chrono::steady_clock::now();
   const uint64_t hash = XXH3_64bits(guest, region);
   vb.sample = sample;
+  vb.recheck = false;
   if (hash != vb.hash) vb.changed_frame = r.frame_number;
   r.vb_hash_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
                                std::chrono::steady_clock::now() - t0).count());
@@ -4188,6 +4350,7 @@ void FlushHud(Renderer& r) {
     r.hud.pending.clear();
     return;
   }
+  if (PassTimes()) PassMark(r, "interfaz aparte");
   r.List().setFramebuffer(r.hud.fb.get());
   ReplayPending(r, r.hud.pending, r.hud.fb.get());
 }
@@ -4201,6 +4364,7 @@ void FlushIds(Renderer& r) {
                 plume::RenderTextureBarrier(o.color.get(), plume::RenderTextureLayout::COLOR_WRITE));
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(o.depth.get(), plume::RenderTextureLayout::DEPTH_WRITE));
+  if (PassTimes()) PassMark(r, "objetos");
   list.setFramebuffer(o.fb.get());
   list.clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
   list.clearDepthStencil(true, false, 0.0f, 0);
@@ -4208,6 +4372,7 @@ void FlushIds(Renderer& r) {
 }
 
 void PrepareFsr(Renderer& r, uint32_t front, uint32_t width, uint32_t height) {
+  if (PassTimes()) PassMark(r, "preparar FSR");
   FlushHud(r);
   FlushIds(r);
   r.fsr.wanted = g_replaces && rex::graphics::ac6fsr::Active();
@@ -4663,6 +4828,7 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
     case CmdType::kShader:
       ++(c.flags ? r.ps_created : r.vs_created);
       r.shader_cache.clear();
+      r.shader_memo.fill({});
       break;
     case CmdType::kInlineQuads:
       ++r.inline_quads;
@@ -4747,6 +4913,18 @@ void MaybeReport(Renderer& r) {
       r.inline_vertices = 0;
   r.frames = r.binds = r.copies = r.copies_saved = r.color_clears = r.depth_clears =
       r.rect_clears = r.resolves = r.resolve_clears = r.gpu_samples = 0;
+  if (PassTimes() && r.pass_frames) {
+    const double frames = double(r.pass_frames);
+    r.pass_frames = 0;
+    std::vector<std::pair<double, std::string>> top;
+    for (const auto& [name, t] : r.pass_times)
+      top.emplace_back(t.first / frames, fmt::format("{} x{:.1f}", name, double(t.second) / frames));
+    std::sort(top.rbegin(), top.rend());
+    for (size_t i = 0; i < std::min<size_t>(top.size(), 24); ++i) REXLOG_WARN("AC6 VK pase {:.3f} ms {}", top[i].first, top[i].second);
+    for (const auto& [name, n] : r.unread) REXLOG_WARN("AC6 VK sin leer {:.2f} por cuadro {}", double(n) / frames, name);
+    r.pass_times.clear();
+    r.unread.clear();
+  }
   r.gpu_ms_sum = r.gpu_ms_max = 0;
   r.state_draws = r.indexed_draws = r.draw_primitives = r.const_uploads = 0;
   r.draws_without_consts = r.draws_no_shader = r.const_bytes = r.shared_uploads = r.ring_overflows = 0;
@@ -5213,7 +5391,7 @@ std::unique_ptr<Renderer> CreateRenderer() {
   for (FrameSlot& s : r->slots) {
     s.list = r->queue->createCommandList();
     s.fence = r->device->createCommandFence();
-    s.queries = r->device->createQueryPool(2);
+    s.queries = r->device->createQueryPool(PassTimes() ? kPassQueries : 2);
     s.consts = r->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(
         kConstRing, plume::RenderBufferFlag::DEVICE_ADDRESSABLE));
     if (s.consts) {
@@ -5645,11 +5823,11 @@ void ReportSlowSwap() {
   const auto now = Clock::now();
   const uint64_t cpu = cpu_of(false), proc = cpu_of(true);
   const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(now - last).count();
-  const int64_t waited = g_wait_recorded_us.exchange(0);
+  const int64_t waited = g_wait_recorded_us.exchange(0), gpu_waited = g_gpu_wait_us.exchange(0);
   if (last != Clock::time_point{} && us > 50000 && us < 2000000)
     REXLOG_WARN("AC6 VK cuadro lento: {:.1f} ms entre Swaps; el hilo de render del juego usó {:.1f} ms de CPU y esperó "
-                "{:.1f} ms a la grabación; proceso {:.1f} ms de CPU; {} órdenes en cola; disco: {} lecturas ({} KB), {} escrituras ({} KB), {} otras", us / 1000.0,
-                (cpu - last_cpu) / 1000.0, waited / 1000.0, (proc - last_proc) / 1000.0,
+                "{:.1f} ms a la grabación; la grabación esperó {:.1f} ms a la GPU; proceso {:.1f} ms de CPU; {} órdenes en cola; disco: {} lecturas ({} KB), {} escrituras ({} KB), {} otras", us / 1000.0,
+                (cpu - last_cpu) / 1000.0, waited / 1000.0, gpu_waited / 1000.0, (proc - last_proc) / 1000.0,
                 g_pushed.load() - g_processed.load(), io.ReadOperationCount - last_io.ReadOperationCount,
                 (io.ReadTransferCount - last_io.ReadTransferCount) >> 10, io.WriteOperationCount - last_io.WriteOperationCount,
                 (io.WriteTransferCount - last_io.WriteTransferCount) >> 10, io.OtherOperationCount - last_io.OtherOperationCount);
