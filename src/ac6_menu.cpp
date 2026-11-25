@@ -15,6 +15,7 @@
 #include "ac6_quick.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
@@ -29,6 +30,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -163,7 +165,7 @@ const ScaleOption kScales[] = {
     {3.0, {"3x · 3840x2160 (4K)", "3x · 3840x2160 (4K)"}},
     {4.0, {"4x · 5120x2880", "4x · 5120x2880"}}};
 
-enum Page { kPantalla, kGraficos, kRendimiento, kJuego, kMods, kControles, kAudio, kSistema };
+enum Page { kPantalla, kGraficos, kRendimiento, kJuego, kMods, kControles, kSistema };
 struct PageInfo {
   Tr name;
   Tr desc;
@@ -177,10 +179,9 @@ const PageInfo kPages[] = {
       "Resolution, upscaling, textures, effects and fixes."}},
     {{"Rendimiento", "Performance"},
      {"Medición en directo y ajustes de CPU y GPU.", "Live measurement and CPU/GPU settings."}},
-    {{"Juego", "Game"}, {"Idioma del juego y del menú.", "Game and menu language."}},
+    {{"Juego", "Game"}, {"Idioma, sonido, inicio y guardado rápido.", "Language, sound, startup and quick save."}},
     {{"Mods", "Mods"}, {"HUD, misiles y munición.", "HUD, missiles and ammo."}},
     {{"Controles", "Controls"}, {"Mando, teclado y ratón.", "Gamepad, keyboard and mouse."}},
-    {{"Audio", "Audio"}, {"Sonido del juego.", "Game sound."}},
     {{"Sistema", "System"},
      {"Reinicio, valores por defecto y atajos.", "Restart, defaults and shortcuts."}},
 };
@@ -260,10 +261,10 @@ const std::vector<Item>& Items() {
        {"on", {"Activado", "On"}},
        {"boost", {"Activado + Boost", "On + Boost"}}});
     c("ac6_frame_generation", {"Generación de cuadros (AMD FSR 3)", "Frame generation (AMD FSR 3)"},
-      {"En vuelo, crea un cuadro intermedio entre cada dos del juego, con FSR 3.1.6, DLSS o XeSS. Añade algo de "
-       "retraso al mando; mejor con 60 FPS o más y un monitor de al menos el doble de Hz.",
-       "In flight, creates a frame between every two game frames, with FSR 3.1.6, DLSS or XeSS. Adds some input "
-       "lag; best with 60+ FPS and a monitor at least twice as fast."},
+      {"En vuelo, crea un cuadro entre cada dos del juego (con FSR 3.1.6, DLSS o XeSS). Necesita un monitor con "
+       "el doble de Hz que los FPS del juego (si no, se pausa sola). Añade retraso al mando.",
+       "In flight, creates a frame between every two game frames (with FSR 3.1.6, DLSS or XeSS). Needs a display "
+       "with twice the game's FPS (otherwise it pauses itself). Adds input lag."},
       {{"false", {"Desactivada", "Off"}}, {"true", {"Activada", "On"}}});
     c("present_sync", {"Sincronización vertical", "Vertical sync"},
       {"Desactivada: mínima latencia, puede haber tearing sin G-Sync/FreeSync. Mailbox: sin "
@@ -311,14 +312,10 @@ const std::vector<Item>& Items() {
                   "GPU cost."},
                  Kind::kScale, true});
     c("present_effect", {"Escalado", "Upscaling"},
-      {"Cómo se lleva la imagen a tu pantalla. CAS realza la nitidez; FSR 1.0 reescala con "
-       "bordes nítidos; FSR 3.1.6 es temporal (combina cuadros): si la resolución interna ya es la "
-       "de la pantalla, hace de antialiasing. DLSS (RTX) y XeSS también son temporales; NIS es "
-       "espacial. Lanczos conserva detalle al ampliar o reducir.",
-       "How the image reaches your screen. CAS sharpens; FSR 1.0 upscales with crisp edges; "
-       "FSR 3.1.6 is temporal (combines frames): when the internal resolution already matches the "
-       "screen it acts as antialiasing. DLSS (RTX) and XeSS are temporal too; NIS is spatial. "
-       "Lanczos keeps detail when enlarging or shrinking."},
+      {"Cómo se lleva la imagen a tu pantalla. Los temporales (FSR 3.1.6, DLSS, XeSS) combinan "
+       "cuadros: bordes más limpios y la interfaz nítida. Los demás son espaciales, más ligeros.",
+       "How the image reaches your screen. Temporal ones (FSR 3.1.6, DLSS, XeSS) combine frames: "
+       "cleaner edges and a crisp interface. The rest are spatial and lighter."},
       {{"bilinear", {"Bilineal (suave)", "Bilinear (soft)"}},
        {"lanczos", {"Lanczos", "Lanczos"}},
        {"cas", {"AMD CAS", "AMD CAS"}},
@@ -424,6 +421,9 @@ const std::vector<Item>& Items() {
       true);
     b("ac6_fix_trails", {"Estelas", "Trails"},
       {"Corrige las estelas de misiles y aviones.", "Fixes missile and aircraft trails."}, true);
+    b("ac6_fix_flare_flicker", {"Parpadeo de luces", "Light flicker"},
+      {"Las luces y destellos se atenúan al taparse en vez de encenderse y apagarse. Al reiniciar.",
+       "Lights and flares fade when covered instead of switching on and off. After restart."}, true);
     b("ac6_flare_drop_quad2", {"Destellos", "Flares"},
       {"Corrige los destellos de luz duplicados.", "Fixes duplicated light flares."}, true);
 
@@ -543,8 +543,10 @@ const std::vector<Item>& Items() {
                                         {"1", {"Horizontal", "Horizontal"}},
                                         {"2", {"Vertical", "Vertical"}},
                                         {"3", {"Ambos", "Both"}}};
-    c("ac6_pad_invert_left", {"Invertir stick izquierdo", "Invert left stick"}, {"", ""}, invert);
-    c("ac6_pad_invert_right", {"Invertir stick derecho", "Invert right stick"}, {"", ""}, invert);
+    c("ac6_pad_invert_left", {"Invertir stick izquierdo", "Invert left stick"},
+      {"Cambia el sentido en que responde el avión.", "Flips how the aircraft responds."}, invert);
+    c("ac6_pad_invert_right", {"Invertir stick derecho", "Invert right stick"},
+      {"Cambia el sentido en que gira la cámara.", "Flips how the camera turns."}, invert);
     sec(kControles, {"TECLADO Y RATÓN", "KEYBOARD AND MOUSE"});
     b("ac6_kbm_enabled", {"Teclado y ratón", "Keyboard and mouse"},
       {"Activa los controles de teclado y ratón (las teclas se editan en ac6_input.toml o en "
@@ -571,7 +573,7 @@ const std::vector<Item>& Items() {
       Kind::kDouble, 0.0, 30.0, "%.0f s");
 
     // ------------------------------------------------ Audio
-    sec(kAudio, {"SONIDO", "SOUND"});
+    sec(kJuego, {"SONIDO", "SOUND"});
     b("audio_mute", {"Silenciar", "Mute"},
       {"Silencia todo el sonido del juego.", "Mutes all game sound."});
     return v;
@@ -713,29 +715,79 @@ void ApplyOption(const Item& it, int i) {
   Save();
 }
 
+// Los mismos perfiles que «Configurar AC6» (Profiles de Config.cs).
 struct Preset {
   Tr name;
   Tr desc;
+  Tr help;
+  const char* effect;
+  const char* quality;
+  double scale;
+  bool terrain, fullfx, remaster;
+  const char* aniso;
+  double lod;
 };
 const Preset kPresets[] = {
-    {{"Consola", "Console"}, {"1x · bilineal", "1x · bilinear"}},
-    {{"Rendimiento", "Performance"}, {"1x · FSR 1.0 · AF 4x", "1x · FSR 1.0 · AF 4x"}},
-    {{"Temporal", "Temporal"}, {"1x · FSR 3.1.6 · AF 16x", "1x · FSR 3.1.6 · AF 16x"}},
-    {{"Mejorado", "Enhanced"}, {"2x · CAS · AF 16x · HD", "2x · CAS · AF 16x · HD"}},
+    {{"Consola", "Console"}, {"720p · original", "720p · original"},
+     {"La imagen de la Xbox 360, sin mejoras. La que menos consume.",
+      "The Xbox 360 image, no enhancements. Uses the least power."},
+     "bilinear", "manual", 1.0, false, false, false, "-1", 1.0},
+    {{"Rendimiento", "Performance"}, {"FSR 3 · 1/2 · AF 4x", "FSR 3 · 1/2 · AF 4x"},
+     {"Para equipos modestos o portátiles: se dibuja a la mitad de la pantalla y FSR la amplía.",
+      "For modest PCs or handhelds: renders at half the screen size and FSR enlarges it."},
+     "fsr3", "performance", 1.0, false, false, false, "2", 1.0},
+    {{"Equilibrado", "Balanced"}, {"FSR 3 · 1/1,5 · HD", "FSR 3 · 1/1.5 · HD"},
+     {"Buena imagen con una GPU media: terreno HD y FSR en calidad.",
+      "Good image on a mid-range GPU: HD terrain and FSR quality."},
+     "fsr3", "quality", 1.0, true, false, false, "4", 1.0},
+    {{"Calidad", "Quality"}, {"Nativa · HD · AF 16x", "Native · HD · AF 16x"},
+     {"A la resolución de tu pantalla, con todo el detalle y antialiasing temporal.",
+      "At your screen's resolution, with full detail and temporal antialiasing."},
+     "fsr3", "native", 1.0, true, true, true, "5", 1.5},
+    {{"Ultra", "Ultra"}, {"4K · detalle máximo", "4K · max detail"},
+     {"Se dibuja a 4K y se reduce a tu pantalla, con más distancia. Solo GPU potentes.",
+      "Renders at 4K and shrinks it to your screen, with longer distance. Powerful GPUs only."},
+     "lanczos", "manual", 3.0, true, true, true, "5", 2.0},
 };
 
 void ApplyPreset(int preset) {
-  // 0 Consola, 1 Rendimiento, 2 Temporal (FSR 3.1.6), 3 Mejorado
-  SetScale(preset == 3 ? 2.0 : 1.0);
-  Set("ac6_upscale_quality", "manual");
-  const char* effects[] = {"bilinear", "fsr", "fsr3", "cas"};
-  const char* aniso[] = {"-1", "3", "5", "5"};
-  Set("present_effect", effects[preset]);
-  Set("anisotropic_override", aniso[preset]);
-  Set("ac6_fullres_effects", preset >= 2 ? "true" : "false");
-  Set("ac6_terrain_hd", preset >= 2 ? "true" : "false");
+  const Preset& p = kPresets[preset];
+  SetScale(p.scale);
+  Set("ac6_upscale_quality", p.quality);
+  Set("present_effect", p.effect);
+  Set("anisotropic_override", p.aniso);
+  Set("ac6_fullres_effects", p.fullfx ? "true" : "false");
+  Set("ac6_terrain_hd", p.terrain ? "true" : "false");
+  Set("ac6_remaster", p.remaster ? "true" : "false");
+  Set("ac6_lod_scale", std::to_string(p.lod));
   Save();
 }
+
+bool PresetActive(const Preset& p) {
+  if (Get("present_effect") != p.effect || Get("ac6_upscale_quality") != p.quality) return false;
+  if (std::strcmp(p.quality, "manual") == 0) {
+    const double vk = GetNum("ac6_vk_scale");
+    if (std::fabs((vk > 0 ? vk : GetNum("draw_resolution_scale_x")) - p.scale) > 1e-3) return false;
+  }
+  return Get("anisotropic_override") == p.aniso && GetBool("ac6_fullres_effects") == p.fullfx &&
+         GetBool("ac6_terrain_hd") == p.terrain && GetBool("ac6_remaster") == p.remaster &&
+         std::fabs(GetNum("ac6_lod_scale") - p.lod) < 1e-3;
+}
+
+// Ajustes que casi nadie necesita tocar: plegados bajo «Opciones avanzadas».
+bool Advanced(const Item& it) {
+  static const std::set<std::string> names = {
+      "show_build_stamp", "ac6_dynamic_vblank", "ac6_cutscene_clamp", "vsync",
+      "d3d12_allow_variable_refresh_rate_and_tearing", "d3d12_max_frame_latency",
+      "ac6_widescreen_cinematics", "present_letterbox", "ac6_texture_swaps_enabled",
+      "ac6_texture_swaps_replace_enabled", "ac6_effect_mode_fix", "present_dither",
+      "ac6_fix_scaling", "ac6_fix_deswizzle", "ac6_fix_dof", "ac6_fix_water_line",
+      "ac6_fix_trails", "ac6_fix_flare_flicker", "ac6_flare_drop_quad2", "ac6_frame_handoff_order", "ac6_crash_guards",
+      "ac6_quick_slots_max", "ac6_pad_trigger_deadzone", "ac6_kbm_padless", "ac6_end_quits",
+      "ac6_pad_quit_combo", "ac6_escape_quits", "ac6_cursor_hide_seconds"};
+  return it.cvar && names.count(it.cvar);
+}
+bool g_show_advanced = false;
 
 void Restart() {
 #if defined(_WIN32)
@@ -1114,14 +1166,26 @@ void DrawPresets() {
   const int n = int(std::size(kPresets));
   const float sp = 8 * g_s;
   const float w = (avail - sp * (n - 1)) / n;
+  const char* help = nullptr;
   for (int p = 0; p < n; ++p) {
     if (p) ImGui::SameLine(0, sp);
     ImGui::PushID(p);
-    std::string label = std::string(L(kPresets[p].name)) + "\n" + L(kPresets[p].desc);
-    if (ImGui::Button(label.c_str(), ImVec2(w, 64 * g_s))) ApplyPreset(p);
+    const bool active = PresetActive(kPresets[p]);
+    const std::string label = std::string(L(kPresets[p].name)) + "\n" + L(kPresets[p].desc);
+    if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.38f));
+    {
+      FontScope f(16.5f * g_s);
+      if (ImGui::Button(label.c_str(), ImVec2(w, 64 * g_s))) ApplyPreset(p);
+    }
+    if (active) ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused() || (active && !help)) help = L(kPresets[p].help);
     ImGui::PopID();
   }
-  ImGui::Dummy(ImVec2(0, 4 * g_s));
+  if (!help)
+    help = L("Personalizado. Elige un perfil para ajustar de una vez la resolución, el escalado y el detalle.",
+             "Custom. Pick a preset to set resolution, upscaling and detail at once.");
+  FontScope f(16.5f * g_s);
+  ImGui::TextColored(kTextDim, "%s", help);
 }
 
 void FeedGamepad(ImGuiIO& io) {
@@ -1453,16 +1517,33 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
         if (g_page == kSistema) {
           DrawSystem();
         } else {
-          const char* last_section = nullptr;
-          bool any = false;
-          for (const Item& it : Items()) {
-            if (it.page != g_page || !Visible(it)) continue;
-            if (!last_section || std::strcmp(last_section, it.section.es) != 0) {
-              SectionTitle(L(it.section));
-              last_section = it.section.es;
+          bool any = false, has_advanced = false;
+          const auto draw = [&](bool advanced) {
+            const char* last_section = nullptr;
+            for (const Item& it : Items()) {
+              if (it.page != g_page || !Visible(it)) continue;
+              if (Advanced(it) != advanced) {
+                has_advanced |= !advanced;
+                continue;
+              }
+              if (!last_section || std::strcmp(last_section, it.section.es) != 0) {
+                SectionTitle(L(it.section));
+                last_section = it.section.es;
+              }
+              DrawItem(it);
+              any = true;
             }
-            DrawItem(it);
-            any = true;
+          };
+          draw(false);
+          if (has_advanced) {
+            ImGui::Dummy(ImVec2(0, 6 * g_s));
+            const ImVec2 ap = ImGui::GetCursorScreenPos();
+            if (ImGui::Button(L("      Opciones avanzadas###adv", "      Advanced options###adv")))
+              g_show_advanced = !g_show_advanced;
+            ImGui::RenderArrow(ImGui::GetWindowDrawList(),
+                               ImVec2(ap.x + 10 * g_s, ap.y + ImGui::GetStyle().FramePadding.y), Col(kText),
+                               g_show_advanced ? ImGuiDir_Down : ImGuiDir_Right);
+            if (g_show_advanced) draw(true);
           }
           if (any) {
             ImGui::Dummy(ImVec2(0, 6 * g_s));

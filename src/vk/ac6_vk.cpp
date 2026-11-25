@@ -76,6 +76,8 @@ REXCVAR_DECLARE(std::string, ac6_screenshot_dir);
 REXCVAR_DEFINE_DOUBLE(ac6_vk_dump_seconds, 0.0, "AC6/Vulkan",
                       "Paso 17: cada cuántos segundos se vuelca a BMP la imagen del renderer propio "
                       "(junto a las capturas de ac6_screenshot_dir, como vk-t*.bmp; 0 = no)");
+REXCVAR_DEFINE_STRING(ac6_vk_exposure_log, "", "AC6/Vulkan", "Depuración: CSV con las luminancias 1x1 de cada cuadro");
+REXCVAR_DEFINE_BOOL(ac6_vk_vram_vertices, true, "AC6/Vulkan", "Vértices estáticos en la memoria de la tarjeta (necesita Resizable BAR)");
 REXCVAR_DEFINE_BOOL(ac6_vk_pm4_consts, false, "AC6/Vulkan",
                     "Lee las constantes ALU que D3D y el juego escriben con SET_CONSTANT en el búfer de comandos");
 REXCVAR_DEFINE_BOOL(ac6_vk_draws, true, "AC6/Vulkan",
@@ -113,6 +115,9 @@ REXCVAR_DEFINE_INT32(ac6_vk_replay_loops, 1, "AC6/Vulkan",
 
 namespace plume {
 std::unique_ptr<RenderInterface> CreateVulkanInterface();
+bool ac6HasResizableBar(RenderDevice* device);
+void ac6LoadPipelineCache(RenderDevice* device, const void* data, size_t size);
+std::vector<uint8_t> ac6SavePipelineCache(RenderDevice* device, bool destroy);
 }
 
 namespace rex::graphics {
@@ -375,6 +380,9 @@ struct FrameSlot {
   std::unique_ptr<plume::RenderBuffer> vertices;
   uint8_t* vertices_map = nullptr;
   uint32_t vertices_used = 0;
+  // Depuración: luminancias 1x1 resueltas en el cuadro (ac6_vk_exposure_log).
+  std::unique_ptr<plume::RenderBuffer> lum;
+  std::vector<uint32_t> lum_base;
 };
 
 // Paso 11: bloques por draw. VS c0-c255 (4096 B), PS c0-c223 (3584 B; XenosRecomp no pasa de
@@ -390,7 +398,7 @@ struct DrawConstants {
 // cuadros por (dirección, tamaño) y se comprueba su contenido con XXH3 una vez por cuadro.
 struct VertexBuffer {
   std::unique_ptr<plume::RenderBuffer> buffer;
-  uint64_t hash = 0, checked_frame = ~0ull, used_frame = 0;
+  uint64_t hash = 0, checked_frame = ~0ull, used_frame = 0, sample = 0, changed_frame = 0;
   uint32_t size = 0;
   // Contenido que difiere del búfer persistente: copia en el anillo del cuadro (sin crear búferes
   // de Vulkan por cada cambio).
@@ -414,6 +422,12 @@ struct VertexBuffer {
 struct RetiredBuffer {
   std::unique_ptr<plume::RenderBuffer> buffer;
   uint64_t frame;
+};
+// Subida de texturas: trozos persistentes ya mapeados que se reutilizan cuando la GPU acaba con ellos.
+struct StagingChunk {
+  std::unique_ptr<plume::RenderBuffer> buffer;
+  uint8_t* map = nullptr;
+  uint64_t size = 0, used = 0, frame = 0;
 };
 // Descripción de vértices del draw actual (la usará el paso 14).
 struct VertexBinding {
@@ -462,6 +476,7 @@ struct RetiredTexture {
 struct Renderer {
   std::unique_ptr<plume::RenderInterface> iface;
   std::unique_ptr<plume::RenderDevice> device;
+  bool gpu_upload = false;  // Resizable BAR: vértices persistentes en la memoria de la tarjeta
   std::unique_ptr<plume::RenderCommandQueue> queue;
   plume::RenderFormat d24s8 = plume::RenderFormat::D24_UNORM_S8_UINT;
   std::array<FrameSlot, kFrameSlots> slots;
@@ -469,6 +484,7 @@ struct Renderer {
   bool recording = false;
 
   std::map<SurfKey, uint32_t> index;
+  std::set<std::array<uint32_t, 4>> jitter_seen;
   std::vector<std::unique_ptr<Image>> images;
   std::array<uint32_t, kEdramTiles> owner;
   uint64_t image_bytes = 0;
@@ -506,6 +522,8 @@ struct Renderer {
   // Paso 12: vértices e índices.
   std::unordered_map<uint64_t, VertexBuffer> vertex_buffers;
   std::vector<RetiredBuffer> retired;
+  std::vector<StagingChunk> staging;
+  int64_t wait_us = 0, retire_us = 0;  // espera de la valla y destrucción de lo retirado
   std::unique_ptr<plume::RenderBuffer> zero_vertices;  // 64 B a cero: vfetch sin parchear (formato 0)
   uint64_t unpatched_inputs = 0;
   // Paso 13: texturas.
@@ -1028,6 +1046,12 @@ float4 main(float4 pos : SV_Position
 }
 )";
 
+std::string TransferHlsl(bool dms, bool sms, bool depth) {
+  return fmt::format("#define DST_MS {}\n#define SRC_MS {}\n#define DST_DEPTH {}\n", int(dms),
+                                               int(sms), int(depth)) + kTransferHlsl;
+}
+
+
 // Trae a `dst` los bloques `tiles` (relativos a su base) cuyo contenido escribió `src`, con la
 // disposición de muestras de la EDRAM: sirve entre MSAA, pitch y formatos de 32 bits distintos. El
 // stencil no se transfiere.
@@ -1057,8 +1081,7 @@ bool TransferTiles(Renderer& r, Image& dst, Image& src, const std::vector<uint32
     if (!ps) {
       std::vector<uint32_t> spirv;
       std::string errors;
-      const std::string src_text = fmt::format("#define DST_MS {}\n#define SRC_MS {}\n#define DST_DEPTH {}\n", int(dms),
-                                               int(sms), int(dst.key.depth)) + kTransferHlsl;
+      const std::string src_text = TransferHlsl(dms, sms, dst.key.depth);
       if (!shaders::CompileHlsl(src_text, true, spirv, errors)) {
         REXLOG_ERROR("AC6 VK transferencia: no compila el shader: {}", errors);
         return false;
@@ -1144,11 +1167,26 @@ bool TransferTiles(Renderer& r, Image& dst, Image& src, const std::vector<uint32
 // Espera a que termine el envío de una ranura y anota su tiempo de GPU.
 void Retire(Renderer& r, FrameSlot& s) {
   if (!s.submitted) return;
+  const auto wait0 = std::chrono::steady_clock::now();
   r.queue->waitForCommandFence(s.fence.get());  // también la reinicia
+  r.wait_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - wait0).count();
   if (const int32_t error = debug::DeviceError(); error && !r.lost) {
     r.lost = true;
     REXLOG_ERROR("AC6 VK: error {} del dispositivo (¿perdido?); el renderer propio se detiene. {}",
                  error, r.crumbs.Report());
+  }
+  if (!s.lum_base.empty() && s.lum) {
+    static FILE* f = std::fopen(REXCVAR_GET(ac6_vk_exposure_log).c_str(), "w");
+    if (const auto* v = static_cast<const float*>(s.lum->map())) {
+      if (f) {
+        std::fprintf(f, "%.3f", std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
+        for (size_t i = 0; i < s.lum_base.size(); ++i) std::fprintf(f, ",%08X=%g", s.lum_base[i], v[64 * i]);
+        std::fputc(10, f);
+        std::fflush(f);
+      }
+      s.lum->unmap();
+    }
+    s.lum_base.clear();
   }
   s.queries->queryResults();
   const uint64_t* ts = s.queries->getResults();  // en nanosegundos
@@ -1340,6 +1378,48 @@ void RequestDump(Renderer& r, const Cmd& c) {
   r.dumps.push_back(std::move(d));
 }
 
+// Liberar memoria de la tarjeta puede tardar cientos de ms: en un hilo aparte.
+struct Trash {
+  struct Item {
+    std::unique_ptr<plume::RenderBuffer> buffer;
+    std::unique_ptr<plume::RenderTexture> texture;
+    std::unique_ptr<plume::RenderTextureView> view;  // se destruye antes que la textura
+  };
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::vector<Item> items;
+  std::thread thread;
+  bool stop = false;
+  void Add(Item&& item) {
+    std::lock_guard lock(mutex);
+    items.push_back(std::move(item));
+    if (!thread.joinable()) thread = std::thread([this] { Run(); });
+    cv.notify_one();
+  }
+  void Run() {
+    std::unique_lock lock(mutex);
+    while (!stop) {
+      cv.wait(lock, [this] { return stop || !items.empty(); });
+      std::vector<Item> now = std::move(items);
+      items.clear();
+      lock.unlock();
+      now.clear();
+      lock.lock();
+    }
+  }
+  void Stop() {
+    {
+      std::lock_guard lock(mutex);
+      stop = true;
+    }
+    cv.notify_one();
+    if (thread.joinable()) thread.join();
+    items.clear();
+    stop = false;
+  }
+};
+Trash g_trash;
+
 void BeginFrame(Renderer& r) {
   FrameSlot& s = r.slots[r.slot];
   Retire(r, s);
@@ -1365,8 +1445,20 @@ void BeginFrame(Renderer& r) {
   r.current_ib = nullptr;
   r.current_viewport.fill(-1.0f);
   r.current_scissor.fill(-1);
+  // Trozos de subida sin uso en 10 s (la carga de una misión pide muchos): fuera, uno por cuadro.
+  for (size_t i = 0; i < r.staging.size(); ++i)
+    if (r.staging[i].frame + 600 < r.frame_number) {
+      g_trash.Add({std::move(r.staging[i].buffer)});
+      r.staging.erase(r.staging.begin() + i);
+      break;
+    }
+  const auto retire0 = std::chrono::steady_clock::now();
   // Búferes retirados cuyo cuadro ya terminó (Retire acaba de esperar a esta ranura).
-  std::erase_if(r.retired, [&](const RetiredBuffer& b) { return b.frame + kFrameSlots <= r.frame_number; });
+  std::erase_if(r.retired, [&](RetiredBuffer& b) {
+    if (b.frame + kFrameSlots > r.frame_number) return false;
+    g_trash.Add({std::move(b.buffer)});
+    return true;
+  });
   std::erase_if(r.retired_framebuffers, [&](const auto& f) { return f.second + kFrameSlots <= r.frame_number; });
   std::erase_if(r.dumps, [&](Renderer::Dump& d) {
     if (d.frame + kFrameSlots > r.frame_number) return false;
@@ -1376,8 +1468,10 @@ void BeginFrame(Renderer& r) {
   std::erase_if(r.retired_textures, [&](RetiredTexture& t) {
     if (t.frame + kFrameSlots > r.frame_number) return false;
     if (t.descriptor) r.free_descriptors[t.dim].push_back(t.descriptor);
+    g_trash.Add({nullptr, std::move(t.texture), std::move(t.view)});
     return true;
   });
+  r.retire_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - retire0).count();
   r.alu_dirty = r.shared_dirty = true;  // el anillo es por cuadro: el primer draw sube todo
   r.recording = true;
 }
@@ -1893,6 +1987,12 @@ bool ResolveDepth(Renderer& r, const Cmd& c) {
 
 // Paso 15: Resolve de RT0 a la textura del juego `dest` (objeto D3DTexture: la constante de fetch
 // está en +0x1C, tras D3DResource y MipFlush). Copia la imagen entera en la GPU.
+// Texels de `n` del juego a escala `sc` que un dibujo a tamaño completo llega a cubrir: un píxel se
+// dibuja si su centro queda dentro, así que el empate (1 x 1,5) se redondea hacia abajo. Redondeando
+// hacia arriba, la luminancia 1x1 de la exposición era de 2x2 con tres píxeles de basura de la EDRAM, y
+// la imagen se oscurecía o aclaraba de golpe.
+uint32_t ScaledTexels(double n, double sc) { return uint32_t(std::max(1.0, std::ceil(n * sc - 0.5))); }
+
 void ResolveToTexture(Renderer& r, const Cmd& c) {
   if (!c.a || !g_memory || !r.sets[0]) return;
   if ((c.flags & 7) == 4) {  // origen: profundidad
@@ -1927,7 +2027,7 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
   d.used_frame = r.frame_number;
   const uint32_t fw = f.size_2d.width + 1, fh = f.size_2d.height + 1;
   const double sc = Scale();
-  const uint32_t tw = std::max(1u, uint32_t(std::lround(fw * sc))), th = std::max(1u, uint32_t(std::lround(fh * sc)));
+  const uint32_t tw = ScaledTexels(fw, sc), th = ScaledTexels(fh, sc);
   const uint32_t max_levels = uint32_t(std::bit_width(std::max(tw, th)));
   const uint32_t levels = std::min<uint32_t>(f.mip_address ? uint32_t(f.mip_max_level) + 1 : 1, max_levels);
   if (level >= std::max(levels, d.levels)) return;
@@ -1960,8 +2060,8 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
   if (msaa && level) return;  // sin niveles con MSAA (AC6 no los usa)
   const int32_t sx0 = int32_t(std::lround(area.sx * sc)), sy0 = int32_t(std::lround(area.sy * sc));
   const int32_t dx0 = int32_t(std::lround(area.dx * sc)), dy0 = int32_t(std::lround(area.dy * sc));
-  const int32_t w = std::min({int32_t(std::lround(area.w * sc)), int32_t(src->width) - sx0, int32_t(dw) - dx0});
-  const int32_t h = std::min({int32_t(std::lround(area.h * sc)), int32_t(src->height) - sy0, int32_t(dh) - dy0});
+  const int32_t w = std::min({int32_t(ScaledTexels(area.w, sc)), int32_t(src->width) - sx0, int32_t(dw) - dx0});
+  const int32_t h = std::min({int32_t(ScaledTexels(area.h, sc)), int32_t(src->height) - sy0, int32_t(dh) - dy0});
   if (w <= 0 || h <= 0) return;
   Transition(r, *src, msaa ? plume::RenderTextureLayout::RESOLVE_SOURCE : plume::RenderTextureLayout::COPY_SOURCE);
   list.barriers(plume::RenderBarrierStage::COPY,
@@ -1975,6 +2075,18 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
     list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(d.texture.get(), level),
                            plume::RenderTextureCopyLocation::Subresource(src->texture.get()), uint32_t(dx0),
                            uint32_t(dy0), 0, &box);
+  }
+  if (fw == 1 && fh == 1 && d.format == plume::RenderFormat::R32_FLOAT && !REXCVAR_GET(ac6_vk_exposure_log).empty()) {
+    FrameSlot& fs = r.slots[r.slot];
+    if (!fs.lum) fs.lum = r.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(64 * 4 * 8));
+    if (fs.lum && fs.lum_base.size() < 8) {
+      list.barriers(plume::RenderBarrierStage::COPY,
+                    plume::RenderTextureBarrier(d.texture.get(), plume::RenderTextureLayout::COPY_SOURCE));
+      const plume::RenderBox one(0, 0, 1, 1);
+      list.copyTextureRegion(plume::RenderTextureCopyLocation::PlacedFootprint(fs.lum.get(), d.format, 1, 1, 1, 64, 256 * fs.lum_base.size()),
+                             plume::RenderTextureCopyLocation::Subresource(d.texture.get()), 0, 0, 0, &one);
+      fs.lum_base.push_back(base);
+    }
   }
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(d.texture.get(), plume::RenderTextureLayout::SHADER_READ));
@@ -2073,6 +2185,36 @@ uint32_t DxgiOf(plume::RenderFormat f) {
   }
 }
 
+// Sitio de `bytes` en un trozo de subida vigente este cuadro; puntero válido solo hasta la próxima llamada.
+std::pair<StagingChunk*, uint64_t> AllocStaging(Renderer& r, uint64_t bytes) {
+  constexpr uint64_t kChunk = 16ull << 20;
+  StagingChunk* best = nullptr;
+  for (StagingChunk& c : r.staging) {
+    if (c.frame != r.frame_number) {
+      if (c.frame + kFrameSlots > r.frame_number || c.size < bytes) continue;
+      if (!best || (best->frame != r.frame_number && c.size < best->size)) best = &c;
+    } else if (((c.used + 255) & ~255ull) + bytes <= c.size) {
+      best = &c;
+      break;
+    }
+  }
+  if (!best) {
+    StagingChunk c;
+    c.size = std::max(kChunk, bytes);
+    c.buffer = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(c.size));
+    c.map = c.buffer ? static_cast<uint8_t*>(c.buffer->map()) : nullptr;
+    if (!c.map) return {nullptr, 0};
+    r.staging.push_back(std::move(c));
+    best = &r.staging.back();
+  } else if (best->frame != r.frame_number) {
+    best->used = 0;
+  }
+  best->frame = r.frame_number;
+  const uint64_t at = (best->used + 255) & ~255ull;
+  best->used = at + bytes;
+  return {best, at};
+}
+
 // Paso 13: textura de una constante de fetch (cacheada por su descripción y comprobada con XXH3
 // una vez por cuadro). Devuelve el índice de descriptor (0: textura negra).
 uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t dim) {
@@ -2161,7 +2303,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   uint64_t sample = base_size ? SampleHash(guest, base_size) : 0;
   if (mip_size) sample ^= SampleHash(guest_mips, mip_size) * 0x9E3779B97F4A7C15ull;
   const bool stable = t.texture && r.frame_number - t.changed_frame > 60;
-  if (stable && ((key ^ r.frame_number) & 7) != 0 && sample == t.sample) {
+  if (stable && ((key ^ r.frame_number) & (r.frame_number - t.changed_frame > 600 ? 15 : 7)) != 0 && sample == t.sample) {
     ++r.tex_sampled;
     return t.descriptor;
   }
@@ -2212,8 +2354,8 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     bytes += slice * layers * std::max(shape.depth >> l, 1u);
     bytes = (bytes + 15) & ~15ull;
   }
-  auto staging = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(bytes));
-  uint8_t* map = staging ? static_cast<uint8_t*>(staging->map()) : nullptr;
+  const auto [staging, staging_at] = AllocStaging(r, bytes);
+  uint8_t* map = staging ? staging->map + staging_at : nullptr;
   if (!map) {
     ++r.tex_bad;
     return 0;
@@ -2243,7 +2385,6 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     const size_t from = size_t(a) << 20, to = std::min(size_t(b) << 20, size_t(bytes));
     std::memcpy(map + from, r.untile_scratch.data() + from, to - from);
   });
-  staging->unmap();
   auto desc = dim == 1 ? plume::RenderTextureDesc::Texture3D(width, height, shape.depth, shape.levels, *vk_format)
                        : plume::RenderTextureDesc::Texture2D(out_width, out_height, shape.levels, *vk_format);
   desc.arraySize = layers;
@@ -2270,12 +2411,11 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     for (uint32_t layer = 0; layer < layers; ++layer)
       list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(t.texture.get(), l, layer),
                              plume::RenderTextureCopyLocation::PlacedFootprint(
-                                 staging.get(), *vk_format, lw, lh, ld, bw * info->block_width,
-                                 offsets[l] + uint64_t(layer) * bw * bh * bpb));
+                                 staging->buffer.get(), *vk_format, lw, lh, ld, bw * info->block_width,
+                                 staging_at + offsets[l] + uint64_t(layer) * bw * bh * bpb));
   }
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::SHADER_READ));
-  r.retired.push_back({std::move(staging), r.frame_number});
   t.dim = dim;
   t.descriptor = r.free_descriptors[dim].back();
   r.free_descriptors[dim].pop_back();
@@ -2473,6 +2613,7 @@ struct PipelineStore {
   std::vector<std::array<uint64_t, kPipelineWords>> pending;
   std::unordered_map<uint64_t, std::unique_ptr<plume::RenderShader>> modules;
   std::vector<std::thread> threads;
+  std::atomic<bool> saved{false};
   std::atomic<bool> stop{false};
   std::atomic<uint32_t> built{0}, used{0}, busy{0};
   FILE* file = nullptr;
@@ -2498,6 +2639,7 @@ void RecordPipeline(uint64_t key, const uint64_t* kw) {
   std::fflush(g_pipes.file);
 }
 
+void SavePipelineCache(plume::RenderDevice* device, bool destroy);
 void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* layout) {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
   auto module = [&](const shaders::Translated& t) -> plume::RenderShader* {
@@ -2511,10 +2653,13 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
   while (!g_pipes.stop) {
     std::array<uint64_t, kPipelineWords> kw{};
     std::shared_ptr<const shaders::Translated> vs, ps;
-    bool found = false;
+    bool found = false, save = false;
     {
       std::lock_guard lock(g_pipes.mutex);
-      if (g_pipes.pending.empty()) return;
+      if (g_pipes.pending.empty()) {
+        save = g_pipes.built.load() && !g_pipes.saved.exchange(true);
+        if (!save) return;
+      }
       for (size_t i = 0; i < g_pipes.pending.size(); ++i) {
         const auto& c = g_pipes.pending[i];
         vs = shaders::Find(c[0]);
@@ -2526,6 +2671,10 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
         found = true;
         break;
       }
+    }
+    if (save) {
+      SavePipelineCache(device, false);
+      return;
     }
     if (!found) {
       // Shaders que el juego aún no ha creado: cada 2 s, durante 10 minutos.
@@ -2546,6 +2695,49 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
     std::lock_guard lock(g_pipes.mutex);
     if (p && !g_pipes.taken.count(key)) g_pipes.ready.emplace(key, std::move(p));
   }
+}
+
+// Caché de pipelines del controlador (binario ya compilado para esta tarjeta): los pipelines de
+// sesiones anteriores se crean casi al instante.
+std::filesystem::path DriverCacheFile() {
+  auto path = shaders::PipelineCacheFile();
+  return path.empty() ? path : path.replace_filename("vk-driver.bin");
+}
+
+void LoadPipelineCache(Renderer& r) {
+  std::vector<uint8_t> data;
+  const auto path = DriverCacheFile();
+  if (FILE* f = path.empty() ? nullptr : _wfopen(path.c_str(), L"rb")) {
+    _fseeki64(f, 0, SEEK_END);
+    const int64_t size = _ftelli64(f);
+    std::rewind(f);
+    if (size > 0 && size < (int64_t(512) << 20)) {
+      data.resize(size_t(size));
+      if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
+    }
+    std::fclose(f);
+  }
+  plume::ac6LoadPipelineCache(r.device.get(), data.data(), data.size());
+  REXLOG_WARN("AC6 VK: caché de pipelines del controlador: {} KB; vértices en VRAM: {}", data.size() >> 10, r.gpu_upload ? "sí" : "no");
+}
+
+std::mutex g_driver_cache_mutex;
+void SavePipelineCache(plume::RenderDevice* device, bool destroy) {
+  std::lock_guard lock(g_driver_cache_mutex);
+  const auto data = plume::ac6SavePipelineCache(device, destroy);
+  const auto path = DriverCacheFile();
+  if (data.empty() || path.empty()) return;
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+  // A un archivo aparte y renombrar: un cierre a medias no deja la caché rota.
+  auto temp = path;
+  temp += ".tmp";
+  FILE* f = _wfopen(temp.c_str(), L"wb");
+  if (!f) return;
+  const bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
+  std::fclose(f);
+  if (ok) std::filesystem::rename(temp, path, ec);
+  else std::filesystem::remove(temp, ec);
 }
 
 void StartPipelineStore(Renderer& r) {
@@ -2599,6 +2791,7 @@ void PrecacheAndExit() {
     std::lock_guard lock(g_pipes.mutex);
     left = g_pipes.pending.size();
   }
+  if (g_r) SavePipelineCache(g_r->device.get(), false);
   REXLOG_WARN("AC6 precarga Vulkan: {} shaders, {} pipelines creados, {} sin shader; se cierra el juego", last,
               g_pipes.built.load(), left);
   rex::ShutdownLogging();
@@ -3096,9 +3289,20 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   std::array<float, 6> vp = {(xo + ax - xs + hp) * k, (yo + ay + ys + hp) * k, 2 * xs * k, -2 * ys * k,
                                    std::clamp(zo, 0.0f, 1.0f), std::clamp(zo + zs, 0.0f, 1.0f)};
   // FSR 3.1: desplazamiento subpíxel de los draws de escena.
+  // Solo las vistas de la cámara (1280x720 o su mitad, en proporción): con los mapas de sombras, los
+  // reflejos o el entorno desplazados, la luz temblaba de un cuadro a otro.
   if (r.jitter_on && prim != 8 && (depth_control & 2) && !((Reg(r, 0x2204) >> 16) & 1)) {
-    vp[0] += r.jitter_x;
-    vp[1] += r.jitter_y;
+    const float share = float(target.width) / float(1280 * scale);
+    const float view = std::abs(vp[2]) / std::max(1.0f, std::abs(vp[3]));
+    const bool camera = (share > 0.49f && share < 1.01f) && target.height * 1.7f < target.width * 1.01f &&
+                        std::abs(view - 16.0f / 9.0f) < 0.02f;
+    if (camera) {
+      vp[0] += r.jitter_x * share;
+      vp[1] += r.jitter_y * share;
+    }
+    if (r.jitter_seen.size() < 64 && r.jitter_seen.insert({target.width, target.height, uint32_t(vp[2]), uint32_t(std::abs(vp[3]))}).second)
+      REXLOG_WARN("AC6 VK jitter: superficie {} ({}x{}), ventana {:.0f}x{:.0f}: {}", Describe(target.key), target.width,
+                  target.height, vp[2], vp[3], camera ? "escena" : "sin desplazar");
   }
   // Pantalla ancha: las ventanas 2D (radar, recuadros) se recolocan como la interfaz.
   float shrink = 1.0f, shrink_center = 0.0f;
@@ -3392,8 +3596,20 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
   // los grandes, una vez por cuadro).
   if (vb.buffer && !grew && vb.checked_frame == r.frame_number && region > (64u << 10))
     return {vb.buffer.get(), offset, size};
+  // Grandes y estables desde hace 2 s: entero uno de cada 4 cuadros; los demás, 3 trozos de 1 KB.
+  uint64_t sample = 0;
+  if (region > (32u << 10)) {
+    sample = SampleHash(guest, region);
+    if (vb.buffer && !grew && vb.sample == sample && r.frame_number - vb.changed_frame > 120 &&
+        ((key ^ (key >> 12) ^ r.frame_number) & 3) != 0) {
+      vb.checked_frame = r.frame_number;
+      return {vb.buffer.get(), offset, size};
+    }
+  }
   const auto t0 = std::chrono::steady_clock::now();
   const uint64_t hash = XXH3_64bits(guest, region);
+  vb.sample = sample;
+  if (hash != vb.hash) vb.changed_frame = r.frame_number;
   r.vb_hash_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
                                std::chrono::steady_clock::now() - t0).count());
   r.vb_hashed_bytes += region;
@@ -3417,7 +3633,18 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
     }
   }
   if (vb.buffer) r.retired.push_back({std::move(vb.buffer), r.frame_number});
-  vb.buffer = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(region, plume::RenderBufferFlag::VERTEX | plume::RenderBufferFlag::DEVICE_ADDRESSABLE));
+  {
+    auto desc = plume::RenderBufferDesc::UploadBuffer(region, plume::RenderBufferFlag::VERTEX | plume::RenderBufferFlag::DEVICE_ADDRESSABLE);
+    // Con Resizable BAR, en la memoria de la tarjeta: la GPU los lee en cada draw sin cruzar el PCIe.
+    if (r.gpu_upload) {
+      desc.heapType = plume::RenderHeapType::GPU_UPLOAD;
+      vb.buffer = r.device->createBuffer(desc);
+      if (vb.buffer && !vb.buffer->map()) vb.buffer.reset();
+      else if (vb.buffer) vb.buffer->unmap();
+      desc.heapType = plume::RenderHeapType::UPLOAD;
+    }
+    if (!vb.buffer) vb.buffer = r.device->createBuffer(desc);
+  }
   if (!vb.buffer) return {};
   auto* dst = static_cast<uint8_t*>(vb.buffer->map());
   if (!dst) return {};
@@ -3864,6 +4091,7 @@ void RecordFsrDraw(Renderer& r, const Cmd& c) {
   }
 }
 
+constexpr uint64_t kEyeAdaptPs = 0x3BB77DFC9EF51EABull;  // luminancia adaptada: lerp(anterior, actual, k)
 // Arreglos del juego que el motor D3D12 hace en el procesador de órdenes: cambian la instantánea.
 void ApplyGameFixes(Renderer& r, Cmd& c) {
   r.terrain_hd = r.trail_mask = false;
@@ -3874,6 +4102,15 @@ void ApplyGameFixes(Renderer& r, Cmd& c) {
   if (g_replaces && rex::graphics::ac6fsr::Active()) RecordFsrDraw(r, c);
   if (ph == kCompositorPs && g_replaces) ac6::NotifyWorldCompositorDraw();
   if (c.a == 1 && ph == kTrailPs) r.trail_mask = true;
+  if (ph == kEyeAdaptPs && r.have_consts) {
+    // k es proporcional al tiempo del cuadro: tras un tirón pasaba de 1 y la exposición se pasaba de
+    // largo (imagen casi negra unos cuadros).
+    uint32_t& k = r.consts[1024 + 104 * 4];
+    if (std::bit_cast<float>(k) > 0.4f) {
+      k = std::bit_cast<uint32_t>(0.4f);
+      r.alu_dirty = true;
+    }
+  }
   r.marker_quads = false;
   if (REXCVAR_GET(ac6_widescreen) && g_replaces) {
     // Pantalla ancha: la interfaz 2D se encoge en X (la ventana la estira de vuelta).
@@ -4352,6 +4589,7 @@ void ThreadMain() {
     // Lotes lentos (tirones): qué orden los retuvo y qué se creó.
     const uint64_t tex0 = g_r->tex_created, up0 = g_r->tex_uploaded_bytes, pipe0 = g_r->pipelines_created,
                    pus0 = g_r->pipeline_us;
+    const int64_t wait0 = g_r->wait_us, ret0 = g_r->retire_us;
     int64_t worst_us = 0, worst_at = 0;
     CmdType worst = CmdType::kSwap;
     auto before = t0;
@@ -4371,11 +4609,11 @@ void ThreadMain() {
       }
       REXLOG_WARN("AC6 VK pipelines: {} precreados, {} usados, {} en espera", g_pipes.built.load(), g_pipes.used.load(), left);
       REXLOG_WARN("AC6 VK lote lento: {} ms, {} órdenes; la peor {} ms (tipo {}, n.º {}); texturas {} ({:.1f} MB), "
-                  "pipelines {} ({:.1f} ms)",
+                  "pipelines {} ({:.1f} ms); espera GPU {:.1f} ms, retirar {:.1f} ms",
                   std::chrono::duration_cast<std::chrono::milliseconds>(before - t0).count(), local.size(),
                   worst_us / 1000.0, int(worst), worst_at, g_r->tex_created - tex0,
                   (g_r->tex_uploaded_bytes - up0) / 1048576.0, g_r->pipelines_created - pipe0,
-                  (g_r->pipeline_us - pus0) / 1000.0);
+                  (g_r->pipeline_us - pus0) / 1000.0, (g_r->wait_us - wait0) / 1000.0, (g_r->retire_us - ret0) / 1000.0);
     }
     { std::lock_guard lock(g_done_mutex); }
     g_done_cv.notify_all();
@@ -4390,6 +4628,7 @@ void ThreadMain() {
 void Destroy(Renderer& r) {
   StopPipelineStore();
   if (r.queue) WaitIdle(r);
+  g_trash.Stop();
   if (r.device) present::Shutdown(r.device.get());
   r.crumbs.Shutdown();
   r.images.clear();
@@ -4408,6 +4647,7 @@ void Destroy(Renderer& r) {
   r.layout.reset();
   r.vertex_buffers.clear();
   r.retired.clear();
+  r.staging.clear();
   r.zero_vertices.reset();
   r.textures.clear();
   r.retired_textures.clear();
@@ -4706,7 +4946,11 @@ std::unique_ptr<Renderer> CreateRenderer() {
   debug::Configure();  // validación y RenderDoc: antes de crear la instancia
   r->iface = plume::CreateVulkanInterface();
   if (r->iface) r->device = r->iface->createDevice();
-  if (r->device) r->queue = r->device->createCommandQueue(plume::RenderCommandListType::DIRECT);
+  if (r->device) {
+    r->queue = r->device->createCommandQueue(plume::RenderCommandListType::DIRECT);
+    r->gpu_upload = REXCVAR_GET(ac6_vk_vram_vertices) && plume::ac6HasResizableBar(r->device.get());
+    LoadPipelineCache(*r);
+  }
   if (!r->queue) {
     REXLOG_ERROR("AC6 VK: plume no pudo crear el dispositivo del renderer propio");
     Destroy(*r);
@@ -4826,6 +5070,15 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
   }
   shaders::Start();
   StartPipelineStore(*r);
+  // Pases propios listos antes de que hagan falta (los de transferencia, a la caché en disco).
+  PrepareDepthPass(*r);
+  std::thread([] {
+    for (int i = 0; i < 8; ++i) {
+      std::vector<uint32_t> spirv;
+      std::string errors;
+      shaders::CompileHlsl(TransferHlsl(i & 1, i & 2, i & 4), true, spirv, errors);
+    }
+  }).detach();
   if (REXCVAR_GET(ac6_precache_only)) std::thread(PrecacheAndExit).detach();
   g_r = r.release();
   g_stop = false;
@@ -4847,6 +5100,8 @@ void Shutdown() {
   if (g_cap_writer.joinable()) g_cap_writer.join();
   shaders::Stop();
   if (g_r->recording) g_r->List().end();
+  StopPipelineStore();
+  SavePipelineCache(g_r->device.get(), true);
   Destroy(*g_r);
   REXLOG_WARN("AC6 VK: renderer propio cerrado; {}", debug::Summary());
   delete g_r;
@@ -4886,11 +5141,13 @@ bool g_have_last_consts = false;
 // Se guardan en big-endian (como la sombra); los cambios de la sombra también se aplican.
 std::array<uint32_t, kConstWords> g_gpu_consts{};
 std::array<uint32_t, kConstWords> g_prev_shadow{};
+bool g_gpu_consts_touched = false;
 bool g_have_gpu_consts = false;
 uint32_t g_pm4_cursor = 0;
 
 void Pm4Reg(uint32_t reg, uint32_t value_be) {
   if (reg >= 0x4000 && reg < 0x4000 + kConstWords) {
+    if (g_gpu_consts[reg - 0x4000] != value_be) g_gpu_consts_touched = true;
     g_gpu_consts[reg - 0x4000] = value_be;
     g_pm4_consts.fetch_add(1, std::memory_order_relaxed);
   }
@@ -5016,26 +5273,42 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
   std::memcpy(&state[kStateFetch], base + device + native::kFetchConstants.offset,
               4 * native::kFetchConstants.count);
   std::memcpy(&state[kStateBoolLoop], base + device + kDevBoolLoop, 4 * kBoolLoopWords);
-  std::array<uint32_t, kConstWords> consts;
-  std::memcpy(consts.data(), base + device + native::kAluConstants.offset, 4 * kConstWords);
+  // Constantes: se comparan por bloques de 64 bytes con la sombra anterior; casi siempre cambian
+  // pocos, así que no se copian los 8 KB en cada draw.
+  const uint8_t* const shadow = base + device + native::kAluConstants.offset;
+  static uint32_t last_vs = 0, last_ps = 0;
+  bool touched = false;
   if (!g_have_gpu_consts) {
-    g_gpu_consts = consts;
-    g_have_gpu_consts = true;
+    std::memcpy(g_gpu_consts.data(), shadow, 4 * kConstWords);
+    std::memcpy(g_prev_shadow.data(), shadow, 4 * kConstWords);
+    g_have_gpu_consts = touched = true;
   } else {
-    for (uint32_t i = 0; i < kConstWords; ++i)
-      if (consts[i] != g_prev_shadow[i]) g_gpu_consts[i] = consts[i];
+    for (uint32_t b = 0; b < kConstWords; b += 16) {
+      uint32_t words[16];
+      std::memcpy(words, shadow + 4 * b, 64);
+      if (std::memcmp(words, &g_prev_shadow[b], 64) == 0) continue;
+      for (uint32_t i = 0; i < 16; ++i)
+        if (words[i] != g_prev_shadow[b + i]) g_gpu_consts[b + i] = words[i];
+      std::memcpy(&g_prev_shadow[b], words, 64);
+      touched = true;
+    }
   }
-  g_prev_shadow = consts;
   if (REXCVAR_GET(ac6_vk_pm4_consts)) ScanPm4(device, base);
-  consts = g_gpu_consts;
-  ApplyLiterals(base, vs, native::kVsHeader, native::kVsLiteralBase, consts.data());
-  ApplyLiterals(base, ps, native::kPsHeader, native::kPsLiteralBase, consts.data());
+  touched |= std::exchange(g_gpu_consts_touched, false);
   const bool force = g_force_consts.exchange(false, std::memory_order_relaxed);
-  const bool changed = force || !g_have_last_consts ||
-                       std::memcmp(consts.data(), g_last_consts.data(), 4 * kConstWords) != 0;
-  if (changed) {
-    g_last_consts = consts;
-    g_have_last_consts = true;
+  bool changed = force || !g_have_last_consts;
+  static std::array<uint32_t, kConstWords> consts;
+  if (touched || changed || vs != last_vs || ps != last_ps) {
+    consts = g_gpu_consts;
+    ApplyLiterals(base, vs, native::kVsHeader, native::kVsLiteralBase, consts.data());
+    ApplyLiterals(base, ps, native::kPsHeader, native::kPsLiteralBase, consts.data());
+    changed |= std::memcmp(consts.data(), g_last_consts.data(), 4 * kConstWords) != 0;
+    if (changed) {
+      g_last_consts = consts;
+      g_have_last_consts = true;
+    }
+    last_vs = vs;
+    last_ps = ps;
   }
   Cmd d{CmdType::kDraw};
   d.a = prim;

@@ -1,4 +1,4 @@
-// Compilador por PC de AC6Recomp (basado en el de AC5Recomp / Blaze).
+﻿// Compilador por PC de AC6Recomp (basado en el de AC5Recomp / Blaze).
 //
 // "Compilar para esta PC" (pestaña Compilación de Configurar AC6) compila Garuda.exe para el
 // procesador de este equipo (-march=native) desde el código del port, en una carpeta de
@@ -853,7 +853,7 @@ class BuildForm : Form
         var title = new Label { Text = "Compilando Garuda.exe para este procesador", Font = Theme.Section, AutoSize = false, Height = 28 };
         var why = new Label { Text = reason, AutoSize = false, Height = 40 };
         cancel = Theme.MakeButton("Cancelar", false, 120);
-        var top = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(16) };
+        var top = new SmoothTable { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(16) };
         foreach (Control c in new Control[] { title, why, phase, bar, time, tail })
         {
             c.Dock = DockStyle.Fill;
@@ -869,17 +869,14 @@ class BuildForm : Form
         top.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 48, Padding = new Padding(12, 8, 12, 8) };
         bottom.Controls.Add(cancel);
-        // Fondo: la misma imagen que el configurador, con el velo oscuro detrás del texto.
-        var art = new ConfigBackgroundPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 18, 18, 0) };
-        top.Padding = new Padding(16);
-        art.Controls.Add(top);
-        Controls.Add(art);
+        top.Padding = new Padding(26, 22, 26, 8);
+        Controls.Add(top);
         Controls.Add(bottom);
         Theme.Style(this);
         Theme.StyleDialog(this);
-        top.BackColor = Color.FromArgb(205, 12, 17, 27);
-        bottom.BackColor = Color.FromArgb(205, 12, 17, 27);
-        foreach (Control c in new Control[] { title, why, phase, time }) c.BackColor = Color.Transparent;
+        bottom.BackColor = Theme.Base;
+        why.ForeColor = time.ForeColor = Theme.Muted;
+        DoubleBuffered = true;
 
         cancel.Click += delegate
         {
@@ -889,23 +886,21 @@ class BuildForm : Form
                 job.Abort();
         };
         FormClosing += (o, e) => { if (!done) { e.Cancel = true; cancel.PerformClick(); } };
-        job.Progress = (f, ph) => BeginInvoke((Action)delegate
-        {
-            if (f > fraction) fraction = f;
-            bar.Value = (int)Math.Round(Math.Min(1, fraction) * 1000);
-            phase.Text = ph;
-        });
-        job.Line = line => BeginInvoke((Action)delegate
+        // El compilador escribe cientos de líneas por segundo: se juntan y se pintan con el
+        // temporizador (pintarlas una a una hacía parpadear la ventana).
+        job.Progress = (f, ph) => { lock (pending) { pendingFraction = Math.Max(pendingFraction, f); pendingPhase = ph; } };
+        job.Line = line =>
         {
             if (string.IsNullOrWhiteSpace(line)) return;
-            tail.AppendText((line.Length > 200 ? line.Substring(0, 200) : line) + Environment.NewLine);
-            if (tail.Lines.Length > 400) tail.Lines = tail.Lines.Skip(200).ToArray();
-        });
+            lock (pending) pending.Add(line.Length > 200 ? line.Substring(0, 200) : line);
+        };
         tick.Tick += delegate
         {
+            FlushPending();
             double el = clock.Elapsed.TotalSeconds;
             string eta = fraction > 0.12 && fraction < 1 ? ", quedan unos " + Fmt(el * (1 - fraction) / fraction) : "";
-            time.Text = string.Format("{0:0} %  ·  {1}{2}", fraction * 100, Fmt(el), eta);
+            string now = string.Format("{0:0} %  ·  {1}{2}", fraction * 100, Fmt(el), eta);
+            if (time.Text != now) time.Text = now;
         };
         Shown += delegate
         {
@@ -923,9 +918,41 @@ class BuildForm : Form
         };
     }
 
+    readonly List<string> pending = new List<string>();
+    double pendingFraction;
+    string pendingPhase;
+
+    void FlushPending()
+    {
+        string[] lines;
+        string ph;
+        lock (pending)
+        {
+            lines = pending.Skip(Math.Max(0, pending.Count - 200)).ToArray();
+            pending.Clear();
+            fraction = Math.Max(fraction, pendingFraction);
+            ph = pendingPhase;
+        }
+        int v = (int)Math.Round(Math.Min(1, fraction) * 1000);
+        if (bar.Value != v) bar.Value = v;
+        if (ph != null && phase.Text != ph) phase.Text = ph;
+        if (lines.Length == 0) return;
+        string text = string.Join(Environment.NewLine, lines) + Environment.NewLine;
+        if (tail.TextLength + text.Length < 60000) { tail.AppendText(text); return; }
+        SendMessage(tail.Handle, 0x000B /* WM_SETREDRAW */, IntPtr.Zero, IntPtr.Zero);
+        tail.Text = tail.Text.Substring(Math.Min(tail.TextLength, 40000)) + text;
+        tail.SelectionStart = tail.TextLength;
+        tail.ScrollToCaret();
+        SendMessage(tail.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+        tail.Invalidate();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
     void Finish(string error, bool cancelled)
     {
         done = true;
+        FlushPending();
         tick.Stop();
         cancel.Text = "Cerrar";
         Ok = error == null && !cancelled;

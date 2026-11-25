@@ -1507,9 +1507,42 @@ bool EnsureFrameGeneration(D3D12CommandProcessor& cp, uint32_t rw, uint32_t rh, 
 }  // namespace
 #endif
 
+namespace {
+// Generar cuadros solo sirve si el monitor puede mostrarlos todos: refresco de al menos el doble
+// del ritmo del juego. Sin ese margen, los intermedios tapan a los reales y la imagen va a saltos.
+bool DisplayFitsGeneration() {
+  if (REXCVAR_GET(ac6_frame_generation_only)) return true;
+  using Clock = std::chrono::steady_clock;
+  static Clock::time_point last{};
+  static double interval = 0.0;
+  static bool fits = false, logged = false;
+  static double refresh = 0.0;
+  if (refresh == 0.0) {
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    refresh = EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1
+                  ? double(dm.dmDisplayFrequency) : 60.0;
+  }
+  const auto now = Clock::now();
+  const double gap = std::chrono::duration<double, std::milli>(now - last).count();
+  last = now;
+  if (gap > 100.0) return fits;
+  interval = interval == 0.0 ? gap : interval + (gap - interval) * 0.03;
+  const double ratio = refresh * interval / 1000.0;
+  const bool was = fits;
+  fits = ratio >= (fits ? 1.7 : 1.9);
+  if (fits != was || !logged) {
+    logged = true;
+    REXLOG_WARN("AC6 generación de cuadros: {} (monitor {:.0f} Hz, juego {:.1f} FPS)",
+                fits ? "activa" : "en pausa, el monitor no llega al doble de FPS", refresh, 1000.0 / interval);
+  }
+  return fits;
+}
+}  // namespace
+
 ID3D12Resource* Generate(D3D12CommandProcessor& cp, uint32_t output_width, uint32_t output_height) {
 #if defined(REX_AC6_FSR3)
-  if (!REXCVAR_GET(ac6_frame_generation) || !g_pending.depth) return nullptr;
+  if (!REXCVAR_GET(ac6_frame_generation) || !g_pending.depth || !DisplayFitsGeneration()) return nullptr;
   if (!EnsureFrameGeneration(cp, g_pending.rw, g_pending.rh, output_width, output_height)) return nullptr;
   for (auto [texture, state] : {std::pair(std::addressof(g.generated), &g.generated_state),
                                 std::pair(std::addressof(g.presented), &g.presented_state)}) {

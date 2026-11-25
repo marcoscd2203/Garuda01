@@ -1,4 +1,4 @@
-// Tema oscuro de "Configurar AC6.exe",
+﻿// Tema oscuro de "Configurar AC6.exe",
 // el mismo que Blaze (port de AC5): ventana sin bordes, cabecera, barra lateral
 // de navegación, controles oscuros y botón principal azul. C# 5 / .NET Framework 4.x.
 using System;
@@ -24,6 +24,7 @@ static class Theme
     public static readonly Color AccentDim = Color.FromArgb(28, 70, 110);
 
     public static readonly Font Body = new Font("Segoe UI", 9f);
+    public static readonly Font Hint = new Font("Segoe UI", 8.25f);
     public static readonly Font Section = new Font("Segoe UI Semibold", 11f);
     public static readonly Font NavFont = new Font("Segoe UI Semibold", 10f);
     public static readonly Font ButtonFont = new Font("Segoe UI Semibold", 9.5f);

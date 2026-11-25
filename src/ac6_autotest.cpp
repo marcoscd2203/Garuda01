@@ -64,6 +64,10 @@ REXCVAR_DEFINE_BOOL(hidden, false, "AC6/Testing",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(ac6_screenshot_dir, "", "AC6/Testing",
                       "Folder for periodic screenshots of the game image (empty = off)");
+REXCVAR_DEFINE_STRING(ac6_brightness_log, "", "AC6/Testing",
+                      "Archivo CSV con el brillo de cada cuadro presentado (total y rejilla de 8x4)");
+REXCVAR_DEFINE_STRING(ac6_screenshot_burst, "", "AC6/Testing",
+                      "Ráfagas de capturas seguidas: 'inicio-fin' en segundos, separadas por comas (carpeta de capturas, r*.bmp)");
 REXCVAR_DEFINE_BOOL(ac6_screenshot_full, false, "AC6/Testing", "Capturas a tamaño completo");
 REXCVAR_DEFINE_DOUBLE(ac6_screenshot_seconds, 10.0, "AC6/Testing",
                       "Interval between ac6_screenshot_dir captures, in seconds (0 = off)");
@@ -373,9 +377,21 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
   }
   if (ret != 0) return;
 
+  // El reloj del guion empieza cuando el juego ya entrega cuadros seguidos (un arranque lento por disco
+  // o CPU ocupados no lo desfasa) y se para durante los parones de más de 0,25 s.
   const int64_t first = g_first_frame_us.load(std::memory_order_relaxed);
   if (first == 0) return;
-  const double secs = (NowUs() - first) / 1e6;
+  static int64_t s_last_us = 0, s_run_us = -1000000;
+  static uint64_t s_presents = 0;
+  static int64_t s_present_us = 0;
+  const int64_t now_us = NowUs();
+  const uint64_t presents = rex::graphics::GraphicsSystem::GetGuestPresentCount();
+  if (presents != s_presents) s_presents = presents, s_present_us = now_us;
+  if (s_last_us && presents >= 10 && now_us - s_present_us < 250000) s_run_us += std::min<int64_t>(now_us - s_last_us, 250000);
+  s_last_us = now_us;
+  if (presents < 10) return;
+  if (s_run_us < 0) s_run_us = 0;
+  const double secs = 1.0 + s_run_us / 1e6;
   const double frames = static_cast<double>(g_frames.load(std::memory_order_relaxed));
 
   uint16_t buttons = 0;
@@ -471,7 +487,13 @@ double GameSeconds() {
 
 bool FlyingForCaptures() { return g_flying.load(std::memory_order_relaxed); }
 
+namespace {
+void StartBurstThread(rex::ui::Presenter* presenter);
+void StartBrightnessThread(rex::ui::Presenter* presenter);
+}
 void StartScreenshotThread(rex::ui::Presenter* presenter) {
+  StartBurstThread(presenter);
+  StartBrightnessThread(presenter);
   const std::string dir = REXCVAR_GET(ac6_screenshot_dir);
   const double seconds = REXCVAR_GET(ac6_screenshot_seconds);
   if (dir.empty() || !presenter || seconds <= 0) return;
@@ -512,7 +534,79 @@ void StartScreenshotThread(rex::ui::Presenter* presenter) {
   REXLOG_ERROR("AC6 autotest: capturas cada {:.0f} s en {}", every, dir);
 }
 
+namespace {
+std::jthread g_burst_thread;
+std::jthread g_brightness_thread;
+void StartBrightnessThread(rex::ui::Presenter* presenter) {
+  const std::string file = REXCVAR_GET(ac6_brightness_log);
+  if (file.empty() || !presenter) return;
+  g_brightness_thread = std::jthread([presenter, file](std::stop_token stop) {
+    FILE* out = _wfopen(std::filesystem::u8path(file).c_str(), L"wb");
+    if (!out) return;
+    while (!stop.stop_requested()) {
+      rex::ui::RawImage img;
+      const double t = GameSeconds();
+      if (t < 0 || !presenter->CaptureGuestOutput(img)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        continue;
+      }
+      uint64_t sum[32] = {}, count[32] = {};
+      for (uint32_t y = 2; y < img.height; y += 6)
+        for (uint32_t x = 2; x < img.width; x += 6) {
+          const uint8_t* p = img.data.data() + size_t(y) * img.stride + size_t(x) * 4;
+          const uint32_t cell = y * 4 / img.height * 8 + x * 8 / img.width;
+          sum[cell] += p[0] * 54 + p[1] * 183 + p[2] * 19;
+          ++count[cell];
+        }
+      std::fprintf(out, "%.3f,%d", t, int(g_flying.load(std::memory_order_relaxed)));
+      for (int i = 0; i < 32; ++i) std::fprintf(out, ",%.2f", count[i] ? double(sum[i]) / count[i] / 256.0 : 0.0);
+      std::fprintf(out, "\n");
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    std::fclose(out);
+  });
+}
+void StartBurstThread(rex::ui::Presenter* presenter) {
+  const std::string dir = REXCVAR_GET(ac6_screenshot_dir), spec = REXCVAR_GET(ac6_screenshot_burst);
+  if (dir.empty() || spec.empty() || !presenter) return;
+  std::vector<std::pair<double, double>> ranges;
+  for (size_t at = 0; at < spec.size();) {
+    const size_t end = std::min(spec.find(',', at), spec.size());
+    double from = 0, to = 0;
+    if (std::sscanf(spec.substr(at, end - at).c_str(), "%lf-%lf", &from, &to) == 2) ranges.push_back({from, to});
+    at = end + 1;
+  }
+  g_burst_thread = std::jthread([presenter, dir, ranges](std::stop_token stop) {
+    const std::filesystem::path root = std::filesystem::u8path(dir);
+    std::error_code ec;
+    std::filesystem::create_directories(root, ec);
+    for (const auto& [from, to] : ranges) {
+      std::vector<std::pair<double, rex::ui::RawImage>> shots;
+      while (!stop.stop_requested()) {
+        const double t = GameSeconds();
+        if (t >= to) break;
+        if (t < from) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+          continue;
+        }
+        rex::ui::RawImage img;
+        if (shots.size() < 100 && presenter->CaptureGuestOutput(img)) shots.emplace_back(t, std::move(img));
+        std::this_thread::sleep_for(std::chrono::milliseconds(14));
+      }
+      for (const auto& [t, img] : shots) {
+        char name[64];
+        std::snprintf(name, sizeof(name), "r%08.3f.bmp", t);
+        WriteBmp(root / name, img);
+      }
+      if (stop.stop_requested()) return;
+    }
+  });
+}
+}  // namespace
+
 void StopScreenshotThread() {
+  g_burst_thread = std::jthread{};
+  g_brightness_thread = std::jthread{};
   g_screenshot_thread = std::jthread{};
 }
 

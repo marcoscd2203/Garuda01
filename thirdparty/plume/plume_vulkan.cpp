@@ -736,6 +736,37 @@ namespace plume {
         return flags;
     }
     
+    // AC6Recomp: caché de pipelines en disco.
+    static VkPipelineCache ac6PipelineCache = VK_NULL_HANDLE;
+
+    // AC6Recomp: acceso y etapas precisos de cada disposición (en lugar de todo el pipeline).
+    static VkAccessFlags ac6Access(RenderTextureLayout layout) {
+        switch (layout) {
+        case RenderTextureLayout::UNKNOWN: return 0;
+        case RenderTextureLayout::SHADER_READ: return VK_ACCESS_SHADER_READ_BIT;
+        case RenderTextureLayout::COLOR_WRITE: return VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        case RenderTextureLayout::DEPTH_WRITE: return VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        case RenderTextureLayout::COPY_SOURCE:
+        case RenderTextureLayout::RESOLVE_SOURCE: return VK_ACCESS_TRANSFER_READ_BIT;
+        case RenderTextureLayout::COPY_DEST:
+        case RenderTextureLayout::RESOLVE_DEST: return VK_ACCESS_TRANSFER_WRITE_BIT;
+        case RenderTextureLayout::PRESENT: return 0;
+        default: return VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        }
+    }
+
+    static VkPipelineStageFlags ac6Stages(RenderTextureLayout layout, RenderBarrierStages stages, bool geometrySupported, bool rtSupported) {
+        if (stages == RenderBarrierStage::GRAPHICS) {
+            switch (layout) {
+            case RenderTextureLayout::SHADER_READ: return VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            case RenderTextureLayout::COLOR_WRITE: return VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            case RenderTextureLayout::DEPTH_WRITE: return VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            default: break;
+            }
+        }
+        return toStageFlags(stages, geometrySupported, rtSupported);
+    }
+
     static VkImageLayout toImageLayout(RenderTextureLayout layout) {
         switch (layout) {
         case RenderTextureLayout::UNKNOWN:
@@ -948,6 +979,7 @@ namespace plume {
     }
 
     void *VulkanBuffer::map(uint32_t subresource, const RenderRange *readRange) {
+        if (allocation == VK_NULL_HANDLE) return nullptr; // AC6Recomp: sin memoria.
         void *data = nullptr;
         VkResult res = vmaMapMemory(device->allocator, allocation, &data);
         if (res != VK_SUCCESS) {
@@ -1436,7 +1468,7 @@ namespace plume {
         pipelineInfo.layout = pipelineLayout->vk;
         pipelineInfo.stage = stageInfo;
 
-        VkResult res = vkCreateComputePipelines(device->vk, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &vk);
+        VkResult res = vkCreateComputePipelines(device->vk, ac6PipelineCache, 1, &pipelineInfo, nullptr, &vk);
         if (res != VK_SUCCESS) {
             fprintf(stderr, "vkCreateComputePipelines failed with error code 0x%X.\n", res);
             return;
@@ -1696,7 +1728,7 @@ namespace plume {
         pipelineInfo.layout = pipelineLayout->vk;
         pipelineInfo.renderPass = renderPass;
 
-        VkResult res = vkCreateGraphicsPipelines(device->vk, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &vk);
+        VkResult res = vkCreateGraphicsPipelines(device->vk, ac6PipelineCache, 1, &pipelineInfo, nullptr, &vk);
         if (res != VK_SUCCESS) {
             fprintf(stderr, "vkCreateGraphicsPipelines failed with error code 0x%X.\n", res);
             return;
@@ -2887,7 +2919,8 @@ namespace plume {
         const bool geometryEnabled = queue->device->capabilities.geometryShader;
         const bool rtEnabled = queue->device->capabilities.raytracing;
         VkPipelineStageFlags srcStageMask = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-        VkPipelineStageFlags dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | toStageFlags(stages, geometryEnabled, rtEnabled);
+        VkPipelineStageFlags dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        if (bufferBarriersCount != 0) dstStageMask |= toStageFlags(stages, geometryEnabled, rtEnabled);
         thread_local std::vector<VkBufferMemoryBarrier> bufferMemoryBarriers;
         thread_local std::vector<VkImageMemoryBarrier> imageMemoryBarriers;
         bufferMemoryBarriers.clear();
@@ -2916,8 +2949,8 @@ namespace plume {
             VkImageMemoryBarrier imageMemoryBarrier = {};
             imageMemoryBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
             imageMemoryBarrier.image = interfaceTexture->vk;
-            imageMemoryBarrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT; // TODO
-            imageMemoryBarrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT; // TODO
+            imageMemoryBarrier.srcAccessMask = ac6Access(interfaceTexture->textureLayout);
+            imageMemoryBarrier.dstAccessMask = ac6Access(textureBarrier.layout);
             imageMemoryBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             imageMemoryBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             imageMemoryBarrier.oldLayout = toImageLayout(interfaceTexture->textureLayout);
@@ -2926,7 +2959,8 @@ namespace plume {
             imageMemoryBarrier.subresourceRange.layerCount = interfaceTexture->desc.arraySize;
             imageMemoryBarrier.subresourceRange.aspectMask = toAspectFlags(interfaceTexture->desc.format, interfaceTexture->desc.flags);
             imageMemoryBarriers.emplace_back(imageMemoryBarrier);
-            srcStageMask |= toStageFlags(interfaceTexture->barrierStages, geometryEnabled, rtEnabled);
+            srcStageMask |= ac6Stages(interfaceTexture->textureLayout, interfaceTexture->barrierStages, geometryEnabled, rtEnabled);
+            dstStageMask |= ac6Stages(textureBarrier.layout, stages, geometryEnabled, rtEnabled);
             interfaceTexture->textureLayout = textureBarrier.layout;
             interfaceTexture->barrierStages = stages;
         }
@@ -4761,4 +4795,42 @@ namespace plume {
         return createdInterface->isValid() ? std::move(createdInterface) : nullptr;
     }
 #endif
+
+    void ac6LoadPipelineCache(RenderDevice *device, const void *data, size_t size) {
+        VkPipelineCacheCreateInfo info = {};
+        info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+        info.pInitialData = data;
+        info.initialDataSize = size;
+        if (vkCreatePipelineCache(static_cast<VulkanDevice *>(device)->vk, &info, nullptr, &ac6PipelineCache) != VK_SUCCESS) {
+            ac6PipelineCache = VK_NULL_HANDLE;
+        }
+    }
+
+    // AC6Recomp: Resizable BAR = memoria de la tarjeta visible por la CPU con un montón de más de 1 GB.
+    bool ac6HasResizableBar(RenderDevice *device) {
+        const VkPhysicalDeviceMemoryProperties *props = nullptr;
+        vmaGetMemoryProperties(static_cast<VulkanDevice *>(device)->allocator, &props);
+        const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        for (uint32_t i = 0; props && i < props->memoryTypeCount; i++) {
+            if ((props->memoryTypes[i].propertyFlags & want) == want && props->memoryHeaps[props->memoryTypes[i].heapIndex].size > (1ull << 30)) return true;
+        }
+        return false;
+    }
+
+    std::vector<uint8_t> ac6SavePipelineCache(RenderDevice *device, bool destroy) {
+        std::vector<uint8_t> data;
+        if (ac6PipelineCache == VK_NULL_HANDLE) return data;
+        VkDevice vk = static_cast<VulkanDevice *>(device)->vk;
+        size_t size = 0;
+        if (vkGetPipelineCacheData(vk, ac6PipelineCache, &size, nullptr) == VK_SUCCESS && size != 0) {
+            data.resize(size);
+            if (vkGetPipelineCacheData(vk, ac6PipelineCache, &size, data.data()) == VK_SUCCESS) data.resize(size);
+            else data.clear();
+        }
+        if (destroy) {
+            vkDestroyPipelineCache(vk, ac6PipelineCache, nullptr);
+            ac6PipelineCache = VK_NULL_HANDLE;
+        }
+        return data;
+    }
 };

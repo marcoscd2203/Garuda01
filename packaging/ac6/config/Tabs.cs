@@ -1,4 +1,4 @@
-// AC6Recomp -- pestañas de Configurar AC6.exe que siguen a las de Blaze (AC5):
+﻿// AC6Recomp -- pestañas de Configurar AC6.exe que siguen a las de Blaze (AC5):
 // Controles (teclas y mando), Munición y dinero, Cheats, Mods, y lo que se
 // añade a Juego (carpeta de partidas, audio, compilación). C# 5.
 using System;
@@ -276,7 +276,7 @@ partial class ConfigForm
 
         Header(t, "Audio");
         ckMute2 = Check("Silenciar el juego");
-        Row(t, "", ckMute2, null);
+        Row(t, "", ckMute2, "El juego arranca sin sonido.");
 
         Header(t, "Versión");
         lbVersion = new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted };
@@ -382,12 +382,13 @@ partial class ConfigForm
         Header(t, "Mando");
         Note(t, "Los mandos XInput (Xbox) funcionan sin configurar nada. Esto ajusta cómo los lee el juego.");
         tbDzL = Slider(0, 50); Row(t, "Zona muerta stick izquierdo", tbDzL, "0 = la del juego. Súbela si el avión se mueve solo.");
-        tbDzR = Slider(0, 50); Row(t, "Zona muerta stick derecho", tbDzR, null);
+        tbDzR = Slider(0, 50); Row(t, "Zona muerta stick derecho", tbDzR, "0 = la del juego. Súbela si la cámara se mueve sola.");
         tbPadSens = Slider(50, 200); Row(t, "Sensibilidad de los sticks", tbPadSens, "100 = original.");
-        tbTrigDz = Slider(0, 50); Row(t, "Zona muerta de gatillos", tbTrigDz, null);
+        tbTrigDz = Slider(0, 50); Row(t, "Zona muerta de gatillos", tbTrigDz, "Cuánto hay que apretar el gatillo para que cuente.");
         string[] inv = { "No", "Izquierda/derecha", "Arriba/abajo", "Ambos" };
-        cbInvL = Combo(inv); Row(t, "Invertir stick izquierdo", cbInvL, null);
-        cbInvR = Combo(inv); Row(t, "Invertir stick derecho", cbInvR, null);
+        cbInvL = Combo(inv); Row(t, "Invertir stick izquierdo", cbInvL, "Cambia el sentido del avión (stick izquierdo).");
+        cbInvR = Combo(inv); Row(t, "Invertir stick derecho", cbInvR, "Cambia el sentido de la cámara (stick derecho).");
+        Advanced(t);
         Header(t, "Reasignar botones del mando");
         for (int i = 0; i < PadButtons.Length; i++)
         {
@@ -398,6 +399,7 @@ partial class ConfigForm
         var resetPad = Theme.MakeButton("Botones originales", false, 160);
         resetPad.Click += delegate { for (int i = 0; i < remapBoxes.Length; i++) remapBoxes[i].SelectedIndex = i; };
         Row(t, "", resetPad, null);
+        FoldAdvanced(t);
         outer.Controls.Add(t);
 
         // --- teclado y ratón
@@ -405,15 +407,15 @@ partial class ConfigForm
         k.Dock = DockStyle.None; k.AutoScroll = false; k.AutoSize = true; k.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         k.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         Header(k, "Teclado y ratón");
-        ckKbm = Check("Activar teclado y ratón (controles estilo AC7)"); Row(k, "", ckKbm, null);
-        ckEndQuit = Check("Fin (End) cierra el juego, también con teclado y ratón"); Row(k, "", ckEndQuit, null);
-        ckPadQuit = Check("Mando: BACK (Select) mantenido 3 s cierra el juego"); Row(k, "", ckPadQuit, null);
+        ckKbm = Check("Activar teclado y ratón (controles estilo AC7)"); Row(k, "", ckKbm, "Vuela con el ratón y el teclado; las teclas se eligen más abajo.");
+        ckEndQuit = Check("Fin (End) cierra el juego, también con teclado y ratón"); Row(k, "", ckEndQuit, "Salida rápida del juego, con guardado normal.");
+        ckPadQuit = Check("Mando: BACK (Select) mantenido 3 s cierra el juego"); Row(k, "", ckPadQuit, "Salir sin soltar el mando.");
         ckEscQuit = Check("ESC cierra el juego"); Row(k, "", ckEscQuit, "Con teclado y ratón activado, ESC es la pausa y no cierra el juego.");
         ckPadless = Check("Mando virtual si no hay ninguno conectado"); Row(k, "", ckPadless, "Necesario para jugar solo con teclado y ratón.");
-        tbSensX = Slider(1, 50); Row(k, "Sensibilidad horizontal del ratón", tbSensX, null);
-        tbSensY = Slider(1, 50); Row(k, "Sensibilidad vertical del ratón", tbSensY, null);
-        ckInvX = Check("Invertir eje horizontal"); Row(k, "", ckInvX, null);
-        ckInvY = Check("Ratón abajo = morro abajo"); Row(k, "", ckInvY, null);
+        tbSensX = Slider(1, 50); Row(k, "Sensibilidad horizontal del ratón", tbSensX, "Cuánto vira la cámara o el avión al mover el ratón a los lados.");
+        tbSensY = Slider(1, 50); Row(k, "Sensibilidad vertical del ratón", tbSensY, "Cuánto cabecea al mover el ratón arriba o abajo.");
+        ckInvX = Check("Invertir eje horizontal"); Row(k, "", ckInvX, "Mover el ratón a la derecha vira a la izquierda.");
+        ckInvY = Check("Ratón abajo = morro abajo"); Row(k, "", ckInvY, "Como una palanca de avión invertida.");
         outer.Controls.Add(k);
 
         var g = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 3, Padding = new Padding(2, 4, 8, 4) };
@@ -683,10 +685,10 @@ partial class ConfigForm
         ckTexSwaps = Check("Activar el sistema de texturas (volcado y reemplazo)");
         Row(top, "", ckTexSwaps, "Desactivado por defecto: comprueba el disco en cada carga de textura.");
         ckTexReplace = Check("Cargar texturas de reemplazo (.dds)");
-        Row(top, "", ckTexReplace, null);
+        Row(top, "", ckTexReplace, "Usa tus texturas en lugar de las del juego.");
         Header(top, "Mods instalados");
         t.Controls.Add(top, 0, 0);
-        var help = new Label { Text = "Marca los mods que quieras usar y guarda los cambios. Ajustá el guiado y el alcance en Munición.",
+        var help = new Label { Text = "Marca los mods que quieras usar y guarda los cambios. Ajusta el guiado y el alcance en Munición.",
                                AutoSize = true, MaximumSize = new Size(640, 0), Margin = new Padding(3, 0, 3, 6) };
         // el texto se ajusta al ancho de la ventana (antes se cortaba con la ventana estrecha)
         t.SizeChanged += delegate { help.MaximumSize = new Size(Math.Max(200, Math.Min(900, t.ClientSize.Width - 12)), 0); };
@@ -782,8 +784,8 @@ partial class ConfigForm
         tbExtraGun = new TrackBar { Minimum = 0, Maximum = 500, TickFrequency = 50, LargeChange = 25, SmallChange = 5, AutoSize = false, Height = 32 };
         var eg = Percent(tbExtraGun);
         Row(t, "Cañón extra", eg, "Proyectiles de más al cargar el armamento en las dificultades con cañón limitado (p. ej. +100% = 1600 en vez de 800 con el F-16C en Difícil). No hace falta con «Cañón infinito».");
-        ckInfMissiles = Check("Misiles comunes infinitos"); Row(t, "", ckInfMissiles, null);
-        ckInfSpecial = Check("Arma especial infinita (bombas, QAAM, XMAA...)"); Row(t, "", ckInfSpecial, null);
+        ckInfMissiles = Check("Misiles comunes infinitos"); Row(t, "", ckInfMissiles, "Los misiles estándar no se acaban.");
+        ckInfSpecial = Check("Arma especial infinita (bombas, QAAM, XMAA...)"); Row(t, "", ckInfSpecial, "El arma especial no se acaba.");
         tbExtraMissiles = new TrackBar { Minimum = 0, Maximum = 150, TickFrequency = 15, LargeChange = 25, SmallChange = 5, AutoSize = false, Height = 32 };
         var em = Percent(tbExtraMissiles);
         Row(t, "Misiles comunes extra", em, "Se suma al cargar el armamento, hasta un total de 9999.");
@@ -793,9 +795,9 @@ partial class ConfigForm
         ammoControls.AddRange(new Control[] { ckInfGun, eg, ckInfMissiles, ckInfSpecial, em, es });
         Header(t, "Guiado");
         tbMissileGuidance = new TrackBar { Minimum = 0, Maximum = 200, TickFrequency = 25, LargeChange = 25, SmallChange = 5, AutoSize = false, Height = 32 };
-        Row(t, "Guiado de misiles comunes", Percent(tbMissileGuidance), "+0% usa el guiado original. Subí la barra para aumentar el giro y el ángulo de seguimiento.");
+        Row(t, "Guiado de misiles comunes", Percent(tbMissileGuidance), "+0% usa el guiado original. Sube la barra para aumentar el giro y el ángulo de seguimiento.");
         tbMissileLockRange = new TrackBar { Minimum = 0, Maximum = 200, TickFrequency = 25, LargeChange = 25, SmallChange = 5, AutoSize = false, Height = 32 };
-        Row(t, "Alcance de fijación", Percent(tbMissileLockRange), "Aumenta la distancia a la que podés fijar blancos con el arma seleccionada.");
+        Row(t, "Alcance de fijación", Percent(tbMissileLockRange), "Aumenta la distancia a la que puedes fijar blancos con el arma seleccionada.");
         return Page("Munición", t);
     }
 

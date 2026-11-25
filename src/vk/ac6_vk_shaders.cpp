@@ -39,6 +39,8 @@ REXCVAR_DEFINE_INT32(ac6_vk_shader_threads, 0, "AC6/Vulkan",
                      "Hilos que traducen los shaders del juego a SPIR-V (paso 10)");
 REXCVAR_DEFINE_STRING(ac6_vk_shader_dump, "", "AC6/Vulkan", "Depuración: carpeta donde dejar el HLSL de cada shader traducido (y sin caché)");
 REXCVAR_DEFINE_STRING(ac6_vk_shader_override, "", "AC6/Vulkan", "Depuración: carpeta con HLSL (p/v + hash) que sustituye al traducido");
+REXCVAR_DEFINE_BOOL(ac6_fix_flare_flicker, true, "AC6/Fixes",
+                    "Destellos y luces del hangar: visibilidad gradual en lugar de todo o nada (parpadeaban)");
 REXCVAR_DEFINE_STRING(ac6_vk_shader_cache, "cache/vk-shaders", "AC6/Vulkan",
                       "Carpeta de la caché de SPIR-V (vacío = sin caché en disco)");
 
@@ -252,9 +254,18 @@ struct ShaderFix {
   const char* tag = "";
   bool water = false;
   bool silhouette = false;
+  bool flare = false;
 };
+constexpr uint64_t kFlareVs = 0x9081DE69D68F03C3ull;  // carteles de luz: lee la profundidad en su centro
 ShaderFix FixFor(const Job& job) {
-  if (!job.pixel) return {};
+  if (!job.pixel) {
+    ShaderFix f;
+    if (job.hash == kFlareVs && REXCVAR_GET(ac6_fix_flare_flicker)) {
+      f.tag = "-luz";
+      f.flare = true;
+    }
+    return f;
+  }
   switch (job.hash) {
     case 0x5B35F5070D17DE4Aull:
     case 0x1C43250335D18F68ull:
@@ -313,6 +324,17 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
     // Efectos a resolución completa: el reductor de la silueta (2:1 fijo) escribe a 1280x720, así que la
     // máscara sale entera a esa resolución.
     if (fix.silhouette) replace("r1.xy = abs(r0.yx) * c255.xy;", "r1.xy = abs(r0.yx) * c255.xy * 0.5;");
+    // Carteles de luz: el juego los enciende o apaga enteros según un solo píxel de profundidad. Con 49
+    // repartidos alrededor, la luz se oculta poco a poco.
+    if (fix.flare) {
+      replace("r2.x = ac6Texel(tfetch2D(s17_Texture2DDescriptorIndex, s17_SamplerDescriptorIndex, r0.yx, float2(0, 0)), g_TextureInfo(17)).x;",
+              "float ac6Vis = 0.0;"
+              "for (int ac6Y = -3; ac6Y <= 3; ++ac6Y) for (int ac6X = -3; ac6X <= 3; ++ac6X) "
+              "ac6Vis += (1.0 - r3.z) >= ac6Texel(tfetch2D(s17_Texture2DDescriptorIndex, s17_SamplerDescriptorIndex, "
+              "r0.yx + float2(ac6X, ac6Y) * float2(2.0 / 1280.0, 2.0 / 720.0), float2(0, 0)), g_TextureInfo(17)).x ? 1.0 / 49.0 : 0.0;"
+              "r2.x = ac6Vis > 0.0 ? -1.0 : 2.0;");
+      replace("oColor0.xyzw = max(r0.xyzw, r0.xyzw);", "oColor0.xyzw = float4(r0.xyz, r0.w * ac6Vis);");
+    }
     // Línea del agua: los gradientes del interpolante 4 se toman al principio, donde corre el quad entero
     // (dentro del control de flujo traducido no están definidos).
     if (fix.water) {
@@ -520,6 +542,19 @@ uint64_t Progress(bool& idle) {
 }
 
 bool CompileHlsl(const std::string& hlsl, bool pixel, std::vector<uint32_t>& out, std::string& errors) {
+  // Los pases propios también en disco: compilarlos a mitad de una transición costaba hasta 1,3 s.
+  const auto dir = CacheDir();
+  const auto file = dir.empty() ? dir : dir / fmt::format("u{:016X}-{}.spv", XXH3_64bits_withSeed(hlsl.data(), hlsl.size(), pixel), kTranslatorVersion);
+  if (FILE* f = file.empty() ? nullptr : _wfopen(file.c_str(), L"rb")) {
+    std::fseek(f, 0, SEEK_END);
+    const long size = std::ftell(f);
+    std::rewind(f);
+    out.resize(size > 0 ? size_t(size) / 4 : 0);
+    const bool ok = out.size() > 5 && std::fread(out.data(), 4, out.size(), f) == out.size() && out[0] == 0x07230203;
+    std::fclose(f);
+    if (ok) return true;
+    out.clear();
+  }
   if (!LoadDxc()) {
     errors = "dxcompiler.dll no encontrado";
     return false;
@@ -529,6 +564,18 @@ bool CompileHlsl(const std::string& hlsl, bool pixel, std::vector<uint32_t>& out
   if (!dxc) return false;
   const bool ok = CompileSpirv(dxc, hlsl, pixel, out, errors);
   dxc->Release();
+  if (ok && !file.empty()) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    auto temp = file;
+    temp += fmt::format(".{}", GetCurrentThreadId());
+    if (FILE* f = _wfopen(temp.c_str(), L"wb")) {
+      const bool written = std::fwrite(out.data(), 4, out.size(), f) == out.size();
+      std::fclose(f);
+      if (written) std::filesystem::rename(temp, file, ec);
+      else std::filesystem::remove(temp, ec);
+    }
+  }
   return ok;
 }
 

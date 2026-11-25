@@ -413,55 +413,49 @@ static class Lossless
 }
 
 // ---------------------------------------------------------------- ventana
-sealed class ConfigBackgroundPanel : Panel
+// Paneles opacos con doble búfer: nada transparente sobre la imagen, así el
+// desplazamiento y los cambios de texto no parpadean.
+sealed class SmoothPanel : Panel
 {
-    readonly Bitmap artwork;
-    Bitmap scaledArtwork;
+    public SmoothPanel() { DoubleBuffered = true; }
+    // Al enfocar un control, WinForms mueve la página hasta él: no moverla de un salto.
+    protected override Point ScrollToControl(Control activeControl) { return DisplayRectangle.Location; }
+}
 
-    public ConfigBackgroundPanel()
-    {
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        using (var stream = typeof(ConfigBackgroundPanel).Assembly.GetManifestResourceStream("AC6.Config.Background.png"))
-        {
-            if (stream != null)
-                using (var image = Image.FromStream(stream))
-                    artwork = new Bitmap(image);
-        }
-    }
+sealed class SmoothTable : TableLayoutPanel
+{
+    public SmoothTable() { DoubleBuffered = true; }
+}
 
-    protected override void OnPaintBackground(PaintEventArgs e)
-    {
-        if (artwork == null || ClientSize.Width == 0 || ClientSize.Height == 0)
-        {
-            base.OnPaintBackground(e);
-            return;
-        }
-        if (scaledArtwork == null || scaledArtwork.Size != ClientSize)
-        {
-            if (scaledArtwork != null) scaledArtwork.Dispose();
-            scaledArtwork = new Bitmap(ClientSize.Width, ClientSize.Height);
-            using (var graphics = Graphics.FromImage(scaledArtwork))
-            {
-                graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                double scale = Math.Max((double)ClientSize.Width / artwork.Width,
-                                        (double)ClientSize.Height / artwork.Height);
-                int width = (int)Math.Ceiling(artwork.Width * scale);
-                int height = (int)Math.Ceiling(artwork.Height * scale);
-                graphics.DrawImage(artwork, ClientSize.Width - width,
-                                   (ClientSize.Height - height) / 2, width, height);
-            }
-        }
-        e.Graphics.DrawImageUnscaled(scaledArtwork, Point.Empty);
-    }
+// Imagen de la cabecera, ya recortada y con el degradado: se calcula una vez por tamaño.
+static class HeaderArt
+{
+    static Bitmap cached;
 
-    protected override void Dispose(bool disposing)
+    public static Bitmap Get(Size size)
     {
-        if (disposing)
+        if (cached != null && cached.Size == size) return cached;
+        if (cached != null) cached.Dispose();
+        cached = new Bitmap(Math.Max(1, size.Width), Math.Max(1, size.Height));
+        using (var g = Graphics.FromImage(cached))
         {
-            if (scaledArtwork != null) scaledArtwork.Dispose();
-            if (artwork != null) artwork.Dispose();
+            g.Clear(Theme.Base);
+            using (var stream = typeof(HeaderArt).Assembly.GetManifestResourceStream("AC6.Config.Background.png"))
+                if (stream != null)
+                    using (var image = Image.FromStream(stream))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        double scale = (double)cached.Width / image.Width;
+                        int h = (int)Math.Ceiling(image.Height * scale);
+                        g.DrawImage(image, 0, -(h - cached.Height) * 2 / 5, cached.Width, h);
+                    }
+            var all = new Rectangle(0, 0, cached.Width, cached.Height);
+            using (var b = new LinearGradientBrush(all, Color.FromArgb(240, 8, 12, 20), Color.FromArgb(60, 8, 12, 20), LinearGradientMode.Horizontal))
+                g.FillRectangle(b, all);
+            using (var b = new LinearGradientBrush(new Rectangle(0, -1, all.Width, all.Height + 2), Color.FromArgb(0, 8, 12, 20), Color.FromArgb(220, 8, 12, 20), LinearGradientMode.Vertical))
+                g.FillRectangle(b, all);
         }
-        base.Dispose(disposing);
+        return cached;
     }
 }
 
@@ -487,7 +481,7 @@ partial class ConfigForm : Form
     NumericUpDown nuScaleX, nuScaleY;
     TrackBar tbSharp;
     CheckBox ckDither, ckTerrain, ckFullFx, ckEffectFix, ckRemaster;
-    CheckBox ckFixScale, ckFixSwz, ckFixDof, ckFixWater, ckFixTrails, ckFixFlare;
+    CheckBox ckFixScale, ckFixSwz, ckFixDof, ckFixWater, ckFixTrails, ckFixFlare, ckFixFlicker;
     // pantalla
     ComboBox cbWindow, cbFps, cbLatency;
     NumericUpDown nuW, nuH, nuCursor;
@@ -532,7 +526,7 @@ partial class ConfigForm : Form
             Icon = new Icon(stream);
 
         var pages = new[] { GameTab(), GraphicsTab(), DisplayTab(), ControlsTab(), AmmoTab(), CheatsTab(), ModsTab() };
-        var host = new ConfigBackgroundPanel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Padding = new Padding(22, 14, 18, 8) };
+        var host = new SmoothPanel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Padding = new Padding(22, 14, 18, 8) };
         var nav = navBar = new NavBar { Dock = DockStyle.Left, Width = 200 };
         var views = new List<Control>();
         foreach (var p in pages)
@@ -568,46 +562,10 @@ partial class ConfigForm : Form
         Controls.Add(nav);
         Controls.Add(bottom);
         Theme.Style(host);
-        foreach (var view in views)
-        {
-            RevealBackground(view);
-            // Velo oscuro detrás de las opciones: se leen bien sobre la imagen y los
-            // deslizadores (que no admiten fondo transparente) no quedan como bloques.
-            view.BackColor = Veil;
-        }
         AcceptButton = bPlay;
         LoadAll();
         ActiveControl = navBar;   // sin esto, la ruta de la ISO aparece seleccionada
         tbIso.SelectionStart = 0;
-    }
-
-    static readonly Color Veil = Color.FromArgb(205, 12, 17, 27);
-
-    // El evento llega antes de que Windows mueva los píxeles: repintar en la siguiente vuelta
-    // del bucle de mensajes, ya desplazado, para que no quede nada arrastrado.
-    static void RepaintLater(Control c)
-    {
-        if (!c.IsHandleCreated) return;
-        c.BeginInvoke((Action)(() => { c.Invalidate(true); c.Update(); }));
-    }
-    static readonly Color VeilSolid = Color.FromArgb(14, 20, 31);   // ≈ el velo sobre la imagen
-
-    static void RevealBackground(Control control)
-    {
-        if (control is Panel || control is DarkCheckBox)
-            control.BackColor = Color.Transparent;
-        // Deslizadores y casillas propias no se repintan bien sobre un fondo transparente al
-        // desplazarse (arrastran el texto viejo): fondo sólido del tono del velo.
-        if (control is TrackBar || control is DarkCheckBox) control.BackColor = VeilSolid;
-        // Al desplazarse, Windows mueve los píxeles ya pintados: con fondos transparentes
-        // hay que repintar la página entera o el texto viejo queda debajo del nuevo.
-        var sc = control as ScrollableControl;
-        if (sc != null && sc.AutoScroll)
-        {
-            sc.Scroll += delegate { RepaintLater(sc); };
-            sc.MouseWheel += delegate { RepaintLater(sc); };
-        }
-        foreach (Control child in control.Controls) RevealBackground(child);
     }
 
     // ------------------------------------------------------------ marco de la ventana
@@ -773,10 +731,6 @@ partial class ConfigForm : Form
             var cp = base.CreateParams;
             cp.ClassStyle |= 0x20000;   // CS_DROPSHADOW
             cp.Style |= 0x20000;        // WS_MINIMIZEBOX
-            // WS_EX_COMPOSITED: Windows compone la ventana con todos sus controles de una vez.
-            // Sin esto, los controles transparentes sobre el fondo dejan copias del texto al
-            // hacer scroll (opciones que se ven una encima de otra).
-            cp.ExStyle |= 0x02000000;
             return cp;
         }
     }
@@ -914,18 +868,7 @@ partial class ConfigForm : Form
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         int W = ClientSize.Width;
         var head = new Rectangle(0, 0, W, HeaderH);
-        // cielo de amanecer: azul noche a la izquierda, ámbar a la derecha
-        using (var lg = new LinearGradientBrush(head, Theme.Base, Theme.Base, LinearGradientMode.Horizontal))
-        {
-            var cb = new ColorBlend();
-            cb.Colors = new[] { Color.FromArgb(8, 12, 20), Color.FromArgb(12, 22, 40), Color.FromArgb(40, 44, 62), Color.FromArgb(92, 62, 48) };
-            cb.Positions = new[] { 0f, 0.45f, 0.8f, 1f };
-            lg.InterpolationColors = cb;
-            g.FillRectangle(lg, head);
-        }
-        using (var vg = new LinearGradientBrush(new Rectangle(0, HeaderH / 2 - 1, W, HeaderH / 2 + 2),
-                                                Color.FromArgb(0, 8, 12, 20), Color.FromArgb(200, 8, 12, 20), LinearGradientMode.Vertical))
-            g.FillRectangle(vg, 0, HeaderH / 2, W, HeaderH - HeaderH / 2);
+        g.DrawImageUnscaled(HeaderArt.Get(new Size(W, HeaderH)), Point.Empty);
 
         using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, 28, 30, 26, 3);
         Theme.DrawSpaced(g, "AC6RECOMP  ·  ACE COMBAT 6  ·  FIRES OF LIBERATION", Theme.Label, Theme.Muted, 64, 23, 1.5f);
@@ -950,7 +893,7 @@ partial class ConfigForm : Form
     // ------------------------------------------------------------ ayudas
     static TableLayoutPanel Grid()
     {
-        var t = new TableLayoutPanel();
+        var t = new SmoothTable();
         t.Dock = DockStyle.Fill;
         t.AutoScroll = true;
         t.ColumnCount = 2;
@@ -973,7 +916,13 @@ partial class ConfigForm : Form
         }
         t.Controls.Add(l);
         t.Controls.Add(c);
-        if (tip != null) { tips.SetToolTip(l, tip); tips.SetToolTip(c, tip); }
+        if (tip == null) return;
+        // La descripción, siempre a la vista debajo de la opción.
+        c.Margin = new Padding(c.Margin.Left, c.Margin.Top, c.Margin.Right, 3);
+        t.Controls.Add(new Label { AutoSize = true, Margin = new Padding(0) });
+        t.Controls.Add(new Label { Text = tip, AutoSize = true, Tag = "muted", Font = Theme.Hint, ForeColor = Theme.Muted,
+                                   Anchor = AnchorStyles.Left | AnchorStyles.Right, MaximumSize = new Size(760, 0),
+                                   Margin = new Padding(c is CheckBox ? 26 : 3, c is CheckBox ? 0 : 3, 3, 8) });
     }
 
     static void Header(TableLayoutPanel t, string text)
@@ -984,18 +933,68 @@ partial class ConfigForm : Form
         t.SetColumnSpan(l, 2);
     }
 
+    // Lo que se añade después queda plegado bajo «Opciones avanzadas».
+    void Advanced(TableLayoutPanel t)
+    {
+        var b = SmallButton("▸  Opciones avanzadas", null);
+        b.Margin = new Padding(3, 20, 3, 4);
+        b.Tag = "advanced";
+        b.Click += delegate
+        {
+            int from = t.Controls.IndexOf(b) + 1;
+            bool show = b.Text[0] == '▸';
+            t.SuspendLayout();
+            for (int i = from; i < t.Controls.Count; i++) t.Controls[i].Visible = show;
+            b.Text = (show ? "▾" : "▸") + b.Text.Substring(1);
+            t.ResumeLayout();
+        };
+        t.Controls.Add(b);
+        t.SetColumnSpan(b, 2);
+    }
+
+    static void FoldAdvanced(TableLayoutPanel t)
+    {
+        bool after = false;
+        foreach (Control c in t.Controls)
+        {
+            if (after) c.Visible = false;
+            if ("advanced".Equals(c.Tag)) after = true;
+        }
+    }
+
     void Note(TableLayoutPanel t, string text)
     {
-        var l = new Label { Text = text, AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(600, 0) };
+        var l = new Label { Text = text, AutoSize = true, Tag = "muted", Font = Theme.Hint, ForeColor = Theme.Muted,
+                            Anchor = AnchorStyles.Left | AnchorStyles.Right, MaximumSize = new Size(760, 0) };
         l.Margin = new Padding(3, 2, 3, 6);
         t.Controls.Add(new Label { AutoSize = true });
         t.Controls.Add(l);
+    }
+
+    // La rueda desplaza la página; no cambia el valor de la opción que haya debajo del puntero.
+    static void WheelScrollsPage(Control c)
+    {
+        c.MouseWheel += (o, e) =>
+        {
+            var combo = c as ComboBox;
+            if (combo != null && combo.DroppedDown) return;
+            var handled = e as HandledMouseEventArgs;
+            if (handled != null) handled.Handled = true;
+            for (var p = c.Parent; p != null; p = p.Parent)
+            {
+                var sc = p as ScrollableControl;
+                if (sc == null || !sc.AutoScroll || !sc.VerticalScroll.Visible) continue;
+                sc.AutoScrollPosition = new Point(0, -sc.AutoScrollPosition.Y - e.Delta);
+                return;
+            }
+        };
     }
 
     static ComboBox Combo(params string[] items)
     {
         var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         c.Items.AddRange(items);
+        WheelScrollsPage(c);
         return c;
     }
 
@@ -1003,12 +1002,16 @@ partial class ConfigForm : Form
 
     static TrackBar Slider(int min, int max)
     {
-        return new TrackBar { Minimum = min, Maximum = max, TickFrequency = Math.Max(1, (max - min) / 10), AutoSize = false, Height = 32 };
+        var c = new TrackBar { Minimum = min, Maximum = max, TickFrequency = Math.Max(1, (max - min) / 10), AutoSize = false, Height = 32, TickStyle = TickStyle.None };
+        WheelScrollsPage(c);
+        return c;
     }
 
     static NumericUpDown Num(int min, int max)
     {
-        return new NumericUpDown { Minimum = min, Maximum = max, Width = 90 };
+        var c = new NumericUpDown { Minimum = min, Maximum = max, Width = 90 };
+        WheelScrollsPage(c);
+        return c;
     }
 
     Control PathRow(TextBox box, string buttonText, Action pick, Action clear)
@@ -1034,7 +1037,7 @@ partial class ConfigForm : Form
         b.AutoSize = false;
         b.Size = new Size(Math.Max(96, TextRenderer.MeasureText(text, Theme.ButtonFont).Width + 24), 27);
         b.Margin = new Padding(0, 1, 6, 1);
-        b.Click += delegate { click(); };
+        if (click != null) b.Click += delegate { click(); };
         return b;
     }
 
@@ -1060,7 +1063,8 @@ partial class ConfigForm : Form
         grid.RowStyles.Clear();
         for (int i = 0; i < rows; i++) grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowCount = rows;
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        var scroll = new SmoothPanel { Dock = DockStyle.Fill, AutoScroll = true };
+        FoldAdvanced(grid);
         scroll.Controls.Add(grid);
         p.Controls.Add(scroll);
         return p;
@@ -1140,42 +1144,111 @@ partial class ConfigForm : Form
             "Paquetes de DLC (aviones, misiones). Vacío = carpeta 'dlc' junto al exe.");
         Row(t, "Carpeta de partidas", PathRow(tbSaves, "Abrir", OpenSaves, null),
             "Donde el juego guarda tus partidas.");
-        ckSkipIntro = Check("Saltar la intro hasta la pantalla de título");
-        Row(t, "", ckSkipIntro, null);
-        GameExtras(t);
-        Header(t, "Guardado rápido");
-        ckQuickSlots = Check("Ranuras de guardado rápido: F5 guarda, F9 restaura la última");
-        Row(t, "", ckQuickSlots, "F5 copia tu partida en una ranura con fecha (carpeta ranuras-rapidas de las partidas). F9 restaura la última, guardando antes la actual, y se carga desde la pantalla de título. Guarda el progreso entre misiones, no el vuelo.");
-        ckQuickRetry = Check("Reintento rápido de misión: F7 en vuelo");
-        Row(t, "", ckQuickRetry, "Reinicia la misión desde el principio, como RETRY del menú de pausa.");
+        ckSkipIntro = Check("Saltar la intro");
+        Row(t, "", ckSkipIntro, "Va directo a la pantalla de título, sin logotipos ni vídeos.");
         Header(t, "Idioma");
         cbLang = Combo("English", "日本語 (japonés)", "Español (neutro, traducción propia)", "Español (España, texto del disco)", "Français (texto del disco)", "Deutsch (texto del disco)", "Italiano (texto del disco)");
-        Row(t, "Idioma del juego", cbLang, "Los idiomas «texto del disco» son los textos europeos que trae el disco USA: solo cambian los textos; las voces y los vídeos siguen en inglés.");
-        Header(t, "Rendimiento");
-        ckPerf = Check("Modo rendimiento (sin diagnósticos ni registro detallado)");
-        Row(t, "", ckPerf, null);
-        cbWait = Combo("Espera activa", "Ceder el núcleo", "Ceder y dormir", "Ceder solo fuera del vuelo");
-        Row(t, "Espera del juego a la GPU", cbWait, "Ceder el núcleo fuera del vuelo reduce la carga en menús y hangar. En vuelo conserva la espera activa.");
-        ckStamp = Check("Mostrar la versión en una esquina");
-        Row(t, "", ckStamp, null);
-        ckFps = Check("Mostrar un contador de FPS pequeño en el juego");
-        Row(t, "", ckFps, null);
+        Row(t, "Idioma del juego", cbLang, "Cambia los textos. Las voces y los vídeos siguen en inglés (o japonés).");
+        Header(t, "En partida");
+        ckFps = Check("Contador de FPS");
+        Row(t, "", ckFps, "Muestra los FPS y los milisegundos por cuadro. Verde: 57 o más; amarillo: 45-56; rojo: menos de 45.");
         cbFpsCorner = Combo("Arriba a la izquierda", "Arriba a la derecha", "Abajo a la izquierda", "Abajo a la derecha");
         ckFps.CheckedChanged += delegate { cbFpsCorner.Enabled = ckFps.Checked; };
-        Row(t, "Posición del contador", cbFpsCorner, "Muestra los FPS y los milisegundos por cuadro. Verde: 57 o más; amarillo: 45-56; rojo: menos de 45.");
+        Row(t, "Posición del contador", cbFpsCorner, null);
+        ckQuickSlots = Check("Guardado rápido: F5 guarda, F9 restaura");
+        Row(t, "", ckQuickSlots, "Copia tu progreso entre misiones (no el vuelo) en una ranura con fecha. Al restaurar se guarda antes la partida actual; se carga desde la pantalla de título.");
+        ckQuickRetry = Check("Reintentar misión con F7");
+        Row(t, "", ckQuickRetry, "Reinicia la misión desde el principio, como RETRY del menú de pausa.");
+        GameExtras(t);
+        Advanced(t);
+        ckPerf = Check("Modo rendimiento");
+        Row(t, "", ckPerf, "Sin diagnósticos ni registro detallado. Desactívalo solo para informar de un fallo.");
+        cbWait = Combo("Espera activa", "Ceder el núcleo", "Ceder y dormir", "Ceder solo fuera del vuelo");
+        Row(t, "Espera del juego a la GPU", cbWait, "Cómo espera el juego cuando la GPU va por detrás. Ceder el núcleo usa menos CPU; la espera activa responde antes.");
+        ckStamp = Check("Mostrar la versión en una esquina");
+        Row(t, "", ckStamp, "Útil para saber con qué compilación se hizo una captura.");
         return Page("Juego", t);
+    }
+
+    // Los mismos perfiles que el menú F4 (kProfiles de ac6_menu.cpp).
+    sealed class Profile
+    {
+        public string Name, Effect, Quality; public double Scale; public bool Terrain, FullFx, Remaster; public int Aniso; public double Lod;
+    }
+    static readonly Profile[] Profiles =
+    {
+        new Profile { Name = "Consola - como en Xbox 360", Effect = "bilinear", Quality = "manual", Scale = 1, Aniso = -1, Lod = 1 },
+        new Profile { Name = "Rendimiento - equipos modestos o portátiles", Effect = "fsr3", Quality = "performance", Scale = 1, Aniso = 2, Lod = 1 },
+        new Profile { Name = "Equilibrado - buena imagen, GPU media", Effect = "fsr3", Quality = "quality", Scale = 1, Terrain = true, Aniso = 4, Lod = 1 },
+        new Profile { Name = "Calidad - resolución de la pantalla", Effect = "fsr3", Quality = "native", Scale = 1, Terrain = true, FullFx = true, Remaster = true, Aniso = 5, Lod = 1.5 },
+        new Profile { Name = "Ultra - por encima de la pantalla (GPU potente)", Effect = "lanczos", Quality = "manual", Scale = 3, Terrain = true, FullFx = true, Remaster = true, Aniso = 5, Lod = 2 },
+    };
+    ComboBox cbProfile;
+    bool applyingProfile;
+
+    void ApplyProfile(Profile p)
+    {
+        applyingProfile = true;
+        cbEffect.SelectedIndex = Array.IndexOf(Effects, p.Effect);
+        cbQuality.SelectedIndex = Array.IndexOf(Qualities, p.Quality);
+        cbRes.SelectedIndex = Array.IndexOf(Scales, p.Scale);
+        ckTerrain.Checked = p.Terrain; ckFullFx.Checked = p.FullFx; ckRemaster.Checked = p.Remaster;
+        cbAniso.SelectedIndex = Array.IndexOf(Aniso, p.Aniso);
+        cbLod.SelectedIndex = Array.IndexOf(LodScales, p.Lod);
+        applyingProfile = false;
+        MatchProfile();
+    }
+
+    // Marca el perfil que coincide con lo elegido; si ninguno, «Personalizado».
+    void MatchProfile()
+    {
+        if (applyingProfile || cbLod == null || cbLod.SelectedIndex < 0) return;
+        int at = Array.FindIndex(Profiles, p => cbEffect.SelectedIndex == Array.IndexOf(Effects, p.Effect) &&
+            cbQuality.SelectedIndex == Array.IndexOf(Qualities, p.Quality) &&
+            (p.Quality != "manual" || cbRes.SelectedIndex == Array.IndexOf(Scales, p.Scale)) &&
+            ckTerrain.Checked == p.Terrain && ckFullFx.Checked == p.FullFx && ckRemaster.Checked == p.Remaster &&
+            cbAniso.SelectedIndex == Array.IndexOf(Aniso, p.Aniso) && cbLod.SelectedIndex == Array.IndexOf(LodScales, p.Lod));
+        applyingProfile = true;
+        cbProfile.SelectedIndex = at < 0 ? Profiles.Length : at;
+        applyingProfile = false;
     }
 
     TabPage GraphicsTab()
     {
         var t = Grid();
-        Header(t, "Resolución");
+        Header(t, "Perfil gráfico");
+        cbProfile = Combo(Profiles.Select(p => p.Name).Concat(new[] { "Personalizado" }).ToArray());
+        Row(t, "Perfil", cbProfile, "Ajusta de una vez la resolución, el escalado y el detalle. Después puedes cambiar cualquier opción.");
+        cbProfile.SelectedIndexChanged += delegate
+        {
+            if (!applyingProfile && cbProfile.SelectedIndex >= 0 && cbProfile.SelectedIndex < Profiles.Length) ApplyProfile(Profiles[cbProfile.SelectedIndex]);
+        };
+        Header(t, "Resolución y escalado");
         cbEngine = Combo("Vulkan - motor propio, más ligero", "D3D12 - motor anterior");
 #if !AC6_VULKAN
         Row(t, "Motor gráfico", cbEngine, "Las resoluciones fraccionarias y la calidad de FSR son del motor Vulkan.");
 #endif
+        cbEffect = Combo("Bilineal - suave", "AMD CAS - realce de nitidez", "AMD FSR 1.0 - espacial, bordes nítidos", "AMD FSR 3.1.6 - temporal", "Lanczos - nítido al ampliar o reducir",
+                         "NVIDIA DLSS - temporal (GeForce RTX)", "Intel XeSS - temporal", "NVIDIA NIS - espacial con nitidez");
+        Row(t, "Escalado", cbEffect, "Cómo se lleva la imagen a tu pantalla. Los temporales (FSR 3.1.6, DLSS, XeSS) combinan varios cuadros: suavizan mejor los bordes y dejan la interfaz nítida. Los espaciales son más ligeros. Si tu tarjeta no admite DLSS o XeSS, se usa FSR 3.1.6.");
+        cbQuality = Combo("Manual - la resolución interna elegida", "Nativa - solo antialiasing", "Calidad - 1.5x", "Equilibrado - 1.7x", "Rendimiento - 2x", "Ultrarrendimiento - 3x");
+        Row(t, "Calidad del escalado", cbQuality, "Cuánto se reduce la resolución interna respecto a tu pantalla. Menos resolución, más FPS. Solo con FSR, DLSS, XeSS o NIS.");
         cbRes = Combo("1x - 1280x720 (como la consola)", "1.25x - 1600x900 (Vulkan)", "1.5x - 1920x1080 (Vulkan)", "2x - 2560x1440", "2.5x - 3200x1800 (Vulkan)", "3x - 3840x2160 (4K)", "4x - 5120x2880", "Personalizada");
-        Row(t, "Resolución interna", cbRes, "Resolución a la que se dibuja el juego. Cuanto más alta, mayor es la carga de la GPU.");
+        Row(t, "Resolución interna", cbRes, "A la que se dibuja el juego; es lo que más carga la GPU. Se usa con la calidad «Manual».");
+        tbSharp = Slider(0, 100);
+        Row(t, "Nitidez", tbSharp, "Realce de bordes de CAS, FSR y NIS. DLSS y XeSS no la usan.");
+        Header(t, "Detalle");
+        ckTerrain = Check("Terreno HD");
+        Row(t, "", ckTerrain, "El doble de detalle en el suelo que en la consola. Cuesta GPU.");
+        ckFullFx = Check("Nubes, humo y explosiones a resolución completa");
+        Row(t, "", ckFullFx, "El juego los dibuja a la mitad de resolución. Más nítidos, con algo menos de rendimiento.");
+        ckRemaster = Check("Menús remasterizados");
+        Row(t, "", ckRemaster, "Menús, hangar y briefings con texturas tres veces más detalladas. Se nota sobre todo en 4K.");
+        cbAniso = Combo("Según el juego", "Desactivado", "1x", "2x", "4x", "8x", "16x");
+        Row(t, "Filtrado anisotrópico", cbAniso, "Texturas más nítidas vistas en ángulo (pistas, terreno lejano). Casi gratis.");
+        cbLod = Combo("1x (consola)", "1,5x", "2x", "3x", "4x");
+        Row(t, "Distancia de dibujado", cbLod, "Edificios y modelos conservan su detalle más lejos. Cuesta CPU y GPU.");
+        Advanced(t);
         nuScaleX = Num(1, 8); nuScaleY = Num(1, 8);
         nuScaleX.ValueChanged += delegate { ScaleTyped(); };
         nuScaleY.ValueChanged += delegate { ScaleTyped(); };
@@ -1184,43 +1257,21 @@ partial class ConfigForm : Form
         xy.Controls.Add(nuScaleY); xy.Controls.Add(new Label { Text = "y  (alto)", AutoSize = true, Margin = new Padding(4, 7, 4, 0) });
         Row(t, "Escala personalizada", xy, "Para pantallas ultrapanorámicas: p. ej. 3 de ancho y 2 de alto para 1440p 21:9.");
         cbRes.SelectedIndexChanged += delegate { SyncScaleBoxes(); };
-        Header(t, "Escalado y nitidez");
-        cbEffect = Combo("Bilineal - suave", "AMD CAS - realce de nitidez", "AMD FSR 1.0 - reescalado con bordes nítidos", "AMD FSR 3.1.6 - temporal, con la interfaz nítida", "Lanczos - nítido al ampliar o reducir",
-                         "NVIDIA DLSS - temporal (GeForce RTX)", "Intel XeSS - temporal (cualquier tarjeta compatible)", "NVIDIA NIS - espacial con nitidez");
-        Row(t, "Filtro de escalado", cbEffect, "FSR amplía la imagen cuando la salida es mayor que la resolución interna. Por ejemplo, amplía 2x (1440p) a 4K. FSR 3.1.6, DLSS y XeSS combinan varios cuadros de la escena, siguen el movimiento de cada objeto y dibujan la interfaz aparte, a la resolución de la pantalla; con «Nativa» solo suavizan bordes. Si tu tarjeta no admite DLSS o XeSS, el juego usa FSR 3.1.6.");
-        cbQuality = Combo("Manual - la resolución interna elegida", "Nativa - solo antialiasing", "Calidad - 1.5x", "Equilibrado - 1.7x", "Rendimiento - 2x", "Ultrarrendimiento - 3x");
-        Row(t, "Calidad del reescalado", cbQuality, "Con FSR, DLSS, XeSS o NIS y el motor Vulkan, fija la resolución interna según tu pantalla.");
-        ckFrameGen = Check("Generación de cuadros (AMD FSR 3)");
-        Row(t, "", ckFrameGen, "En vuelo, crea un cuadro intermedio entre cada dos del juego, con FSR 3.1.6, DLSS o XeSS. Añade algo de retraso al mando. Mejor con 60 FPS o más y un monitor de al menos el doble de Hz.");
-        tbSharp = Slider(0, 100);
-        Row(t, "Nitidez", tbSharp, "Intensidad del realce de CAS, FSR 1.0, FSR 3.1.6 o NIS. DLSS y XeSS no la usan.");
-        ckDither = Check("Tramado de color (reduce bandas en degradados)");
-        Row(t, "", ckDither, null);
-        cbAniso = Combo("Según el juego", "Desactivado", "1x", "2x", "4x", "8x", "16x");
-        Row(t, "Filtrado anisotrópico", cbAniso, "Texturas más nítidas en ángulos oblicuos (pistas, terreno lejano).");
-        cbLod = Combo("1x (consola)", "1,5x", "2x", "3x", "4x");
-        Row(t, "Distancia de dibujado", cbLod, "Los modelos conservan su detalle y los edificios aparecen hasta esas veces más lejos. Cuesta CPU y GPU.");
-        var lightBtn = SmallButton("Aplicar modo ligero (1x + FSR 1.0)", delegate { LightMode(1); });
-        Row(t, "Modo ligero 1x", lightBtn, "Dibuja a 1280x720 y usa los efectos a media resolución.");
-        var light2xBtn = SmallButton("Aplicar modo ligero (2x + FSR 1.0)", delegate { LightMode(2); });
-        Row(t, "Modo ligero 2x", light2xBtn, "Dibuja a 2560x1440 con efectos a media resolución, terreno estándar y filtrado anisotrópico 2x.");
-        Header(t, "Detalle");
-        ckTerrain = Check("Terreno HD (resolución completa del disco, sin grietas)");
-        Row(t, "", ckTerrain, "El doble de detalle que en la consola. Cuesta GPU a 2x/3x.");
-        ckFullFx = Check("Nubes, humo y explosiones a resolución completa");
-        Row(t, "", ckFullFx, "El juego los dibuja a media resolución. A resolución completa se ven más nítidos; cuesta algo de rendimiento.");
+        ckDither = Check("Tramado de color");
+        Row(t, "", ckDither, "Reduce las bandas en degradados como el cielo.");
         ckEffectFix = Check("Corregir el parpadeo de nubes y postcombustión");
-        Row(t, "", ckEffectFix, "Actívalo si las nubes o la postcombustión parpadean.");
-        ckRemaster = Check("Menús remasterizados (texturas 3x, nítidas en 4K)");
-        Row(t, "", ckRemaster, "Pantalla de inicio, menús, hangar y briefings con texturas tres veces más detalladas. Se nota sobre todo con la resolución interna en 3x (4K).");
-        Header(t, "Correcciones gráficas");
-        ckFixScale = Check("Mosaico al escalar (pases diferidos)"); Row(t, "", ckFixScale, null);
-        ckFixSwz = Check("Mosaico y rayas de texturas (de-swizzle)"); Row(t, "", ckFixSwz, null);
-        ckFixDof = Check("Profundidad de campo en cinemáticas"); Row(t, "", ckFixDof, null);
-        ckFixWater = Check("Líneas brillantes sobre el agua"); Row(t, "", ckFixWater, null);
-        ckFixTrails = Check("Estelas de misiles y aviones invisibles"); Row(t, "", ckFixTrails, null);
-        ckFixFlare = Check("Rectángulo alrededor del sol"); Row(t, "", ckFixFlare, null);
-        Note(t, "Todas activadas por defecto. Desactivar una devuelve el comportamiento original, con su fallo, para comparar.");
+        Row(t, "", ckEffectFix, "Actívalo solo si ves parpadear las nubes o la postcombustión.");
+        Header(t, "Correcciones del juego");
+        Note(t, "Todas activadas por defecto. Desactivar una devuelve el fallo original, para comparar.");
+        ckFixScale = Check("Mosaico al escalar"); Row(t, "", ckFixScale, "Quita la cuadrícula que aparece al subir la resolución interna.");
+        ckFixSwz = Check("Mosaico y rayas de texturas"); Row(t, "", ckFixSwz, "Ordena bien las texturas que se veían con rayas.");
+        ckFixDof = Check("Profundidad de campo"); Row(t, "", ckFixDof, "Corrige el desenfoque del fondo en las cinemáticas.");
+        ckFixWater = Check("Líneas brillantes sobre el agua"); Row(t, "", ckFixWater, "Quita las líneas claras del mar.");
+        ckFixTrails = Check("Estelas invisibles"); Row(t, "", ckFixTrails, "Muestra las estelas de misiles y aviones.");
+        ckFixFlicker = Check("Parpadeo de luces"); Row(t, "", ckFixFlicker, "Las luces y destellos se atenúan al taparse en vez de encenderse y apagarse.");
+        ckFixFlare = Check("Rectángulo alrededor del sol"); Row(t, "", ckFixFlare, "Quita el recuadro del destello del sol.");
+        foreach (var c in new[] { cbEffect, cbQuality, cbRes, cbAniso, cbLod }) c.SelectedIndexChanged += delegate { MatchProfile(); };
+        foreach (var c in new[] { ckTerrain, ckFullFx, ckRemaster }) c.CheckedChanged += delegate { MatchProfile(); };
         return Page("Gráficos", t);
     }
 
@@ -1229,47 +1280,46 @@ partial class ConfigForm : Form
         var t = Grid();
         Header(t, "Ventana");
         cbWindow = Combo("Ventana", "Pantalla completa sin bordes");
-        Row(t, "Modo", cbWindow, "La pantalla completa es sin bordes (ventana del tamaño del monitor, sin modo exclusivo): cambia de programa al instante y es la que necesitan Lossless Scaling y AFMF. F11 cambia durante el juego.");
+        Row(t, "Modo", cbWindow, "Sin bordes: cambia de programa al instante. F11 lo cambia durante el juego.");
         nuW = Num(640, 16384); nuH = Num(360, 16384);
-        Row(t, "Ancho de la ventana", nuW, null);
-        Row(t, "Alto de la ventana", nuH, null);
-        var bNative = Theme.MakeButton("Usar la resolución del monitor", false, 230);
-        bNative.Click += delegate { Size s = Display.Native(); nuW.Value = s.Width; nuH.Value = s.Height; };
-        Row(t, "", bNative, null);
-        Header(t, "Imagen");
-        ckWide = Check("Ultrapanorámico (hor+) en las misiones");
-        Row(t, "", ckWide, "El campo de visión se ensancha con la ventana (21:9, 32:9). Menús y hangar siguen en 16:9.");
-        ckWideCine = Check("También en las cinemáticas del motor");
-        Row(t, "", ckWideCine, "Están preparadas para 16:9: al ensancharlas pueden verse los bordes del decorado.");
-        ckLetterbox = Check("Barras negras si la imagen no llena la pantalla");
-        Row(t, "", ckLetterbox, null);
-        Header(t, "Ritmo de cuadros");
+        var wh = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        wh.Controls.Add(nuW); wh.Controls.Add(new Label { Text = "x", AutoSize = true, Margin = new Padding(4, 7, 4, 0) }); wh.Controls.Add(nuH);
+        var bNative = SmallButton("La del monitor", delegate { Size s = Display.Native(); nuW.Value = s.Width; nuH.Value = s.Height; });
+        bNative.Margin = new Padding(10, 1, 0, 0);
+        wh.Controls.Add(bNative);
+        Row(t, "Tamaño de la ventana", wh, "Ancho y alto en píxeles.");
+        ckWide = Check("Ultrapanorámico en las misiones");
+        Row(t, "", ckWide, "Ensancha el campo de visión en 21:9 y 32:9. Menús y hangar siguen en 16:9.");
+        Header(t, "Fluidez");
         ckUnlock = Check("Desbloquear FPS en vuelo");
-        Row(t, "", ckUnlock, null);
+        Row(t, "", ckUnlock, "Vuela por encima de los 30 FPS de la consola.");
         cbFps = Combo("60 FPS (monitor de 60 Hz)", "Automático (divisor del refresco del monitor)", "30 FPS (como la consola)",
                       "90 FPS (experimental, monitor de 90 Hz)", "120 FPS (experimental, monitor de 120 Hz)");
-        Row(t, "FPS objetivo", cbFps, "Se aplica en vuelo. Elige la frecuencia de tu monitor (60, 90 o 120 Hz); con vsync, más FPS " +
-            "que hercios no se ven. La física del juego está validada hasta 60 FPS.");
-        ckDynVblank = Check("Menús y cinemáticas a su ritmo original de 60 Hz");
-        Row(t, "", ckDynVblank, null);
-        ckCineClamp = Check("Cinemáticas del motor a su velocidad original");
-        Row(t, "", ckCineClamp, "Sin esto, algunas cinemáticas van al doble de velocidad con el desbloqueo.");
-        cbSync = Combo("Desactivada (inmediata, mínima latencia)", "Mailbox (sin tearing, último cuadro en cada refresco)",
-                       "FIFO (VSync clásico, espera al refresco)", "Adaptativa (VSync; tearing solo si un cuadro llega tarde)");
+        Row(t, "FPS objetivo", cbFps, "Se aplica en vuelo. La física está validada hasta 60 FPS.");
+        cbSync = Combo("Desactivada (mínima latencia)", "Mailbox (sin tearing, poca latencia)",
+                       "FIFO (VSync clásico)", "Adaptativa (VSync; tearing solo si un cuadro llega tarde)");
+        Row(t, "Sincronización vertical", cbSync, "Evita el corte horizontal de la imagen (tearing). Desactivada: mejor con G-Sync/FreeSync. FIFO: la más regular.");
         cbReflex = Combo("Desactivado", "Activado", "Activado + Boost");
-        Row(t, "NVIDIA Reflex", cbReflex, "Reduce el retraso del mando con tarjetas NVIDIA. Se nota más cuando la GPU va al máximo. Boost mantiene además la GPU a más velocidad.");
-        Row(t, "Sincronización vertical", cbSync, "Desactivada: puede verse tearing si el monitor no tiene G-Sync/FreeSync. Mailbox: sin tearing y con poca latencia. FIFO: la más suave a 60 Hz, con algo más de latencia. Adaptativa: como FIFO, pero no espera otro refresco cuando un cuadro llega tarde.");
-        ckTearing = Check("Permitir G-Sync / FreeSync y tearing");
-        Row(t, "", ckTearing, null);
-        ckVsync = Check("Esperas de la GPU emulada: dormir en lugar de girar (menos CPU)");
-        Row(t, "", ckVsync, "Desactivado, el hilo de la GPU emulada gira mientras espera: un poco más rápido, pero ocupa un núcleo.");
+        Row(t, "NVIDIA Reflex", cbReflex, "Reduce el retraso del mando con tarjetas NVIDIA. Boost mantiene además la GPU a más velocidad.");
+        ckFrameGen = Check("Generación de cuadros (AMD FSR 3)");
+        Row(t, "", ckFrameGen, "Crea un cuadro entre cada dos del juego, en vuelo y con FSR 3.1.6, DLSS o XeSS. Necesita un monitor con el doble de Hz que los FPS del juego (si no, se pausa sola). Añade retraso al mando.");
+        Advanced(t);
+        ckWideCine = Check("Ultrapanorámico también en las cinemáticas");
+        Row(t, "", ckWideCine, "Están preparadas para 16:9: pueden verse los bordes del decorado.");
+        ckLetterbox = Check("Barras negras si la imagen no llena la pantalla");
+        Row(t, "", ckLetterbox, "Conserva el 16:9 sin deformar la imagen.");
+        ckDynVblank = Check("Menús y cinemáticas a su ritmo original (60 Hz)");
+        Row(t, "", ckDynVblank, "Evita que vayan acelerados cuando el vuelo corre más rápido.");
+        ckCineClamp = Check("Cinemáticas del motor a su velocidad original");
+        Row(t, "", ckCineClamp, "Sin esto, algunas van al doble de velocidad con los FPS desbloqueados.");
+        ckTearing = Check("Permitir G-Sync / FreeSync");
+        Row(t, "", ckTearing, "Refresco variable del monitor cuando la sincronización está desactivada.");
+        ckVsync = Check("Esperas de la GPU emulada sin gastar CPU");
+        Row(t, "", ckVsync, "Desactivado, la espera ocupa un núcleo a cambio de un poco de rapidez.");
         cbLatency = Combo("1 cuadro (mínima latencia)", "2 cuadros", "3 cuadros (más estable)");
-        Row(t, "Cuadros en cola", cbLatency, null);
-        Header(t, "Generación de cuadros externa");
-        var fgNote = new Label { AutoSize = true, MaximumSize = new Size(620, 0), Margin = new Padding(0, 4, 0, 6),
-            Text = "Lossless Scaling y AMD Fluid Motion Frames (AFMF, solo GPUs AMD) funcionan con la pantalla completa sin bordes del juego. " +
-                   "Para usarlas: modo «Pantalla completa sin bordes», 60 FPS objetivo y sincronización Mailbox o FIFO. El juego no las integra; generan los cuadros desde fuera." };
-        Row(t, "", fgNote, null);
+        Row(t, "Cuadros en cola", cbLatency, "Menos cuadros responden antes; más cuadros dan un ritmo más estable.");
+        nuCursor = Num(0, 60);
+        Row(t, "Ocultar el puntero tras (s)", nuCursor, "0 = no ocultarlo nunca.");
         string lsExe = Lossless.FindExe();
         ckLossless = Check(lsExe != null ? "Abrir Lossless Scaling al jugar" : "Abrir Lossless Scaling al jugar (no está instalado)");
         ckLossless.Enabled = lsExe != null;
@@ -1282,9 +1332,6 @@ partial class ConfigForm : Form
             lsRow.Controls.Add(SmallButton("Ver en Steam", delegate { try { Process.Start("steam://store/993090"); } catch { } }));
             Row(t, "Lossless Scaling", lsRow, "No se encontró en tus bibliotecas de Steam. Es un programa de pago de terceros.");
         }
-        Header(t, "Puntero");
-        nuCursor = Num(0, 60);
-        Row(t, "Ocultar el puntero tras (s)", nuCursor, "0 = no ocultarlo nunca.");
         return Page("Pantalla", t);
     }
 
@@ -1369,20 +1416,6 @@ partial class ConfigForm : Form
         catch (Exception e) { MessageBox.Show(this, "No se pudo iniciar el juego:\n\n" + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
-    void LightMode(int scale)
-    {
-        cbRes.SelectedIndex = Array.IndexOf(Scales, (double)scale);
-        cbQuality.SelectedIndex = 0;
-        cbEffect.SelectedIndex = 2;
-        if (tbSharp.Value < 40) tbSharp.Value = 50;
-        ckFullFx.Checked = false;
-        if (scale == 2)
-        {
-            ckTerrain.Checked = false;
-            cbAniso.SelectedIndex = Array.IndexOf(Aniso, 2);
-        }
-    }
-
     // Valores recomendados (gráficos y pantalla); el resto no cambia.
     void Recommended()
     {
@@ -1394,7 +1427,7 @@ partial class ConfigForm : Form
         ckDither.Checked = false;
         cbAniso.SelectedIndex = 6;
         ckTerrain.Checked = true; ckFullFx.Checked = false; ckEffectFix.Checked = false; ckRemaster.Checked = true;
-        foreach (var c in new[] { ckFixScale, ckFixSwz, ckFixDof, ckFixWater, ckFixTrails, ckFixFlare }) c.Checked = true;
+        foreach (var c in new[] { ckFixScale, ckFixSwz, ckFixDof, ckFixWater, ckFixTrails, ckFixFlare, ckFixFlicker }) c.Checked = true;
         cbWindow.SelectedIndex = 1; nuW.Value = s.Width; nuH.Value = s.Height;
         ckWide.Checked = false; ckWideCine.Checked = true; ckLetterbox.Checked = true;
         ckUnlock.Checked = true; cbFps.SelectedIndex = 0; ckDynVblank.Checked = true; ckCineClamp.Checked = true;
@@ -1465,6 +1498,7 @@ partial class ConfigForm : Form
         ckFixDof.Checked = cfg.GetBool("ac6_fix_dof", true);
         ckFixWater.Checked = cfg.GetBool("ac6_fix_water_line", true);
         ckFixTrails.Checked = cfg.GetBool("ac6_fix_trails", true);
+        ckFixFlicker.Checked = cfg.GetBool("ac6_fix_flare_flicker", true);
         ckFixFlare.Checked = cfg.GetBool("ac6_flare_drop_quad2", true);
 
         cbWindow.SelectedIndex = cfg.GetBool("fullscreen", false) ? 1 : 0;
@@ -1485,6 +1519,7 @@ partial class ConfigForm : Form
         ckTearing.Checked = cfg.GetBool("d3d12_allow_variable_refresh_rate_and_tearing", true);
         cbLatency.SelectedIndex = Math.Max(0, Math.Min(2, cfg.GetInt("d3d12_max_frame_latency", 1) - 1));
         nuCursor.Value = Clamp((decimal)cfg.GetDouble("ac6_cursor_hide_seconds", 3.0), nuCursor);
+        MatchProfile();
 
         ckKbm.Checked = cfg.GetBool("ac6_kbm_enabled", false);
         ckEscQuit.Checked = cfg.GetBool("ac6_escape_quits", true);
@@ -1553,6 +1588,7 @@ partial class ConfigForm : Form
             cfg.SetBool("ac6_fix_dof", ckFixDof.Checked);
             cfg.SetBool("ac6_fix_water_line", ckFixWater.Checked);
             cfg.SetBool("ac6_fix_trails", ckFixTrails.Checked);
+            cfg.SetBool("ac6_fix_flare_flicker", ckFixFlicker.Checked);
             cfg.SetBool("ac6_flare_drop_quad2", ckFixFlare.Checked);
 
             cfg.SetBool("fullscreen", cbWindow.SelectedIndex == 1);
