@@ -7,6 +7,7 @@
 #include <atomic>
 #include <climits>
 #include <cmath>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -1041,6 +1042,7 @@ class Presenter {
   // The shutdown flag is modifiable only from the UI thread.
   bool dxgi_ui_tick_thread_shutdown_ = false;
   bool dxgi_ui_tick_force_requested_ = false;
+  std::chrono::steady_clock::time_point ac6_last_guest_paint_{};  // solo el hilo de la interfaz
 
   std::condition_variable dxgi_ui_tick_control_condition_;
   // May be signaled by guest output refreshing.

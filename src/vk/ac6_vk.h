@@ -86,5 +86,7 @@ bool ReplacesGpu();
 // Hilo del CP: espera a que el hilo de grabación procese todo lo encolado hasta ahora (antes de
 // escribir una valla, para que el juego no pise los datos que aún hay que leer).
 void WaitRecorded();
+// Medias de toda la sesión: GPU y CPU del hilo de grabación, ms por cuadro.
+void SessionAverages(double& gpu_ms, double& cpu_ms);
 
 }  // namespace ac6::vk

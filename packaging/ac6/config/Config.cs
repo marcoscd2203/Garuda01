@@ -471,7 +471,7 @@ partial class ConfigForm : Form
     readonly TextBox tbDlc = new TextBox { ReadOnly = true, Width = 330 };
     readonly TextBox tbSaves = new TextBox { ReadOnly = true, Width = 330 };
     ComboBox cbLang, cbWait;
-    CheckBox ckPerf, ckStamp, ckFps, ckLossless, ckSkipIntro, ckQuickSlots, ckQuickRetry;
+    CheckBox ckPerf, ckStamp, ckFps, ckLossless, ckSkipIntro, ckQuickSlots, ckQuickRetry, ckMedia, ckSession;
     ComboBox cbFpsCorner;
     // gráficos
     ComboBox cbReflex;
@@ -1159,6 +1159,10 @@ partial class ConfigForm : Form
         Row(t, "", ckQuickSlots, "Copia tu progreso entre misiones (no el vuelo) en una ranura con fecha. Al restaurar se guarda antes la partida actual; se carga desde la pantalla de título.");
         ckQuickRetry = Check("Reintentar misión con F7");
         Row(t, "", ckQuickRetry, "Reinicia la misión desde el principio, como RETRY del menú de pausa.");
+        ckMedia = Check("Grabar video con F8 y capturar con F12");
+        Row(t, "", ckMedia, "F8 empieza y termina un video MP4 con sonido (carpeta videos); F12 guarda una captura PNG (carpeta capturas), dentro de la carpeta del juego.");
+        ckSession = Check("Registro de rendimiento");
+        Row(t, "", ckSession, "Al cerrar el juego apunta FPS, tirones y memoria de la sesión en la carpeta rendimiento (resumen.txt e historial.csv).");
         GameExtras(t);
         Advanced(t);
         ckPerf = Check("Modo rendimiento");
@@ -1460,6 +1464,8 @@ partial class ConfigForm : Form
         ckSkipIntro.Checked = cfg.GetBool("ac6_skip_intro", false);
         ckQuickSlots.Checked = cfg.GetBool("ac6_quick_slots", true);
         ckQuickRetry.Checked = cfg.GetBool("ac6_quick_retry", true);
+        ckMedia.Checked = cfg.GetBool("ac6_media_keys", true);
+        ckSession.Checked = cfg.GetBool("ac6_session_log", true);
         ckStamp.Checked = cfg.GetBool("show_build_stamp", false);
         ckFps.Checked = cfg.GetBool("show_fps", false);
         cbFpsCorner.SelectedIndex = Math.Max(0, Math.Min(3, cfg.GetInt("show_fps_corner", 1)));
@@ -1555,6 +1561,8 @@ partial class ConfigForm : Form
             cfg.SetBool("ac6_skip_intro", ckSkipIntro.Checked);
             cfg.SetBool("ac6_quick_slots", ckQuickSlots.Checked);
             cfg.SetBool("ac6_quick_retry", ckQuickRetry.Checked);
+            cfg.SetBool("ac6_media_keys", ckMedia.Checked);
+            cfg.SetBool("ac6_session_log", ckSession.Checked);
             cfg.SetBool("show_build_stamp", ckStamp.Checked);
             cfg.SetBool("show_fps", ckFps.Checked);
             cfg.SetInt("show_fps_corner", cbFpsCorner.SelectedIndex);

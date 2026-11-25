@@ -26,6 +26,7 @@ bool IsCampaignMissionMode(rex::memory::Memory* memory);
 // ac6_widescreen.cpp for the discovered memory layout and the mode-task
 // chain.
 void WidescreenInit(rex::memory::Memory* memory);
+void WidescreenShutdown();
 
 // The 2D/UI half of the ultrawide feature. Called per draw from the D3D12
 // command processor's IssueDraw with the vertex-shader float constant block

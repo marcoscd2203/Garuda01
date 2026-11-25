@@ -29,6 +29,9 @@
 #include <native/ui/d3d12/d3d12_util.h>
 #include <rex/ui/surface_win.h>
 
+#include "ac6_frame_tap_d3d12.h"
+#include <rex/ui/ac6_frame_tap.h>
+
 #include <dwmapi.h>
 #pragma comment(lib, "dwmapi.lib")
 
@@ -85,6 +88,7 @@ D3D12Presenter::~D3D12Presenter() {
   // Await completion of the usage of everything before destroying anything.
   // From most likely the latest to most likely the earliest to be signaled, so
   // just one sleep will likely be needed.
+  ac6_tap::Shutdown();
   paint_context_.AwaitSwapChainUsageCompletion();
   guest_output_resource_refresher_submission_tracker_.Shutdown();
   ui_submission_tracker_.Shutdown();
@@ -614,6 +618,11 @@ bool D3D12Presenter::RefreshGuestOutputImpl(
   }
   D3D12GuestOutputRefreshContext context(is_8bpc_out_ref, guest_output_resource_ref.second.Get());
   bool refresher_succeeded = refresher(context);
+  // AC6Recomp: grabación de video.
+  if (refresher_succeeded) {
+    ac6_tap::Capture(provider_.GetDevice(), provider_.GetDirectQueue(),
+                     guest_output_resource_ref.second.Get(), kGuestOutputInternalState);
+  }
   // Even if the refresher has returned false, it still might have submitted
   // some commands referencing the resource. It's better to put an excessive
   // signal and wait slightly longer, for nothing important, while shutting down

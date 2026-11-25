@@ -447,6 +447,9 @@ uint32_t WidescreenSweep(rex::memory::Memory* memory, uint32_t match_a, uint32_t
   return patched;
 }
 
+std::atomic<bool> g_ws_stop{false};
+HANDLE g_ws_thread = nullptr;
+
 DWORD WINAPI WidescreenThread(LPVOID) {
   const uint32_t native_bits = HostBitsOf(kNativeAspect);
   uint32_t poll_count = 0;
@@ -462,6 +465,7 @@ DWORD WINAPI WidescreenThread(LPVOID) {
   uint32_t clean_reverts = 0;
   for (;;) {
     Sleep(kModePollMs);
+    if (g_ws_stop.load(std::memory_order_acquire)) return 0;
     bool enabled = REXCVAR_GET(ac6_widescreen);
     rex::memory::Memory* memory = g_ws_memory.load(std::memory_order_acquire);
     // Mode poll, every cycle: cheap SEH-safe 3-dereference guest read. A null
@@ -610,8 +614,18 @@ void WidescreenInit(rex::memory::Memory* memory) {
                    REXCVAR_GET(ac6_widescreen_cinematics) ? 1 : 0,
                    REXCVAR_GET(present_letterbox) ? 1 : 0);
     }
-    CreateThread(nullptr, 0, WidescreenThread, nullptr, 0, nullptr);
+    g_ws_thread = CreateThread(nullptr, 0, WidescreenThread, nullptr, 0, nullptr);
   });
+}
+
+// Antes de liberar la memoria del juego: el hilo la recorre.
+void WidescreenShutdown() {
+  g_ws_stop.store(true, std::memory_order_release);
+  g_ws_memory.store(nullptr, std::memory_order_release);
+  if (!g_ws_thread) return;
+  WaitForSingleObject(g_ws_thread, 5000);
+  CloseHandle(g_ws_thread);
+  g_ws_thread = nullptr;
 }
 
 bool WidescreenPatchUiOrtho(uint32_t* vs_float_constants, uint64_t vs_ucode_hash,

@@ -12,7 +12,9 @@
 // (ac6_menu_language: auto sigue el idioma del juego).
 
 #include "ac6_menu.h"
+#include "ac6_media.h"
 #include "ac6_quick.h"
+#include "ac6_session_log.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -484,6 +486,23 @@ const std::vector<Item>& Items() {
     b("ac6_quick_retry", {"Reintento rápido de misión (F7)", "Quick mission retry (F7)"},
       {"En vuelo, F7 reinicia la misión desde el principio (como RETRY del menú de pausa).",
        "In flight, F7 restarts the mission from the beginning (like RETRY in the pause menu)."});
+    sec(kJuego, {"VIDEO Y CAPTURAS", "VIDEO AND SCREENSHOTS"});
+    b("ac6_media_keys", {"Grabar video (F8) y capturas (F12)", "Record video (F8) and screenshots (F12)"},
+      {"F8 empieza y termina un video MP4 con sonido en la carpeta videos; F12 guarda una captura PNG "
+       "en la carpeta capturas. Se graba el juego a su resolución interna, sin este menú ni los avisos.",
+       "F8 starts and stops an MP4 video with sound in the videos folder; F12 saves a PNG screenshot "
+       "in the capturas folder. The game is recorded at its internal resolution, without this menu or "
+       "the notices."});
+    n("ac6_video_quality", {"Calidad del video (%)", "Video quality (%)"},
+      {"Más calidad ocupa más: al 100 %, unos 190 MB por minuto a 1440p.",
+       "Higher quality takes more space: at 100%, about 190 MB per minute at 1440p."},
+      Kind::kInt, 25, 300, "%d");
+    when("ac6_media_keys", "true");
+    b("ac6_session_log", {"Registro de rendimiento", "Performance log"},
+      {"Al cerrar el juego apunta los FPS, los tirones y la memoria de la sesión en la carpeta "
+       "rendimiento (resumen.txt e historial.csv).",
+       "When the game closes, it writes the FPS, stutters and memory of the session to the "
+       "rendimiento folder (resumen.txt and historial.csv)."}, true);
 
     // ------------------------------------------------ Mods
     sec(kMods, {"HUD", "HUD"});
@@ -612,7 +631,7 @@ int LanguageIndex() {
   return ul == 2 ? 1 : ul == 5 ? 2 : 0;
 }
 
-bool MenuInEnglish() {
+bool ReadMenuInEnglish() {
   const std::string m = Get("ac6_menu_language");
   if (m == "en") return true;
   if (m == "es") return false;
@@ -801,6 +820,8 @@ void Restart() {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     REXLOG_WARN("AC6 menú: reiniciando el juego");
+    ac6::media::Shutdown();
+    ac6::session::Finish("reinicio desde el menú");
     TerminateProcess(GetCurrentProcess(), 0);
   } else {
     REXLOG_ERROR("AC6 menú: no se pudo reiniciar ({})", GetLastError());
@@ -1303,6 +1324,8 @@ void OnPadPoll(uint8_t* s) {
   }
 }
 
+bool MenuInEnglish() { return ReadMenuInEnglish(); }
+
 SettingsMenu::SettingsMenu(rex::ui::ImGuiDrawer* drawer, std::filesystem::path config_path)
     : ImGuiDialog(drawer) {
   g_config_path = std::move(config_path);
@@ -1320,6 +1343,7 @@ SettingsMenu::SettingsMenu(rex::ui::ImGuiDrawer* drawer, std::filesystem::path c
     QuitGame("ESC");
   });
   ac6::quick::RegisterBinds();
+  ac6::media::RegisterBinds();
   rex::ui::RegisterBind("bind_ac6_quit_end", "End", "Cerrar el juego (siempre)", [] {
     if (!REXCVAR_GET(ac6_end_quits) || g_visible.load()) return;
     QuitGame("Fin");
@@ -1331,13 +1355,18 @@ SettingsMenu::~SettingsMenu() {
   rex::ui::UnregisterBind("bind_ac6_quit");
   rex::ui::UnregisterBind("bind_ac6_quit_end");
   ac6::quick::UnregisterBinds();
+  ac6::media::UnregisterBinds();
 }
 
-bool SettingsMenu::IsVisible() const { return g_visible.load() || !ac6::quick::Toast().empty(); }
+bool SettingsMenu::IsVisible() const {
+  return g_visible.load() || !ac6::quick::Toast().empty() || !ac6::media::Toast().empty() ||
+         ac6::media::RecordingSeconds() >= 0.0;
+}
 
 // Aviso del guardado rápido (abajo, centrado, sin quitar el mando ni el teclado al juego).
 void DrawQuickToast(ImGuiIO& io) {
-  const std::string text = ac6::quick::Toast();
+  std::string text = ac6::quick::Toast();
+  if (text.empty()) text = ac6::media::Toast();
   if (text.empty()) return;
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.88f),
                           ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -1350,8 +1379,26 @@ void DrawQuickToast(ImGuiIO& io) {
   ImGui::End();
 }
 
+// Punto rojo y tiempo mientras se graba (no sale en el video).
+void DrawRecording(ImGuiIO& io) {
+  const double t = ac6::media::RecordingSeconds();
+  if (t < 0.0) return;
+  char text[32];
+  std::snprintf(text, sizeof(text), "REC %d:%02d", int(t) / 60, int(t) % 60);
+  ImDrawList* list = ImGui::GetForegroundDrawList();
+  const ImVec2 size = ImGui::CalcTextSize(text);
+  const float r = size.y * 0.35f;
+  const ImVec2 at(io.DisplaySize.x - size.x - 24.0f, 20.0f);
+  list->AddRectFilled(ImVec2(at.x - r * 2 - 18.0f, at.y - 6.0f),
+                      ImVec2(at.x + size.x + 10.0f, at.y + size.y + 6.0f), IM_COL32(0, 0, 0, 150), 6.0f);
+  if (std::fmod(t, 1.0) < 0.6)
+    list->AddCircleFilled(ImVec2(at.x - r - 8.0f, at.y + size.y * 0.5f), r, IM_COL32(230, 40, 40, 255));
+  list->AddText(at, IM_COL32(255, 255, 255, 255), text);
+}
+
 void SettingsMenu::OnDraw(ImGuiIO& io) {
   DrawQuickToast(io);
+  DrawRecording(io);
   if (!g_visible.load()) {
     io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
     g_ms_count = 0;
@@ -1362,7 +1409,7 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
   io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
   FeedGamepad(io);
   RecordFrame(io.DeltaTime);
-  g_en = MenuInEnglish();
+  g_en = ReadMenuInEnglish();
 
   // LB / RB cambian de sección; Y reinicia el ajuste elegido; B cierra.
   const uint16_t b = g_pad_buttons.load(std::memory_order_relaxed);

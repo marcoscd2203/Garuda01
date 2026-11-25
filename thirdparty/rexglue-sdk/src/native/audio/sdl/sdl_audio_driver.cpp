@@ -4,6 +4,7 @@
  ******************************************************************************
  */
 
+#include <rex/audio/ac6_audio_tap.h>
 #include <native/audio/sdl/sdl_audio_driver.h>
 
 #include <algorithm>
@@ -225,10 +226,15 @@ void SdlAudioDriver::FillStream(SDL_AudioStream* stream, int bytes_needed) {
       }
 
       if (buffer) {
-        if (!REXCVAR_GET(audio_mute)) {
+        // AC6Recomp: la grabación de video recibe el sonido aunque esté silenciado.
+        const auto tap = rex::audio::ac6_audio_tap.load(std::memory_order_acquire);
+        const bool mute = REXCVAR_GET(audio_mute);
+        if (!mute || tap) {
           conversion::render_driver_6_BE_to_interleaved_2_LE(
               pending_output_frame_.data(), buffer, kRenderDriverTicSamplesPerFrame);
-        } else {
+          if (tap) tap(pending_output_frame_.data(), kRenderDriverTicSamplesPerFrame);
+        }
+        if (mute) {
           std::memset(pending_output_frame_.data(), 0, sizeof(float) * pending_output_frame_.size());
         }
         pending_output_float_count_ = pending_output_frame_.size();

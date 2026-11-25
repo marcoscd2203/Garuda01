@@ -475,6 +475,8 @@ struct RetiredTexture {
   uint64_t frame;
 };
 
+std::atomic<uint64_t> g_session_gpu_us{0}, g_session_gpu_samples{0}, g_session_busy_us{0};
+
 struct Renderer {
   std::unique_ptr<plume::RenderInterface> iface;
   std::unique_ptr<plume::RenderDevice> device;
@@ -1197,6 +1199,8 @@ void Retire(Renderer& r, FrameSlot& s) {
     r.gpu_ms_sum += ms;
     r.gpu_ms_max = std::max(r.gpu_ms_max, ms);
     ++r.gpu_samples;
+    g_session_gpu_us.fetch_add(uint64_t(ms * 1000.0), std::memory_order_relaxed);
+    g_session_gpu_samples.fetch_add(1, std::memory_order_relaxed);
   }
   s.submitted = false;
 }
@@ -4718,8 +4722,10 @@ void ThreadMain() {
     }
     { std::lock_guard lock(g_done_mutex); }
     g_done_cv.notify_all();
-    g_r->busy_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
-                                 std::chrono::steady_clock::now() - t0).count());
+    const uint64_t busy = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - t0).count());
+    g_r->busy_us += busy;
+    g_session_busy_us.fetch_add(busy, std::memory_order_relaxed);
     local.clear();
     local_payload.clear();
     MaybeReport(*g_r);
@@ -5644,6 +5650,12 @@ void WaitRecorded() {
   g_done_cv.wait_for(lock, std::chrono::milliseconds(500),
                      [&] { return g_processed.load() >= target || !Active(); });
   g_wait_recorded_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+}
+
+void SessionAverages(double& gpu_ms, double& cpu_ms) {
+  const uint64_t n = g_session_gpu_samples.load(std::memory_order_relaxed);
+  gpu_ms = n ? g_session_gpu_us.load(std::memory_order_relaxed) / 1000.0 / double(n) : 0.0;
+  cpu_ms = n ? g_session_busy_us.load(std::memory_order_relaxed) / 1000.0 / double(n) : 0.0;
 }
 
 }  // namespace ac6::vk

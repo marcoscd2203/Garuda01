@@ -1644,12 +1644,22 @@ void Presenter::WaitForUITickFromUIThread() {
     // possible as they should be fulfilled as early as possible.
     if (dxgi_ui_tick_force_requested_) {
       dxgi_ui_tick_force_requested_ = false;
+      ac6_last_guest_paint_ = std::chrono::steady_clock::now();
       return;
     }
     if (!AreDXGIUITicksWaitable(dxgi_ui_tick_lock)) {
       return;
     }
     if (dxgi_ui_tick_last_vblank_ > dxgi_ui_tick_last_draw_) {
+      // AC6Recomp: con el juego a más de 40 FPS, sus cuadros ya repintan la interfaz (contador de
+      // FPS, menú). Repetir el último en cada vblank presentaba todo dos veces.
+      if (std::chrono::steady_clock::now() - ac6_last_guest_paint_ <
+          std::chrono::milliseconds(25)) {
+        dxgi_ui_tick_last_draw_ = dxgi_ui_tick_last_vblank_;
+        last_vblank_before_wait = dxgi_ui_tick_last_vblank_;
+        dxgi_ui_tick_signal_condition_.wait_for(dxgi_ui_tick_lock, std::chrono::milliseconds(25));
+        continue;
+      }
       // If there have been multiple vblanks during the wait for some reason,
       // next time draw the UI immediately.
       dxgi_ui_tick_last_draw_ =

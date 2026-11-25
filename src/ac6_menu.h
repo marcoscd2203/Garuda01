@@ -19,6 +19,9 @@ void SetupFonts(ImFontAtlas* atlas);
 // en reposo. Se llama desde el gancho de XInputGetState.
 void OnPadPoll(uint8_t* xinput_state);
 
+// Idioma de los textos propios del port (ac6_menu_language).
+bool MenuInEnglish();
+
 class SettingsMenu : public rex::ui::ImGuiDialog {
  public:
   SettingsMenu(rex::ui::ImGuiDrawer* drawer, std::filesystem::path config_path);

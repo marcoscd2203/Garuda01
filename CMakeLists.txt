@@ -49,6 +49,8 @@ set(AC6RECOMP_SOURCES
     src/main.cpp
     src/ac6_autotest.cpp
     src/ac6_issue_log.cpp
+    src/ac6_media.cpp
+    src/ac6_session_log.cpp
     src/ac6_optimizations.cpp
     src/ac6_pad_cheats.cpp
     src/ac6_quick.cpp

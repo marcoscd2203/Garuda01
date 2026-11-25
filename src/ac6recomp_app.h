@@ -13,6 +13,9 @@
 #include <rex/graphics/vulkan/graphics_system.h>
 #endif
 
+#include "ac6_backend_fixes/ac6_widescreen.h"
+#include "ac6_media.h"
+#include "ac6_session_log.h"
 #include "ac6_native_graphics.h"
 #include "ac6_native_graphics_overlay.h"
 #include "ac6_menu.h"
@@ -114,6 +117,8 @@ class Ac6recompApp : public rex::ReXApp {
         REXLOG_INFO("Ac6recompApp: Native frame boundary callback registered");
         // AC6Recomp: capturas periódicas para las pruebas (ac6_screenshot_dir).
         ::ac6::autotest::StartScreenshotThread(graphics_sys->presenter());
+        ::ac6::media::Initialize(graphics_sys->presenter());
+        ::ac6::session::Start();
     }
   }
 
@@ -145,6 +150,9 @@ class Ac6recompApp : public rex::ReXApp {
   // desengancha del drawer al destruirse, así que debe irse antes: si esperaba al destructor
   // de la app, usaba un drawer ya liberado (crash al cerrar en ImGui::IsAnyMouseDown).
   void OnShutdown() override {
+    ::ac6::media::Shutdown();
+    ::ac6::session::Finish("normal");
+    ::ac6::WidescreenShutdown();
     ::ac6::vk::Shutdown();
     ::ac6::autotest::StopScreenshotThread();
     settings_menu_.reset();

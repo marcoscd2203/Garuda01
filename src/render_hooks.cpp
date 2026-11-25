@@ -1,3 +1,4 @@
+#include "ac6_session_log.h"
 #include "render_hooks.h"
 #include "d3d_hooks.h"
 #include "ac6_backend_fixes/ac6_widescreen.h"
@@ -338,6 +339,7 @@ void ac6PresentTimingHook(PPCRegister& /*r31*/) {
         g_fps.store(frame_time_ms > 0.0001 ? (1000.0 / frame_time_ms) : 0.0,
                     std::memory_order_relaxed);
         g_frame_count.fetch_add(1, std::memory_order_relaxed);
+        ac6::session::OnFrame(frame_time_ms);
     }
     g_frame_start = now;
 
