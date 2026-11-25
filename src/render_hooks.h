@@ -7,6 +7,7 @@
 
 REXCVAR_DECLARE(bool, ac6_unlock_fps);
 REXCVAR_DECLARE(bool, ac6_cutscene_clamp);
+REXCVAR_DECLARE(bool, ac6_cutscene_60);
 
 namespace ac6 {
 
@@ -33,6 +34,12 @@ double ClampedMinSimFps();
 // CAce6DemoManager::Exec) has ticked within the last decay window. Used by the
 // timing hooks to suspend the 60fps unlock so cutscenes play at native cadence.
 bool IsCinematicActive();
+
+// Una cinemática del motor está en marcha, con independencia del freno.
+bool CinematicPlaying();
+
+// FPS objetivo del limitador (cadencia del desbloqueo).
+double ResolvePacingTargetFps();
 
 // Called by the GPU command processor whenever a draw uses the world/effects
 // compositor pixel shader (guest ucode 17e5e4ac3e713245). The compositor runs

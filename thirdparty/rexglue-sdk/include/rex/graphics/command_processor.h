@@ -12,6 +12,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -186,6 +187,12 @@ class CommandProcessor {
   uint32_t ExecutePrimaryBuffer(uint32_t start_index, uint32_t end_index);
   virtual void OnPrimaryBufferEnd() {}
   void ExecuteIndirectBuffer(uint32_t ptr, uint32_t length);
+  bool Ac6SkipPacket(memory::RingBuffer* reader, uint32_t packet);
+  bool ac6_light_active_ = false;
+  int64_t ac6_busy_us_ = 0, ac6_wait_us_ = 0, ac6_swap_us_ = 0;
+  uint32_t ac6_swaps_ = 0;
+  int64_t ac6_cpu_us_ = 0;
+  std::chrono::steady_clock::time_point ac6_report_{};
   bool ExecutePacket(memory::RingBuffer* reader);
   bool ExecutePacketType0(memory::RingBuffer* reader, uint32_t packet);
   bool ExecutePacketType1(memory::RingBuffer* reader, uint32_t packet);

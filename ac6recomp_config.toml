@@ -10651,6 +10651,152 @@ name = "ac6PresentIntervalHook"
 registers = ["r10"]
 jump_address_on_true = 0x821EFF74
 
+# Cinemáticas del motor a la cadencia desbloqueada (src/ac6_cutscene.cpp).
+[[midasm_hook]]
+address = 0x823675E8
+name = "ac6CutsceneStepHook"
+registers = ["f13"]
+
+[[midasm_hook]]
+address = 0x823665B4
+name = "ac6CutsceneEvalBeginHook"
+registers = ["f1"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x823665CC
+name = "ac6CutsceneEvalEndHook"
+
+[[midasm_hook]]
+address = 0x82118BAC
+name = "ac6CutsceneSampleHook"
+registers = ["f1", "r4"]
+
+[[midasm_hook]]
+address = 0x82126150
+name = "ac6CutsceneSampleCallHook"
+registers = ["f1", "r3"]
+
+[[midasm_hook]]
+address = 0x8212664C
+name = "ac6CutsceneSampleCallHook"
+registers = ["f1", "r3"]
+
+[[midasm_hook]]
+address = 0x821267C0
+name = "ac6CutsceneSampleCallHook"
+registers = ["f1", "r3"]
+
+[[midasm_hook]]
+address = 0x82126998
+name = "ac6CutsceneSampleCallHook"
+registers = ["f1", "r3"]
+
+[[midasm_hook]]
+address = 0x82126AD0
+name = "ac6CutsceneSampleCallHook"
+registers = ["f1", "r3"]
+
+[[midasm_hook]]
+address = 0x82126BF0
+name = "ac6CutsceneSampleCallHook"
+registers = ["f1", "r3"]
+
+[[midasm_hook]]
+address = 0x82127268
+name = "ac6CutsceneSampleCallHook"
+registers = ["f1", "r3"]
+
+[[midasm_hook]]
+address = 0x821273BC
+name = "ac6CutsceneSampleCallHook"
+registers = ["f1", "r3"]
+
+[[midasm_hook]]
+address = 0x821274B8
+name = "ac6CutsceneSampleCallHook"
+registers = ["f1", "r3"]
+
+[[midasm_hook]]
+address = 0x8212AAE0
+name = "ac6CutscenePoseHook"
+registers = ["f1"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8212AC30
+name = "ac6CutscenePoseHook"
+registers = ["f1"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82136904
+name = "ac6CutscenePoseHook"
+registers = ["f1"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82135BA4
+name = "ac6CutscenePoseHook"
+registers = ["f1"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82184C58
+name = "ac6CutsceneClockHook"
+registers = ["f1"]
+
+[[midasm_hook]]
+address = 0x8218616C
+name = "ac6CutsceneClockHook"
+registers = ["f1"]
+
+[[midasm_hook]]
+address = 0x821348B8
+name = "ac6CutsceneClockHook"
+registers = ["f0"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82134940
+name = "ac6CutsceneClockHook"
+registers = ["f0"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82134A0C
+name = "ac6CutsceneClockHook"
+registers = ["f1"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82134A3C
+name = "ac6CutsceneClockHook"
+registers = ["f13"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x821353B8
+name = "ac6CutsceneClockHook"
+registers = ["f1"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8219566C
+name = "ac6CutsceneFrameHook"
+registers = ["f1"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82131CC0
+name = "ac6CutsceneFrameHook"
+registers = ["f13"]
+
+[[midasm_hook]]
+address = 0x82131D14
+name = "ac6CutsceneFrameHook"
+registers = ["f13"]
+
 # Cutscene clamp signal.
 #
 # sub_82184460 is CAce6DemoManager::Exec (the per-frame update of the in-engine

@@ -483,9 +483,10 @@ partial class ConfigForm : Form
     CheckBox ckDither, ckTerrain, ckFullFx, ckEffectFix, ckRemaster;
     CheckBox ckFixScale, ckFixSwz, ckFixDof, ckFixWater, ckFixTrails, ckFixFlare, ckFixFlicker;
     // pantalla
-    ComboBox cbWindow, cbFps, cbLatency;
+    ComboBox cbWindow, cbFps, cbLatency, cbExposure;
+    static readonly double[] ExposureSpeeds = { 1.0, 0.5, 0.25 };
     NumericUpDown nuW, nuH, nuCursor;
-    CheckBox ckWide, ckWideCine, ckLetterbox, ckUnlock, ckDynVblank, ckCineClamp, ckVsync, ckTearing;
+    CheckBox ckWide, ckWideCine, ckLetterbox, ckUnlock, ckDynVblank, ckCine60, ckCineClamp, ckVsync, ckTearing;
     // controles
     CheckBox ckKbm, ckPadless, ckInvX, ckInvY, ckEscQuit, ckEndQuit, ckPadQuit;
     TrackBar tbSensX, tbSensY;
@@ -1154,7 +1155,7 @@ partial class ConfigForm : Form
         Row(t, "", ckFps, "Muestra los FPS y los milisegundos por cuadro. Verde: 57 o más; amarillo: 45-56; rojo: menos de 45.");
         cbFpsCorner = Combo("Arriba a la izquierda", "Arriba a la derecha", "Abajo a la izquierda", "Abajo a la derecha");
         ckFps.CheckedChanged += delegate { cbFpsCorner.Enabled = ckFps.Checked; };
-        Row(t, "Posición del contador", cbFpsCorner, null);
+        Row(t, "Posición del contador", cbFpsCorner, "Esquina de la pantalla donde se ve el contador.");
         ckQuickSlots = Check("Guardado rápido: F5 guarda, F9 restaura");
         Row(t, "", ckQuickSlots, "Copia tu progreso entre misiones (no el vuelo) en una ranura con fecha. Al restaurar se guarda antes la partida actual; se carga desde la pantalla de título.");
         ckQuickRetry = Check("Reintentar misión con F7");
@@ -1252,6 +1253,8 @@ partial class ConfigForm : Form
         Row(t, "Filtrado anisotrópico", cbAniso, "Texturas más nítidas vistas en ángulo (pistas, terreno lejano). Casi gratis.");
         cbLod = Combo("1x (consola)", "1,5x", "2x", "3x", "4x");
         Row(t, "Distancia de dibujado", cbLod, "Edificios y modelos conservan su detalle más lejos. Cuesta CPU y GPU.");
+        cbExposure = Combo("Original", "Suave", "Muy suave");
+        Row(t, "Adaptación del brillo", cbExposure, "La exposición automática del juego aclara u oscurece la imagen según la luz que se ve. Más suave: los cambios de brillo son más lentos.");
         Advanced(t);
         nuScaleX = Num(1, 8); nuScaleY = Num(1, 8);
         nuScaleX.ValueChanged += delegate { ScaleTyped(); };
@@ -1307,6 +1310,8 @@ partial class ConfigForm : Form
         Row(t, "NVIDIA Reflex", cbReflex, "Reduce el retraso del mando con tarjetas NVIDIA. Boost mantiene además la GPU a más velocidad.");
         ckFrameGen = Check("Generación de cuadros (AMD FSR 3)");
         Row(t, "", ckFrameGen, "Crea un cuadro entre cada dos del juego, en vuelo y con FSR 3.1.6, DLSS o XeSS. Necesita un monitor con el doble de Hz que los FPS del juego (si no, se pausa sola). Añade retraso al mando.");
+        ckCine60 = Check("Cinemáticas del motor a 60 FPS");
+        Row(t, "", ckCine60, "Cámara y personajes se calculan en cada cuadro, al ritmo del sonido. Desactivada: 30 FPS, como en la consola. Necesita «Desbloquear FPS en vuelo».");
         Advanced(t);
         ckWideCine = Check("Ultrapanorámico también en las cinemáticas");
         Row(t, "", ckWideCine, "Están preparadas para 16:9: pueden verse los bordes del decorado.");
@@ -1315,7 +1320,7 @@ partial class ConfigForm : Form
         ckDynVblank = Check("Menús y cinemáticas a su ritmo original (60 Hz)");
         Row(t, "", ckDynVblank, "Evita que vayan acelerados cuando el vuelo corre más rápido.");
         ckCineClamp = Check("Cinemáticas del motor a su velocidad original");
-        Row(t, "", ckCineClamp, "Sin esto, algunas van al doble de velocidad con los FPS desbloqueados.");
+        Row(t, "", ckCineClamp, "Solo con las cinemáticas a 30 FPS: evita que vayan al doble de velocidad.");
         ckTearing = Check("Permitir G-Sync / FreeSync");
         Row(t, "", ckTearing, "Refresco variable del monitor cuando la sincronización está desactivada.");
         ckVsync = Check("Esperas de la GPU emulada sin gastar CPU");
@@ -1428,13 +1433,13 @@ partial class ConfigForm : Form
         cbQuality.SelectedIndex = 0;
         cbEffect.SelectedIndex = s.Height > 720 * Scales[cbRes.SelectedIndex] ? 2 : 0;
         tbSharp.Value = 50;
-        ckDither.Checked = false;
+        ckDither.Checked = false; cbExposure.SelectedIndex = 0;
         cbAniso.SelectedIndex = 6;
         ckTerrain.Checked = true; ckFullFx.Checked = false; ckEffectFix.Checked = false; ckRemaster.Checked = true;
         foreach (var c in new[] { ckFixScale, ckFixSwz, ckFixDof, ckFixWater, ckFixTrails, ckFixFlare, ckFixFlicker }) c.Checked = true;
         cbWindow.SelectedIndex = 1; nuW.Value = s.Width; nuH.Value = s.Height;
         ckWide.Checked = false; ckWideCine.Checked = true; ckLetterbox.Checked = true;
-        ckUnlock.Checked = true; cbFps.SelectedIndex = 0; ckDynVblank.Checked = true; ckCineClamp.Checked = true;
+        ckUnlock.Checked = true; cbFps.SelectedIndex = 0; ckDynVblank.Checked = true; ckCine60.Checked = true; ckCineClamp.Checked = true;
         ckVsync.Checked = true; ckTearing.Checked = true; cbLatency.SelectedIndex = 0; cbSync.SelectedIndex = 1;
         nuCursor.Value = 3;
     }
@@ -1492,6 +1497,7 @@ partial class ConfigForm : Form
                      : eff == "nis" ? cfg.GetDouble("ac6_nis_sharpness", 0.5)
                                     : cfg.GetDouble("present_cas_additional_sharpness", 0.0);
         tbSharp.Value = Math.Max(0, Math.Min(100, (int)Math.Round(sharp * 100)));
+        cbExposure.SelectedIndex = IndexOf(ExposureSpeeds, cfg.GetDouble("ac6_exposure_speed", 1.0), 0);
         ckDither.Checked = cfg.GetBool("present_dither", false);
         cbAniso.SelectedIndex = IndexOf(Aniso, cfg.GetInt("anisotropic_override", 3), 4);
         cbLod.SelectedIndex = IndexOf(LodScales, cfg.GetDouble("ac6_lod_scale", 1.0), 0);
@@ -1516,6 +1522,7 @@ partial class ConfigForm : Form
         ckUnlock.Checked = cfg.GetBool("ac6_unlock_fps", true);
         cbFps.SelectedIndex = IndexOf(FpsTargets, cfg.GetDouble("ac6_fps_target", 60), 0);
         ckDynVblank.Checked = cfg.GetBool("ac6_dynamic_vblank", true);
+        ckCine60.Checked = cfg.GetBool("ac6_cutscene_60", true);
         ckCineClamp.Checked = cfg.GetBool("ac6_cutscene_clamp", true);
         ckVsync.Checked = cfg.GetBool("vsync", true);
         cbReflex.SelectedIndex = Math.Max(0, Array.IndexOf(ReflexModes, cfg.GetString("ac6_reflex", "off")));
@@ -1614,6 +1621,8 @@ partial class ConfigForm : Form
                 cfg.SetDouble("ac6_max_sim_fps", 60);
             cfg.SetDouble("ac6_fps_target", fpsTarget);
             cfg.SetBool("ac6_dynamic_vblank", ckDynVblank.Checked);
+            cfg.SetDouble("ac6_exposure_speed", ExposureSpeeds[cbExposure.SelectedIndex]);
+            cfg.SetBool("ac6_cutscene_60", ckCine60.Checked);
             cfg.SetBool("ac6_cutscene_clamp", ckCineClamp.Checked);
             cfg.SetBool("vsync", ckVsync.Checked);
             cfg.SetString("present_sync", SyncModes[cbSync.SelectedIndex]);

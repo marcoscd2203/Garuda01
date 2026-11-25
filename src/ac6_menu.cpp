@@ -250,9 +250,14 @@ const std::vector<Item>& Items() {
     b("ac6_dynamic_vblank", {"Menús y cinemáticas a 60 Hz", "Menus and cutscenes at 60 Hz"},
       {"Menús y cinemáticas a su ritmo original aunque el vuelo vaya más rápido.",
        "Menus and cutscenes keep their original pace even if flight runs faster."});
+    b("ac6_cutscene_60", {"Cinemáticas del motor a 60 FPS", "Engine cutscenes at 60 FPS"},
+      {"Calcula cámara y personajes en cada cuadro, al ritmo del sonido. Desactivada: 30 FPS, como en la "
+       "consola. Necesita «Desbloquear FPS». Los vídeos del disco no cambian.",
+       "Evaluates camera and characters every frame, in step with the audio. Off: 30 FPS, as on console. "
+       "Needs \"Unlock FPS\". Disc videos are unaffected."});
     b("ac6_cutscene_clamp", {"Cinemáticas a su velocidad original", "Cutscenes at original speed"},
-      {"Sin esto, algunas cinemáticas del motor van demasiado rápido con el desbloqueo.",
-       "Without this, some engine cutscenes run too fast when unlocked."});
+      {"Solo con las cinemáticas a 30 FPS: evita que vayan al doble de velocidad.",
+       "Only with 30 FPS cutscenes: keeps them from running at double speed."});
 
     sec(kPantalla, {"SINCRONIZACIÓN", "SYNC"});
     c("ac6_reflex", {"NVIDIA Reflex", "NVIDIA Reflex"},
@@ -404,6 +409,14 @@ const std::vector<Item>& Items() {
     b("present_dither", {"Tramado (menos bandas de color)", "Dithering (less banding)"},
       {"Reduce las bandas en degradados como el cielo.", "Reduces banding in gradients like the sky."},
       true);
+
+    c("ac6_exposure_speed", {"Adaptación del brillo", "Brightness adaptation"},
+      {"La exposición automática del juego aclara u oscurece la imagen según la luz (mirar al sol, al suelo, a las "
+       "lámparas del hangar). Más lenta = cambios de brillo más suaves.",
+       "The game's auto exposure brightens or darkens the picture with the light in view. Slower = gentler changes."},
+      {{"1", {"Original", "Original"}},
+       {"0.5", {"Suave", "Gentle"}},
+       {"0.25", {"Muy suave", "Very gentle"}}});
 
     sec(kGraficos, {"CORRECCIONES", "FIXES"});
     b("ac6_fix_scaling", {"Escalado de superficies", "Surface scaling"},

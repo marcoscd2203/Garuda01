@@ -47,6 +47,10 @@ REXCVAR_DEFINE_INT32(ac6_cutscene_resync_max_ticks, 3, "AC6/Fixes",
 PPC_EXTERN_FUNC(__imp__rex_sub_82184460);  // CAce6DemoManager::Exec ("DD")
 PPC_EXTERN_FUNC(__imp__rex_sub_821856F8);  // CX360DemoManagerEM::Exec ("EM")
 
+namespace ac6 {
+bool CutsceneExec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*), bool em);
+}
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -100,6 +104,11 @@ DemoSession g_session;
 
 void ExecWithResync(PPCContext& ctx, uint8_t* base,
                     void (*original)(PPCContext&, uint8_t*), const char* site) {
+  // A la cadencia desbloqueada la línea de tiempo va por tiempo real (ac6_cutscene.cpp).
+  if (ac6::CutsceneExec(ctx, base, original, site[0] == 'E')) {
+    g_session = DemoSession{};
+    return;
+  }
   const int64_t now_ms = NowMs();
 
   const bool new_session = g_session.site != site ||

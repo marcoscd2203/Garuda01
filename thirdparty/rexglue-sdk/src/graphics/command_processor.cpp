@@ -9,6 +9,12 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <bit>
 #include <chrono>
 #include <algorithm>
@@ -63,6 +69,12 @@ void Ac6LiteralProbe(const char* what, uint32_t index, uint32_t count, uint32_t 
 }
 }  // namespace
 
+REXCVAR_DEFINE_BOOL(ac6_light_cp, true, "AC6/Performance",
+                    "Con el renderer propio, el procesador de comandos emulado solo atiende vallas, interrupciones y "
+                    "presentación: se salta draws, shaders y constantes");
+REXCVAR_DEFINE_BOOL(ac6_cp_timing, false, "AC6/Testing",
+                    "Registra cada 10 s el tiempo del procesador de comandos emulado por cuadro");
+
 REXCVAR_DEFINE_INT32(gpu_idle_spin_count, 500, "GPU",
                      "AC6Recomp: times the command processor yields while idle before it "
                      "sleeps on the write-pointer event (lower = less CPU)");
@@ -114,6 +126,7 @@ namespace rex::graphics {
 
 // AC6 Vulkan (src/vk): espera a que el renderer propio lea lo encolado.
 void (*ac6_wait_recorded)() = nullptr;
+bool (*ac6_replaces_gpu)() = nullptr;
 
 using namespace rex::graphics::xenos;
 
@@ -357,7 +370,29 @@ void CommandProcessor::WorkerThreadMain() {
     assert_true(read_ptr_index_ != write_ptr_index);
 
     // Execute. Note that we handle wraparound transparently.
+    ac6_light_active_ = REXCVAR_GET(ac6_light_cp) && ac6_replaces_gpu && ac6_replaces_gpu();
+    const bool ac6_timing = REXCVAR_GET(ac6_cp_timing);
+    const auto ac6_t0 = std::chrono::steady_clock::now();
     read_ptr_index_ = ExecutePrimaryBuffer(read_ptr_index_, write_ptr_index);
+    if (ac6_timing) {
+      const auto ac6_t1 = std::chrono::steady_clock::now();
+      ac6_busy_us_ += std::chrono::duration_cast<std::chrono::microseconds>(ac6_t1 - ac6_t0).count();
+      if (ac6_t1 - ac6_report_ > std::chrono::seconds(10)) {
+        const double frames = std::max(1u, ac6_swaps_);
+        FILETIME ac6_c, ac6_e, ac6_k, ac6_u;
+        GetThreadTimes(GetCurrentThread(), &ac6_c, &ac6_e, &ac6_k, &ac6_u);
+        const auto ac6_ft = [](const FILETIME& f) { return (int64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 10; };
+        const int64_t ac6_cpu = ac6_ft(ac6_k) + ac6_ft(ac6_u);
+        REXLOG_WARN("AC6 CP: CPU del hilo {:.2f} ms por cuadro", (ac6_cpu - ac6_cpu_us_) / 1000.0 / frames);
+        ac6_cpu_us_ = ac6_cpu;
+        REXLOG_WARN("AC6 CP: {:.2f} ms por cuadro en total (espera a la grabación {:.2f}, presentación {:.2f}); {} cuadros; ligero {}",
+                    ac6_busy_us_ / 1000.0 / frames, ac6_wait_us_ / 1000.0 / frames, ac6_swap_us_ / 1000.0 / frames,
+                    frames, ac6_light_active_);
+        ac6_busy_us_ = ac6_wait_us_ = ac6_swap_us_ = 0;
+        ac6_report_ = ac6_t1;
+        ac6_swaps_ = 0;
+      }
+    }
 
     // TODO(benvanik): use reader->Read_update_freq_ and only issue after moving
     //     that many indices.
@@ -818,6 +853,33 @@ void CommandProcessor::ExecutePacket(uint32_t ptr, uint32_t count) {
   } while (reader.read_count());
 }
 
+// AC6 Vulkan: lo que solo serviría para dibujar con la GPU emulada se salta. Las constantes de registro
+// (SET_CONSTANT tipo 4) se conservan: llevan, p. ej., la dirección de las consultas de oclusión.
+bool CommandProcessor::Ac6SkipPacket(memory::RingBuffer* reader, uint32_t packet) {
+  const uint32_t count = ((packet >> 16) & 0x3FFF) + 1;
+  if (reader->read_count() < count * sizeof(uint32_t)) return false;
+  switch ((packet >> 8) & 0x7F) {
+    case PM4_DRAW_INDX:
+    case PM4_DRAW_INDX_2:
+    case PM4_LOAD_ALU_CONSTANT:
+    case PM4_SET_SHADER_CONSTANTS:
+    case PM4_IM_LOAD:
+    case PM4_IM_LOAD_IMMEDIATE:
+      break;
+    case PM4_SET_CONSTANT: {
+      const size_t at = reader->read_offset();
+      const uint32_t type = (reader->ReadAndSwap<uint32_t>() >> 16) & 0xFF;
+      reader->set_read_offset(at);
+      if (type >= 4) return false;
+      break;
+    }
+    default:
+      return false;
+  }
+  reader->AdvanceRead(count * sizeof(uint32_t));
+  return true;
+}
+
 bool CommandProcessor::ExecutePacket(memory::RingBuffer* reader) {
   const uint32_t packet = reader->ReadAndSwap<uint32_t>();
   const uint32_t packet_type = packet >> 30;
@@ -839,6 +901,7 @@ bool CommandProcessor::ExecutePacket(memory::RingBuffer* reader) {
     case 0x02:
       return ExecutePacketType2(reader, packet);
     case 0x03:
+      if (ac6_light_active_ && Ac6SkipPacket(reader, packet)) return true;
       return ExecutePacketType3(reader, packet);
     default:
       assert_unhandled_case(packet_type);
@@ -1147,9 +1210,12 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader, ui
   uint32_t frontbuffer_height = reader->ReadAndSwap<uint32_t>();
   reader->AdvanceRead((count - 4) * sizeof(uint32_t));
 
+  const auto ac6_t0 = std::chrono::steady_clock::now();
   IssueSwap(frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
+  ac6_swap_us_ += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - ac6_t0).count();
 
   ++counter_;
+  ++ac6_swaps_;
 
   return true;
 }
@@ -1406,7 +1472,9 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_SHD(memory::RingBuffer* re
     // Write value.
     data_value = value;
   }
+  const auto ac6_t0 = std::chrono::steady_clock::now();
   if (ac6_wait_recorded) ac6_wait_recorded();  // el renderer propio aún puede estar leyendo datos del juego
+  ac6_wait_us_ += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - ac6_t0).count();
   auto endianness = static_cast<xenos::Endian>(address & 0x3);
   address &= ~0x3;
   data_value = GpuSwap(data_value, endianness);

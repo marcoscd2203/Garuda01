@@ -72,7 +72,7 @@ static double HostRefreshHz() {
 
 // Single source of truth for the sim/presentation rate under the unlock, so the
 // pacing limiter and the dt-snap always agree. See ac6_fps_target / ac6_max_sim_fps.
-static double ResolvePacingTargetFps() {
+double ac6::ResolvePacingTargetFps() {
   // Absolute floor (10) lets sub-30 rates be targeted for testing; below
   // ac6_min_sim_fps the sim goes slow-mo (expected), but the rate is honored.
   constexpr double kMinTargetFps = 10.0;
@@ -149,9 +149,11 @@ bool AreTimingHooksActive() {
     // to keep menus/hangar at native cadence, and it fails closed (a game
     // build/render path whose compositor shader hashes differently would never
     // stamp it). ac6_dynamic_vblank=false restores the plain always-on unlock.
+    // ac6_cutscene_60: las cinemáticas avanzan por tiempo (ac6_cutscene.cpp) y no necesitan el freno.
+    const bool cutscene60 = REXCVAR_GET(ac6_cutscene_60) && ac6::CinematicPlaying();
     return REXCVAR_GET(ac6_unlock_fps) &&
-           !ac6::IsCinematicActive() &&
-           (!REXCVAR_GET(ac6_dynamic_vblank) || IsWorldRenderActive());
+           (cutscene60 || !ac6::IsCinematicActive()) &&
+           (!REXCVAR_GET(ac6_dynamic_vblank) || cutscene60 || IsWorldRenderActive());
 }
 
 bool WantsSmoothCampaignPause() {
@@ -188,9 +190,10 @@ bool WorldRenderActiveRecently() {
 }
 
 bool IsCinematicActive() {
-    if (!REXCVAR_GET(ac6_cutscene_clamp)) {
-        return false;
-    }
+    return REXCVAR_GET(ac6_cutscene_clamp) && CinematicPlaying();
+}
+
+bool CinematicPlaying() {
     const int64_t last = g_last_cinematic_tick_ms.load(std::memory_order_relaxed);
     if (last == INT64_MIN) {
         return false;
@@ -264,7 +267,7 @@ void ac6DeltaPrecisionHook(PPCRegister& r8, PPCRegister& r10, PPCRegister& r29, 
   // feeds a constant dt at a steady rate. The target matches the pacing limiter
   // exactly (shared ResolvePacingTargetFps), so sim and presentation stay locked.
   if (REXCVAR_GET(ac6_dt_snap)) {
-    const double target_fps = ResolvePacingTargetFps();
+    const double target_fps = ac6::ResolvePacingTargetFps();
     const double target_delta = 3000.0 / target_fps;                  // game units, 100 = 30fps
     const double tol_units = 3.0;  // ~1ms window (100 delta-units = 33.3ms, so 1ms = 3)
     if (tol_units > 0.0 && target_delta <= max_delta &&
@@ -326,7 +329,7 @@ void ac6PresentTimingHook(PPCRegister& /*r31*/) {
     // guest_vblank_sync_to_refresh cvars (whose defaults would otherwise re-add
     // a 60Hz gate). This makes the smooth unlock work with zero configuration.
     override_hz = 1000.0;
-    pacing_target_hz = ResolvePacingTargetFps();
+    pacing_target_hz = ac6::ResolvePacingTargetFps();
   }
   rex::graphics::GraphicsSystem::SetGuestVblankHzOverride(override_hz);
   rex::graphics::GraphicsSystem::SetGuestPresentPacing(pacing_target_hz);

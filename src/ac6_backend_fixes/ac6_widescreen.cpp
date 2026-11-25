@@ -497,7 +497,7 @@ DWORD WINAPI WidescreenThread(LPVOID) {
     // cutscene frame-rate clamp, ~300 ms decay - the 250 ms poll tracks it.
     bool wide_scene =
         in_mission || (enabled && REXCVAR_GET(ac6_widescreen_cinematics) &&
-                       ac6::IsCinematicActive());
+                       ac6::CinematicPlaying());
     g_wide_scene.store(wide_scene, std::memory_order_relaxed);
     bool transition = wide_scene != last_wide_scene;
     last_wide_scene = wide_scene;

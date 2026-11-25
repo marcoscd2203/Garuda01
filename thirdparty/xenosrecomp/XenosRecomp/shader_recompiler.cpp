@@ -402,7 +402,12 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     switch (instr.dimension)
     {
     case TextureDimension::Texture2D:
-        print(", float2({}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f);
+        // AC6Recomp: el desplazamiento va en texeles del juego; en las imágenes dibujadas a otra escala
+        // ocupa más texeles de los reales.
+        if ((instr.offsetX || instr.offsetY) && instr.opcode == FetchOpcode::TextureFetch)
+            print(", float2({}, {}) * ac6TexelScale(g_TextureInfo({}))", instr.offsetX * 0.5f, instr.offsetY * 0.5f, uint32_t(instr.constIndex));
+        else
+            print(", float2({}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f);
         break;
     case TextureDimension::TextureCube:
         out += ", cubeMapData";

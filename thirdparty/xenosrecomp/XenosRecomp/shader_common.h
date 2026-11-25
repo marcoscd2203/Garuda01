@@ -85,27 +85,63 @@ uint2 getTexture2DDimensions(Texture2D<float4> texture)
     return dimensions;
 }
 
+// Bit 14 de g_TextureInfo: imagen dibujada a la escala de render.
+float ac6TexelScale(uint info)
+{
+#ifdef AC6_HOST_TEXELS
+    return 1.0;
+#else
+    return (info & 0x4000) != 0 ? g_Scale : 1.0;
+#endif
+}
+
 float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
     Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
     float2 uv = texCoord + offset / getTexture2DDimensions(texture);
     // AC6Recomp: arreglos del desenfoque a escala mayor que 1 (las texturas leídas están a la escala de
-    // render): centro del texel del juego, o media de 2*escala muestras a lo largo del eje de la pasada.
+    // render): media del texel del juego, o media de 4*escala muestras a lo largo del eje de la pasada.
+#ifdef AC6_LUM
+    // Cadena de luminancia (64x64 -> 16x16 -> 4x4 -> 1x1): cada píxel del juego lee los mismos texeles del
+    // juego que a 1x, sea cual sea la escala. AC6_LUM: lado del destino (0: un cuarto del de la textura).
+    if (g_Scale > 1.0)
+    {
+        float2 host = getTexture2DDimensions(texture);
+        float2 guest = max(round(host / g_Scale), 1.0);
+        float2 cells = AC6_LUM > 0 ? float2(AC6_LUM, AC6_LUM) : max(guest / 4.0, 1.0);
+        float2 p = (floor(saturate(texCoord) * cells + 0.001) + 0.5) / cells * guest + offset - 0.5;
+        float2 f = frac(p);
+        float4 sum = 0.0;
+        for (uint i = 0; i < 4; i++)
+        {
+            float2 c = clamp(floor(p) + float2(i & 1, i >> 1), 0.0, guest - 1.0);
+            float2 w = float2((i & 1) != 0 ? f.x : 1.0 - f.x, (i >> 1) != 0 ? f.y : 1.0 - f.y);
+            sum += texture.Load(int3(min(int2((c + 0.5) * host / guest), int2(host) - 1), 0)) * w.x * w.y;
+        }
+        return sum;
+    }
+#endif
 #ifdef AC6_SNAP
     if (g_Scale > 1.0)
     {
         float2 guest = getTexture2DDimensions(texture) / g_Scale;
-        uv = (floor(uv * guest) + 0.5) / guest;
+        // Media de un texel del juego centrada en la lectura. Ajustar al texel (floor) deja rayas con
+        // escalas no enteras: el centro de algunos píxeles cae justo entre dos texeles.
+        float4 sum = 0.0;
+        for (uint i = 0; i < 4; i++)
+            sum += AC6_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex],
+                              uv + float2((i & 1) != 0 ? 0.25 : -0.25, i > 1 ? 0.25 : -0.25) / guest);
+        return sum * 0.25;
     }
 #endif
 #ifdef AC6_DENSIFY
     if (g_Scale > 1.0)
     {
         float2 guest = getTexture2DDimensions(texture) / g_Scale;
-        uint n = min(uint(2.0 * g_Scale + 0.5), 8);
+        uint n = min(uint(4.0 * g_Scale + 0.5), 10);  // las muestras del juego van cada 4 texeles: media de ese tramo
         float4 sum = 0.0;
         for (uint i = 0; i < n; i++)
-            sum += AC6_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], uv + AC6_DENSIFY * ((float(i) + 0.5) * 2.0 / float(n) - 1.0) / guest);
+            sum += AC6_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], uv + AC6_DENSIFY * ((float(i) + 0.5) * 4.0 / float(n) - 2.0) / guest);
         return sum / float(n);
     }
 #endif
@@ -241,7 +277,7 @@ float ac6Flush(float v) { return isinf(v) ? 0.0 : v; }
 
 float4 ac6Texel(float4 v, uint info)
 {
-    if (info == 0) return v;
+    if ((info & 0x3FFF) == 0) return v;
     for (uint i = 0; i < 4; i++)
     {
         uint sign = (info >> (i * 2)) & 3;

@@ -49,7 +49,7 @@ namespace {
 
 // Versión de nuestra copia del traductor: cambia el nombre de los ficheros de la caché cuando
 // cambia lo que se genera (2: interpolantes ampliados, entradas sin repetir, 64 registros).
-constexpr int kTranslatorVersion = 14;  // 8: vértices en crudo, co-emisión, CondExec, signos
+constexpr int kTranslatorVersion = 18;  // 8: vértices en crudo, co-emisión, CondExec, signos
 //  // 7: + texturas usadas
 //  // 5: entradas de vértice tras el SPIR-V; 6: + posiciones
 
@@ -270,6 +270,11 @@ ShaderFix FixFor(const Job& job) {
     case 0x5B35F5070D17DE4Aull:
     case 0x1C43250335D18F68ull:
       return REXCVAR_GET(ac6_fix_dof) ? ShaderFix{"#define AC6_SNAP\n", "-dof"} : ShaderFix{};
+    case 0xEF7F3ED37ADF2321ull:  // exposición: 320x180 -> 64x64
+      return ShaderFix{"#define AC6_HOST_TEXELS\n#define AC6_LUM 64\n", "-lum"};
+    case 0x6321046E05A80524ull:  // 64 -> 16 -> 4
+    case 0x12CA401D906FF774ull:  // 4 -> 1
+      return ShaderFix{"#define AC6_HOST_TEXELS\n#define AC6_LUM 0\n", "-lum"};
     case 0x8C302EF48BCA2908ull:
       return REXCVAR_GET(ac6_fix_dof) ? ShaderFix{"#define AC6_DENSIFY float2(1, 0)\n", "-dof"} : ShaderFix{};
     case 0xAFAEDE040CBF2E68ull:
@@ -305,6 +310,9 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
       const std::string pixel_include = std::string(fix.defines) + kCommonInclude;
       recompiler.recompile(job.blob.data(), job.pixel ? std::string_view(pixel_include)
                                                       : std::string_view(vertex_include));
+      // Los filtros hechos a mano (pesos y lecturas) usan los texeles reales en ambos.
+      if (recompiler.out.find("= getWeights2D") != std::string::npos)
+        recompiler.out.insert(0, "#define AC6_HOST_TEXELS\n");
       translated = true;
     } catch (const std::exception& e) {
       errors = e.what();

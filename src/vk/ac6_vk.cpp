@@ -78,6 +78,9 @@ REXCVAR_DEFINE_DOUBLE(ac6_vk_trace_at, 0.0, "AC6/Vulkan",
 REXCVAR_DEFINE_DOUBLE(ac6_vk_dump_seconds, 0.0, "AC6/Vulkan",
                       "Paso 17: cada cuántos segundos se vuelca a BMP la imagen del renderer propio "
                       "(junto a las capturas de ac6_screenshot_dir, como vk-t*.bmp; 0 = no)");
+REXCVAR_DEFINE_DOUBLE(ac6_exposure_speed, 1.0, "AC6/Graphics",
+                      "Velocidad con la que la exposición automática se adapta (1 = la del juego; menos = cambios de brillo más lentos)")
+    .range(0.05, 1.0);
 REXCVAR_DEFINE_STRING(ac6_vk_exposure_log, "", "AC6/Vulkan", "Depuración: CSV con las luminancias 1x1 de cada cuadro");
 REXCVAR_DEFINE_BOOL(ac6_vk_vram_vertices, true, "AC6/Vulkan", "Vértices estáticos en la memoria de la tarjeta (necesita Resizable BAR)");
 REXCVAR_DEFINE_BOOL(ac6_vk_pm4_consts, false, "AC6/Vulkan",
@@ -124,6 +127,7 @@ std::vector<uint8_t> ac6SavePipelineCache(RenderDevice* device, bool destroy);
 
 namespace rex::graphics {
 extern void (*ac6_wait_recorded)();  // command_processor.cpp
+extern bool (*ac6_replaces_gpu)();
 }
 
 namespace ac6::vk {
@@ -625,6 +629,18 @@ struct Renderer {
   present::FsrFrame fsr;
   uint32_t fsr_depth = 0, fsr_color[2] = {};  // direcciones de los resolves
   std::unordered_map<uint32_t, std::pair<uint64_t, bool>> fsr_matrix;  // VS -> si usa c218-c221
+  // Draw repetido en otro destino que se graba más tarde, en bloque (intercalados con los de la escena
+  // cambiaban de destino dos veces cada uno).
+  struct PendingDraw {
+    plume::RenderPipeline* pipeline;
+    std::array<float, 6> viewport;
+    std::array<int32_t, 4> scissor;
+    uint64_t constants[3];
+    const plume::RenderBuffer* indices;  // nullptr: sin índices
+    plume::RenderFormat format;
+    uint32_t count, start;
+    int32_t base;
+  };
   // Interfaz aparte: escena antes de dibujarla y capa en la que se repiten sus draws.
   struct HudLayer {
     std::unique_ptr<plume::RenderTexture> scene, layer;
@@ -637,6 +653,7 @@ struct Renderer {
     uint32_t draws = 0, failed_logs = 0;
     const char* why = nullptr;     // último motivo para descartarla
     uint32_t why_blend = 0, why_depth = 0;
+    std::vector<PendingDraw> pending;  // hasta el siguiente resolve
   } hud;
   // Objetos que se mueven: número y profundidad por píxel.
   struct ObjectIds {
@@ -651,6 +668,8 @@ struct Renderer {
     uint32_t draws = 0;
     std::unordered_map<uint64_t, uint32_t> numbers;  // matriz -> número
     std::array<float, 16> draw_matrix{};
+    // Se graban juntos al acabar el cuadro.
+    std::vector<PendingDraw> pending;
   } ids;
   bool present_frame = false, present_copied = false;  // el cuadro lleva la copia para el presentador
   // Depuración: traza de un cuadro entero (superficies, draws, borrados y resolves).
@@ -665,6 +684,7 @@ struct Renderer {
   std::vector<std::unique_ptr<plume::RenderSampler>> samplers;
   std::array<uint32_t, 4 * 32> vertex_fetch{};  // dirección, bytes y zancada/desplazamiento de cada vfetch
   uint32_t vertex_fetches = 0, rect_vertices = 0;
+  bool tex_scaled = false;  // la última textura de GetTexture es una imagen dibujada (a la escala)
   std::array<uint32_t, 32> vertex_info{}, texture_info{};  // g_VertexInfo y g_TextureInfo
   uint32_t alpha_func = 0;
   float alpha_ref = 0, color_scale = 1;
@@ -2143,6 +2163,7 @@ void TraceRect(Renderer& r, bool done) {
   t += fmt::format("; VS c0 ({:.3g},{:.3g},{:.3g},{:.3g}) c1 ({:.3g},{:.3g},{:.3g},{:.3g}) PS c0 ({:.3g},{:.3g},{:.3g},{:.3g})"
                    " constantes {}", cf(0), cf(1), cf(2), cf(3), cf(4), cf(5), cf(6), cf(7), cf(1024), cf(1025),
                    cf(1026), cf(1027), r.have_consts ? "sí" : "NO");
+  t += fmt::format("; VS c101 ({:.5g},{:.5g},{:.5g},{:.5g}) c102 ({:.5g},{:.5g})", cf(404), cf(405), cf(406), cf(407), cf(408), cf(409));
   t += fmt::format("; vp x {}*{} y {}*{}, scissor 0x{:08X}-0x{:08X}, ventana 0x{:08X}", RegF(r, 0x2110), RegF(r, 0x210F),
                    RegF(r, 0x2112), RegF(r, 0x2111), Reg(r, 0x2081), Reg(r, 0x2082), Reg(r, 0x2080));
   for (const VertexAttribute& a : r.draw_attributes) {
@@ -2231,6 +2252,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     return 0;
   }
   bool break_resolve = false;
+  r.tex_scaled = false;
   if (dim == 0) {
     const auto res = r.resolved.find((uint32_t(f.base_address) << 12) & 0x1FFFFFFFu);
     if (res != r.resolved.end() && res->second.texture) {
@@ -2251,6 +2273,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
       if (!break_resolve) {
       res->second.used_frame = r.frame_number;
       ++r.tex_from_resolve;
+      r.tex_scaled = true;
       return ResolvedView(r, res->second, (f.dword_3 >> 1) & 0xFFF);
       }
     }
@@ -2448,11 +2471,13 @@ void PrepareTextures(Renderer& r) {
       rex::graphics::xenos::xe_gpu_texture_fetch_t f;
       std::memcpy(&f, &r.state[kStateFetch + 6 * u.slot], sizeof(f));
       r.draw_tex[dim * 32 + u.slot] = GetTexture(r, f, dim);
+      const bool scaled = r.tex_scaled && Scale() > 1.0;
       r.draw_tex[3 * 32 + u.slot] = GetSampler(r, f);
       {
         // Signos (0 sin signo, 1 con signo, 2 desplazado, 3 gamma) tras el swizzle, y exponente.
         const uint32_t sw = (f.dword_3 >> 1) & 0xFFF, signs = (f.dword_0 >> 2) & 0xFF;
         uint32_t info = ((f.dword_3 >> 13) & 63) << 8;
+        if (scaled) info |= 0x4000;
         for (uint32_t k = 0; k < 4; ++k) {
           const uint32_t comp = (sw >> (3 * k)) & 7;
           if (comp < 4) info |= ((signs >> (2 * comp)) & 3) << (2 * k);
@@ -3024,6 +3049,7 @@ void BeginHud(Renderer& r, Image& color) {
   h.image = nullptr;
   h.valid = h.closed = false;
   h.draws = 0;
+  h.pending.clear();
   const uint32_t w = uint32_t(std::lround(1280 * HudScale())), hh = uint32_t(std::lround(720 * HudScale()));
   if (!h.layer || h.w != w || h.h != hh) {
     h.layer = r.device->createTexture(
@@ -3100,11 +3126,16 @@ bool PrepareIds(Renderer& r) {
   return o.ok;
 }
 
+constexpr uint64_t kProfEvery = 16;
+
 void RecordDraw(Renderer& r, const Cmd& c) {
-  auto rt = std::chrono::steady_clock::now();
+  // Medir cuesta (varias lecturas del reloj por draw): solo uno de cada kProfEvery cuadros.
+  const bool timed = r.frame_number % kProfEvery == 0;
+  auto rt = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   auto rlap = [&](int i) {
+    if (!timed) return;
     const auto n = std::chrono::steady_clock::now();
-    r.rec_ns[i] += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(n - rt).count());
+    r.rec_ns[i] += kProfEvery * uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(n - rt).count());
     rt = n;
   };
   const uint32_t prim = c.a;
@@ -3442,19 +3473,33 @@ void RecordDraw(Renderer& r, const Cmd& c) {
       DumpImage(r, *color, std::string(u8.begin(), u8.end()));
     }
   }
-  // Repite el draw en otro destino con el mismo estado.
-  auto repeat = [&](plume::RenderFramebuffer* target_fb, plume::RenderPipeline* other, const std::array<float, 6>& v,
-                    const std::array<int32_t, 4>& s, const uint64_t* constants) {
-    list.setFramebuffer(target_fb);
-    list.setViewports(plume::RenderViewport(v[0], v[1], v[2], v[3], v[4], v[5]));
-    list.setScissors(plume::RenderRect(s[0], s[1], s[2], s[3]));
-    list.setPipeline(other);
-    list.setGraphicsPushConstants(0, constants, 0, 24);
-    emit();
-    r.current_fb = target_fb;
-    r.current_viewport = v;
-    r.current_scissor = s;
-    r.current_pipeline = other;
+  // Guarda el draw, con el mismo estado, para repetirlo en otro destino.
+  auto later = [&](plume::RenderPipeline* other, const std::array<float, 6>& v, const std::array<int32_t, 4>& sc2,
+                   const uint64_t* constants) {
+    Renderer::PendingDraw d{other, v, sc2, {constants[0], constants[1], constants[2]},
+                            nullptr, plume::RenderFormat::R32_UINT, 0, 0, 0};
+    const plume::RenderBuffer* ring = r.slots[r.slot].indices.get();
+    if (rect_vertices) {
+      d.count = rect_vertices;
+    } else if (quad_index_count) {
+      d.indices = ring;
+      d.count = quad_index_count;
+      d.start = quad_index_offset / 4;
+      d.base = c.flags && prim != 1 ? c.base_vertex : 0;
+    } else if (c.flags) {
+      d.indices = ring;
+      d.format = r.draw_index_32 ? plume::RenderFormat::R32_UINT : plume::RenderFormat::R16_UINT;
+      d.count = c.b;
+      d.start = r.draw_index_offset / (r.draw_index_32 ? 4 : 2);
+      d.base = c.base_vertex;
+    } else if (prim == 1) {
+      d.count = c.b * 6;
+      d.start = c.c * 6;
+    } else {
+      d.count = c.b;
+      d.start = c.c;
+    }
+    return d;
   };
   auto variant = [&](const uint64_t* kw, plume::RenderShader* pixel, bool save) -> plume::RenderPipeline* {
     const uint64_t k2 = XXH3_64bits(kw, 14 * 8);
@@ -3504,7 +3549,7 @@ void RecordDraw(Renderer& r, const Cmd& c) {
           const std::array<int32_t, 4> s2 = {int32_t(std::lround(sr[0] * q)), int32_t(std::lround(sr[1] * q)),
                                              std::min(int32_t(std::lround(sr[2] * q)), int32_t(r.hud.w)),
                                              std::min(int32_t(std::lround(sr[3] * q)), int32_t(r.hud.h))};
-          repeat(r.hud.fb.get(), p2, v, s2, push);
+          r.hud.pending.push_back(later(p2, v, s2, push));
           ++r.hud.draws;
         } else {
           r.hud.valid = false;
@@ -3525,16 +3570,7 @@ void RecordDraw(Renderer& r, const Cmd& c) {
     kw[8] = 0x66;  // Z invertida: escribe si es mayor o igual
     kw[9] = (key_words[9] & ~0xFull) | 0xF;
     if (plume::RenderPipeline* p2 = variant(kw, r.ids.ps.get(), false)) {
-      if (!r.ids.used) {
-        r.ids.used = true;
-        list.barriers(plume::RenderBarrierStage::GRAPHICS,
-                      plume::RenderTextureBarrier(r.ids.color.get(), plume::RenderTextureLayout::COLOR_WRITE));
-        list.barriers(plume::RenderBarrierStage::GRAPHICS,
-                      plume::RenderTextureBarrier(r.ids.depth.get(), plume::RenderTextureLayout::DEPTH_WRITE));
-        list.setFramebuffer(r.ids.fb.get());
-        list.clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
-        list.clearDepthStencil(true, false, 0.0f, 0);
-      }
+      r.ids.used = true;
       // Las piezas con la misma matriz comparten número.
       auto& number = r.ids.numbers[XXH3_64bits(r.ids.draw_matrix.data(), sizeof(r.ids.draw_matrix))];
       if (!number && r.fsr.objects.size() < 255) {
@@ -3545,7 +3581,7 @@ void RecordDraw(Renderer& r, const Cmd& c) {
       const uint64_t constants[3] = {push[0], number, push[2]};
       std::array<int32_t, 4> s2 = sr;
       s2[3] = std::min(s2[3], int32_t(r.ids.h));
-      repeat(r.ids.fb.get(), p2, vp, s2, constants);
+      r.ids.pending.push_back(later(p2, vp, s2, constants));
     }
   }
   rlap(4);
@@ -4115,7 +4151,65 @@ uint64_t VsCodeHash(Renderer& r) {
 }
 
 // FSR 3.1: fuentes del cuadro (profundidad de escena e imagen sin HUD) antes de presentar.
+// Graba los draws guardados en el destino ya enlazado.
+void ReplayPending(Renderer& r, std::vector<Renderer::PendingDraw>& draws, plume::RenderFramebuffer* fb) {
+  plume::RenderCommandList& list = r.List();
+  list.setGraphicsPipelineLayout(r.layout.get());
+  for (uint32_t i = 0; i < 4; ++i) list.setGraphicsDescriptorSet(r.sets[i].get(), i);
+  const plume::RenderPipeline* last = nullptr;
+  for (size_t k = 0; k < draws.size(); ++k) {
+    const auto& d = draws[k];
+    const auto& v = d.viewport;
+    if (!k || v != draws[k - 1].viewport) list.setViewports(plume::RenderViewport(v[0], v[1], v[2], v[3], v[4], v[5]));
+    if (!k || d.scissor != draws[k - 1].scissor)
+      list.setScissors(plume::RenderRect(d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3]));
+    if (last != d.pipeline) list.setPipeline(d.pipeline);
+    last = d.pipeline;
+    list.setGraphicsPushConstants(0, d.constants, 0, sizeof(d.constants));
+    if (d.indices) {
+      BindIndices(r, list, d.indices, d.format);
+      list.drawIndexedInstanced(d.count, 1, d.start, d.base, 0);
+    } else {
+      list.drawInstanced(d.count, 1, d.start, 0);
+    }
+  }
+  draws.clear();
+  r.sets_bound = true;
+  r.current_fb = fb;
+  r.current_pipeline = last;
+  r.current_viewport.fill(-1.0f);
+  r.current_scissor.fill(-1);
+}
+
+// Interfaz aparte: antes de cada resolve (una textura que lea podría cambiar) y al acabar el cuadro.
+void FlushHud(Renderer& r) {
+  if (r.hud.pending.empty()) return;
+  if (!r.hud.fb || !r.hud.valid) {
+    r.hud.pending.clear();
+    return;
+  }
+  r.List().setFramebuffer(r.hud.fb.get());
+  ReplayPending(r, r.hud.pending, r.hud.fb.get());
+}
+
+// Objetos que se mueven (número y profundidad).
+void FlushIds(Renderer& r) {
+  auto& o = r.ids;
+  if (o.pending.empty()) return;
+  plume::RenderCommandList& list = r.List();
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(o.color.get(), plume::RenderTextureLayout::COLOR_WRITE));
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(o.depth.get(), plume::RenderTextureLayout::DEPTH_WRITE));
+  list.setFramebuffer(o.fb.get());
+  list.clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
+  list.clearDepthStencil(true, false, 0.0f, 0);
+  ReplayPending(r, o.pending, o.fb.get());
+}
+
 void PrepareFsr(Renderer& r, uint32_t front, uint32_t width, uint32_t height) {
+  FlushHud(r);
+  FlushIds(r);
   r.fsr.wanted = g_replaces && rex::graphics::ac6fsr::Active();
   r.fsr.depth = r.fsr.prehud = nullptr;
   if (!r.fsr.wanted) return;
@@ -4206,8 +4300,10 @@ void ApplyGameFixes(Renderer& r, Cmd& c) {
     // k es proporcional al tiempo del cuadro: tras un tirón pasaba de 1 y la exposición se pasaba de
     // largo (imagen casi negra unos cuadros).
     uint32_t& k = r.consts[1024 + 104 * 4];
-    if (std::bit_cast<float>(k) > 0.4f) {
-      k = std::bit_cast<uint32_t>(0.4f);
+    const float speed = float(REXCVAR_GET(ac6_exposure_speed)), k0 = std::bit_cast<float>(k);
+    const float k1 = std::min(k0, 0.4f) * speed;
+    if (k1 != k0) {
+      k = std::bit_cast<uint32_t>(k1);
       r.alu_dirty = true;
     }
   }
@@ -4245,10 +4341,12 @@ void ProcessDraw(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
   if (c.flags) ++r.indexed_draws;
   if (c.payload == kNoPayload || !payload) return;
   using PClock = std::chrono::steady_clock;
-  auto pt = PClock::now();
+  const bool timed = r.frame_number % kProfEvery == 0;
+  auto pt = timed ? PClock::now() : PClock::time_point{};
   auto lap = [&](int i) {
+    if (!timed) return;
     const auto n = PClock::now();
-    r.prof_us[i] += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(n - pt).count());
+    r.prof_us[i] += kProfEvery * uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(n - pt).count());
     pt = n;
   };
   const uint32_t* s = payload + c.payload;
@@ -4312,7 +4410,7 @@ void ProcessDraw(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
   if (r.trace && (c.a == 8 || (c.a == 13 && c.b == 4))) TraceRect(r, r.draws_done != done_before);
   if (!r.have_consts) ++r.draws_without_consts;
   if (!r.state[kStateVertexShader] || !r.state[kStatePixelShader]) ++r.draws_no_shader;
-  if (r.shader_pairs.size() < 65536)
+  if (timed && r.shader_pairs.size() < 65536)
     r.shader_pairs.insert((uint64_t(r.state[kStateVertexShader]) << 32) | r.state[kStatePixelShader]);
 }
 
@@ -4442,6 +4540,8 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
     r.fsr.draws.clear();
     r.fsr.objects.clear();
     r.ids.used = false;
+    r.ids.pending.clear();
+    r.hud.pending.clear();
     r.ids.draws = 0;
     r.ids.numbers.clear();
     r.hud.image = nullptr;
@@ -4481,6 +4581,7 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
                                   r.trace_seq, c.flags, BoundText(c), c.a, c.z, c.stencil, c.color, c.rect_count,
                                   c.rects[0][0], c.rects[0][1], c.rects[0][2], c.rects[0][3], c.dest_x, c.dest_y));
       ++r.resolves;
+      if (r.recording) FlushHud(r);
       if (r.recording) ResolveToTexture(r, c);
       // Paso 8: el Resolve copia y luego borra la EDRAM de origen con los valores del juego
       // (0x100: color con pClearColor; 0x200: profundidad y stencil con ClearZ/ClearStencil),
@@ -5203,6 +5304,7 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
   g_presenting = mode != "sombra";
   g_replaces = mode == "todo";
   rex::graphics::ac6_wait_recorded = &WaitRecorded;
+  rex::graphics::ac6_replaces_gpu = &ReplacesGpu;
   g_active.store(true, std::memory_order_release);
 }
 
