@@ -7,8 +7,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <rex/cvar.h>
@@ -20,6 +22,7 @@
 #if defined(REX_AC6_FSR3)
 #include <ffx_api/dx12/ffx_api_dx12.h>
 #include <ffx_api/ffx_api.h>
+#include <ffx_api/ffx_framegeneration.h>
 #include <ffx_api/ffx_upscale.h>
 #endif
 #if defined(REX_AC6_DLSS)
@@ -49,6 +52,15 @@ REXCVAR_DEFINE_DOUBLE(ac6_nis_sharpness, 0.5, "GPU",
                       "AC6Recomp: nitidez de NVIDIA Image Scaling (0 = ninguna, 1 = máxima)");
 REXCVAR_DEFINE_DOUBLE(ac6_upscale_jitter_scale, 1.0, "GPU",
                       "AC6Recomp (pruebas): factor del jitter que se declara a DLSS y XeSS");
+REXCVAR_DEFINE_BOOL(ac6_fsr_prehud, true, "GPU",
+                    "AC6Recomp: reescala la escena sin la interfaz, que se dibuja aparte");
+REXCVAR_DEFINE_BOOL(ac6_fsr_objects, true, "GPU",
+                    "AC6Recomp: vectores de movimiento de cada objeto al reescalar");
+REXCVAR_DEFINE_BOOL(ac6_frame_generation, false, "GPU",
+                    "AC6Recomp: genera con AMD FSR 3 un cuadro intermedio entre cada dos del juego, en vuelo, "
+                    "con FSR 3.1.6, DLSS o XeSS");
+REXCVAR_DEFINE_BOOL(ac6_frame_generation_only, false, "GPU",
+                    "AC6Recomp (pruebas): presenta solo los cuadros generados");
 REXCVAR_DEFINE_BOOL(ac6_fsr3_log, false, "GPU",
                     "AC6Recomp: registra el estado de FSR 3.1 cada 5 s");
 
@@ -57,6 +69,7 @@ namespace rex::graphics {
 namespace d3d12 {
 namespace shaders {
 #include "../shaders/bytecode/d3d12_5_1/ac6_fsr_color_cs.h"
+#include "../shaders/bytecode/d3d12_5_1/ac6_fsr_compose_cs.h"
 #include "../shaders/bytecode/d3d12_5_1/ac6_fsr_depth_cs.h"
 #include "../shaders/bytecode/d3d12_5_1/ac6_fsr_depth_ms_cs.h"
 #include "../shaders/bytecode/d3d12_5_1/ac6_fsr_motion_cs.h"
@@ -161,6 +174,11 @@ std::atomic<bool> g_active{false};
 std::atomic<bool> g_active_checked{false};
 std::atomic<bool> g_accumulating{false};  // FSR acumuló el último cuadro
 std::atomic<uint32_t> g_phases{8};
+// Movimiento por objeto.
+std::mutex g_dynamic_mutex;
+std::shared_ptr<const std::unordered_set<uint64_t>> g_dynamic;
+std::vector<std::pair<uint64_t, std::array<float, 16>>> g_all_cur, g_all_prev, g_objects;
+std::unordered_map<uint64_t, uint32_t> g_dynamic_age;  // clave -> cuadros que le quedan
 
 }  // namespace
 
@@ -199,6 +217,13 @@ void RecordDraw(uint64_t key, const float* rows16) {
   g_state.draws_cur[key] = m;
 }
 
+bool PrehudEnabled() { return REXCVAR_GET(ac6_fsr_prehud); }
+
+std::shared_ptr<const std::unordered_set<uint64_t>> DynamicKeys() {
+  std::lock_guard lock(g_dynamic_mutex);
+  return g_dynamic;
+}
+
 bool GetJitter(float& x_pixels, float& y_pixels) {
   if (!g_state.jitter_on) return false;
   x_pixels = g_state.jitter_x;
@@ -224,6 +249,8 @@ struct External {
   bool valid = false;
   ID3D12Resource* depth = nullptr;
   ID3D12Resource* prehud = nullptr;
+  ID3D12Resource* hud = nullptr;
+  ID3D12Resource* ids = nullptr;
   float jitter_x = 0.0f, jitter_y = 0.0f;
 };
 External g_ext;
@@ -231,9 +258,13 @@ External g_ext;
 struct Gpu {
   bool init_tried = false, ok = false;
   Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
-  Microsoft::WRL::ComPtr<ID3D12PipelineState> pso_depth, pso_depth_ms, pso_color, pso_motion, pso_nis;
+  Microsoft::WRL::ComPtr<ID3D12PipelineState> pso_depth, pso_depth_ms, pso_color, pso_motion, pso_nis,
+      pso_compose;
   // Texturas a resolución de render.
   Microsoft::WRL::ComPtr<ID3D12Resource> depth, mv, mask, color, prehud[2];
+  Microsoft::WRL::ComPtr<ID3D12Resource> upscaled, composed, generated, presented, matrices;  // a tamaño de salida; objetos
+  D3D12_RESOURCE_STATES upscaled_state{}, composed_state{}, generated_state{}, presented_state{};
+  uint8_t* matrices_map = nullptr;
   D3D12_RESOURCE_STATES depth_state{}, mv_state{}, mask_state{}, color_state{},
       prehud_state[2]{};
   uint32_t width = 0, height = 0;
@@ -243,6 +274,10 @@ struct Gpu {
   uint64_t frame = 1, depth_frame = 0;
 #if defined(REX_AC6_FSR3)
   ffxContext context = nullptr;
+  ffxContext fg_context = nullptr;
+  uint32_t fg_rw = 0, fg_rh = 0, fg_ow = 0, fg_oh = 0;
+  uint64_t fg_frame = 0;
+  bool fg_failed = false;
 #endif
   uint32_t ctx_rw = 0, ctx_rh = 0, ctx_ow = 0, ctx_oh = 0;
   bool dispatched = false;  // FSR acumuló este cuadro sin reinicio (el jitter solo sigue si lo hay)
@@ -258,21 +293,24 @@ enum RootParam : UINT {
   kSrv2,
   kUav0,
   kUav1,
+  kSrv3,
+  kMatrices,
   kRootCount,
 };
 constexpr UINT kConstantDwords = 28;
+constexpr uint32_t kMaxObjects = 255, kMatrixFrames = 8;
 
 bool InitGpu(D3D12CommandProcessor& cp) {
   if (g.init_tried) return g.ok;
   g.init_tried = true;
   const ui::d3d12::D3D12Provider& provider = cp.GetD3D12Provider();
   ID3D12Device* device = provider.GetDevice();
-  D3D12_DESCRIPTOR_RANGE ranges[5] = {};
-  for (UINT i = 0; i < 5; ++i) {
+  D3D12_DESCRIPTOR_RANGE ranges[6] = {};
+  for (UINT i = 0; i < 6; ++i) {
     ranges[i].RangeType =
-        i < 3 ? D3D12_DESCRIPTOR_RANGE_TYPE_SRV : D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+        i < 3 || i == 5 ? D3D12_DESCRIPTOR_RANGE_TYPE_SRV : D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
     ranges[i].NumDescriptors = 1;
-    ranges[i].BaseShaderRegister = i < 3 ? i : i - 3;
+    ranges[i].BaseShaderRegister = i < 3 ? i : i == 5 ? 3 : i - 3;
     ranges[i].RegisterSpace = 0;
     ranges[i].OffsetInDescriptorsFromTableStart = 0;
   }
@@ -281,7 +319,10 @@ bool InitGpu(D3D12CommandProcessor& cp) {
   params[kConstants].Constants.ShaderRegister = 0;
   params[kConstants].Constants.Num32BitValues = kConstantDwords;
   params[kConstants].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-  for (UINT i = 0; i < 5; ++i) {
+  params[kMatrices].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+  params[kMatrices].Descriptor.ShaderRegister = 4;
+  params[kMatrices].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+  for (UINT i = 0; i < 6; ++i) {
     D3D12_ROOT_PARAMETER& p = params[kSrv0 + i];
     p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     p.DescriptorTable.NumDescriptorRanges = 1;
@@ -316,7 +357,22 @@ bool InitGpu(D3D12CommandProcessor& cp) {
   *g.pso_motion.ReleaseAndGetAddressOf() =
       make(shaders::ac6_fsr_motion_cs, sizeof(shaders::ac6_fsr_motion_cs));
   *g.pso_nis.ReleaseAndGetAddressOf() = make(shaders::ac6_nis_cs, sizeof(shaders::ac6_nis_cs));
-  g.ok = g.pso_nis && g.pso_depth && g.pso_depth_ms && g.pso_color && g.pso_motion;
+  *g.pso_compose.ReleaseAndGetAddressOf() =
+      make(shaders::ac6_fsr_compose_cs, sizeof(shaders::ac6_fsr_compose_cs));
+  D3D12_HEAP_PROPERTIES upload = {};
+  upload.Type = D3D12_HEAP_TYPE_UPLOAD;
+  D3D12_RESOURCE_DESC buffer = {};
+  buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  buffer.Width = uint64_t(kMaxObjects + 1) * 64 * kMatrixFrames;
+  buffer.Height = buffer.DepthOrArraySize = buffer.MipLevels = 1;
+  buffer.SampleDesc.Count = 1;
+  buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  if (FAILED(device->CreateCommittedResource(&upload, D3D12_HEAP_FLAG_NONE, &buffer,
+                                             D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                             IID_PPV_ARGS(&g.matrices))) ||
+      FAILED(g.matrices->Map(0, nullptr, reinterpret_cast<void**>(&g.matrices_map))))
+    return false;
+  g.ok = g.pso_compose && g.pso_nis && g.pso_depth && g.pso_depth_ms && g.pso_color && g.pso_motion;
   if (!g.ok) REXLOG_ERROR("AC6 FSR 3.1: no se pudieron crear los pipelines");
   return g.ok;
 }
@@ -511,14 +567,77 @@ D3D12_RESOURCE_STATES ColorTargetInitialState() { return g.color_state; }
 namespace {
 
 #if defined(REX_AC6_FSR3)
+// La DLL de FSR 3.1.6 (cargador y reescalador del SDK 2.4 de AMD) se carga al usarla; sin ella, la 3.1.4.
+struct FfxApi {
+  decltype(&ffxCreateContext) create = nullptr;
+  decltype(&ffxDestroyContext) destroy = nullptr;
+  decltype(&ffxQuery) query = nullptr;
+  decltype(&ffxDispatch) dispatch = nullptr;
+  uint64_t version = 0;  // 3.1.x más reciente del proveedor
+};
+FfxApi& Ffx(ID3D12Device* device) {
+  static FfxApi api = [device] {
+    FfxApi a;
+    const HMODULE dll =
+        LoadLibraryExW((rex::filesystem::GetExecutableFolder() / "amd_fidelityfx_loader_dx12.dll").c_str(), nullptr,
+                       LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (dll) {
+      a.create = reinterpret_cast<decltype(a.create)>(GetProcAddress(dll, "ffxCreateContext"));
+      a.destroy = reinterpret_cast<decltype(a.destroy)>(GetProcAddress(dll, "ffxDestroyContext"));
+      a.query = reinterpret_cast<decltype(a.query)>(GetProcAddress(dll, "ffxQuery"));
+      a.dispatch = reinterpret_cast<decltype(a.dispatch)>(GetProcAddress(dll, "ffxDispatch"));
+      if (a.create && a.destroy && a.query && a.dispatch) {
+        ffxQueryDescGetVersions q = {};
+        q.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+        q.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+        q.device = device;
+        uint64_t count = 0;
+        q.outputCount = &count;
+        a.query(nullptr, &q.header);
+        std::vector<uint64_t> ids(count);
+        std::vector<const char*> names(count);
+        q.versionIds = ids.data();
+        q.versionNames = names.data();
+        if (count && a.query(nullptr, &q.header) == FFX_API_RETURN_OK) {
+          std::string best;
+          for (uint64_t i = 0; i < count; ++i) {
+            if (!names[i]) continue;
+            const std::string name = names[i];
+            REXLOG_WARN("AC6 FSR: versión disponible {}", name);
+            // Solo FSR 3.x: FSR 4 exige otra tarjeta y otros datos.
+            if (name.rfind("3.", 0) == 0 && name > best) {
+              best = name;
+              a.version = ids[i];
+            }
+          }
+        }
+        if (a.version) return a;
+      }
+      REXLOG_ERROR("AC6 FSR: el cargador no ofrece FSR 3.1; se usa la DLL 3.1.4");
+    } else {
+      REXLOG_ERROR("AC6 FSR: falta amd_fidelityfx_loader_dx12.dll; se usa la DLL 3.1.4");
+    }
+    a = FfxApi{&ffxCreateContext, &ffxDestroyContext, &ffxQuery, &ffxDispatch, 0};
+    return a;
+  }();
+  return api;
+}
+
 struct PendingDispatch {
   ffxDispatchDescUpscale desc;
+  ffxDispatchDescFrameGenerationPrepare prepare;
+  ffxDispatchDescFrameGeneration generate;
+  // Lo último que se dio a reescalar, para la generación de cuadros.
+  ID3D12Resource* depth = nullptr;
+  uint32_t rw = 0, rh = 0;
+  float jx = 0.0f, jy = 0.0f, dt = 16.67f, fov = 0.66f;
+  bool reset = true;
 };
 PendingDispatch g_pending;
 
 void RunFfx(ID3D12GraphicsCommandList* command_list, void*) {
   g_pending.desc.commandList = command_list;
-  ffxReturnCode_t rc = ffxDispatch(&g.context, &g_pending.desc.header);
+  ffxReturnCode_t rc = Ffx(nullptr).dispatch(&g.context, &g_pending.desc.header);
   if (rc != FFX_API_RETURN_OK) {
     static bool logged = false;
     if (!logged) {
@@ -536,7 +655,7 @@ bool EnsureContext(D3D12CommandProcessor& cp, uint32_t rw, uint32_t rh, uint32_t
   if (g.context) {
     // Cambio de tamaño (raro): espera a la GPU antes de destruir el contexto.
     cp.Ac6AwaitGpuIdle();
-    ffxDestroyContext(&g.context, nullptr);
+    Ffx(nullptr).destroy(&g.context, nullptr);
     g.context = nullptr;
   }
   ffxCreateContextDescUpscale create = {};
@@ -549,7 +668,14 @@ bool EnsureContext(D3D12CommandProcessor& cp, uint32_t rw, uint32_t rh, uint32_t
   backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
   backend.device = cp.GetD3D12Provider().GetDevice();
   create.header.pNext = &backend.header;
-  ffxReturnCode_t rc = ffxCreateContext(&g.context, &create.header, nullptr);
+  FfxApi& ffx = Ffx(backend.device);
+  ffxOverrideVersion override_version = {};
+  if (ffx.version) {
+    override_version.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+    override_version.versionId = ffx.version;
+    backend.header.pNext = &override_version.header;
+  }
+  ffxReturnCode_t rc = ffx.create(&g.context, &create.header, nullptr);
   if (rc != FFX_API_RETURN_OK) {
     REXLOG_ERROR("AC6 FSR 3.1: no se pudo crear el contexto ({}) {}x{} -> {}x{}", uint32_t(rc),
                  rw, rh, ow, oh);
@@ -558,8 +684,8 @@ bool EnsureContext(D3D12CommandProcessor& cp, uint32_t rw, uint32_t rh, uint32_t
   }
   ffxQueryGetProviderVersion version = {};
   version.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
-  if (ffxQuery(&g.context, &version.header) == FFX_API_RETURN_OK && version.versionName) {
-    REXLOG_WARN("AC6 FSR 3.1: {} ({}x{} -> {}x{})", version.versionName, rw, rh, ow, oh);
+  if (ffx.query(&g.context, &version.header) == FFX_API_RETURN_OK && version.versionName) {
+    REXLOG_ERROR("AC6 reescalado activo: FSR {} {}x{} -> {}x{}", version.versionName, rw, rh, ow, oh);
   }
   g.ctx_rw = rw;
   g.ctx_rh = rh;
@@ -894,9 +1020,125 @@ bool ComputeReprojection(Mat4& r_out, uint32_t& candidates, uint32_t& inliers,
 
 }  // namespace
 
-void SetExternalFrame(ID3D12Resource* depth, ID3D12Resource* prehud, float jitter_x, float jitter_y,
-                      const ExternalDraws& draws) {
-  g_ext = {true, depth, prehud, jitter_x, jitter_y};
+namespace {
+
+bool Finite(const std::array<float, 16>& m) {
+  for (const float v : m)
+    if (!std::isfinite(v)) return false;
+  return true;
+}
+
+Mat4 ToMat(const std::array<float, 16>& a) {
+  Mat4 m;
+  for (int i = 0; i < 16; ++i) m.m[i / 4][i % 4] = a[i];
+  return m;
+}
+
+// Puntos del objeto (origen y un punto a 5 unidades por eje) en NDC; falso si alguno queda detrás.
+bool ObjectPoints(const std::array<float, 16>& m, double (&out)[4][3]) {
+  for (int i = 0; i < 4; ++i) {
+    double v[4];
+    for (int c = 0; c < 4; ++c) v[c] = double(m[12 + c]) + (i ? 5.0 * m[(i - 1) * 4 + c] : 0.0);
+    if (v[3] < 0.1) return false;
+    for (int c = 0; c < 3; ++c) out[i][c] = v[c] / v[3];
+  }
+  return true;
+}
+
+// Draws del cuadro anterior ordenados por clave, con sus puntos ya proyectados.
+struct PrevPoints {
+  uint64_t key = 0;
+  uint32_t index = 0;
+  bool ok = false;
+  double p[4][3];
+};
+std::vector<PrevPoints> g_prev_points;
+
+// Matriz del cuadro anterior del mismo objeto. Entre varios con la misma malla, el más cercano a donde
+// estaría si no se moviera. disp: mayor desplazamiento propio (NDC).
+const std::array<float, 16>* PreviousMatrix(uint64_t key, const std::array<float, 16>& cur, const Mat4& r,
+                                            double& disp) {
+  const auto first = std::lower_bound(g_prev_points.begin(), g_prev_points.end(), key,
+                                      [](const PrevPoints& a, uint64_t k) { return a.key < k; });
+  if (first == g_prev_points.end() || first->key != key) return nullptr;
+  double p[4][3], predicted[4][2];
+  if (!ObjectPoints(cur, p)) return nullptr;
+  for (int i = 0; i < 4; ++i)
+    if (!Reproject(r, p[i][0], p[i][1], p[i][2], predicted[i][0], predicted[i][1])) return nullptr;
+  const std::array<float, 16>* best = nullptr;
+  disp = 1e9;
+  for (auto it = first; it != g_prev_points.end() && it->key == key; ++it) {
+    if (it - first >= 64) return nullptr;  // decorado repetido
+    if (!it->ok) continue;
+    double d = 0.0;
+    for (int k = 0; k < 4 && d < disp; ++k)
+      d = std::max(d, std::max(std::abs(it->p[k][0] - predicted[k][0]), std::abs(it->p[k][1] - predicted[k][1])));
+    if (d < disp) {
+      disp = d;
+      best = &g_all_prev[it->index].second;
+      if (d <= 0.0006) break;  // quieto
+    }
+  }
+  return best;
+}
+
+// Publica los draws que se mueven por su cuenta y escribe las matrices de los que traen número.
+uint32_t UpdateObjects(const Mat4& r, bool have_r, D3D12_GPU_VIRTUAL_ADDRESS& address) {
+  const uint64_t offset = (g.frame % kMatrixFrames) * uint64_t(kMaxObjects + 1) * 64;
+  address = g.matrices->GetGPUVirtualAddress() + offset;
+  if (!have_r || !REXCVAR_GET(ac6_fsr_objects)) {
+    std::lock_guard lock(g_dynamic_mutex);
+    g_dynamic.reset();
+    return 0;
+  }
+  g_prev_points.resize(g_all_prev.size());
+  for (uint32_t i = 0; i < g_all_prev.size(); ++i) {
+    g_prev_points[i].key = g_all_prev[i].first;
+    g_prev_points[i].index = i;
+    g_prev_points[i].ok = ObjectPoints(g_all_prev[i].second, g_prev_points[i].p);
+  }
+  std::sort(g_prev_points.begin(), g_prev_points.end(), [](const PrevPoints& a, const PrevPoints& b) {
+    return a.key != b.key ? a.key < b.key : a.index < b.index;
+  });
+  for (const auto& [key, m] : g_all_cur) {
+    double disp = 0.0;
+    if (PreviousMatrix(key, m, r, disp) && disp > 0.0006 && disp < 0.5) g_dynamic_age[key] = 30;
+  }
+  auto keys = std::make_shared<std::unordered_set<uint64_t>>();
+  for (auto it = g_dynamic_age.begin(); it != g_dynamic_age.end();) {
+    if (!it->second--) {
+      it = g_dynamic_age.erase(it);
+    } else {
+      keys->insert(it->first);
+      ++it;
+    }
+  }
+  {
+    std::lock_guard lock(g_dynamic_mutex);
+    g_dynamic = std::move(keys);
+  }
+  const uint32_t count = std::min<uint32_t>(uint32_t(g_objects.size()), kMaxObjects);
+  auto* out = reinterpret_cast<float*>(g.matrices_map + offset);
+  for (uint32_t i = 0; i < count; ++i) {
+    Mat4 o = r, inv;
+    double disp = 0.0;
+    if (const auto* before = PreviousMatrix(g_objects[i].first, g_objects[i].second, r, disp);
+        before && disp < 0.5 && Invert(ToMat(g_objects[i].second), inv))
+      o = Mul(inv, ToMat(*before));
+    for (int k = 0; k < 16; ++k) out[i * 16 + k] = float(o.m[k / 4][k % 4]);
+  }
+  return count;
+}
+
+}  // namespace
+
+void SetExternalFrame(ID3D12Resource* depth, ID3D12Resource* prehud, ID3D12Resource* hud, ID3D12Resource* ids,
+                      float jitter_x, float jitter_y, const ExternalDraws& draws, const ExternalDraws& objects) {
+  g_ext = {true, depth, prehud, hud, ids, jitter_x, jitter_y};
+  g_all_cur.clear();
+  for (const auto& d : draws)
+    if (Finite(d.second)) g_all_cur.push_back(d);
+  g_objects = objects;
   g_state.draws_cur.clear();
   for (const auto& [key, m] : draws) rex::graphics::ac6fsr::RecordDraw(key, m.data());
   if (depth) ++g_state.log_depth;
@@ -905,8 +1147,9 @@ void SetExternalFrame(ID3D12Resource* depth, ID3D12Resource* prehud, float jitte
 bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
               const D3D12_SHADER_RESOURCE_VIEW_DESC& swap_srv_desc, uint32_t frontbuffer_ptr,
               ID3D12Resource* output, uint32_t output_width, uint32_t output_height,
-              uint32_t render_width, uint32_t render_height) {
-  if (!InitGpu(cp) || !g.color) return false;
+              uint32_t render_width, uint32_t render_height, ID3D12Resource* scene) {
+  if (!InitGpu(cp) || (!scene && !g.color)) return false;
+  ID3D12Resource* const color = scene ? scene : g.color.Get();
   if (rex::graphics::ac6fsr::Selected() == rex::graphics::ac6fsr::Mode::kNis)
     return DispatchNis(cp, output, output_width, output_height, render_width, render_height);
 #if defined(REX_AC6_FSR3)
@@ -955,10 +1198,13 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
     prehud = fits(g_ext.prehud) ? 0 : -1;
     if (prehud >= 0) prehud_texture = g_ext.prehud;
   }
+  D3D12_GPU_VIRTUAL_ADDRESS matrices = 0;
+  const uint32_t objects_count = UpdateObjects(r, have_r, matrices);
+  ID3D12Resource* ids = objects_count && g_ext.valid && have_depth && fits(g_ext.ids) ? g_ext.ids : nullptr;
 
   // Vectores de movimiento y máscara.
-  ui::d3d12::util::DescriptorCpuGpuHandlePair d[5];
-  if (!cp.RequestOneUseSingleViewDescriptors(5, d)) return false;
+  ui::d3d12::util::DescriptorCpuGpuHandlePair d[6];
+  if (!cp.RequestOneUseSingleViewDescriptors(6, d)) return false;
   ID3D12Device* device = cp.GetD3D12Provider().GetDevice();
   D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
   srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -967,7 +1213,10 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   srv.Format = DXGI_FORMAT_R32_FLOAT;
   device->CreateShaderResourceView(depth, &srv, d[0].first);
   device->CreateShaderResourceView(swap_texture, &swap_srv_desc, d[1].first);
+  srv.Format = ids ? DXGI_FORMAT_R32G32_FLOAT : DXGI_FORMAT_R32_FLOAT;
+  device->CreateShaderResourceView(ids ? ids : depth, &srv, d[5].first);
   srv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  if (prehud >= 0) srv.Format = prehud_texture->GetDesc().Format;
   device->CreateShaderResourceView(prehud_texture, &srv, d[2].first);
   D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
   uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
@@ -999,7 +1248,8 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   // Profundidad invertida e infinita: d ≈ 1 / distancia.
   cf[22] = float(1.0 / std::max(1.0, double(REXCVAR_GET(ac6_fsr3_near_static))));
   if (!have_depth) cf[22] = -1.0f;  // sin profundidad: todos los vectores a cero
-  c[23] = prehud >= 0 ? 1u : 0u;
+  c[23] = prehud >= 0 && !scene ? 1u : 0u;  // con la escena aparte no hay interfaz que enmascarar
+  c[24] = ids ? objects_count : 0u;
   DeferredCommandList& cl = cp.GetDeferredCommandList();
   cp.SetExternalPipeline(g.pso_motion.Get());
   cl.D3DSetComputeRootSignature(g.root.Get());
@@ -1009,11 +1259,13 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   cl.D3DSetComputeRootDescriptorTable(kSrv2, d[2].second);
   cl.D3DSetComputeRootDescriptorTable(kUav0, d[3].second);
   cl.D3DSetComputeRootDescriptorTable(kUav1, d[4].second);
+  cl.D3DSetComputeRootDescriptorTable(kSrv3, d[5].second);
+  cl.D3DSetComputeRootShaderResourceView(kMatrices, matrices);
   cp.SubmitBarriers();
   cl.D3DDispatch((render_width + 7) / 8, (render_height + 7) / 8, 1);
   Transition(cp, g.mv.Get(), g.mv_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
   Transition(cp, g.mask.Get(), g.mask_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-  Transition(cp, g.color.Get(), g.color_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  if (!scene) Transition(cp, g.color.Get(), g.color_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
   cp.SubmitBarriers();
 
   // FSR 3.1.
@@ -1028,7 +1280,7 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   if (temporal == Temporal::kDlss) {
     NVSDK_NGX_D3D12_DLSS_Eval_Params& e = g_dlss.eval;
     e = {};
-    e.Feature.pInColor = g.color.Get();
+    e.Feature.pInColor = color;
     e.Feature.pInOutput = output;
     e.pInDepth = depth;
     e.pInMotionVectors = g.mv.Get();
@@ -1047,7 +1299,7 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   if (temporal == Temporal::kXess) {
     xess_d3d12_execute_params_t& e = g_xess.eval;
     e = {};
-    e.pColorTexture = g.color.Get();
+    e.pColorTexture = color;
     e.pVelocityTexture = g.mv.Get();
     e.pDepthTexture = depth;
     e.pResponsivePixelMaskTexture = g.mask.Get();
@@ -1065,7 +1317,7 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   ffxDispatchDescUpscale& u = g_pending.desc;
   u = {};
   u.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
-  u.color = ffxApiGetResourceDX12(g.color.Get(), FFX_API_RESOURCE_STATE_COMPUTE_READ);
+  u.color = ffxApiGetResourceDX12(color, FFX_API_RESOURCE_STATE_COMPUTE_READ);
   u.depth = ffxApiGetResourceDX12(depth, FFX_API_RESOURCE_STATE_COMPUTE_READ);
   u.motionVectors = ffxApiGetResourceDX12(g.mv.Get(), FFX_API_RESOURCE_STATE_COMPUTE_READ);
   u.exposure = ffxApiGetResourceDX12(nullptr);
@@ -1093,6 +1345,14 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   cl.Ac6Callback(&RunFfx, nullptr);
   }
   cp.Ac6InvalidateStateAfterExternalCommands();
+  g_pending.depth = have_depth ? depth : nullptr;
+  g_pending.rw = render_width;
+  g_pending.rh = render_height;
+  g_pending.jx = jx;
+  g_pending.jy = jy;
+  g_pending.dt = dt_ms;
+  g_pending.fov = fov_y > 0.05 && fov_y < 3.0 ? float(fov_y) : 0.66f;
+  g_pending.reset = reset;
   g.reset_next = false;
   // Solo un cuadro acumulado (sin reinicio) mantiene el jitter: en los menús no hay profundidad y
   // FSR se reinicia en cada cuadro; con la escena desplazada cada vez y sin historial, el
@@ -1111,11 +1371,11 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
     REXLOG_WARN(
         "AC6 FSR 3.1: {} cuadros, {}x{} -> {}x{}, referencias {:.1f} (coinciden {:.1f}), "
         "reinicios {}, profundidad {} copias, HUD {} cuadros, fov {:.3f}, esquina ({:.4f},{:.4f}), "
-        "jitter ({:.3f},{:.3f})",
+        "jitter ({:.3f},{:.3f}), interfaz aparte {}, objetos {}/{}",
         g_state.log_frames, render_width, render_height, output_width, output_height,
         double(g_state.log_candidates) / g_state.log_frames,
         double(g_state.log_inliers) / g_state.log_frames, g_state.log_resets, g_state.log_depth,
-        g_state.log_prehud, fov_y, x, y, jx, jy);
+        g_state.log_prehud, fov_y, x, y, jx, jy, scene != nullptr, ids ? objects_count : 0, g_dynamic_age.size());
     g_state.last_log = now;
     g_state.log_frames = g_state.log_candidates = g_state.log_inliers = g_state.log_resets =
         g_state.log_depth = g_state.log_prehud = 0;
@@ -1126,10 +1386,188 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
 #endif
 }
 
+namespace {
+
+// La interfaz sobre una escena reescalada.
+bool Overlay(D3D12CommandProcessor& cp, ID3D12Resource* scene, ID3D12Resource* out, D3D12_RESOURCE_STATES& state,
+             uint32_t width, uint32_t height) {
+  ui::d3d12::util::DescriptorCpuGpuHandlePair d[3];
+  if (!cp.RequestOneUseSingleViewDescriptors(3, d)) return false;
+  ID3D12Device* device = cp.GetD3D12Provider().GetDevice();
+  D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
+  srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+  srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  srv.Texture2D.MipLevels = 1;
+  srv.Format = kComposeFormat;
+  device->CreateShaderResourceView(scene, &srv, d[0].first);
+  srv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  device->CreateShaderResourceView(g_ext.hud, &srv, d[1].first);
+  D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
+  uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+  uav.Format = kComposeFormat;
+  device->CreateUnorderedAccessView(out, nullptr, &uav, d[2].first);
+  Transition(cp, out, state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  uint32_t c[kConstantDwords] = {};
+  c[20] = width;
+  c[21] = height;
+  DeferredCommandList& cl = cp.GetDeferredCommandList();
+  cp.SetExternalPipeline(g.pso_compose.Get());
+  cl.D3DSetComputeRootSignature(g.root.Get());
+  SetConstants(cp, c);
+  cl.D3DSetComputeRootDescriptorTable(kSrv0, d[0].second);
+  cl.D3DSetComputeRootDescriptorTable(kSrv1, d[1].second);
+  cl.D3DSetComputeRootDescriptorTable(kUav0, d[2].second);
+  cp.SubmitBarriers();
+  cl.D3DDispatch((width + 7) / 8, (height + 7) / 8, 1);
+  Transition(cp, out, state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  return true;
+}
+
+}  // namespace
+
+ID3D12Resource* Compose(D3D12CommandProcessor& cp, uint32_t frontbuffer_ptr, uint32_t output_width,
+                        uint32_t output_height, uint32_t render_width, uint32_t render_height) {
+  if (!g_ext.valid || !g_ext.hud || !g_ext.prehud || !InitGpu(cp)) return nullptr;
+  const D3D12_RESOURCE_DESC scene = g_ext.prehud->GetDesc();
+  if (scene.Width != render_width || scene.Height != render_height) return nullptr;
+  for (auto [texture, state] : {std::pair(std::addressof(g.upscaled), &g.upscaled_state),
+                                std::pair(std::addressof(g.composed), &g.composed_state)}) {
+    if (*texture && (*texture)->GetDesc().Width == output_width && (*texture)->GetDesc().Height == output_height) continue;
+    if (!MakeTexture(cp, output_width, output_height, kComposeFormat, *texture, *state)) return nullptr;
+  }
+  D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
+  srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+  srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  srv.Texture2D.MipLevels = 1;
+  srv.Format = scene.Format;
+  Transition(cp, g.upscaled.Get(), g.upscaled_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  cp.SubmitBarriers();
+  const bool ok = Dispatch(cp, g_ext.prehud, srv, frontbuffer_ptr, g.upscaled.Get(), output_width, output_height,
+                           render_width, render_height, g_ext.prehud);
+  Transition(cp, g.upscaled.Get(), g.upscaled_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  if (!ok || !Overlay(cp, g.upscaled.Get(), g.composed.Get(), g.composed_state, output_width, output_height))
+    return nullptr;
+  return g.composed.Get();
+}
+
+#if defined(REX_AC6_FSR3)
+namespace {
+
+void RunFrameGeneration(ID3D12GraphicsCommandList* command_list, void*) {
+  g_pending.prepare.commandList = command_list;
+  g_pending.generate.commandList = command_list;
+  ffxReturnCode_t rc = ffxDispatch(&g.fg_context, &g_pending.prepare.header);
+  if (rc == FFX_API_RETURN_OK) rc = ffxDispatch(&g.fg_context, &g_pending.generate.header);
+  if (rc != FFX_API_RETURN_OK && !g.fg_failed) {
+    g.fg_failed = true;
+    REXLOG_ERROR("AC6 generación de cuadros: ffxDispatch falló ({})", uint32_t(rc));
+  }
+}
+
+bool EnsureFrameGeneration(D3D12CommandProcessor& cp, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
+  if (g.fg_failed) return false;
+  if (g.fg_context && g.fg_rw == rw && g.fg_rh == rh && g.fg_ow == ow && g.fg_oh == oh) return true;
+  if (g.fg_context) {
+    cp.Ac6AwaitGpuIdle();
+    ffxDestroyContext(&g.fg_context, nullptr);
+    g.fg_context = nullptr;
+  }
+  ffxCreateContextDescFrameGeneration create = {};
+  create.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
+  create.flags = FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED | FFX_FRAMEGENERATION_ENABLE_DEPTH_INFINITE;
+  create.displaySize = {ow, oh};
+  create.maxRenderSize = {rw, rh};
+  create.backBufferFormat = FFX_API_SURFACE_FORMAT_R10G10B10A2_UNORM;
+  ffxCreateBackendDX12Desc backend = {};
+  backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
+  backend.device = cp.GetD3D12Provider().GetDevice();
+  create.header.pNext = &backend.header;
+  ffxReturnCode_t rc = ffxCreateContext(&g.fg_context, &create.header, nullptr);
+  if (rc == FFX_API_RETURN_OK) {
+    ffxConfigureDescFrameGeneration configure = {};
+    configure.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
+    configure.frameGenerationEnabled = true;
+    configure.flags = FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY;
+    configure.generationRect = {0, 0, int32_t(ow), int32_t(oh)};
+    rc = ffxConfigure(&g.fg_context, &configure.header);
+  }
+  if (rc != FFX_API_RETURN_OK) {
+    g.fg_failed = true;
+    REXLOG_ERROR("AC6 generación de cuadros: no disponible ({})", uint32_t(rc));
+    return false;
+  }
+  g.fg_rw = rw;
+  g.fg_rh = rh;
+  g.fg_ow = ow;
+  g.fg_oh = oh;
+  REXLOG_ERROR("AC6 generación de cuadros activa: FSR 3, {}x{} -> {}x{}", rw, rh, ow, oh);
+  return true;
+}
+
+}  // namespace
+#endif
+
+ID3D12Resource* Generate(D3D12CommandProcessor& cp, uint32_t output_width, uint32_t output_height) {
+#if defined(REX_AC6_FSR3)
+  if (!REXCVAR_GET(ac6_frame_generation) || !g_pending.depth) return nullptr;
+  if (!EnsureFrameGeneration(cp, g_pending.rw, g_pending.rh, output_width, output_height)) return nullptr;
+  for (auto [texture, state] : {std::pair(std::addressof(g.generated), &g.generated_state),
+                                std::pair(std::addressof(g.presented), &g.presented_state)}) {
+    if (*texture && (*texture)->GetDesc().Width == output_width && (*texture)->GetDesc().Height == output_height) continue;
+    if (!MakeTexture(cp, output_width, output_height, kComposeFormat, *texture, *state)) return nullptr;
+  }
+  // Los cuadros sin escena dejan un hueco en la cuenta: FSR empieza de nuevo.
+  static uint64_t last_frame = 0;
+  const bool continuous = last_frame + 1 == g.frame;
+  last_frame = g.frame;
+  g.fg_frame += continuous ? 1 : 2;
+  auto& p = g_pending.prepare;
+  p = {};
+  p.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE;
+  p.frameID = g.fg_frame;
+  p.renderSize = {g_pending.rw, g_pending.rh};
+  p.jitterOffset = {-g_pending.jx, -g_pending.jy};
+  p.motionVectorScale = {float(g_pending.rw), float(g_pending.rh)};
+  p.frameTimeDelta = g_pending.dt;
+  p.cameraNear = 1.0f;
+  p.cameraFar = 1.0e6f;
+  p.cameraFovAngleVertical = g_pending.fov;
+  p.viewSpaceToMetersFactor = 1.0f;
+  p.depth = ffxApiGetResourceDX12(g_pending.depth, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+  p.motionVectors = ffxApiGetResourceDX12(g.mv.Get(), FFX_API_RESOURCE_STATE_COMPUTE_READ);
+  auto& d = g_pending.generate;
+  d = {};
+  d.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION;
+  d.presentColor = ffxApiGetResourceDX12(g.upscaled.Get(), FFX_API_RESOURCE_STATE_COMPUTE_READ);
+  d.outputs[0] = ffxApiGetResourceDX12(g.generated.Get(), FFX_API_RESOURCE_STATE_UNORDERED_ACCESS,
+                                       FFX_API_RESOURCE_USAGE_UAV);
+  d.numGeneratedFrames = 1;
+  d.reset = g_pending.reset || !continuous;
+  d.backbufferTransferFunction = FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
+  d.minMaxLuminance[1] = 200.0f;
+  d.generationRect = {0, 0, int32_t(output_width), int32_t(output_height)};
+  d.frameID = g.fg_frame;
+  Transition(cp, g.generated.Get(), g.generated_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  cp.SubmitBarriers();
+  cp.GetDeferredCommandList().Ac6Callback(&RunFrameGeneration, nullptr);
+  cp.Ac6InvalidateStateAfterExternalCommands();
+  Transition(cp, g.generated.Get(), g.generated_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  if (d.reset || g.fg_failed) return nullptr;
+  if (!Overlay(cp, g.generated.Get(), g.presented.Get(), g.presented_state, output_width, output_height))
+    return nullptr;
+  return g.presented.Get();
+#else
+  return nullptr;
+#endif
+}
+
 void EndFrame() {
   g_state.last_frame = std::chrono::steady_clock::now();
   std::swap(g_state.draws_prev, g_state.draws_cur);
   g_state.draws_cur.clear();
+  std::swap(g_all_prev, g_all_cur);
+  g_all_cur.clear();
+  g_objects.clear();
   ++g.frame;
   g_ext = External{};
   g_accumulating.store(g.dispatched, std::memory_order_relaxed);

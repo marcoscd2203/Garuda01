@@ -27,8 +27,10 @@ class Ac6VkSwapchain {
   // Presenta el búfer actual, tras lo ya enviado a la cola. lost: se perdió el dispositivo.
   bool Present(ID3D12CommandQueue* queue, const std::string& sync, bool allow_tearing, bool& lost);
 
- private:
+ public:
   struct Impl;
+
+ private:
   explicit Ac6VkSwapchain(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;
 };

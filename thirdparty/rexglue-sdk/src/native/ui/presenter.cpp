@@ -6,6 +6,7 @@
 #include <cctype>
 #include <utility>
 
+#include <rex/graphics/ac6_reflex.h>
 #include <rex/assert.h>
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -1465,6 +1466,11 @@ bool Presenter::RequestPaintOrConnectionRecoveryViaWindow(bool force_ui_thread_p
   assert_not_null(surface_);
   if (ui_thread_paint_requested_.exchange(true, std::memory_order_relaxed)) {
     // Invalidation pending already, no need to do it twice.
+    // AC6Recomp: con cuadros generados, la imagen nueva no espera al refresco del monitor.
+    if (force_ui_thread_paint_tick &&
+        rex::graphics::ac6reflex::PresentAtOnce()) {
+      ForceUIThreadPaintTick();
+    }
     return false;
   }
   if (force_ui_thread_paint_tick) {
@@ -1659,6 +1665,9 @@ void Presenter::ForceUIThreadPaintTick() {
 #if REX_PLATFORM_WIN32
   std::scoped_lock<std::mutex> dxgi_ui_tick_lock(dxgi_ui_tick_mutex_);
   dxgi_ui_tick_force_requested_ = true;
+  if (rex::graphics::ac6reflex::PresentAtOnce()) {
+    dxgi_ui_tick_signal_condition_.notify_all();
+  }
 #endif  // XE_PLATFORM
 }
 

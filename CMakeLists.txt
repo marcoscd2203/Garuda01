@@ -138,7 +138,8 @@ if(TARGET amd_fidelityfx_dx12)
                 "$<TARGET_FILE:amd_fidelityfx_dx12>" "$<TARGET_FILE_DIR:ac6recomp>")
 endif()
 
-foreach(dll "DLSS/lib/Windows_x86_64/rel/nvngx_dlss.dll" "XeSS/bin/libxess.dll")
+foreach(dll "DLSS/lib/Windows_x86_64/rel/nvngx_dlss.dll" "XeSS/bin/libxess.dll"
+        "FSR/amd_fidelityfx_loader_dx12.dll" "FSR/amd_fidelityfx_upscaler_dx12.dll")
     if(AC6_UPSCALER_SDK_DIR AND EXISTS "${AC6_UPSCALER_SDK_DIR}/${dll}")
         add_custom_command(TARGET ac6recomp POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

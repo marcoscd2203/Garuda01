@@ -23,6 +23,8 @@
 #include <utility>
 
 #include <rex/assert.h>
+#include <rex/graphics/ac6_reflex.h>
+#include <rex/thread.h>
 #include <rex/cvar.h>
 #include <rex/dbg.h>
 #include <rex/graphics/d3d12/command_processor.h>
@@ -75,6 +77,8 @@ REXCVAR_DEFINE_DOUBLE(ac6_gpu_profile_seconds, 10.0, "AC6/Performance",
 REXCVAR_DEFINE_BOOL(ac6_gpu_profile_detail, true, "AC6/Performance",
                     "Medidor de GPU: true = una marca por draw (desglose, con algo de coste "
                     "propio); false = solo el tiempo total de GPU por submission");
+
+REXCVAR_DECLARE(bool, ac6_frame_generation_only);
 
 namespace rex::graphics::d3d12 {
 
@@ -2453,8 +2457,9 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   if (ac6_own) {
     swap_texture_resource = ac6_own;
     if (ac6_fsr_frame.valid)
-      ac6fsr::SetExternalFrame(ac6_fsr_frame.depth, ac6_fsr_frame.prehud, ac6_fsr_frame.jitter_x,
-                               ac6_fsr_frame.jitter_y, ac6_fsr_frame.draws);
+      ac6fsr::SetExternalFrame(ac6_fsr_frame.depth, ac6_fsr_frame.prehud, ac6_fsr_frame.hud, ac6_fsr_frame.ids,
+                               ac6_fsr_frame.jitter_x, ac6_fsr_frame.jitter_y, ac6_fsr_frame.draws,
+                               ac6_fsr_frame.objects);
     const D3D12_RESOURCE_DESC own_desc = ac6_own->GetDesc();
     swap_texture_srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     swap_texture_srv_desc.Format = own_desc.Format;
@@ -2594,15 +2599,44 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   const bool ac6_fsr = ac6fsr::PlanOutput(guest_output_width, guest_output_height,
                                           ac6_fsr_width, ac6_fsr_height);
 
-  bool refreshed = presenter->RefreshGuestOutput(
+  // Generación de cuadros: se entrega primero el intermedio y medio intervalo después, el real.
+  ID3D12Resource* ac6_real = nullptr;  // el real, cuando el que se entrega es el intermedio
+  bool ac6_second = false;
+  bool refreshed = false;
+  auto ac6_refresh = [&]() -> bool { return presenter->RefreshGuestOutput(
       ac6_fsr ? ac6_fsr_width : guest_output_width,
       ac6_fsr ? ac6_fsr_height : guest_output_height, display_width, display_height,
       [this, &swap_texture_srv_desc, frontbuffer_format, swap_texture_resource,
        using_native_swap_texture, guest_output_width, guest_output_height, ac6_fsr,
-       ac6_fsr_width, ac6_fsr_height,
+       ac6_fsr_width, ac6_fsr_height, &ac6_real, &ac6_second,
        frontbuffer_ptr](ui::Presenter::GuestOutputRefreshContext& context) -> bool {
         const ui::d3d12::D3D12Provider& provider = GetD3D12Provider();
         ID3D12Device* device = provider.GetDevice();
+
+        // AC6Recomp: escena reescalada con la interfaz encima; sustituye a la imagen del intercambio.
+        ID3D12Resource* ac6_composed = nullptr;
+        if (ac6_second) {
+          if (!BeginSubmission(true)) return false;
+          ac6_composed = ac6_real;
+        } else if (ac6_fsr) {
+          ac6_composed = ac6fsr::Compose(*this, frontbuffer_ptr, ac6_fsr_width, ac6_fsr_height,
+                                         guest_output_width, guest_output_height);
+          if (ac6_composed) {
+            if (ID3D12Resource* generated = ac6fsr::Generate(*this, ac6_fsr_width, ac6_fsr_height)) {
+              ac6_real = ac6_composed;
+              rex::graphics::ac6reflex::present_id.fetch_sub(rex::graphics::ac6reflex::kIdsPerFrame / 2);
+              ac6_composed = generated;
+            }
+          }
+        }
+        D3D12_SHADER_RESOURCE_VIEW_DESC ac6_source_desc = swap_texture_srv_desc;
+        if (ac6_composed) {
+          ac6_source_desc.Format = ac6fsr::kComposeFormat;
+          ac6_source_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        }
+        ID3D12Resource* const ac6_source = ac6_composed ? ac6_composed : swap_texture_resource;
+        const uint32_t ac6_gamma_width = ac6_composed ? ac6_fsr_width : guest_output_width;
+        const uint32_t ac6_gamma_height = ac6_composed ? ac6_fsr_height : guest_output_height;
 
         SwapPostEffect swap_post_effect = GetActualSwapPostEffect();
         if (ac6_fsr) {
@@ -2754,7 +2788,7 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
             use_fxaa ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
                      : ui::d3d12::D3D12Presenter::kGuestOutputInternalState;
         ID3D12Resource* ac6_fsr_color =
-            ac6_fsr ? ac6fsr::ColorTarget(*this, guest_output_width, guest_output_height,
+            ac6_fsr && !ac6_composed ? ac6fsr::ColorTarget(*this, guest_output_width, guest_output_height,
                                           ui::d3d12::D3D12Presenter::kGuestOutputFormat)
                     : nullptr;
         if (ac6_fsr_color) {
@@ -2780,7 +2814,7 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
                                           apply_gamma_descriptors[0].first);
 
         REXGPU_DEBUG("RefreshGuestOutput: checkpoint 3.2 - CreateSRV");
-        device->CreateShaderResourceView(swap_texture_resource, &swap_texture_srv_desc,
+        device->CreateShaderResourceView(ac6_source, &ac6_source_desc,
                                          apply_gamma_descriptors[1].first);
 
         REXGPU_DEBUG("RefreshGuestOutput: checkpoint 3.3 - PushTransitionBarrier");
@@ -2798,8 +2832,8 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
         
         REXGPU_DEBUG("RefreshGuestOutput: checkpoint 3.5 - ApplyGammaConstants");
         ApplyGammaConstants apply_gamma_constants;
-        apply_gamma_constants.size[0] = guest_output_width;
-        apply_gamma_constants.size[1] = guest_output_height;
+        apply_gamma_constants.size[0] = ac6_gamma_width;
+        apply_gamma_constants.size[1] = ac6_gamma_height;
         deferred_command_list_.D3DSetComputeRoot32BitConstants(
             UINT(ApplyGammaRootParameter::kConstants),
             sizeof(apply_gamma_constants) / sizeof(uint32_t), &apply_gamma_constants, 0);
@@ -2833,8 +2867,8 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
         SubmitBarriers();
         
         REXGPU_DEBUG("RefreshGuestOutput: checkpoint 3.10 - D3DDispatch");
-        uint32_t group_count_x = (guest_output_width + 15) / 16;
-        uint32_t group_count_y = (guest_output_height + 7) / 8;
+        uint32_t group_count_x = (ac6_gamma_width + 15) / 16;
+        uint32_t group_count_y = (ac6_gamma_height + 7) / 8;
         deferred_command_list_.D3DDispatch(group_count_x, group_count_y, 1);
         REXGPU_DEBUG("RefreshGuestOutput: checkpoint 4 (post-dispatch)");
 
@@ -2950,11 +2984,40 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
         EndSubmission(true);
         REXGPU_DEBUG("RefreshGuestOutput: checkpoint 8 (return true)");
         return true;
-      });
+      }); };
+  const uint64_t ac6_frame_number = rex::graphics::ac6reflex::swap_frame.fetch_add(1);
+  rex::graphics::ac6reflex::present_id.store(rex::graphics::ac6reflex::RealId(ac6_frame_number));
+  refreshed = ac6_refresh();
+  rex::graphics::ac6reflex::frame_generation.store(ac6_real != nullptr, std::memory_order_relaxed);
+  if (refreshed && ac6_real) {
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point s_last{};
+    static double s_interval = 16.67;
+    const auto now = Clock::now();
+    const double gap = std::chrono::duration<double, std::milli>(now - s_last).count();
+    if (s_last.time_since_epoch().count() && gap < 60.0) s_interval += (gap - s_interval) * 0.1;
+    s_last = now;
+    // El juego no espera por el reparto.
+    GraphicsSystem::NotifyGuestPresent();
+    const auto due = now + std::chrono::duration_cast<Clock::duration>(
+                               std::chrono::duration<double, std::milli>(std::clamp(s_interval * 0.5, 2.0, 25.0)));
+    for (auto t = now; t < due; t = Clock::now()) {
+      const auto left = std::chrono::duration_cast<std::chrono::microseconds>(due - t);
+      if (left > std::chrono::microseconds(600))
+        rex::thread::HighResolutionSleep(left - std::chrono::microseconds(300));
+      else
+        std::this_thread::yield();
+    }
+    ac6_second = true;
+    if (!REXCVAR_GET(ac6_frame_generation_only)) {
+    rex::graphics::ac6reflex::present_id.store(rex::graphics::ac6reflex::RealId(ac6_frame_number));
+    ac6_refresh();
+    }
+  }
 
   ac6fsr::EndFrame();
 
-  if (refreshed) {
+  if (refreshed && !ac6_real) {
     // A guest frame was actually delivered to the presenter - feed the
     // delivery-paced present pacing (see GraphicsSystem::NotifyGuestPresent).
     GraphicsSystem::NotifyGuestPresent();

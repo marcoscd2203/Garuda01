@@ -252,6 +252,19 @@ const std::vector<Item>& Items() {
        "Without this, some engine cutscenes run too fast when unlocked."});
 
     sec(kPantalla, {"SINCRONIZACIÓN", "SYNC"});
+    c("ac6_reflex", {"NVIDIA Reflex", "NVIDIA Reflex"},
+      {"Reduce el retraso del mando con tarjetas NVIDIA. Se nota más cuando la GPU va al máximo. Boost mantiene "
+       "además la GPU a más velocidad.",
+       "Lowers input lag on NVIDIA cards, mostly when the GPU is maxed out. Boost also keeps GPU clocks up."},
+      {{"off", {"Desactivado", "Off"}},
+       {"on", {"Activado", "On"}},
+       {"boost", {"Activado + Boost", "On + Boost"}}});
+    c("ac6_frame_generation", {"Generación de cuadros (AMD FSR 3)", "Frame generation (AMD FSR 3)"},
+      {"En vuelo, crea un cuadro intermedio entre cada dos del juego, con FSR 3.1.6, DLSS o XeSS. Añade algo de "
+       "retraso al mando; mejor con 60 FPS o más y un monitor de al menos el doble de Hz.",
+       "In flight, creates a frame between every two game frames, with FSR 3.1.6, DLSS or XeSS. Adds some input "
+       "lag; best with 60+ FPS and a monitor at least twice as fast."},
+      {{"false", {"Desactivada", "Off"}}, {"true", {"Activada", "On"}}});
     c("present_sync", {"Sincronización vertical", "Vertical sync"},
       {"Desactivada: mínima latencia, puede haber tearing sin G-Sync/FreeSync. Mailbox: sin "
        "tearing. FIFO: VSync clásico. Adaptativa: VSync que no espera si un cuadro llega tarde.",
@@ -299,18 +312,18 @@ const std::vector<Item>& Items() {
                  Kind::kScale, true});
     c("present_effect", {"Escalado", "Upscaling"},
       {"Cómo se lleva la imagen a tu pantalla. CAS realza la nitidez; FSR 1.0 reescala con "
-       "bordes nítidos; FSR 3.1 es temporal (combina cuadros): si la resolución interna ya es la "
+       "bordes nítidos; FSR 3.1.6 es temporal (combina cuadros): si la resolución interna ya es la "
        "de la pantalla, hace de antialiasing. DLSS (RTX) y XeSS también son temporales; NIS es "
        "espacial. Lanczos conserva detalle al ampliar o reducir.",
        "How the image reaches your screen. CAS sharpens; FSR 1.0 upscales with crisp edges; "
-       "FSR 3.1 is temporal (combines frames): when the internal resolution already matches the "
+       "FSR 3.1.6 is temporal (combines frames): when the internal resolution already matches the "
        "screen it acts as antialiasing. DLSS (RTX) and XeSS are temporal too; NIS is spatial. "
        "Lanczos keeps detail when enlarging or shrinking."},
       {{"bilinear", {"Bilineal (suave)", "Bilinear (soft)"}},
        {"lanczos", {"Lanczos", "Lanczos"}},
        {"cas", {"AMD CAS", "AMD CAS"}},
        {"fsr", {"AMD FSR 1.0", "AMD FSR 1.0"}},
-       {"fsr3", {"AMD FSR 3.1 (temporal)", "AMD FSR 3.1 (temporal)"}},
+       {"fsr3", {"AMD FSR 3.1.6", "AMD FSR 3.1.6"}},
        {"dlss", {"NVIDIA DLSS (temporal)", "NVIDIA DLSS (temporal)"}},
        {"xess", {"Intel XeSS (temporal)", "Intel XeSS (temporal)"}},
        {"nis", {"NVIDIA NIS", "NVIDIA NIS"}}},
@@ -340,8 +353,8 @@ const std::vector<Item>& Items() {
       {"Nitidez de NVIDIA Image Scaling.", "NVIDIA Image Scaling sharpness."}, Kind::kDouble, 0.0, 1.0,
       "%.2f");
     when("present_effect", "nis");
-    n("ac6_fsr3_sharpness", {"Nitidez de FSR 3.1", "FSR 3.1 sharpness"},
-      {"Nitidez adicional de FSR 3.1 (0 = ninguna).", "Extra FSR 3.1 sharpness (0 = none)."},
+    n("ac6_fsr3_sharpness", {"Nitidez de FSR 3.1.6", "FSR 3.1.6 sharpness"},
+      {"Nitidez adicional de FSR 3.1.6 (0 = ninguna).", "Extra FSR 3.1.6 sharpness (0 = none)."},
       Kind::kDouble, 0.0, 1.0, "%.2f");
     when("present_effect", "fsr3");
 
@@ -707,12 +720,12 @@ struct Preset {
 const Preset kPresets[] = {
     {{"Consola", "Console"}, {"1x · bilineal", "1x · bilinear"}},
     {{"Rendimiento", "Performance"}, {"1x · FSR 1.0 · AF 4x", "1x · FSR 1.0 · AF 4x"}},
-    {{"Temporal", "Temporal"}, {"1x · FSR 3.1 · AF 16x", "1x · FSR 3.1 · AF 16x"}},
+    {{"Temporal", "Temporal"}, {"1x · FSR 3.1.6 · AF 16x", "1x · FSR 3.1.6 · AF 16x"}},
     {{"Mejorado", "Enhanced"}, {"2x · CAS · AF 16x · HD", "2x · CAS · AF 16x · HD"}},
 };
 
 void ApplyPreset(int preset) {
-  // 0 Consola, 1 Rendimiento, 2 Temporal (FSR 3.1), 3 Mejorado
+  // 0 Consola, 1 Rendimiento, 2 Temporal (FSR 3.1.6), 3 Mejorado
   SetScale(preset == 3 ? 2.0 : 1.0);
   Set("ac6_upscale_quality", "manual");
   const char* effects[] = {"bilinear", "fsr", "fsr3", "cas"};

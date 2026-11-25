@@ -73,6 +73,8 @@ float GetConfiguredVideoModeRefreshRate() {
 }
 }  // namespace
 
+#include <rex/graphics/ac6_reflex.h>
+
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
 
@@ -434,6 +436,7 @@ void VdSwap_entry(ppc_pvoid_t buffer_ptr,      // ptr into primary ringbuffer
   // GPU delivery of the previous swap plus the target-rate limiter before the
   // game may submit the next one. See GraphicsSystem::PaceGuestPresent.
   rex::graphics::GraphicsSystem::PaceGuestPresent();
+  rex::graphics::ac6reflex::NextGameFrame();
 
   namespace xenos = rex::graphics::xenos;
 

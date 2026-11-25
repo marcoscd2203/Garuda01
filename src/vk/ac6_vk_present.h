@@ -27,6 +27,11 @@ struct FsrFrame {
   plume::RenderTexture* depth = nullptr;
   plume::RenderTexture* prehud = nullptr;  // R8G8B8A8
   uint32_t width = 0, height = 0;          // de las dos
+  plume::RenderTexture* hud = nullptr;     // interfaz aparte, R8G8B8A8; prehud es entonces la escena
+  uint32_t hud_width = 0, hud_height = 0;
+  bool ten_bits = false;                   // de prehud, con interfaz aparte
+  plume::RenderTexture* ids = nullptr;     // R32G32_FLOAT, del tamaño de la profundidad
+  std::vector<std::pair<uint64_t, std::array<float, 16>>> objects;
   float jitter_x = 0.0f, jitter_y = 0.0f;
   std::vector<std::pair<uint64_t, std::array<float, 16>>> draws;
 };
@@ -35,6 +40,9 @@ struct FsrShared {
   bool valid = false;
   ID3D12Resource* depth = nullptr;
   ID3D12Resource* prehud = nullptr;
+  ID3D12Resource* hud = nullptr;
+  ID3D12Resource* ids = nullptr;
+  std::vector<std::pair<uint64_t, std::array<float, 16>>> objects;
   float jitter_x = 0.0f, jitter_y = 0.0f;
   std::vector<std::pair<uint64_t, std::array<float, 16>>> draws;
 };

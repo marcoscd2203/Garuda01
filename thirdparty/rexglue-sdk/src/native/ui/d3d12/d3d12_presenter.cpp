@@ -61,6 +61,7 @@ REXCVAR_DEFINE_STRING(ac6_present_api, "vulkan", "UI/D3D12",
     .allowed({"vulkan", "d3d12"});
 
 namespace rex::ui::d3d12 {
+REXCVAR_DECLARE(bool, ac6_reflex_log);
 
 // Generated with `xb buildshaders`.
 namespace shaders {
@@ -712,6 +713,30 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
     // leave the consumer critical section now as everything here either will be
     // using the new reference or is exclusively owned by main target painting
     // (and multiple threads can't paint the main target at the same time).
+  }
+  if (REXCVAR_GET(ac6_reflex_log) && guest_output_resource) {
+    // AC6Recomp (pruebas): imágenes distintas que llegan a la pantalla y su reparto.
+    using Clock = std::chrono::steady_clock;
+    static ID3D12Resource* s_last = nullptr;
+    static Clock::time_point s_time{}, s_start{};
+    static double s_sum = 0, s_sum2 = 0, s_worst = 0;
+    static uint32_t s_count = 0;
+    if (guest_output_resource.Get() != s_last) {
+      const auto now = Clock::now();
+      const double ms = std::chrono::duration<double, std::milli>(now - s_time).count();
+      s_last = guest_output_resource.Get();
+      s_time = now;
+      if (ms < 500.0) s_sum += ms, s_sum2 += ms * ms, s_worst = std::max(s_worst, ms), ++s_count;
+      const double window = std::chrono::duration<double>(now - s_start).count();
+      if (window > 5.0) {
+        if (s_count) {
+          const double mean = s_sum / s_count;
+          REXLOG_WARN("AC6 pantalla: {:.1f} imágenes distintas/s, {:.2f} ms de media, desviación {:.2f}, peor {:.1f}",
+                      s_count / window, mean, std::sqrt(std::max(0.0, s_sum2 / s_count - mean * mean)), s_worst);
+        }
+        s_sum = s_sum2 = s_worst = 0, s_count = 0, s_start = now;
+      }
+    }
   }
 
   if (guest_output_resource) {

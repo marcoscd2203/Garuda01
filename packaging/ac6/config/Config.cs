@@ -480,6 +480,8 @@ partial class ConfigForm : Form
     CheckBox ckPerf, ckStamp, ckFps, ckLossless, ckSkipIntro, ckQuickSlots, ckQuickRetry;
     ComboBox cbFpsCorner;
     // gráficos
+    ComboBox cbReflex;
+    CheckBox ckFrameGen;
     ComboBox cbRes, cbEffect, cbQuality, cbEngine, cbAniso, cbSync, cbLod;
     static readonly string[] SyncModes = { "inmediato", "mailbox", "fifo", "adaptativo" };
     NumericUpDown nuScaleX, nuScaleY;
@@ -497,6 +499,7 @@ partial class ConfigForm : Form
     CheckBox ckMute, ckTexSwaps, ckTexReplace;
 
     static readonly double[] Scales = { 1, 1.25, 1.5, 2, 2.5, 3, 4 };   // las fraccionarias, solo con Vulkan
+    static readonly string[] ReflexModes = { "off", "on", "boost" };
     static readonly string[] Qualities = { "manual", "native", "quality", "balanced", "performance", "ultra" };
     static readonly int[] Aniso = { -1, 0, 1, 2, 3, 4, 5 };
     static readonly double[] LodScales = { 1, 1.5, 2, 3, 4 };
@@ -1182,13 +1185,15 @@ partial class ConfigForm : Form
         Row(t, "Escala personalizada", xy, "Para pantallas ultrapanorámicas: p. ej. 3 de ancho y 2 de alto para 1440p 21:9.");
         cbRes.SelectedIndexChanged += delegate { SyncScaleBoxes(); };
         Header(t, "Escalado y nitidez");
-        cbEffect = Combo("Bilineal - suave", "AMD CAS - realce de nitidez", "AMD FSR 1.0 - reescalado con bordes nítidos", "AMD FSR 3.1 - reescalado temporal", "Lanczos - nítido al ampliar o reducir",
+        cbEffect = Combo("Bilineal - suave", "AMD CAS - realce de nitidez", "AMD FSR 1.0 - reescalado con bordes nítidos", "AMD FSR 3.1.6 - temporal, con la interfaz nítida", "Lanczos - nítido al ampliar o reducir",
                          "NVIDIA DLSS - temporal (GeForce RTX)", "Intel XeSS - temporal (cualquier tarjeta compatible)", "NVIDIA NIS - espacial con nitidez");
-        Row(t, "Filtro de escalado", cbEffect, "FSR amplía la imagen cuando la salida es mayor que la resolución interna. Por ejemplo, amplía 2x (1440p) a 4K. FSR 3.1 combina varios cuadros (más detalle, puede dejar estelas en objetos rápidos) y solo actúa si la ventana es mayor que el render. DLSS y XeSS también son temporales y con «Nativa» solo suavizan bordes; si tu tarjeta no los admite, el juego usa FSR 3.1.");
+        Row(t, "Filtro de escalado", cbEffect, "FSR amplía la imagen cuando la salida es mayor que la resolución interna. Por ejemplo, amplía 2x (1440p) a 4K. FSR 3.1.6, DLSS y XeSS combinan varios cuadros de la escena, siguen el movimiento de cada objeto y dibujan la interfaz aparte, a la resolución de la pantalla; con «Nativa» solo suavizan bordes. Si tu tarjeta no admite DLSS o XeSS, el juego usa FSR 3.1.6.");
         cbQuality = Combo("Manual - la resolución interna elegida", "Nativa - solo antialiasing", "Calidad - 1.5x", "Equilibrado - 1.7x", "Rendimiento - 2x", "Ultrarrendimiento - 3x");
         Row(t, "Calidad del reescalado", cbQuality, "Con FSR, DLSS, XeSS o NIS y el motor Vulkan, fija la resolución interna según tu pantalla.");
+        ckFrameGen = Check("Generación de cuadros (AMD FSR 3)");
+        Row(t, "", ckFrameGen, "En vuelo, crea un cuadro intermedio entre cada dos del juego, con FSR 3.1.6, DLSS o XeSS. Añade algo de retraso al mando. Mejor con 60 FPS o más y un monitor de al menos el doble de Hz.");
         tbSharp = Slider(0, 100);
-        Row(t, "Nitidez", tbSharp, "Intensidad del realce de CAS, FSR 1.0, FSR 3.1 o NIS. DLSS y XeSS no la usan.");
+        Row(t, "Nitidez", tbSharp, "Intensidad del realce de CAS, FSR 1.0, FSR 3.1.6 o NIS. DLSS y XeSS no la usan.");
         ckDither = Check("Tramado de color (reduce bandas en degradados)");
         Row(t, "", ckDither, null);
         cbAniso = Combo("Según el juego", "Desactivado", "1x", "2x", "4x", "8x", "16x");
@@ -1251,6 +1256,8 @@ partial class ConfigForm : Form
         Row(t, "", ckCineClamp, "Sin esto, algunas cinemáticas van al doble de velocidad con el desbloqueo.");
         cbSync = Combo("Desactivada (inmediata, mínima latencia)", "Mailbox (sin tearing, último cuadro en cada refresco)",
                        "FIFO (VSync clásico, espera al refresco)", "Adaptativa (VSync; tearing solo si un cuadro llega tarde)");
+        cbReflex = Combo("Desactivado", "Activado", "Activado + Boost");
+        Row(t, "NVIDIA Reflex", cbReflex, "Reduce el retraso del mando con tarjetas NVIDIA. Se nota más cuando la GPU va al máximo. Boost mantiene además la GPU a más velocidad.");
         Row(t, "Sincronización vertical", cbSync, "Desactivada: puede verse tearing si el monitor no tiene G-Sync/FreeSync. Mailbox: sin tearing y con poca latencia. FIFO: la más suave a 60 Hz, con algo más de latencia. Adaptativa: como FIFO, pero no espera otro refresco cuando un cuadro llega tarde.");
         ckTearing = Check("Permitir G-Sync / FreeSync y tearing");
         Row(t, "", ckTearing, null);
@@ -1471,6 +1478,8 @@ partial class ConfigForm : Form
         ckDynVblank.Checked = cfg.GetBool("ac6_dynamic_vblank", true);
         ckCineClamp.Checked = cfg.GetBool("ac6_cutscene_clamp", true);
         ckVsync.Checked = cfg.GetBool("vsync", true);
+        cbReflex.SelectedIndex = Math.Max(0, Array.IndexOf(ReflexModes, cfg.GetString("ac6_reflex", "off")));
+        ckFrameGen.Checked = cfg.GetBool("ac6_frame_generation", false);
         cbSync.SelectedIndex = IndexOf(SyncModes, cfg.GetString("present_sync", "inmediato"), 0);
         ckLossless.Checked = ckLossless.Enabled && Lossless.Wanted(root);
         ckTearing.Checked = cfg.GetBool("d3d12_allow_variable_refresh_rate_and_tearing", true);
@@ -1564,6 +1573,8 @@ partial class ConfigForm : Form
             cfg.SetBool("ac6_cutscene_clamp", ckCineClamp.Checked);
             cfg.SetBool("vsync", ckVsync.Checked);
             cfg.SetString("present_sync", SyncModes[cbSync.SelectedIndex]);
+            cfg.SetString("ac6_reflex", ReflexModes[cbReflex.SelectedIndex]);
+            cfg.SetBool("ac6_frame_generation", ckFrameGen.Checked);
             if (ckLossless.Enabled) Lossless.SetWanted(root, ckLossless.Checked);
             cfg.SetBool("d3d12_allow_variable_refresh_rate_and_tearing", ckTearing.Checked);
             cfg.SetInt("d3d12_max_frame_latency", cbLatency.SelectedIndex + 1);

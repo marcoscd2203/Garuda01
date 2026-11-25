@@ -2,6 +2,14 @@
 
 #include <native/ui/d3d12/ac6_vk_swapchain.h>
 
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
+#include <string>
+#include <vector>
+#include <rex/cvar.h>
+#include <rex/graphics/ac6_reflex.h>
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -72,12 +80,29 @@ using Microsoft::WRL::ComPtr;
   X(AcquireNextImageKHR)               \
   X(QueuePresentKHR)
 
+REXCVAR_DEFINE_BOOL(ac6_reflex_log, false, "UI/D3D12", "AC6Recomp (pruebas): registra la latencia de Reflex");
+REXCVAR_DEFINE_STRING(ac6_reflex, "off", "UI/D3D12",
+                      "NVIDIA Reflex con la presentación Vulkan: off, on o boost")
+    .allowed({"off", "on", "boost"});
+
 struct Ac6VkSwapchain::Impl {
 #define X(n) PFN_vk##n n = nullptr;
   AC6_INSTANCE_FUNCTIONS(X)
   AC6_DEVICE_FUNCTIONS(X)
 #undef X
   PFN_vkWaitForPresentKHR WaitForPresentKHR = nullptr;
+  // Reflex (VK_NV_low_latency2).
+  PFN_vkSetLatencySleepModeNV SetLatencySleepModeNV = nullptr;
+  PFN_vkLatencySleepNV LatencySleepNV = nullptr;
+  PFN_vkSetLatencyMarkerNV SetLatencyMarkerNV = nullptr;
+  PFN_vkGetLatencyTimingsNV GetLatencyTimingsNV = nullptr;
+  PFN_vkWaitSemaphoresKHR WaitSemaphoresKHR = nullptr;
+  VkSemaphore sleep_semaphore = VK_NULL_HANDLE;
+  uint64_t sleep_value = 0;
+  bool reflex_supported = false;
+  std::string reflex_mode;  // la aplicada al swapchain
+  std::vector<uint64_t> ids;  // presentaciones del swapchain, para limitar la cola
+  std::chrono::steady_clock::time_point last_log{};
 
   ComPtr<ID3D12Device> d3d;
   ComPtr<ID3D12Fence> fence;
@@ -120,7 +145,102 @@ struct Ac6VkSwapchain::Impl {
   VkPresentModeKHR Pick(const std::string& sync, bool tearing);
   bool CreateSwapchain(VkPresentModeKHR wanted);
   void Destroy();
+  void Marker(uint64_t id, VkLatencyMarkerNV marker);
+  void UpdateReflex();
+  void BeginReflexFrame(uint64_t frame);
 };
+
+namespace {
+// Protege el swapchain y los marcadores entre el hilo del juego y el que presenta.
+std::mutex g_reflex_mutex;
+Ac6VkSwapchain::Impl* g_reflex = nullptr;
+std::atomic<int> g_reflex_sleeping{0};
+
+void ReflexBeginFrame(uint64_t frame) {
+  g_reflex_sleeping.fetch_add(1);
+  Ac6VkSwapchain::Impl* impl = nullptr;
+  {
+    std::lock_guard lock(g_reflex_mutex);
+    impl = g_reflex;
+  }
+  if (impl) impl->BeginReflexFrame(frame);
+  g_reflex_sleeping.fetch_sub(1);
+}
+}  // namespace
+
+// Con el mutex tomado.
+void Ac6VkSwapchain::Impl::Marker(uint64_t id, VkLatencyMarkerNV marker) {
+  if (!swapchain || !reflex_supported) return;
+  VkSetLatencyMarkerInfoNV info{VK_STRUCTURE_TYPE_SET_LATENCY_MARKER_INFO_NV};
+  info.presentID = id;
+  info.marker = marker;
+  SetLatencyMarkerNV(device, swapchain, &info);
+}
+
+// Con el mutex tomado: aplica la opción al swapchain actual.
+void Ac6VkSwapchain::Impl::UpdateReflex() {
+  const std::string wanted = REXCVAR_GET(ac6_reflex);
+  if (!reflex_supported || !swapchain || reflex_mode == wanted) return;
+  VkLatencySleepModeInfoNV info{VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
+  info.lowLatencyMode = wanted != "off";
+  info.lowLatencyBoost = wanted == "boost";
+  const VkResult result = SetLatencySleepModeNV(device, swapchain, &info);
+  reflex_mode = wanted;
+  rex::graphics::ac6reflex::low_latency.store(wanted != "off");
+  REXLOG_ERROR("AC6 Reflex: {} ({})", wanted, int(result));
+}
+
+void Ac6VkSwapchain::Impl::BeginReflexFrame(uint64_t frame) {
+  namespace ar = rex::graphics::ac6reflex;
+  uint64_t value = 0;
+  {
+    std::lock_guard lock(g_reflex_mutex);
+    if (g_reflex != this || !swapchain || dirty) return;
+    const bool off = REXCVAR_GET(ac6_reflex) == "off";
+    if (off && !REXCVAR_GET(ac6_reflex_log)) return;
+    const uint64_t done = ar::RealId(frame - 1);
+    Marker(done, VK_LATENCY_MARKER_SIMULATION_END_NV);
+    Marker(done, VK_LATENCY_MARKER_RENDERSUBMIT_START_NV);
+    VkLatencySleepInfoNV info{VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV};
+    info.signalSemaphore = sleep_semaphore;
+    info.value = off ? 0 : ++sleep_value;
+    if (!off && LatencySleepNV(device, swapchain, &info) == VK_SUCCESS) value = info.value;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  if (value) {
+    VkSemaphoreWaitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+    wait.semaphoreCount = 1;
+    wait.pSemaphores = &sleep_semaphore;
+    wait.pValues = &value;
+    WaitSemaphoresKHR(device, &wait, 50000000ull);
+  }
+  const double slept =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  std::lock_guard lock(g_reflex_mutex);
+  if (g_reflex != this) return;
+  const uint64_t id = ar::RealId(frame);
+  Marker(id, VK_LATENCY_MARKER_SIMULATION_START_NV);
+  Marker(id, VK_LATENCY_MARKER_INPUT_SAMPLE_NV);
+  const auto now = std::chrono::steady_clock::now();
+  if (REXCVAR_GET(ac6_reflex_log) && now - last_log > std::chrono::seconds(5) && swapchain) {
+    last_log = now;
+    VkGetLatencyMarkerInfoNV get{VK_STRUCTURE_TYPE_GET_LATENCY_MARKER_INFO_NV};
+    GetLatencyTimingsNV(device, swapchain, &get);
+    std::vector<VkLatencyTimingsFrameReportNV> reports(get.timingCount,
+                                                       {VK_STRUCTURE_TYPE_LATENCY_TIMINGS_FRAME_REPORT_NV});
+    get.pTimings = reports.data();
+    GetLatencyTimingsNV(device, swapchain, &get);
+    double total = 0;
+    int n = 0;
+    for (const auto& r : reports) {
+      if (!r.inputSampleTimeUs || r.presentEndTimeUs <= r.inputSampleTimeUs || r.presentEndTimeUs - r.inputSampleTimeUs > 500000) continue;
+      total += double(r.presentEndTimeUs - r.inputSampleTimeUs) / 1000.0;
+      ++n;
+    }
+    REXLOG_WARN("AC6 Reflex: espera {:.2f} ms; mando a presentación {:.2f} ms ({} cuadros)", slept,
+                n ? total / n : 0.0, n);
+  }
+}
 
 bool Ac6VkSwapchain::Impl::Init(HWND hwnd) {
   HMODULE dll = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -207,6 +327,20 @@ bool Ac6VkSwapchain::Impl::Init(HWND hwnd) {
     ext.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);
     ext.push_back(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
   }
+  VkPhysicalDeviceTimelineSemaphoreFeaturesKHR timeline{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR};
+  bool reflex = present_wait && has(VK_NV_LOW_LATENCY_2_EXTENSION_NAME) &&
+                has(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
+  if (reflex) {
+    VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &timeline};
+    GetPhysicalDeviceFeatures2(physical, &f);
+    reflex = timeline.timelineSemaphore;
+  }
+  if (reflex) {
+    ext.push_back(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
+    ext.push_back(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
+    wait.pNext = &timeline;
+  }
   const float priority = 1.0f;
   VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
   qi.queueFamilyIndex = family;
@@ -226,6 +360,24 @@ bool Ac6VkSwapchain::Impl::Init(HWND hwnd) {
   if (present_wait)
     WaitForPresentKHR = PFN_vkWaitForPresentKHR(GetDeviceProcAddr(device, "vkWaitForPresentKHR"));
   GetDeviceQueue(device, family, 0, &queue);
+  if (reflex) {
+#define X(n) n = PFN_vk##n(GetDeviceProcAddr(device, "vk" #n));
+    X(SetLatencySleepModeNV) X(LatencySleepNV) X(SetLatencyMarkerNV) X(GetLatencyTimingsNV) X(WaitSemaphoresKHR)
+#undef X
+    VkSemaphoreTypeCreateInfoKHR type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO_KHR};
+    type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE_KHR;
+    VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &type};
+    reflex_supported = SetLatencySleepModeNV && LatencySleepNV && SetLatencyMarkerNV && GetLatencyTimingsNV &&
+                       WaitSemaphoresKHR &&
+                       CreateSemaphore(device, &si, nullptr, &sleep_semaphore) == VK_SUCCESS;
+  }
+  if (reflex_supported) {
+    std::lock_guard lock(g_reflex_mutex);
+    g_reflex = this;
+    rex::graphics::ac6reflex::begin_frame.store(&ReflexBeginFrame);
+  } else if (REXCVAR_GET(ac6_reflex) != "off") {
+    REXLOG_ERROR("AC6 Reflex: esta tarjeta o controlador no lo admite");
+  }
 
   // Barrera compartida: Vulkan espera a que D3D12 termine de componer.
   HANDLE handle = nullptr;
@@ -283,6 +435,15 @@ void Ac6VkSwapchain::Impl::ReleaseSwapchain() {
 }
 
 void Ac6VkSwapchain::Impl::Destroy() {
+  {
+    std::lock_guard lock(g_reflex_mutex);
+    if (g_reflex == this) {
+      g_reflex = nullptr;
+      rex::graphics::ac6reflex::begin_frame.store(nullptr);
+    }
+  }
+  while (g_reflex_sleeping.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  if (sleep_semaphore) DestroySemaphore(device, sleep_semaphore, nullptr);
   if (device && pool) {  // con todas las funciones cargadas
     DeviceWaitIdle(device);
     ReleaseSwapchain();
@@ -384,6 +545,7 @@ bool Ac6VkSwapchain::Impl::CreateSwapchain(VkPresentModeKHR wanted) {
   if (!pick) return false;
 
   DeviceWaitIdle(device);
+  std::lock_guard reflex_lock(g_reflex_mutex);
   VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
   ci.surface = surface;
   ci.minImageCount = std::max(3u, caps.minImageCount);
@@ -399,6 +561,9 @@ bool Ac6VkSwapchain::Impl::CreateSwapchain(VkPresentModeKHR wanted) {
   ci.presentMode = wanted;
   ci.clipped = VK_TRUE;
   ci.oldSwapchain = swapchain;
+  VkSwapchainLatencyCreateInfoNV latency{VK_STRUCTURE_TYPE_SWAPCHAIN_LATENCY_CREATE_INFO_NV};
+  latency.latencyModeEnable = VK_TRUE;
+  if (reflex_supported) ci.pNext = &latency;
   VkSwapchainKHR created = VK_NULL_HANDLE;
   const VkResult result = CreateSwapchainKHR(device, &ci, nullptr, &created);
   ReleaseSwapchain();  // el anterior queda retirado aunque la creación falle
@@ -411,6 +576,8 @@ bool Ac6VkSwapchain::Impl::CreateSwapchain(VkPresentModeKHR wanted) {
   extent = size;
   mode = wanted;
   first_id = present_id;
+  ids.clear();
+  reflex_mode = "off";  // el de un swapchain nuevo
   wait_timeouts = 0;
   GetSwapchainImagesKHR(device, swapchain, &n, nullptr);
   images.resize(n);
@@ -475,9 +642,9 @@ uint32_t Ac6VkSwapchain::BeginFrame(uint32_t max_latency) {
   const bool fifo =
       r.mode == VK_PRESENT_MODE_FIFO_KHR || r.mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR;
   if (fifo && r.WaitForPresentKHR && r.swapchain && !r.dirty && r.wait_timeouts < 3 &&
-      r.present_id >= r.first_id + max_latency) {
+      r.ids.size() >= max_latency) {
     // Con VSync, que no se acumulen cuadros en la cola del monitor.
-    const VkResult w = r.WaitForPresentKHR(r.device, r.swapchain, r.present_id - (max_latency - 1),
+    const VkResult w = r.WaitForPresentKHR(r.device, r.swapchain, r.ids[r.ids.size() - max_latency],
                                            100000000ull);
     r.wait_timeouts = w == VK_TIMEOUT ? r.wait_timeouts + 1 : 0;  // oculta o tapada: no insistir
   } else if (!fifo && max_latency < kBuffers) {
@@ -512,6 +679,14 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
   }
   if (result == VK_SUBOPTIMAL_KHR) r.dirty = true;
 
+  namespace ar = rex::graphics::ac6reflex;
+  const uint64_t id = std::max(r.present_id + 1, ar::present_id.load());
+  const bool reflex = r.reflex_supported && (REXCVAR_GET(ac6_reflex) != "off" || REXCVAR_GET(ac6_reflex_log));
+  if (r.reflex_supported) {
+    std::lock_guard lock(g_reflex_mutex);
+    r.UpdateReflex();
+    if (reflex) r.Marker(id, VK_LATENCY_MARKER_RENDERSUBMIT_END_NV);
+  }
   const UINT64 value = ++r.fence_value;
   d3d_queue->Signal(r.fence.Get(), value);
 
@@ -568,6 +743,9 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
   values.pWaitSemaphoreValues = wait_values;
   values.signalSemaphoreValuesCount = 1;
   values.pSignalSemaphoreValues = &signal_value;
+  VkLatencySubmissionPresentIdNV submission{VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV};
+  submission.presentID = id;
+  if (reflex) values.pNext = &submission;
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO, &values};
   submit.waitSemaphoreCount = 2;
   submit.pWaitSemaphores = waits;
@@ -585,7 +763,6 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
   }
   r.index = (r.index + 1) % kBuffers;
 
-  const uint64_t id = r.present_id + 1;
   VkPresentIdKHR ids{VK_STRUCTURE_TYPE_PRESENT_ID_KHR};
   ids.swapchainCount = 1;
   ids.pPresentIds = &id;
@@ -596,9 +773,20 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
   present.swapchainCount = 1;
   present.pSwapchains = &r.swapchain;
   present.pImageIndices = &image;
+  auto mark = [&](VkLatencyMarkerNV m) {
+    if (!reflex) return;
+    std::lock_guard lock(g_reflex_mutex);
+    r.Marker(id, m);
+  };
+  mark(VK_LATENCY_MARKER_PRESENT_START_NV);
   result = r.QueuePresentKHR(r.queue, &present);
+  mark(VK_LATENCY_MARKER_PRESENT_END_NV);
   const bool presented = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
-  if (presented) r.present_id = id;
+  if (presented) {
+    r.present_id = id;
+    if (r.ids.size() >= 64) r.ids.erase(r.ids.begin(), r.ids.begin() + 32);
+    r.ids.push_back(id);
+  }
   if (result != VK_SUCCESS) r.dirty = true;
   lost = r.device_lost = result == VK_ERROR_DEVICE_LOST || result == VK_ERROR_SURFACE_LOST_KHR;
   if (lost) REXLOG_ERROR("AC6 presentación Vulkan: se perdió la pantalla ({})", int(result));

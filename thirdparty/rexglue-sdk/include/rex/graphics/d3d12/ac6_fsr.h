@@ -13,6 +13,8 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -39,6 +41,11 @@ bool GetJitter(float& x_pixels, float& y_pixels);
 // si FSR no está acumulando.
 bool NextExternalJitter(float& x_pixels, float& y_pixels);
 
+// Interfaz aparte y movimiento por objeto (ac6_fsr_prehud, ac6_fsr_objects).
+bool PrehudEnabled();
+// Draws (claves de RecordDraw) que se mueven por su cuenta; puede ser nulo.
+std::shared_ptr<const std::unordered_set<uint64_t>> DynamicKeys();
+
 }  // namespace ac6fsr
 
 namespace d3d12::ac6fsr {
@@ -46,8 +53,19 @@ namespace d3d12::ac6fsr {
 // Cuadro del renderer propio: lo que aquí se captura de la EDRAM, ya hecho. Vale para el próximo
 // Dispatch. depth: R32_FLOAT; prehud: R8G8B8A8 o nullptr; los dos a tamaño de render y legibles.
 using ExternalDraws = std::vector<std::pair<uint64_t, std::array<float, 16>>>;
-void SetExternalFrame(ID3D12Resource* depth, ID3D12Resource* prehud, float jitter_x, float jitter_y,
-                      const ExternalDraws& draws);
+// hud: capa de la interfaz (premultiplicada, transmitancia en alfa); con ella, prehud es la escena del
+// cuadro sin interfaz. ids: objeto que se mueve en cada píxel (número desde 1 y profundidad), con las
+// matrices de objects.
+void SetExternalFrame(ID3D12Resource* depth, ID3D12Resource* prehud, ID3D12Resource* hud, ID3D12Resource* ids,
+                      float jitter_x, float jitter_y, const ExternalDraws& draws, const ExternalDraws& objects);
+
+// Con la interfaz aparte: reescala la escena y le pone la interfaz encima. Textura (tamaño de salida,
+// legible) que sustituye a la del intercambio, o nullptr para seguir el camino normal.
+ID3D12Resource* Compose(D3D12CommandProcessor& cp, uint32_t frontbuffer_ptr, uint32_t output_width,
+                        uint32_t output_height, uint32_t render_width, uint32_t render_height);
+// Tras Compose: cuadro intermedio entre el anterior y este (con la interfaz), o nullptr.
+ID3D12Resource* Generate(D3D12CommandProcessor& cp, uint32_t output_width, uint32_t output_height);
+constexpr DXGI_FORMAT kComposeFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
 
 // Copia (sub)rectángulos en píxeles host del render target a las texturas de escena. El
 // llamador deja el render target en NON_PIXEL_SHADER_RESOURCE.
@@ -70,7 +88,7 @@ D3D12_RESOURCE_STATES ColorTargetInitialState();
 bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
               const D3D12_SHADER_RESOURCE_VIEW_DESC& swap_srv_desc, uint32_t frontbuffer_ptr,
               ID3D12Resource* output, uint32_t output_width, uint32_t output_height,
-              uint32_t render_width, uint32_t render_height);
+              uint32_t render_width, uint32_t render_height, ID3D12Resource* scene = nullptr);
 
 // Fin de cuadro: rota los draws registrados y avanza el jitter.
 void EndFrame();
