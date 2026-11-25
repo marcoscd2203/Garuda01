@@ -24,8 +24,8 @@ if(WIN32)
     set(REXGLUE_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/packaging/ac6/garuda.ico")
 endif()
 
-# SDK de DLSS y XeSS: carpeta «sdk» junto a Source o la del recomp (opcionales).
-foreach(dir "${CMAKE_CURRENT_SOURCE_DIR}/../sdk" "${CMAKE_CURRENT_SOURCE_DIR}/../../Garuda-Vulkan/sdk")
+# SDK de DLSS y XeSS: carpeta «sdk» junto a Source o en «paquete» (opcionales).
+foreach(dir "${CMAKE_CURRENT_SOURCE_DIR}/../sdk" "${CMAKE_CURRENT_SOURCE_DIR}/../paquete/sdk")
     if(WIN32 AND NOT AC6_UPSCALER_SDK_DIR AND EXISTS "${dir}")
         get_filename_component(AC6_UPSCALER_SDK_DIR "${dir}" ABSOLUTE)
     endif()
