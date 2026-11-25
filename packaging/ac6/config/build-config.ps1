@@ -7,7 +7,7 @@ param([string]$Destino = (Join-Path $PSScriptRoot '..\..\..\..\..\AC6Recomp'), [
 $ErrorActionPreference = 'Stop'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $src = @((Join-Path $PSScriptRoot 'Config.cs'), (Join-Path $PSScriptRoot 'Tabs.cs'), (Join-Path $PSScriptRoot 'Theme.cs'), (Join-Path $PSScriptRoot 'Builder.cs'))
-$refs = '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll'
+$refs = '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll', '/r:System.IO.Compression.dll'
 $Destino = [IO.Path]::GetFullPath($Destino)
 New-Item -ItemType Directory -Force $Destino | Out-Null
 $comun = @('/nologo', '/target:winexe', '/optimize+', '/codepage:65001', '/nowarn:169,414,649')
@@ -16,6 +16,15 @@ $icono = Join-Path $PSScriptRoot $(if ($Vulkan) { '..\garuda.ico' } else { 'conf
 
 $nombre = if ($Vulkan) { 'AC6 Vulkan.exe' } else { 'Configurar AC6.exe' }
 $fondo = Join-Path $PSScriptRoot 'fondo-config-4k.png'
-& $csc @comun @refs "/win32icon:$icono" "/resource:$icono,AC6.Config.Icon.ico" "/resource:$fondo,AC6.Config.Background.png" "/out:$Destino\$nombre" @src
-if ($LASTEXITCODE) { throw 'No se pudo compilar el launcher' }
+# El launcher de Vulkan lleva dentro todo lo necesario para compilar (empaquetar.ps1).
+$dentro = @()
+if ($Vulkan) {
+    $zip = Join-Path ([IO.Path]::GetTempPath()) 'ac6-fuente.zip'
+    & (Join-Path $PSScriptRoot 'empaquetar.ps1') -Salida $zip
+    $dentro = "/resource:$zip,AC6.Fuente", "/resource:$zip.id,AC6.Fuente.id"
+}
+& $csc @comun @refs "/win32icon:$icono" "/resource:$icono,AC6.Config.Icon.ico" "/resource:$fondo,AC6.Config.Background.png" @dentro "/out:$Destino\$nombre" @src
+$codigo = $LASTEXITCODE
+if ($Vulkan) { Remove-Item -LiteralPath $zip, "$zip.id" }
+if ($codigo) { throw 'No se pudo compilar el launcher' }
 "Listo: $Destino\$nombre"

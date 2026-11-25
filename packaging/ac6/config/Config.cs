@@ -1085,7 +1085,7 @@ partial class ConfigForm : Form
         if (st.TryGetValue("cpu", out v)) s += "\nProcesador: " + v.Split('|')[0].Trim();
         string why = Builder.RebuildReason();
         s += why != null ? "\n" + why : "\nAl día: no hace falta recompilar.";
-        s += "\nCódigo: " + Builder.Src;
+        s += "\nCódigo: " + (Payload.Id != null ? "incluido en este programa (" + Payload.Id.Substring(0, 8) + ")" : Builder.Src);
         lbBuild.Text = s;
     }
 

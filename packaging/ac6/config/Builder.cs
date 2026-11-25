@@ -11,12 +11,16 @@
 // y Python; si falta alguno, ofrece instalarlo con winget. El código recompilado (generated\)
 // se genera desde el default.xex del disco si aún no existe.
 //
+// AC6 Vulkan.exe lleva dentro todo el código (empaquetar.ps1): no usa ninguna carpeta Source. Lo
+// extrae en «comp», compila y la borra al terminar.
+//
 // C# 5 / .NET Framework 4.x: lo compila build-config.ps1 junto con Config.cs.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -38,6 +42,13 @@ static class Builder
     {
         Root = root.TrimEnd('\\');
         Src = null;
+#if AC6_VULKAN
+        if (Payload.Id != null)
+        {
+            Src = Path.Combine(Payload.Dir(Root), "Source");
+            return;
+        }
+#endif
         foreach (string cand in new[] {
                      Path.Combine(Root, "source"),
 #if AC6_VULKAN
@@ -261,6 +272,7 @@ static class Builder
     // Todo lo que entra en Garuda.exe: ruta, tamaño y fecha de los archivos del port.
     static string SourceHash()
     {
+        if (Payload.Id != null) return "incluido " + Payload.Id;
         var files = new List<string>();
         foreach (string f in new[] { "CMakeLists.txt", "CMakePresets.json", "ac6recomp_config.toml",
                                      Path.Combine("generated", "sources.cmake") })
@@ -377,6 +389,77 @@ static class Builder
     }
 }
 
+// ======================================================================== código incluido
+
+// Zip con el código, las herramientas y los SDK dentro del propio launcher (recurso «AC6.Fuente»).
+static class Payload
+{
+    const string Marca = ".ac6-comp";   // carpeta creada por el launcher: solo esa se borra
+    static bool leido;
+    static string id;
+
+    public static string Id
+    {
+        get
+        {
+            if (leido) return id;
+            leido = true;
+            using (var s = typeof(Payload).Assembly.GetManifestResourceStream("AC6.Fuente.id"))
+                if (s != null) using (var r = new StreamReader(s)) id = r.ReadToEnd().Trim();
+            return id;
+        }
+    }
+
+    // Rutas cortas: las del código pasan de 130 caracteres y Windows corta en 260.
+    public static string Dir(string root)
+    {
+        string d = Path.Combine(root, "comp");
+        return d.Length <= 70 ? d : Path.Combine(Path.GetTempPath(), "ac6comp");
+    }
+
+    static bool Enlace(string p) { return (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0; }
+
+    public static void Extract(string root, Action<double> progress, Func<bool> cancel)
+    {
+        string dir = Dir(root), marca = Path.Combine(dir, Marca);
+        if (Directory.Exists(dir))
+        {
+            if (File.Exists(marca) && File.ReadAllText(marca).Trim() == Id) return;
+            if (!File.Exists(marca) && Directory.EnumerateFileSystemEntries(dir).Any())
+                throw new Exception("La carpeta " + dir + " ya existe y no es del compilador: cámbiale el nombre.");
+            Clean(root);
+        }
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(marca, "extrayendo");
+        string top = Path.GetFullPath(dir).TrimEnd('\\') + "\\";
+        using (var s = typeof(Payload).Assembly.GetManifestResourceStream("AC6.Fuente"))
+        using (var z = new ZipArchive(s, ZipArchiveMode.Read))
+        {
+            int n = 0, t = z.Entries.Count;
+            foreach (var e in z.Entries)
+            {
+                if (cancel()) throw new OperationCanceledException();
+                string f = Path.GetFullPath(Path.Combine(dir, e.FullName.Replace('/', '\\')));
+                if (!f.StartsWith(top, StringComparison.OrdinalIgnoreCase)) throw new Exception("Ruta no válida en el paquete: " + e.FullName);
+                Directory.CreateDirectory(Path.GetDirectoryName(f));
+                using (var i = e.Open())
+                using (var o = File.Create(f)) i.CopyTo(o);
+                if (++n % 200 == 0) progress((double)n / t);
+            }
+        }
+        File.WriteAllText(marca, Id);
+    }
+
+    public static void Clean(string root)
+    {
+        string dir = Dir(root);
+        if (!Directory.Exists(dir) || Enlace(dir) || !File.Exists(Path.Combine(dir, Marca))) return;
+        foreach (string d in Directory.GetDirectories(dir, "*", SearchOption.AllDirectories))
+            if (Enlace(d)) throw new Exception("Hay un enlace en " + d + ": no se borra.");
+        Directory.Delete(dir, true);
+    }
+}
+
 // ======================================================================== trabajo
 
 class BuildJob
@@ -461,6 +544,17 @@ class BuildJob
             Log("Código: " + Builder.Src);
             foreach (var kv in Builder.Fingerprint()) Log("  " + kv.Key + ": " + kv.Value);
 
+#if AC6_VULKAN
+            if (Payload.Id != null)
+            {
+                Report(0.001, "Extrayendo el código incluido");
+                Payload.Extract(Builder.Root, f => Report(0.009 * f, "Extrayendo el código incluido"), () => Cancel);
+                // Lo que ya se instaló dice con qué textos se hizo la traducción.
+                string m = Path.Combine(Builder.Root, "traduccion", "es-419", "ac6_es419.fuentes");
+                string md = Path.Combine(Path.GetDirectoryName(Builder.Src), "traduccion", "es-419");
+                if (File.Exists(m)) { Directory.CreateDirectory(md); CopyIfNew(m, Path.Combine(md, "ac6_es419.fuentes")); }
+            }
+#endif
             Report(0.01, "Preparando el entorno de compilación");
             env = Builder.VsEnvironment();
             if (env == null) throw new Exception("No se pudo cargar el entorno de Visual Studio (vcvars64.bat).");
@@ -489,6 +583,8 @@ class BuildJob
             {
                 // Copia del xex del disco que deja herramientas\xiso.py en AC6Recomp-desarrollo\disco.
                 string copy = Path.Combine(Path.GetDirectoryName(Builder.Src), "disco", "default.xex");
+                string suelto = Path.Combine(Builder.Root, "assets", "default.xex");
+                if (!File.Exists(copy) && File.Exists(suelto)) copy = suelto;
                 if (!File.Exists(Builder.Xex) && File.Exists(copy))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(Builder.Xex));
@@ -539,6 +635,14 @@ class BuildJob
             string anterior = Path.Combine(Builder.Root, "Garuda.anterior.exe");
             try { if (File.Exists(anterior)) { File.Delete(anterior); Log("Borrado " + anterior); } }
             catch (Exception e) { Log("Aviso: no se pudo borrar " + anterior + ": " + e.Message); }
+#if AC6_VULKAN
+            if (Payload.Id != null)
+            {
+                Report(0.99, "Borrando los archivos de la compilación");
+                try { Payload.Clean(Builder.Root); Log("Borrada " + Payload.Dir(Builder.Root)); }
+                catch (Exception e) { Log("Aviso: no se pudo borrar " + Payload.Dir(Builder.Root) + ": " + e.Message); }
+            }
+#endif
             Report(1, "Listo");
         }
         catch (OperationCanceledException) { Log("CANCELADA por el usuario."); throw; }
@@ -565,7 +669,11 @@ class BuildJob
         if (Exec(python, "-c \"import numpy, PIL, xxhash\"", null) != 0)
             Must(Exec(python, "-m pip install --user numpy pillow xxhash", null), "La instalación de los módulos de Python");
         string args = "-u -X utf8 " + Q(gen) + (string.IsNullOrEmpty(iso) ? "" : " --iso " + Q(iso)) +
-                      " --instalado " + Q(Builder.Root);
+                      " --instalado " + Q(Builder.Root)
+#if AC6_VULKAN
+                      + " --solo disco traduccion texturas remaster"   // sin shaders ni pipelines de D3D12
+#endif
+                      ;
         string[] pasos = { "Disco", "Traducción", "Texturas", "Remasterización", "Pack" };
         string fase = "";
         double en = 0.01;
@@ -623,6 +731,12 @@ class BuildJob
             Directory.CreateDirectory(d);
             CopyIfNew(pak, Path.Combine(d, "ac6_es419.pak"));
         }
+#if AC6_VULKAN
+        string fuentes = Path.Combine(dev, "traduccion", "es-419", "ac6_es419.fuentes");
+        if (File.Exists(fuentes) && Directory.Exists(Path.Combine(Builder.Root, "traduccion", "es-419")))
+            CopyIfNew(fuentes, Path.Combine(Builder.Root, "traduccion", "es-419", "ac6_es419.fuentes"));
+        Log("Contenido instalado (texturas HD y traducción).");
+#else
         string pack = Path.Combine(dev, "pack-pipelines");
         string[] seed = { "4E4D07D1.xsh", "4E4D07D1.rtv.d3d12.xpso" };
         if (seed.All(n => File.Exists(Path.Combine(pack, n))))
@@ -632,6 +746,7 @@ class BuildJob
             foreach (string n in seed) CopyIfNew(Path.Combine(pack, n), Path.Combine(d, n));
         }
         Log("Contenido instalado (texturas HD, traducción y pack de shaders).");
+#endif
     }
 
 #if AC6_VULKAN
