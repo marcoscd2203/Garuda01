@@ -234,20 +234,251 @@ static class Launcher
     public static string Exe(string root) { return Path.Combine(root, "Garuda.exe"); }
     public static string TomlPath(string root) { return Path.Combine(root, "ac6recomp.toml"); }
 
-    // ISO junto al exe o en la carpeta de arriba (E:\AC6\*.iso con E:\AC6\AC6Recomp)
+    // ISO junto al juego o hasta tres carpetas más arriba (E:\AC6\*.iso con E:\AC6\Garuda-Vulkan\juego).
     public static string FindIso(string root)
     {
-        foreach (string dir in new[] { root, Path.GetDirectoryName(root.TrimEnd('\\', '/')) })
+        string dir = root;
+        for (int i = 0; i < 4 && !string.IsNullOrEmpty(dir); i++, dir = Path.GetDirectoryName(dir.TrimEnd('\\', '/')))
         {
             try
             {
-                if (dir == null || !Directory.Exists(dir)) continue;
-                var iso = Directory.GetFiles(dir, "*.iso").FirstOrDefault();
+                if (!Directory.Exists(dir)) continue;
+                var isos = Directory.GetFiles(dir, "*.iso").Where(f => { var inf = ReadIso(f); return inf != null && inf.IsAc6; }).ToList();
+                var iso = isos.FirstOrDefault(f => ReadIso(f).SameAsPort) ?? isos.FirstOrDefault();
                 if (iso != null) return iso;
             }
             catch { }
         }
         return null;
+    }
+
+    // ISO elegida en el configurador (ac6recomp.toml) o buscada junto al juego; null si no hay.
+    public static string ConfiguredIso(string root)
+    {
+        string iso = null;
+        try { iso = new Toml(TomlPath(root)).GetString("game_iso", ""); } catch { }
+        if (!string.IsNullOrEmpty(iso) && File.Exists(iso)) return iso;
+        return FindIso(root);
+    }
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    static extern int SHGetKnownFolderPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPStruct)] Guid id,
+                                           uint flags, IntPtr token, out IntPtr path);
+
+    static string Downloads()
+    {
+        try
+        {
+            IntPtr p;
+            if (SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, IntPtr.Zero, out p) == 0)
+            {
+                string s = System.Runtime.InteropServices.Marshal.PtrToStringUni(p);
+                System.Runtime.InteropServices.Marshal.FreeCoTaskMem(p);
+                return s;
+            }
+        }
+        catch { }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    }
+
+    // ---- Identificación por contenido: default.xex dentro del sistema de archivos XDVDFS de la ISO.
+    public const uint Ac6TitleId = 0x4E4D07D1;
+    public const uint PortMediaId = 0x531C30BE;   // el disco con el que se hizo el port (USA/Japón)
+
+    public class IsoInfo
+    {
+        public uint TitleId, MediaId, Regions;
+        public bool IsAc6 { get { return TitleId == Ac6TitleId; } }
+        public bool SameAsPort { get { return MediaId == PortMediaId; } }
+        public string Region
+        {
+            get
+            {
+                if (Regions == 0xFFFFFFFF) return "todas las regiones";
+                var r = new List<string>();
+                if ((Regions & 0xFF) != 0) r.Add("América");
+                if ((Regions & 0x100) != 0) r.Add("Japón");
+                if ((Regions & 0xFC00) != 0) r.Add("Asia");
+                if ((Regions & 0x200) != 0) r.Add("China");
+                if ((Regions & 0xFF0000) != 0) r.Add("Europa/Australia");
+                return r.Count > 0 ? string.Join(", ", r.ToArray()) : string.Format("región {0:X8}", Regions);
+            }
+        }
+    }
+
+    static uint BE(byte[] b, int o) { return (uint)(b[o] << 24 | b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3]); }
+
+    // Lee el título, el disco y la región de default.xex; null si no es una ISO de Xbox 360 legible.
+    public static IsoInfo ReadIso(string file)
+    {
+        try
+        {
+            using (var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                Func<long, int, byte[]> rd = (o, n) =>
+                {
+                    var buf = new byte[n];
+                    f.Seek(o, SeekOrigin.Begin);
+                    int got = 0, k;
+                    while (got < n && (k = f.Read(buf, got, n - got)) > 0) got += k;
+                    return got == n ? buf : null;
+                };
+                long baseOff = -1;
+                foreach (long b in new long[] { 0xFD90000, 0x2080000, 0, 0x18300000 })
+                {
+                    var m = rd(b + 0x10000, 20);
+                    if (m != null && System.Text.Encoding.ASCII.GetString(m) == "MICROSOFT*XBOX*MEDIA") { baseOff = b; break; }
+                }
+                if (baseOff < 0) return null;
+                var hdr = rd(baseOff + 0x10000 + 20, 8);
+                uint rootSec = BitConverter.ToUInt32(hdr, 0), rootLen = BitConverter.ToUInt32(hdr, 4);
+                if (rootLen == 0 || rootLen > 4 << 20) return null;
+                var dir = rd(baseOff + (long)rootSec * 2048, (int)rootLen);
+                if (dir == null) return null;
+                // Árbol binario de entradas; se recorre entero (sin fiarse del orden de los nombres).
+                long xexSec = -1;
+                var todo = new Stack<int>();
+                var seen = new HashSet<int>();
+                todo.Push(0);
+                while (todo.Count > 0 && xexSec < 0)
+                {
+                    int o = todo.Pop();
+                    if (o + 14 > dir.Length || !seen.Add(o)) continue;
+                    int l = BitConverter.ToUInt16(dir, o), r = BitConverter.ToUInt16(dir, o + 2), nl = dir[o + 13];
+                    if (l == 0xFFFF) continue;
+                    if (o + 14 + nl <= dir.Length &&
+                        string.Equals(System.Text.Encoding.ASCII.GetString(dir, o + 14, nl), "default.xex", StringComparison.OrdinalIgnoreCase))
+                        xexSec = BitConverter.ToUInt32(dir, o + 4);
+                    if (l != 0) todo.Push(l * 4);
+                    if (r != 0) todo.Push(r * 4);
+                }
+                if (xexSec < 0) return null;
+                var x = rd(baseOff + xexSec * 2048, 0x3000);
+                if (x == null || System.Text.Encoding.ASCII.GetString(x, 0, 4) != "XEX2") return null;
+                var info = new IsoInfo();
+                uint secOff = BE(x, 0x10), count = BE(x, 0x14);
+                for (int i = 0; i < count && i < 64; i++)
+                {
+                    int e = 0x18 + i * 8;
+                    if (e + 8 > x.Length) break;
+                    uint key = BE(x, e), val = BE(x, e + 4);
+                    if (key == 0x00040006 && val + 16 <= x.Length)
+                    {
+                        info.MediaId = BE(x, (int)val);
+                        info.TitleId = BE(x, (int)val + 12);
+                    }
+                }
+                if (secOff + 0x17C <= x.Length) info.Regions = BE(x, (int)secOff + 0x178);
+                return info;
+            }
+        }
+        catch { return null; }
+    }
+
+
+    static readonly string[] SkipDirs = { "windows", "program files", "program files (x86)", "programdata", "$recycle.bin",
+                                          "system volume information", "appdata", "$windows.~bt", "$windows.~ws", "recovery",
+                                          "node_modules", ".git", "msocache", "perflogs" };
+
+    // Busca .iso hasta 'depth' carpetas por debajo de 'dir' y mira dentro de cada una: devuelve la
+    // primera del mismo disco que el port; otra región de AC6 queda en 'other'.
+    static string SearchIn(string dir, int depth, ref string other)
+    {
+        var queue = new Queue<KeyValuePair<string, int>>();
+        queue.Enqueue(new KeyValuePair<string, int>(dir, 0));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (queue.Count > 0 && watch.ElapsedMilliseconds < 8000)
+        {
+            var cur = queue.Dequeue();
+            try
+            {
+                foreach (var f in Directory.GetFiles(cur.Key, "*.iso"))
+                {
+                    var i = ReadIso(f);
+                    if (i == null || !i.IsAc6) continue;
+                    if (i.SameAsPort) return f;
+                    if (other == null) other = f;
+                }
+                if (cur.Value >= depth) continue;
+                foreach (var d in Directory.GetDirectories(cur.Key))
+                {
+                    var info = new DirectoryInfo(d);
+                    if ((info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0) continue;
+                    if (SkipDirs.Contains(info.Name.ToLowerInvariant())) continue;
+                    queue.Enqueue(new KeyValuePair<string, int>(d, cur.Value + 1));
+                }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    // Sin ISO configurada: junto al juego, luego Descargas, Escritorio y Documentos, y por último
+    // los discos fijos (pocas carpetas de profundidad). Null si no aparece.
+    public static string SearchIso(string root)
+    {
+        string iso = ConfiguredIso(root);
+        if (iso != null) return iso;
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var places = new List<KeyValuePair<string, int>>
+        {
+            new KeyValuePair<string, int>(Downloads(), 3),
+            new KeyValuePair<string, int>(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), 2),
+            new KeyValuePair<string, int>(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), 2),
+            new KeyValuePair<string, int>(Path.Combine(home, "Videos"), 1),
+        };
+        foreach (var dr in DriveInfo.GetDrives())
+            try { if (dr.DriveType == DriveType.Fixed && dr.IsReady) places.Add(new KeyValuePair<string, int>(dr.RootDirectory.FullName, 3)); } catch { }
+        string other = null;
+        foreach (var p in places)
+        {
+            if (string.IsNullOrEmpty(p.Key) || !Directory.Exists(p.Key)) continue;
+            iso = SearchIn(p.Key, p.Value, ref other);
+            if (iso != null) return iso;
+        }
+        return other;
+    }
+
+    // Texto para el registro y los avisos: qué juego y región tiene la ISO.
+    public static string Describe(string iso)
+    {
+        var i = ReadIso(iso);
+        if (i == null) return "no se pudo leer como disco de Xbox 360";
+        if (!i.IsAc6) return string.Format("no es Ace Combat 6 (título {0:X8})", i.TitleId);
+        return "Ace Combat 6, " + i.Region + (i.SameAsPort ? "" :
+               string.Format(" — otra versión del disco ({0:X8}); el port está hecho con la de América/Japón", i.MediaId));
+    }
+
+    static void SaveIso(string root, string iso)
+    {
+        var t = new Toml(TomlPath(root));
+        if (!t.Exists) Display.FirstRun(t, root);
+        t.SetString("game_iso", iso);
+        t.Save();
+    }
+
+    // Antes de compilar: usa la ISO del configurador; si no hay, la busca en la PC y, si tampoco
+    // aparece, la pide. La que se encuentre se guarda en la configuración.
+    public static string EnsureIso(string root, IWin32Window owner)
+    {
+        if (ConfiguredIso(root) != null) return ConfiguredIso(root);
+        Cursor.Current = Cursors.WaitCursor;
+        string iso = SearchIso(root);
+        Cursor.Current = Cursors.Default;
+        if (iso == null)
+        {
+            MessageBox.Show(owner, "No se encontró la ISO de Ace Combat 6 en esta PC (Descargas, Escritorio, Documentos ni los discos).\n\n" +
+                            "Elige el archivo .iso del disco para sacar los datos del juego.",
+                            "ISO de Ace Combat 6", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            using (var d = new OpenFileDialog { Filter = "Imagen de disco (*.iso)|*.iso|Todos los archivos|*.*", Title = "ISO de Ace Combat 6" })
+            {
+                try { d.InitialDirectory = Downloads(); } catch { }
+                if (d.ShowDialog(owner) != DialogResult.OK) return null;
+                iso = d.FileName;
+            }
+        }
+        SaveIso(root, iso);
+        return iso;
     }
 
     public static void Play(string root, IWin32Window owner)
@@ -1134,6 +1365,31 @@ partial class ConfigForm : Form
                 return;
             }
         }
+        // La compilación usa la ISO del configurador aunque no se haya pulsado Guardar; si no hay, se busca en la PC.
+        string iso = tbIso.Text.Trim();
+        if (iso.Length == 0 || !File.Exists(iso))
+        {
+            iso = Launcher.SearchIso(root);
+            if (iso == null) { PickIso(); iso = tbIso.Text.Trim(); }
+            if (iso.Length == 0 || !File.Exists(iso))
+            {
+                MessageBox.Show(this, "Sin la ISO de Ace Combat 6 no se pueden sacar los datos del juego. Elígela en «Imagen del disco».",
+                                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            tbIso.Text = iso;
+        }
+        var info = Launcher.ReadIso(iso);
+        if ((info == null || !info.IsAc6) &&
+            MessageBox.Show(this, "La ISO elegida " + Launcher.Describe(iso) + ":\n" + iso + "\n\n¿Compilar igualmente con ella?",
+                            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+        if (info != null && info.IsAc6 && !info.SameAsPort &&
+            MessageBox.Show(this, "La ISO es " + Launcher.Describe(iso) + ".\n\nPuede que no funcione. ¿Compilar igualmente?",
+                            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+        try { cfg.SetString("game_iso", iso); cfg.Save(); }
+        catch (Exception ex) { MessageBox.Show(this, "No se pudo guardar la ruta de la ISO: " + ex.Message, Text); return; }
         string reason = Builder.RebuildReason() ?? "Ya está compilado para esta PC; se vuelve a compilar igualmente.";
         using (var f = new BuildForm(reason)) f.ShowDialog(this);
         RefreshBuild();

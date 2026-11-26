@@ -789,10 +789,11 @@ class BuildJob
         string dev = Path.GetDirectoryName(Builder.Src);
         string gen = Path.Combine(dev, "herramientas", "contenido", "generar.py");
         if (!File.Exists(gen)) { Log("Sin generador de contenido (" + gen + "): se usa lo que haya."); return; }
-        string iso = null;
-        try { iso = new Toml(Launcher.TomlPath(Builder.Root)).GetString("game_iso", ""); } catch { }
-        if (string.IsNullOrEmpty(iso) || !File.Exists(iso)) iso = Launcher.FindIso(Builder.Root);
-        if (string.IsNullOrEmpty(iso) || !File.Exists(iso)) iso = Launcher.FindIso(dev);
+        string iso = Launcher.ConfiguredIso(Builder.Root);
+        if (iso == null) iso = Launcher.FindIso(dev);
+        if (iso == null) iso = Launcher.SearchIso(Builder.Root);   // --compilar sin ventana
+        Log(iso != null ? "ISO del juego: " + iso + " (" + Launcher.Describe(iso) + ")"
+                        : "Sin ISO del juego (se usa el contenido ya sacado, si lo hay)");
         Report(0.01, "Preparando Python para el contenido del juego");
         if (Exec(python, "-c \"import numpy, PIL, xxhash\"", null) != 0)
             Must(Exec(python, "-m pip install --user numpy pillow xxhash", null), "La instalación de los módulos de Python");
@@ -806,7 +807,7 @@ class BuildJob
         string fase = "";
         double en = 0.01;
         var cuenta = new Regex(@"^\s+(\d+)/(\d+)$");
-        Must(Exec(python, args, line =>
+        int rc = Exec(python, args, line =>
         {
             var m = cuenta.Match(line);
             if (m.Success)
@@ -820,7 +821,11 @@ class BuildJob
             en = 0.01 + 0.01 * Math.Max(0, Array.FindIndex(pasos, x => nombre.StartsWith(x)));
             fase = "Contenido desde tu disco: " + nombre;
             Report(en, fase);
-        }), "La generación del contenido desde la ISO");
+        });
+        if (rc != 0 && iso == null)
+            throw new Exception("No se encontró la ISO de Ace Combat 6. Vuelve a compilar y elige el archivo .iso cuando " +
+                                "se pida, o ponlo en la carpeta del juego o en la de arriba.");
+        Must(rc, "La generación del contenido desde la ISO");
     }
 
     // Copia solo lo que falta o ha cambiado: lo instalado igual o más nuevo no se toca.
@@ -1050,6 +1055,7 @@ class BuildForm : Form
         };
         Shown += delegate
         {
+            Launcher.EnsureIso(Builder.Root, this);
             tick.Start();
             var th = new Thread(() =>
             {
