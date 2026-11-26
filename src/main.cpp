@@ -250,8 +250,11 @@ void ApplyAc6PerformanceModeOverridesPublic() {
 // default - the same reason the widescreen activation line logs at error.
 // This is the support line: it shows whether a master switch genuinely
 // disengaged its payload.
+void Ac6RaiseTimerResolution();  // ac6_optimizations.cpp
+
 void LogAc6ConfigPresetSummary() {
     ac6::issues::Init();
+    Ac6RaiseTimerResolution();
     ac6::translation::Init();
     REXLOG_ERROR("AC6 config: graphics mode={} capture={}", REXCVAR_GET(ac6_graphics_mode),
                  REXCVAR_GET(ac6_render_capture) ? "true" : "false");

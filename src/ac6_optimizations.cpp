@@ -115,3 +115,34 @@ PPC_FUNC_IMPL(rex_sub_821E6AC8) {
   }
 #endif
 }
+
+// ---------------------------------------------------------------------------------------------
+// Resolución del temporizador. Las esperas del juego (KeDelayExecutionThread y las esperas con
+// límite de tiempo) llegan a Sleep/WaitFor* en milisegundos. Sin pedir 1 ms, Windows las redondea
+// a 15,6 ms, y desde Windows 11 también ignora la petición si la ventana está oculta o minimizada.
+// Un hilo del juego que espera en bucle pasos de 1 ms tarda así 15 veces más (tirones con el
+// proceso casi parado: «cuadro lento» con poca CPU y sin esperar a la grabación ni a la GPU).
+REXCVAR_DEFINE_BOOL(ac6_timer_1ms, true, "AC6/Performance",
+                    "Request 1 ms timer resolution (also with the window hidden or minimized)");
+
+#if defined(_WIN32)
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
+#endif
+
+void Ac6RaiseTimerResolution() {
+#if defined(_WIN32)
+  if (!REXCVAR_GET(ac6_timer_1ms)) return;
+  // PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION en el control y no en el estado: Windows
+  // respeta la resolución pedida aunque la ventana no se vea.
+  PROCESS_POWER_THROTTLING_STATE state{};
+  state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+  state.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+  state.StateMask = 0;
+  const bool keep = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state,
+                                          sizeof(state)) != FALSE;
+  const bool ok = timeBeginPeriod(1) == TIMERR_NOERROR;
+  REXLOG_ERROR("AC6 temporizador: 1 ms {} (también con la ventana oculta: {})", ok ? "activo" : "rechazado",
+               keep ? "sí" : "no");
+#endif
+}
