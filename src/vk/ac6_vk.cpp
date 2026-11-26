@@ -98,6 +98,9 @@ REXCVAR_DEFINE_STRING(ac6_upscale_quality, "manual", "AC6/Vulkan",
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
 REXCVAR_DECLARE(int32_t, window_height);
 REXCVAR_DECLARE(bool, ac6_precache_only);
+REXCVAR_DEFINE_BOOL(ac6_vk_pipelines_only, false, "AC6/Vulkan",
+                    "Compilador: crea todos los pipelines del pack (sin arrancar el juego), los deja en la caché "
+                    "del controlador y cierra");
 REXCVAR_DECLARE(bool, fullscreen);
 REXCVAR_DECLARE(std::string, present_effect);
 REXCVAR_DECLARE(std::string, ac6_fsr3_output);
@@ -2773,6 +2776,9 @@ struct PipelineStore {
   std::vector<std::array<uint64_t, kPipelineWords>> pending;
   std::unordered_map<uint64_t, std::unique_ptr<plume::RenderShader>> modules;
   std::vector<std::thread> threads;
+  std::thread preload;                   // lee del disco o del pack los shaders de las claves
+  std::atomic<bool> preloading{false};
+  std::atomic<uint32_t> preloaded{0}, missing{0};
   std::atomic<bool> saved{false};
   std::atomic<bool> stop{false};
   std::atomic<uint32_t> built{0}, used{0}, busy{0};
@@ -2895,6 +2901,7 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
     }
     if (save) {
       SavePipelineCache(device, false);
+      if (!g_pipes.preloading) shaders::DropPreloaded();
       return;
     }
     if (!found) {
@@ -2990,7 +2997,33 @@ void StartPipelineStore(Renderer& r) {
     std::fflush(g_pipes.file);
   }
   REXLOG_WARN("AC6 VK pipelines: {} por precrear", g_pipes.pending.size());
-  const int n = std::clamp(int(std::thread::hardware_concurrency()) / 4, 1, 4);
+  // Los shaders de las claves, de la caché en disco o del pack del port: así los pipelines se crean ya al
+  // arrancar, sin esperar a que el juego cree cada shader.
+  {
+    std::vector<std::pair<uint64_t, uint64_t>> wanted;
+    wanted.reserve(g_pipes.pending.size());
+    for (const auto& kw : g_pipes.pending) wanted.emplace_back(kw[0], kw[1]);
+    g_pipes.preloading = true;
+    g_pipes.preload = std::thread([wanted = std::move(wanted)] {
+      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+      const auto t0 = std::chrono::steady_clock::now();
+      std::unordered_set<uint64_t> seen;
+      for (const auto& [vs, ps] : wanted) {
+        if (g_pipes.stop) break;
+        for (int k = 0; k < 2; ++k) {
+          const uint64_t h = k ? ps : vs;
+          if (!h || !seen.insert(h).second) continue;
+          (shaders::Preload(h, k == 1) ? g_pipes.preloaded : g_pipes.missing)++;
+        }
+      }
+      g_pipes.preloading = false;
+      REXLOG_WARN("AC6 VK pipelines: {} shaders precargados ({} sin traducción guardada) en {:.1f} s",
+                  g_pipes.preloaded.load(), g_pipes.missing.load(),
+                  std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    });
+  }
+  const int n = std::clamp(int(std::thread::hardware_concurrency()) / (REXCVAR_GET(ac6_vk_pipelines_only) ? 1 : 4), 1,
+                           REXCVAR_GET(ac6_vk_pipelines_only) ? 16 : 4);
   for (int i = 0; i < n && !g_pipes.pending.empty(); ++i)
     g_pipes.threads.emplace_back(PipelineWorker, r.device.get(), r.layout.get());
 }
@@ -3019,9 +3052,37 @@ void PrecacheAndExit() {
   TerminateProcess(GetCurrentProcess(), last ? 0 : 1);
 }
 
+// Compilador: crea todos los pipelines que tengan sus shaders en el pack o en la caché, sin arrancar el
+// juego, guarda la caché del controlador y cierra.
+[[noreturn]] void PipelinesOnlyAndExit(Renderer& r) {
+  const auto t0 = std::chrono::steady_clock::now();
+  uint32_t last = ~0u;
+  int still = 0;
+  while (still < 6 && std::chrono::steady_clock::now() - t0 < std::chrono::minutes(20)) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    const uint32_t built = g_pipes.built.load();
+    // Hecho: sin precarga en curso y sin pipelines nuevos en 3 s (los que faltan no tienen shader).
+    still = !g_pipes.preloading && built == last ? still + 1 : 0;
+    last = built;
+  }
+  size_t left = 0;
+  {
+    std::lock_guard lock(g_pipes.mutex);
+    left = g_pipes.pending.size();
+  }
+  SavePipelineCache(r.device.get(), false);
+  REXLOG_ERROR("AC6 precarga de pipelines: {} creados en {:.1f} s; {} shaders del pack, {} sin traducción; {} claves sin shader",
+               g_pipes.built.load(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
+               g_pipes.preloaded.load(), g_pipes.missing.load(), left);
+  rex::ShutdownLogging();
+  TerminateProcess(GetCurrentProcess(), g_pipes.built.load() ? 0 : 1);
+  std::abort();
+}
+
 void StopPipelineStore() {
   StopAsyncPipelines();
   g_pipes.stop = true;
+  if (g_pipes.preload.joinable()) g_pipes.preload.join();
   for (auto& t : g_pipes.threads) t.join();
   g_pipes.threads.clear();
   g_pipes.ready.clear();
@@ -5456,6 +5517,7 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
   }
   shaders::Start();
   StartPipelineStore(*r);
+  if (REXCVAR_GET(ac6_vk_pipelines_only)) PipelinesOnlyAndExit(*r);
   // Subida de texturas: al entrar en escena llegan unos 140 MB de golpe; la memoria se reserva y se toca ya.
   for (int i = 0; i < 9 && g_replaces; ++i) {
     StagingChunk c;

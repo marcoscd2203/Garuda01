@@ -13,6 +13,8 @@
 #include <windows.h>
 #include <unknwn.h>  // IUnknown para dxcapi.h (con WIN32_LEAN_AND_MEAN no viene)
 #include <dxcapi.h>
+#include <compressapi.h>
+#pragma comment(lib, "cabinet.lib")
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -71,6 +73,9 @@ std::deque<Job> g_jobs;
 std::unordered_map<uint32_t, uint64_t> g_objects;  // paso 12: objeto shader del juego -> hash
 std::unordered_set<uint64_t> g_known;  // encolados o hechos
 std::unordered_map<uint64_t, std::shared_ptr<const Translated>> g_done;
+// Cargados del disco o del pack antes de que el juego cree el shader (para precrear pipelines). Sin el
+// contenedor del juego les falta fetch_dst, así que solo los ve Find (pipelines), no los draws.
+std::unordered_map<uint64_t, std::shared_ptr<const Translated>> g_preloaded;
 std::vector<std::thread> g_threads;
 uint32_t g_busy = 0;
 bool g_stop = false;
@@ -150,9 +155,74 @@ bool CompileSpirv(IDxcCompiler3* dxc, const std::string& hlsl, bool pixel,
   return ok;
 }
 
-bool ReadFile(const std::filesystem::path& p, std::vector<uint32_t>& out, uint32_t& spec_mask,
-              std::vector<VertexInput>& inputs, std::vector<TextureUse>& textures,
-              std::vector<uint32_t>& fetches) {
+// Pack de shaders ya traducidos que viene con el port (cache-seed/vk-shaders.pak, herramientas/
+// pack_vk_shaders.py): "AC6VKSP1", versión del traductor, número de entradas; índice {u16 largo del
+// nombre, nombre, u64 posición, u32 comprimido, u32 original} y los datos (XPRESS de Windows, en crudo).
+struct Pack {
+  struct Entry {
+    uint64_t offset;
+    uint32_t packed, size;
+  };
+  std::mutex mutex;
+  FILE* file = nullptr;
+  DECOMPRESSOR_HANDLE decompressor = nullptr;
+  std::unordered_map<std::string, Entry> index;
+  bool tried = false;
+} g_pack;
+
+void OpenPack() {
+  std::lock_guard lock(g_pack.mutex);
+  if (g_pack.tried) return;
+  g_pack.tried = true;
+  FILE* f = _wfopen(PackFile().c_str(), L"rb");
+  if (!f) return;
+  uint64_t magic = 0;
+  uint32_t head[2] = {};
+  bool ok = std::fread(&magic, 8, 1, f) == 1 && magic == 0x3150534B56364341ull && std::fread(head, 4, 2, f) == 2;
+  if (ok && head[0] != uint32_t(kTranslatorVersion)) {
+    REXLOG_WARN("AC6 VK shaders: el pack es de la versión {} del traductor (esta es la {}); no se usa", head[0],
+                kTranslatorVersion);
+    ok = false;
+  }
+  for (uint32_t i = 0; ok && i < head[1]; ++i) {
+    uint16_t n = 0;
+    std::string name;
+    Pack::Entry e{};
+    ok = std::fread(&n, 2, 1, f) == 1 && n < 256;
+    if (ok) {
+      name.resize(n);
+      ok = std::fread(name.data(), 1, n, f) == n && std::fread(&e.offset, 8, 1, f) == 1 &&
+           std::fread(&e.packed, 4, 1, f) == 1 && std::fread(&e.size, 4, 1, f) == 1;
+    }
+    if (ok) g_pack.index.emplace(std::move(name), e);
+  }
+  if (ok) ok = CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF | COMPRESS_RAW, nullptr, &g_pack.decompressor);
+  if (!ok) {
+    g_pack.index.clear();
+    std::fclose(f);
+    return;
+  }
+  g_pack.file = f;
+  REXLOG_WARN("AC6 VK shaders: pack con {} shaders traducidos", g_pack.index.size());
+}
+
+bool ReadPacked(const std::string& name, std::vector<uint32_t>& data) {
+  OpenPack();
+  std::lock_guard lock(g_pack.mutex);
+  if (!g_pack.file) return false;
+  const auto it = g_pack.index.find(name);
+  if (it == g_pack.index.end() || it->second.size % 4) return false;
+  std::vector<uint8_t> packed(it->second.packed);
+  if (_fseeki64(g_pack.file, int64_t(it->second.offset), SEEK_SET) ||
+      std::fread(packed.data(), 1, packed.size(), g_pack.file) != packed.size())
+    return false;
+  data.resize(it->second.size / 4);
+  SIZE_T got = 0;
+  return Decompress(g_pack.decompressor, packed.data(), packed.size(), data.data(), it->second.size, &got) &&
+         got == it->second.size;
+}
+
+bool LoadWords(const std::filesystem::path& p, std::vector<uint32_t>& data) {
   FILE* f = _wfopen(p.c_str(), L"rb");
   if (!f) return false;
   std::fseek(f, 0, SEEK_END);
@@ -160,8 +230,18 @@ bool ReadFile(const std::filesystem::path& p, std::vector<uint32_t>& out, uint32
   std::fseek(f, 0, SEEK_SET);
   bool ok = size > 8 && size % 4 == 0;
   if (ok) {
-    std::vector<uint32_t> data(size_t(size) / 4);
+    data.resize(size_t(size) / 4);
     ok = std::fread(data.data(), 4, data.size(), f) == data.size();
+  }
+  std::fclose(f);
+  return ok;
+}
+
+bool ParseWords(const std::vector<uint32_t>& data, std::vector<uint32_t>& out, uint32_t& spec_mask,
+                std::vector<VertexInput>& inputs, std::vector<TextureUse>& textures,
+                std::vector<uint32_t>& fetches) {
+  bool ok = true;
+  {
     // v5: máscara de constantes de especialización, palabras de SPIR-V, SPIR-V, número de
     // entradas de vértice y cada entrada en 6 palabras.
     if (ok && data.size() >= 3) {
@@ -196,8 +276,14 @@ bool ReadFile(const std::filesystem::path& p, std::vector<uint32_t>& out, uint32
       ok = false;
     }
   }
-  std::fclose(f);
   return ok;
+}
+
+// Disco (caché propia) y, si no está, el pack del port.
+bool ReadCached(const std::filesystem::path& file, const std::string& name, Translated& t) {
+  std::vector<uint32_t> data;
+  const bool found = (!file.empty() && LoadWords(file, data)) || ReadPacked(name, data);
+  return found && ParseWords(data, t.spirv, t.spec_constants_mask, t.inputs, t.textures, t.fetches);
 }
 
 void WriteFile(const std::filesystem::path& p, const Translated& t) {
@@ -294,10 +380,10 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
   t->pixel = job.pixel;
   const ShaderFix fix = FixFor(job);
   const std::filesystem::path cache = CacheDir();
-  const std::filesystem::path file =
-      cache.empty() ? std::filesystem::path() : cache / fmt::format("{:016X}-v{}{}.spv", job.hash, kTranslatorVersion, fix.tag);
+  const std::string name = fmt::format("{:016X}-v{}{}.spv", job.hash, kTranslatorVersion, fix.tag);
+  const std::filesystem::path file = cache.empty() ? std::filesystem::path() : cache / name;
   const std::string dump = REXCVAR_GET(ac6_vk_shader_dump);
-  if (dump.empty() && REXCVAR_GET(ac6_vk_shader_override).empty() && !file.empty() && ReadFile(file, t->spirv, t->spec_constants_mask, t->inputs, t->textures, t->fetches)) {
+  if (dump.empty() && REXCVAR_GET(ac6_vk_shader_override).empty() && ReadCached(file, name, *t)) {
     t->ok = true;
     g_disk_hits.fetch_add(1, std::memory_order_relaxed);
   } else {
@@ -407,6 +493,7 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
   }
   std::lock_guard lock(g_mutex);
   g_done[job.hash] = std::move(t);
+  g_preloaded.erase(job.hash);
 }
 
 void Worker() {
@@ -447,6 +534,26 @@ std::filesystem::path PipelineCacheFile() {
   return dir.empty() ? dir : dir / "pipelines.bin";
 }
 std::filesystem::path PipelineSeedFile() { return ExeDir() / "cache-seed" / "vk-pipelines.bin"; }
+std::filesystem::path PackFile() { return ExeDir() / "cache-seed" / "vk-shaders.pak"; }
+
+bool Preload(uint64_t hash, bool pixel) {
+  {
+    std::lock_guard lock(g_mutex);
+    if (g_done.count(hash) || g_preloaded.count(hash)) return true;
+  }
+  if (!REXCVAR_GET(ac6_vk_shader_dump).empty() || !REXCVAR_GET(ac6_vk_shader_override).empty()) return false;
+  Job job{hash, pixel};
+  const std::string name = fmt::format("{:016X}-v{}{}.spv", hash, kTranslatorVersion, FixFor(job).tag);
+  const std::filesystem::path cache = CacheDir();
+  auto t = std::make_shared<Translated>();
+  t->hash = hash;
+  t->pixel = pixel;
+  t->ok = ReadCached(cache.empty() ? cache : cache / name, name, *t);
+  if (!t->ok) return false;
+  std::lock_guard lock(g_mutex);
+  if (!g_done.count(hash)) g_preloaded.emplace(hash, std::move(t));
+  return true;
+}
 
 bool Start() {
   std::lock_guard lock(g_mutex);
@@ -521,10 +628,16 @@ uint64_t Submit(bool pixel, uint32_t object, const uint8_t* base) {
   return hash;
 }
 
+void DropPreloaded() {
+  std::lock_guard lock(g_mutex);
+  g_preloaded.clear();
+}
+
 std::shared_ptr<const Translated> Find(uint64_t hash) {
   std::lock_guard lock(g_mutex);
-  const auto it = g_done.find(hash);
-  return it == g_done.end() ? nullptr : it->second;
+  if (const auto it = g_done.find(hash); it != g_done.end()) return it->second;
+  const auto it = g_preloaded.find(hash);
+  return it == g_preloaded.end() ? nullptr : it->second;
 }
 
 std::shared_ptr<const Translated> FindObject(uint32_t object, uint32_t wait_ms) {

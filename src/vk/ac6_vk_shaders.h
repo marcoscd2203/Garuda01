@@ -58,6 +58,13 @@ uint64_t Submit(bool pixel, uint32_t object, const uint8_t* base);
 
 // Traducción, si ya está hecha (nullptr si no existe o aún se está traduciendo).
 std::shared_ptr<const Translated> Find(uint64_t hash);
+// Precarga para los pipelines: la traducción guardada (caché en disco o pack del port) sin esperar a
+// que el juego cree el shader. false si no está guardada.
+bool Preload(uint64_t hash, bool pixel);
+// Libera los precargados (los pipelines ya están creados).
+void DropPreloaded();
+// Pack de shaders traducidos que viene con el port.
+std::filesystem::path PackFile();
 // Paso 12: traducción del último shader creado en esa dirección de objeto del juego.
 std::shared_ptr<const Translated> FindObject(uint32_t object, uint32_t wait_ms = 0);
 

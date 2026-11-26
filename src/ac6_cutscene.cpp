@@ -47,8 +47,20 @@ uint32_t Load32(uint8_t* base, uint32_t address) {
   return rex::memory::load_and_swap<uint32_t>(base + address);
 }
 
-void Sample(PPCRegister& time, uint32_t anim, uint8_t* base) {
-  if (!g_eval || g_fraction == 0.0 || time.f64 != std::floor(time.f64)) return;
+// Registro (ac6_cutscene_log): muestreos con la fracción añadida y los que no la llevan (tiempo no entero).
+uint64_t g_applied = 0, g_skipped = 0;
+double g_skipped_last[4] = {};
+uint32_t g_skipped_site[4] = {};
+
+void Sample(PPCRegister& time, uint32_t anim, uint8_t* base, uint32_t site) {
+  if (!g_eval || g_fraction == 0.0) return;
+  if (time.f64 != std::floor(time.f64)) {
+    g_skipped_last[g_skipped & 3] = time.f64;
+    g_skipped_site[g_skipped & 3] = site;
+    ++g_skipped;
+    return;
+  }
+  ++g_applied;
   double t = time.f64 + g_fraction;
   if (anim && base) {
     const double length = Load32(base, anim + 40);
@@ -109,8 +121,12 @@ bool Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*
     total_adv += g_advanced;
     extras += extra;
     if (++calls >= 120) {
-      REXLOG_WARN("Cinemática {:08X}: {:.1f} llamadas/s, {:.2f} cuadros/s de línea de tiempo, atraso {:.2f}, extra {}", id,
-                  calls / total_dt, total_adv / total_dt, g_debt, extras);
+      REXLOG_WARN("Cinemática {:08X}: {:.1f} llamadas/s, {:.2f} cuadros/s de línea de tiempo, atraso {:.2f}, extra {}; "
+                  "muestreos con fracción {}, sin ella {} (últimos {:.3f}@{} {:.3f}@{} {:.3f}@{} {:.3f}@{})", id,
+                  calls / total_dt, total_adv / total_dt, g_debt, extras, g_applied, g_skipped, g_skipped_last[0],
+                  g_skipped_site[0], g_skipped_last[1], g_skipped_site[1], g_skipped_last[2], g_skipped_site[2],
+                  g_skipped_last[3], g_skipped_site[3]);
+      g_applied = g_skipped = 0;
       total_dt = total_adv = 0;
       calls = extras = 0;
     }
@@ -137,12 +153,12 @@ void ac6CutsceneEvalBeginHook(PPCRegister& f1) {
 }
 void ac6CutsceneEvalEndHook() { g_eval = false; }
 void ac6CutsceneSampleHook(PPCRegister& f1, PPCRegister& r4) {
-  Sample(f1, r4.u32, GuestBase());
+  Sample(f1, r4.u32, GuestBase(), 1);
 }
 void ac6CutsceneSampleCallHook(PPCRegister& f1, PPCRegister& r3) {
-  Sample(f1, r3.u32, GuestBase());
+  Sample(f1, r3.u32, GuestBase(), 2);
 }
-void ac6CutscenePoseHook(PPCRegister& f1) { Sample(f1, 0, nullptr); }
+void ac6CutscenePoseHook(PPCRegister& f1) { Sample(f1, 0, nullptr, 3); }
 void ac6CutsceneClockHook(PPCRegister& f) {
   if (g_step != 1.0) f.f64 = float(f.f64 * g_step);
 }
