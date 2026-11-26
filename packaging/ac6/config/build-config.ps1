@@ -6,8 +6,9 @@
 param([string]$Destino = (Join-Path $PSScriptRoot '..\..\..\..\..\AC6Recomp'), [switch]$Vulkan)
 $ErrorActionPreference = 'Stop'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$src = @((Join-Path $PSScriptRoot 'Config.cs'), (Join-Path $PSScriptRoot 'Tabs.cs'), (Join-Path $PSScriptRoot 'Theme.cs'), (Join-Path $PSScriptRoot 'Builder.cs'))
-$refs = '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll', '/r:System.IO.Compression.dll'
+$src = @((Join-Path $PSScriptRoot 'Config.cs'), (Join-Path $PSScriptRoot 'Tabs.cs'), (Join-Path $PSScriptRoot 'Theme.cs'), (Join-Path $PSScriptRoot 'Builder.cs'), (Join-Path $PSScriptRoot 'MsKit.cs'))
+$refs = '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll', '/r:System.IO.Compression.dll',
+        '/r:System.IO.Compression.FileSystem.dll', '/r:System.Web.Extensions.dll'
 $Destino = [IO.Path]::GetFullPath($Destino)
 New-Item -ItemType Directory -Force $Destino | Out-Null
 $comun = @('/nologo', '/target:winexe', '/optimize+', '/codepage:65001', '/nowarn:169,414,649')

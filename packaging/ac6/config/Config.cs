@@ -1097,7 +1097,13 @@ partial class ConfigForm : Form
     void BuildNow()
     {
         if (!Builder.SourceAvailable) { RefreshBuild(); return; }
-        var missing = Builder.MissingTools();
+        // Las bibliotecas de Microsoft de las herramientas incluidas las baja la propia compilación.
+        var missing = Builder.MissingTools().Where(m => m.WingetId != Builder.MsDownload).ToList();
+        if (Builder.UseKit && !Builder.MsReady &&
+            MessageBox.Show(this, "Para compilar sin Visual Studio se bajarán de Microsoft las bibliotecas de C++ y del Windows SDK " +
+                                  "(unos 250 MB, sin instalar nada), en:\n" + Builder.MsDir + "\n\n¿Seguir?",
+                            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
         if (missing.Count > 0)
         {
             string list = string.Join("\n", missing.Select(m => "  · " + m.Name + "  (winget " + m.WingetId + ")").ToArray());
@@ -1120,7 +1126,7 @@ partial class ConfigForm : Form
                     return;
                 }
             }
-            missing = Builder.MissingTools();
+            missing = Builder.MissingTools().Where(m => m.WingetId != Builder.MsDownload).ToList();
             if (missing.Count > 0)
             {
                 MessageBox.Show(this, "Siguen faltando: " + string.Join(", ", missing.Select(m => m.Name).ToArray()) +
@@ -1686,10 +1692,17 @@ static class Program
 #if AC6_VULKAN
         if (args.Length > 1 && args[0] == "--firewall-regla") return Firewall.HasRule(args[1]) ? 0 : 1;   // solo consulta
 #endif
+        if (args.Length > 1 && args[0] == "--bajar-microsoft")   // pruebas: baja las bibliotecas de Microsoft a esa carpeta
+        {
+            string rep = args[1].TrimEnd(Path.DirectorySeparatorChar) + ".log";
+            Action<string> w = l => File.AppendAllText(rep, l + Environment.NewLine);
+            try { MsKit.Download(args[1], w, (f, t) => w(string.Format("{0:0}% {1}", f * 100, t)), () => false); return 0; }
+            catch (Exception ex) { w(ex.ToString()); return 1; }
+        }
         if (args.Length > 0 && args[0] == "--compilar")   // compila e instala sin ventana (pruebas)
         {
             Builder.Init(args.Length > 1 ? args[1] : root);
-            if (!Builder.SourceAvailable || Builder.MissingTools().Count > 0) return 2;
+            if (!Builder.SourceAvailable || Builder.MissingTools().Any(m => m.WingetId != Builder.MsDownload)) return 2;
             try { new BuildJob { Progress = delegate { } }.Run(); return 0; }
             catch { return 1; }
         }

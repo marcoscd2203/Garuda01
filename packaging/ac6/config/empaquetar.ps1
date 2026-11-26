@@ -14,9 +14,19 @@ $lista = [Collections.Generic.SortedDictionary[string, string]]::new([StringComp
 
 # Código: lo que sigue git, menos el propio launcher y la documentación.
 $fuera = '^(\.github/|docs/|packaging/ac6/config/|thirdparty/fidelityfx-sdk$|thirdparty/rexglue-sdk/\.github/)'
+# También los archivos nuevos aún sin «git add» (sin ellos el paquete no compila: faltó src/ac6_cutscene.cpp).
 foreach ($f in (& git -C $src -c core.quotepath=off ls-files)) {
     if ($f -notmatch $fuera -and [IO.File]::Exists("$src\$f")) { $lista["Source/$f"] = "$src\$f" }
 }
+foreach ($f in (& git -C $src -c core.quotepath=off ls-files --others --exclude-standard)) {
+    # Solo código (no las salidas de pruebas que queden sueltas en el árbol).
+    if ($f -notmatch $fuera -and $f -match '\.(cpp|c|cc|h|hpp|inl|inc|cmake|txt|toml|json|py|rc|hlsl|glsl)$' -and
+        [IO.File]::Exists("$src\$f")) { $lista["Source/$f"] = "$src\$f" }
+}
+# Cada fuente que nombra el CMakeLists.txt del port tiene que ir en el paquete.
+$faltan = [regex]::Matches((Get-Content "$src\CMakeLists.txt" -Raw), '(?<![\w/$])src/[\w/.-]+\.(?:cpp|c|h|hpp|rc)\b') |
+    ForEach-Object { $_.Value } | Sort-Object -Unique | Where-Object { -not $lista.ContainsKey("Source/$_") }
+if ($faltan) { throw "Faltan en el paquete (¿borrados o ignorados?): $($faltan -join ', ')" }
 function Agregar([string]$de, [string]$a, [string]$excepto = '^$') {
     if (-not (Test-Path -LiteralPath $de)) { throw "Falta $de" }
     $it = Get-Item -LiteralPath $de -Force

@@ -123,7 +123,72 @@ static class Builder
         return !string.IsNullOrEmpty(p) && Directory.Exists(p) ? p : null;
     }
 
-    public static List<Tool> Tools()
+    // ------------------------------------------------------------ herramientas incluidas
+    // Carpeta «herramientas-compilador» junto al programa o al juego (herramientas\preparar-herramientas.ps1):
+    // clang, CMake, ninja y Python portátiles. Las bibliotecas de C++ y del Windows SDK de Microsoft van en
+    // «microsoft» dentro de ella; si faltan, MsKit las baja de Microsoft (sin instalar Visual Studio).
+    // Se usa solo cuando falta algo de lo instalado: el PC de desarrollo sigue con Visual Studio y LLVM.
+    public static string KitDir
+    {
+        get
+        {
+            string app = Path.GetDirectoryName(Application.ExecutablePath);
+            foreach (string d in new[] { Path.Combine(app, "herramientas-compilador"),
+                                         Path.Combine(Path.GetDirectoryName(Root) ?? Root, "herramientas-compilador"),
+                                         Path.Combine(Root, "herramientas-compilador") })
+                if (File.Exists(Path.Combine(d, "llvm", "bin", "clang++.exe")) && File.Exists(Path.Combine(d, "cmake", "bin", "cmake.exe")))
+                    return d;
+            return null;
+        }
+    }
+    public static string MsDir { get { return KitDir == null ? null : Path.Combine(KitDir, "microsoft"); } }
+    public static bool MsReady
+    {
+        get
+        {
+            string m = MsDir;
+            return m != null && File.Exists(Path.Combine(m, @"msvc\include\vector")) && File.Exists(Path.Combine(m, @"msvc\lib\x64\msvcrt.lib")) &&
+                   File.Exists(Path.Combine(m, @"sdk\include\ucrt\stdio.h")) && File.Exists(Path.Combine(m, @"sdk\lib\um\x64\kernel32.lib")) &&
+                   File.Exists(Path.Combine(m, @"sdk\lib\ucrt\x64\ucrt.lib")) && File.Exists(Path.Combine(m, @"sdk\include\shared\winapifamily.h")) &&
+                   File.Exists(Path.Combine(m, @"sdk\include\um\d3d12.h"));
+        }
+    }
+    public const string MsDownload = "descarga de Microsoft";
+
+    static bool? useKit;
+    // Las incluidas cuando están y a lo instalado le falta algo (se decide una vez por sesión).
+    public static bool UseKit
+    {
+        get
+        {
+            // AC6_HERRAMIENTAS_INCLUIDAS=1: las incluidas aunque esté todo instalado (pruebas en el PC de desarrollo).
+            if (useKit == null)
+                useKit = KitDir != null && (Environment.GetEnvironmentVariable("AC6_HERRAMIENTAS_INCLUIDAS") == "1" ||
+                                            InstalledTools().Any(t => !t.Found));
+            return useKit.Value;
+        }
+    }
+
+    static List<Tool> KitTools()
+    {
+        string k = KitDir;
+        var list = new List<Tool>();
+        list.Add(new Tool { Name = "Bibliotecas de C++ y Windows SDK de Microsoft", WingetId = MsDownload,
+                            Path = MsReady ? Path.Combine(MsDir, @"msvc\include\vector") : null,
+                            Note = "se bajan de Microsoft al compilar (unos 250 MB), sin instalar nada" });
+        list.Add(new Tool { Name = "LLVM (clang, incluido)", Path = Path.Combine(k, @"llvm\bin\clang++.exe") });
+        list.Add(new Tool { Name = "CMake (incluido)", Path = Path.Combine(k, @"cmake\bin\cmake.exe") });
+        list.Add(new Tool { Name = "Ninja (incluido)", Path = FirstExisting(Path.Combine(k, @"ninja\ninja.exe")) });
+        list.Add(new Tool { Name = "Python 3 (incluido)", Path = FirstExisting(Path.Combine(k, @"python\python.exe")) });
+#if AC6_VULKAN
+        list.Add(new Tool { Name = "Traductor de shaders (dxcompiler, incluido)", WingetId = "KhronosGroup.VulkanSDK", Path = DxcPath() });
+#endif
+        return list;
+    }
+
+    public static List<Tool> Tools() { return UseKit ? KitTools() : InstalledTools(); }
+
+    static List<Tool> InstalledTools()
     {
         string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         string vs = VsPath();
@@ -154,6 +219,7 @@ static class Builder
     public static string DxcPath()
     {
         var c = new List<string> { Path.Combine(Root, "dxcompiler.dll") };
+        if (KitDir != null) c.Add(Path.Combine(KitDir, @"dxc\dxcompiler.dll"));
         foreach (var target in new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.Machine })
         {
             string sdk = null;
@@ -365,6 +431,7 @@ static class Builder
     // Entorno de vcvars64.bat (rutas del compilador, del SDK de Windows y del enlazador).
     public static Dictionary<string, string> VsEnvironment()
     {
+        if (UseKit) return KitEnvironment();
         var vc = Tools()[0];
         if (!vc.Found) return null;
         // vcvars64.bat llama a vswhere: su carpeta en el PATH.
@@ -386,6 +453,55 @@ static class Builder
         env.TryGetValue("PATH", out path);
         env["PATH"] = string.Join(";", extra.Distinct()) + ";" + (path ?? "");
         return env;
+    }
+
+    // Entorno con las herramientas incluidas: INCLUDE/LIB a las bibliotecas de Microsoft, sin Visual Studio.
+    // Un valor null quita la variable.
+    static Dictionary<string, string> KitEnvironment()
+    {
+        if (!MsReady) return null;
+        string k = KitDir, m = MsDir;
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string v in new[] { "VCINSTALLDIR", "VCToolsInstallDir", "VSINSTALLDIR", "WindowsSdkDir", "WindowsSDKVersion",
+                                     "UniversalCRTSdkDir", "UCRTVersion", "LIBPATH", "EXTERNAL_INCLUDE", "PYTHONHOME", "PYTHONPATH", "VULKAN_SDK" })
+            env[v] = null;
+        env["INCLUDE"] = string.Join(";", new[] { @"msvc\include", @"sdk\include\ucrt", @"sdk\include\um", @"sdk\include\shared",
+                                                  @"sdk\include\winrt" }.Select(s => Path.Combine(m, s)).ToArray());
+        env["LIB"] = string.Join(";", new[] { @"msvc\lib\x64", @"sdk\lib\ucrt\x64", @"sdk\lib\um\x64" }.Select(s => Path.Combine(m, s)).ToArray());
+        env["PYTHONNOUSERSITE"] = "1";
+        string sys = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        env["PATH"] = string.Join(";", new[] { Path.Combine(k, @"llvm\bin"), Path.Combine(k, "python"), Path.Combine(k, @"cmake\bin"),
+                                               Path.Combine(k, "ninja"), Path.Combine(sys, "System32"), sys,
+                                               Path.Combine(sys, @"System32\WindowsPowerShell\v1.0") });
+        return env;
+    }
+
+    // Opciones de CMake para las herramientas incluidas (vacío con las instaladas).
+    public static string KitCMakeArgs()
+    {
+        if (!UseKit) return "";
+        string b = Path.Combine(KitDir, @"llvm\bin").Replace('\\', '/');
+        string py = Path.Combine(KitDir, @"python\python.exe").Replace('\\', '/');
+        return " -DCMAKE_AR=\"" + b + "/llvm-ar.exe\" -DCMAKE_RC_COMPILER=\"" + b + "/llvm-rc.exe\"" +
+               " -DCMAKE_LINKER=\"" + b + "/lld-link.exe\" -DCMAKE_MT=\"" + b + "/llvm-mt.exe\"" +
+               " -DPython3_EXECUTABLE=\"" + py + "\"";
+    }
+
+    // Versión de MSVC de las bibliotecas incluidas para clang (sin Visual Studio no la puede averiguar).
+    public static string KitFlags()
+    {
+        if (!UseKit) return "";
+        try
+        {
+            string inc = Path.Combine(MsDir, "versiones.txt");
+            foreach (string l in File.ReadAllLines(inc))
+            {
+                var mm = Regex.Match(l, @"^msvc=14\.(\d+)\.");
+                if (mm.Success) return " -fms-compatibility-version=19." + mm.Groups[1].Value;
+            }
+        }
+        catch { }
+        return "";
     }
 }
 
@@ -500,7 +616,12 @@ class BuildJob
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Builder.Src,
             RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
-        if (env != null) foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+        if (env != null)
+            foreach (var kv in env)
+            {
+                if (kv.Value == null) psi.EnvironmentVariables.Remove(kv.Key);
+                else psi.EnvironmentVariables[kv.Key] = kv.Value;
+            }
         using (var p = new Process { StartInfo = psi })
         {
             int abiertas = 2;
@@ -556,8 +677,15 @@ class BuildJob
             }
 #endif
             Report(0.01, "Preparando el entorno de compilación");
+            if (Builder.UseKit)
+            {
+                Log("Herramientas incluidas: " + Builder.KitDir);
+                if (!Builder.MsReady)
+                    MsKit.Download(Builder.MsDir, Log, (f, s) => Report(0.01 + 0.009 * f, s), () => Cancel);
+            }
             env = Builder.VsEnvironment();
-            if (env == null) throw new Exception("No se pudo cargar el entorno de Visual Studio (vcvars64.bat).");
+            if (env == null) throw new Exception(Builder.UseKit ? "Faltan las bibliotecas de Microsoft en " + Builder.MsDir + "."
+                                                                : "No se pudo cargar el entorno de Visual Studio (vcvars64.bat).");
             var tools = Builder.Tools();
             string cmake = tools[2].Path, ninja = tools[3].Path;
             string clang = Path.Combine(Path.GetDirectoryName(tools[1].Path), "clang.exe");
@@ -568,8 +696,8 @@ class BuildJob
                          " -DCMAKE_BUILD_TYPE=RelWithDebInfo" +
                          " -DCMAKE_MAKE_PROGRAM=" + Q(Fwd(ninja)) +
                          " -DCMAKE_C_COMPILER=" + Q(Fwd(clang)) + " -DCMAKE_CXX_COMPILER=" + Q(Fwd(clangxx)) +
-                         " \"-DCMAKE_C_FLAGS=" + Builder.Flags + "\" \"-DCMAKE_CXX_FLAGS=" + Builder.Flags + "\"" +
-                         " -DPYTHON_EXECUTABLE=" + Q(Fwd(tools[4].Path)) + " -DREXSDK_DIR=" + Q(Fwd(sdk))
+                         " \"-DCMAKE_C_FLAGS=" + Builder.Flags + Builder.KitFlags() + "\" \"-DCMAKE_CXX_FLAGS=" + Builder.Flags + Builder.KitFlags() + "\"" +
+                         " -DPYTHON_EXECUTABLE=" + Q(Fwd(tools[4].Path)) + " -DREXSDK_DIR=" + Q(Fwd(sdk)) + Builder.KitCMakeArgs()
 #if AC6_VULKAN
                          + " -DREXGLUE_USE_VULKAN=ON"
 #endif
@@ -776,13 +904,23 @@ class BuildJob
             CopyIfNew(fsr, Path.Combine(lic, "FSR-LICENSE.md"));
         }
         string seed = Path.Combine(Builder.Src, "packaging", "ac6", "vk-pipelines.bin");
+        string semillas = Path.Combine(Builder.Root, "cache-seed");
         if (File.Exists(seed))
         {
-            string d = Path.Combine(Builder.Root, "cache-seed");
-            Directory.CreateDirectory(d);
-            CopyIfNew(seed, Path.Combine(d, "vk-pipelines.bin"));
+            Directory.CreateDirectory(semillas);
+            CopyIfNew(seed, Path.Combine(semillas, "vk-pipelines.bin"));
         }
-        Log("Motor Vulkan instalado (DXC, FSR y semilla de pipelines).");
+        // Pack local de shaders ya traducidos y de todas las claves de pipelines (pack-vulkan, de
+        // herramientas\pack_vk_shaders.py): los pipelines se crean sin arrancar el juego.
+        string pack = Path.Combine(Path.GetDirectoryName(Builder.Src), "pack-vulkan");
+        if (File.Exists(Path.Combine(pack, "vk-shaders.pak")))
+        {
+            Directory.CreateDirectory(semillas);
+            foreach (string n in new[] { "vk-shaders.pak", "vk-pipelines.bin" })
+                if (File.Exists(Path.Combine(pack, n))) CopyIfNew(Path.Combine(pack, n), Path.Combine(semillas, n));
+            Log("Motor Vulkan instalado (DXC, FSR y pack de shaders y pipelines).");
+        }
+        else Log("Motor Vulkan instalado (DXC, FSR y semilla de pipelines).");
     }
 #endif
 
@@ -793,12 +931,20 @@ class BuildJob
     {
         string args = "--ac6_precache_only=true --hidden=true --audio_mute=true";
         int plazo = 180000;
+        bool conPackLog = false;
+#if AC6_VULKAN
+        // Con el pack de shaders traducidos no hace falta llevar el juego a la pantalla de título: el
+        // exe crea todos los pipelines del pack (caché del controlador) y se cierra en unos segundos.
+        bool conPack = File.Exists(Path.Combine(Builder.Root, "cache-seed", "vk-shaders.pak"));
+        if (conPack) args = "--ac6_vk_pipelines_only=true --hidden=true --audio_mute=true";
+        conPackLog = conPack;
+#endif
 #if AC6_VULKAN
         // El juego llega a la pantalla de título: con una carpeta de partidas temporal y vacía.
         string partidas = Path.Combine(Path.GetTempPath(), "ac6-precarga-" + Process.GetCurrentProcess().Id);
         Directory.CreateDirectory(partidas);
         args += " --ac6_vk_renderer=todo --ac6_graphics_backend=d3d12 --user_data_root=" + Q(Fwd(partidas));
-        plazo = 1500000;   // la primera vez traduce todos los shaders
+        plazo = conPack ? 600000 : 1500000;   // sin pack, la primera vez traduce todos los shaders
 #endif
         Log("> " + Builder.GameExe + " " + args);
         try
@@ -813,7 +959,7 @@ class BuildJob
                 if (Cancel) throw new OperationCanceledException();
                 if (!done) { try { p.Kill(); } catch { } Log("Aviso: la precarga no terminó a tiempo."); }
                 else if (p.ExitCode != 0) Log("Aviso: la precarga terminó con el código " + p.ExitCode + ".");
-                else Log("Precarga de shaders y pipelines hecha.");
+                else Log(conPackLog ? "Pipelines del pack creados y guardados en la caché del controlador." : "Precarga de shaders y pipelines hecha.");
             }
         }
         catch (OperationCanceledException) { throw; }
