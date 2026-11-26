@@ -392,9 +392,29 @@ static class Builder
     }
 
     // null si Garuda.exe ya está compilado en esta PC para este procesador, herramientas y código.
+    // La traducción propia (traduccion\es-419) solo la usa «Español (neutro)»: user_language = 5 sin
+    // texto europeo del disco. Con inglés, japonés o los idiomas del disco no se genera.
+    public static bool WantsSpanish()
+    {
+        try
+        {
+            var t = new Toml(Launcher.TomlPath(Root));
+            return t.GetInt("user_language", 1) == 5 && t.GetString("ac6_disc_text_language", "").Length == 0;
+        }
+        catch { return false; }
+    }
+
+    public static bool SpanishMissing()
+    {
+        return WantsSpanish() && !File.Exists(Path.Combine(Root, "traduccion", "es-419", "ac6_es419.pak"));
+    }
+
     public static string RebuildReason()
     {
         if (!SourceAvailable) return null;
+#if AC6_VULKAN
+        if (SpanishMissing()) return "Elegiste «Español (neutro)» y falta su traducción: compila para crearla.";
+#endif
         var old = ReadStamp();
         if (old.Count == 0) return "Garuda.exe es la versión genérica: compilarlo para este procesador puede darle algo más de rendimiento.";
         var now = Fingerprint();
@@ -800,9 +820,14 @@ class BuildJob
         string args = "-u -X utf8 " + Q(gen) + (string.IsNullOrEmpty(iso) ? "" : " --iso " + Q(iso)) +
                       " --instalado " + Q(Builder.Root)
 #if AC6_VULKAN
-                      + " --solo disco traduccion texturas remaster"   // sin shaders ni pipelines de D3D12
+                      // sin shaders ni pipelines de D3D12; la traducción, solo con «Español (neutro)»
+                      + (Builder.WantsSpanish() ? " --solo disco traduccion texturas remaster" : " --solo disco texturas remaster")
 #endif
                       ;
+#if AC6_VULKAN
+        Log(Builder.WantsSpanish() ? "Idioma: español neutro, se prepara la traducción."
+                                   : "Idioma distinto de «Español (neutro)»: no se crea la traducción.");
+#endif
         string[] pasos = { "Disco", "Traducción", "Texturas", "Remasterización", "Pack" };
         string fase = "";
         double en = 0.01;

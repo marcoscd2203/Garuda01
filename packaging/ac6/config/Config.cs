@@ -783,7 +783,14 @@ partial class ConfigForm : Form
         var bPlay = Theme.MakeButton(Edition.Play, true, 160);
         bPlay.Click += delegate { if (SaveAll()) PlayAndClose(); };
         var bSave = Theme.MakeButton("Guardar", false, 100);
-        bSave.Click += delegate { if (SaveAll()) MessageBox.Show(this, "Configuración guardada.", Text); };
+        bSave.Click += delegate
+        {
+            if (!SaveAll()) return;
+            MessageBox.Show(this, Builder.SpanishMissing()
+                ? "Configuración guardada.\n\nPara jugar en «Español (neutro)» hay que crear su traducción: pulsa «Compilar e instalar para esta PC» en la pestaña Juego."
+                : "Configuración guardada.", Text);
+            RefreshBuild();
+        };
         var bClose = Theme.MakeButton("Cerrar", false, 90);
         bClose.Click += delegate { Close(); };
         var bDefaults = Theme.MakeButton("Valores recomendados", false, 170);
@@ -1388,7 +1395,15 @@ partial class ConfigForm : Form
             MessageBox.Show(this, "La ISO es " + Launcher.Describe(iso) + ".\n\nPuede que no funcione. ¿Compilar igualmente?",
                             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
-        try { cfg.SetString("game_iso", iso); cfg.Save(); }
+        try
+        {
+            cfg.SetString("game_iso", iso);
+            // El idioma elegido decide si se crea la traducción al español (aunque no se haya pulsado Guardar).
+            cfg.SetInt("user_language", Langs[cbLang.SelectedIndex]);
+            if (DiscLangs[cbLang.SelectedIndex].Length > 0) cfg.SetString("ac6_disc_text_language", DiscLangs[cbLang.SelectedIndex]);
+            else cfg.Remove("ac6_disc_text_language");
+            cfg.Save();
+        }
         catch (Exception ex) { MessageBox.Show(this, "No se pudo guardar la ruta de la ISO: " + ex.Message, Text); return; }
         string reason = Builder.RebuildReason() ?? "Ya está compilado para esta PC; se vuelve a compilar igualmente.";
         using (var f = new BuildForm(reason)) f.ShowDialog(this);
