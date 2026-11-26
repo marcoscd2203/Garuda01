@@ -772,6 +772,7 @@ struct Renderer {
   std::array<float, 6> point{};  // g_Point y g_PointLimits
   std::array<uint32_t, 4 * 32> draw_tex{};  // índices 2D, 3D, cubo (32 cada uno) y samplers
   std::array<uint32_t, 4 * 32> last_tex{};
+  int64_t tex_us[6] = {};  // texturas nuevas: huella, remasterización, reserva, destilado, copia, creación (µs)
   uint64_t tex_sampled = 0, tex_uploaded_bytes = 0, tex_hashed_bytes = 0, tex_created = 0, tex_bad = 0,
            tex_unsupported = 0, tex_binds = 0;
   std::vector<VertexBinding> draw_bindings;
@@ -1736,6 +1737,7 @@ std::optional<plume::RenderFormat> TextureFormatOf(uint32_t format) {
     case 30: return F::R16_FLOAT;
     case 31: return F::R16G16_FLOAT;
     case 32: return F::R16G16B16A16_FLOAT;
+    case 22: case 23: return F::R32_FLOAT;                     // k_24_8, k_24_8_FLOAT: profundidad a float al subir
     case 36: return F::R32_FLOAT;
     case 37: return F::R32G32_FLOAT;
     case 38: return F::R32G32B32A32_FLOAT;
@@ -1874,20 +1876,30 @@ bool UntileLevel(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, const Te
     const uint8_t* src = dim == 1 ? base : base + size_t(layer) * lay.array_slice_stride_bytes;
     uint8_t* dst = out + size_t(layer) * row_bytes * bh;
     ParallelBands(bh, 16, uint64_t(row_bytes) * bh, [&](uint32_t y0, uint32_t y1) {
+    // Con tiling, cada fila se arma en un búfer local (en caché) y se copia entera: el destino puede ser
+    // la memoria de subida, que no se debe leer (el cambio de orden de bytes de 8 y 16 bytes relee la fila).
+    thread_local std::vector<uint8_t> tl_row;
     for (uint32_t y = y0; y < y1; ++y) {
-      uint8_t* row = dst + size_t(y) * row_bytes;
+      uint8_t* const out_row = dst + size_t(y) * row_bytes;
+      uint8_t* row = out_row;
       if (f.tiled) {
-        // Los bloques contiguos de una fila van de dos en dos como mínimo: se copian uno a uno.
-        for (uint32_t x = 0; x < bw; ++x) {
+        if (tl_row.size() < row_bytes) tl_row.resize(row_bytes);
+        row = tl_row.data();
+        // En el tiling 2D de Xenos, con la x alineada, cada tramo de 16 bytes de una fila es contiguo
+        // (8 bloques como mucho): una dirección por tramo en vez de una por bloque. 3D: bloque a bloque.
+        const uint32_t run = dim == 1 || bpb_log2 > 4 ? 1u : std::min(8u, 16u >> bpb_log2);
+        for (uint32_t x = 0; x < bw;) {
+          const uint32_t n = run > 1 && ((x + px) & (run - 1)) == 0 ? std::min(run, bw - x) : 1u;
           const int32_t off =
               dim == 1 ? texture_util::GetTiledOffset3D(int32_t(x + px), int32_t(y + py), int32_t(layer + pz), pitch_blocks,
                                                         lay.z_slice_stride_block_rows, bpb_log2)
                        : texture_util::GetTiledOffset2D(int32_t(x + px), int32_t(y + py), pitch_blocks, bpb_log2);
           if (bpb == 16 || bpb == 8) {
-            std::memcpy(row + size_t(x) * bpb, src + off, bpb);
+            std::memcpy(row + size_t(x) * bpb, src + off, size_t(n) * bpb);
           } else {
-            CopySwapped(row + size_t(x) * bpb, src + off, bpb, endian);
+            CopySwapped(row + size_t(x) * bpb, src + off, size_t(n) * bpb, endian);
           }
+          x += n;
         }
         if (bpb == 16 || bpb == 8) {
           if (endian == 1) {
@@ -1899,6 +1911,7 @@ bool UntileLevel(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, const Te
             CopySwapped(row, r_scratch.data(), row_bytes, endian);
           }
         }
+        std::memcpy(out_row, row, row_bytes);
       } else {
         const uint8_t* from = src + (dim == 1 ? size_t(layer) * lay.z_slice_stride_block_rows * lay.row_pitch_bytes : 0);
         CopySwapped(row, from + size_t(y + py) * lay.row_pitch_bytes + size_t(px) * bpb, row_bytes, endian);
@@ -2465,11 +2478,18 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     return t.descriptor;
   }
   // La misma huella que usa la remasterización: así no se recorre dos veces una textura nueva.
+  using TexClock = std::chrono::steady_clock;
+  auto tex_lap = [&r, at = TexClock::now()](int i) mutable {
+    const auto now = TexClock::now();
+    r.tex_us[i] += std::chrono::duration_cast<std::chrono::microseconds>(now - at).count();
+    at = now;
+  };
   uint64_t hash = base_size ? XXH3_64bits(guest, base_size) : 0;
   if (mip_size) hash = XXH3_64bits_withSeed(guest_mips, mip_size, hash);
   r.tex_hashed_bytes += base_size + mip_size;
   t.recheck = false;
   t.sample = sample;
+  tex_lap(0);
   if (t.texture && t.hash == hash) return t.descriptor;
   t.changed_frame = r.frame_number;
   if (t.texture) {
@@ -2502,6 +2522,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
       hd = std::move(mod);
   }
   const uint32_t out_width = hd ? hd->width : width, out_height = hd ? hd->height : height;
+  tex_lap(1);
   uint64_t bytes = 0;
   std::array<uint64_t, 16> offsets{};
   for (uint32_t l = 0; l < shape.levels; ++l) {
@@ -2513,23 +2534,39 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     bytes = (bytes + 15) & ~15ull;
   }
   const auto [staging, staging_at] = AllocStaging(r, bytes);
+  tex_lap(2);
   uint8_t* map = staging ? staging->map + staging_at : nullptr;
   if (!map) {
     ++r.tex_bad;
     return 0;
   }
-  // En memoria normal y después de una vez: la de subida no tiene caché de lectura.
-  if (r.untile_scratch.size() < bytes) r.untile_scratch.resize(size_t(bytes));
+  // Directo a la memoria de subida, salvo si hay que releer los datos (conversión de profundidad o volcado).
+  const bool depth_texture = uint32_t(f.format) == 22 || uint32_t(f.format) == 23;
+  const bool via_scratch = depth_texture || (!hd && dim == 0 && layers == 1 && base_size && remaster::DumpActive());
+  if (via_scratch && r.untile_scratch.size() < bytes) r.untile_scratch.resize(size_t(bytes));
+  uint8_t* const fill = via_scratch ? r.untile_scratch.data() : map;
   for (uint32_t l = 0; hd && l < shape.levels; ++l) {
     const uint32_t row = (std::max(out_width >> l, 1u) + info->block_width - 1) / info->block_width * bpb;
     const uint32_t rows = (std::max(out_height >> l, 1u) + info->block_height - 1) / info->block_height;
     const remaster::Mip& m = hd->mips[l];
     for (uint32_t y = 0; y < rows && size_t(y) * m.row_pitch + std::min(row, m.row_pitch) <= m.size; ++y)
-      std::memcpy(r.untile_scratch.data() + offsets[l] + size_t(y) * row, m.data + size_t(y) * m.row_pitch,
+      std::memcpy(fill + offsets[l] + size_t(y) * row, m.data + size_t(y) * m.row_pitch,
                   std::min(row, m.row_pitch));
   }
   for (uint32_t l = 0; !hd && l < shape.levels; ++l)
-    if (l || base_size) UntileLevel(f, shape, dim, l, *info, r.untile_scratch.data() + offsets[l]);
+    if (l || base_size) UntileLevel(f, shape, dim, l, *info, fill + offsets[l]);
+  // Profundidad del juego leída de memoria (k_24_8 / k_24_8_FLOAT): la Z va en los 24 bits altos y el stencil
+  // en los 8 bajos. Se pasa a R32_FLOAT, el mismo valor que deja el resolve de profundidad propio.
+  if (!hd && depth_texture) {
+    uint8_t* p = r.untile_scratch.data();
+    const bool is_float = uint32_t(f.format) == 23;
+    for (uint64_t i = 0; i + 4 <= bytes; i += 4) {
+      uint32_t w;
+      std::memcpy(&w, p + i, 4);
+      const float z = is_float ? rex::graphics::xenos::Float20e4To32(w >> 8) : rex::graphics::xenos::UNorm24To32(w >> 8);
+      std::memcpy(p + i, &z, 4);
+    }
+  }
   if (!hd && dim == 0 && layers == 1 && base_size && remaster::DumpActive()) {
     std::vector<remaster::Mip> mips;
     for (uint32_t l = 0; l < shape.levels; ++l) {
@@ -2539,10 +2576,12 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     }
     remaster::Dump(f, signed_format, DxgiOf(*vk_format), width, height, content, mips, r.frame_number);
   }
-  ParallelBands(uint32_t((bytes + 0xFFFFF) >> 20), 1, bytes > (4u << 20) ? bytes : 0, [&](uint32_t a, uint32_t b) {
+  tex_lap(3);
+  if (via_scratch) ParallelBands(uint32_t((bytes + 0xFFFFF) >> 20), 1, bytes > (4u << 20) ? bytes : 0, [&](uint32_t a, uint32_t b) {
     const size_t from = size_t(a) << 20, to = std::min(size_t(b) << 20, size_t(bytes));
     std::memcpy(map + from, r.untile_scratch.data() + from, to - from);
   });
+  tex_lap(4);
   auto desc = dim == 1 ? plume::RenderTextureDesc::Texture3D(width, height, shape.depth, shape.levels, *vk_format)
                        : plume::RenderTextureDesc::Texture2D(out_width, out_height, shape.levels, *vk_format);
   desc.arraySize = layers;
@@ -2583,6 +2622,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   t.base_bytes = base_size;
   r.tex_uploaded_bytes += bytes;
   ++r.tex_created;
+  tex_lap(5);
   return t.descriptor;
 }
 
@@ -5034,6 +5074,8 @@ void ThreadMain() {
     // Lotes lentos (tirones): qué orden los retuvo y qué se creó.
     const uint64_t tex0 = g_r->tex_created, up0 = g_r->tex_uploaded_bytes, pipe0 = g_r->pipelines_created,
                    pus0 = g_r->pipeline_us;
+    int64_t tus0[6];
+    std::copy(std::begin(g_r->tex_us), std::end(g_r->tex_us), tus0);
     const int64_t wait0 = g_r->wait_us, ret0 = g_r->retire_us;
     int64_t worst_us = 0, worst_at = 0;
     CmdType worst = CmdType::kSwap;
@@ -5059,6 +5101,10 @@ void ThreadMain() {
                   worst_us / 1000.0, int(worst), worst_at, g_r->tex_created - tex0,
                   (g_r->tex_uploaded_bytes - up0) / 1048576.0, g_r->pipelines_created - pipe0,
                   (g_r->pipeline_us - pus0) / 1000.0, (g_r->wait_us - wait0) / 1000.0, (g_r->retire_us - ret0) / 1000.0);
+      REXLOG_WARN("AC6 VK lote lento, texturas: huella {:.1f} ms, remasterización {:.1f}, reserva {:.1f}, destilado {:.1f}, "
+                  "copia {:.1f}, creación {:.1f}", (g_r->tex_us[0] - tus0[0]) / 1000.0, (g_r->tex_us[1] - tus0[1]) / 1000.0,
+                  (g_r->tex_us[2] - tus0[2]) / 1000.0, (g_r->tex_us[3] - tus0[3]) / 1000.0,
+                  (g_r->tex_us[4] - tus0[4]) / 1000.0, (g_r->tex_us[5] - tus0[5]) / 1000.0);
     }
     { std::lock_guard lock(g_done_mutex); }
     g_done_cv.notify_all();

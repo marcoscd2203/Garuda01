@@ -798,11 +798,13 @@ uint32_t CommandProcessor::ExecutePrimaryBuffer(uint32_t read_index, uint32_t wr
   do {
     if (!ExecutePacket(&reader)) {
       // This probably should be fatal - but we're going to continue anyways.
-      REXGPU_ERROR("**** PRIMARY RINGBUFFER: Failed to execute packet.");
+      // AC6: al cerrar, WAIT_REG_MEM corta la espera y devuelve false (no es un paquete malo).
       if (ShouldAssertOnPacketExecutionFailure(worker_running_)) {
+        REXGPU_ERROR("**** PRIMARY RINGBUFFER: Failed to execute packet.");
         assert_always();
+      } else {
+        REXGPU_DEBUG("Ignoring primary ringbuffer packet failure during shutdown.");
       }
-      REXGPU_WARN("Ignoring primary ringbuffer packet failure during shutdown.");
       break;
     }
   } while (reader.read_count());
@@ -825,11 +827,13 @@ void CommandProcessor::ExecuteIndirectBuffer(uint32_t ptr, uint32_t count) {
   do {
     if (!ExecutePacket(&reader)) {
       // Return up a level if we encounter a bad packet.
-      REXGPU_ERROR("**** INDIRECT RINGBUFFER: Failed to execute packet.");
+      // AC6: al cerrar, WAIT_REG_MEM corta la espera y devuelve false (no es un paquete malo).
       if (ShouldAssertOnPacketExecutionFailure(worker_running_)) {
+        REXGPU_ERROR("**** INDIRECT RINGBUFFER: Failed to execute packet.");
         assert_always();
+      } else {
+        REXGPU_DEBUG("Ignoring indirect ringbuffer packet failure during shutdown.");
       }
-      REXGPU_WARN("Ignoring indirect ringbuffer packet failure during shutdown.");
       break;
     }
   } while (reader.read_count());
@@ -843,11 +847,13 @@ void CommandProcessor::ExecutePacket(uint32_t ptr, uint32_t count) {
   reader.set_write_offset(count * sizeof(uint32_t));
   do {
     if (!ExecutePacket(&reader)) {
-      REXGPU_ERROR("**** ExecutePacket: Failed to execute packet.");
+      // AC6: al cerrar, WAIT_REG_MEM corta la espera y devuelve false (no es un paquete malo).
       if (ShouldAssertOnPacketExecutionFailure(worker_running_)) {
+        REXGPU_ERROR("**** ExecutePacket: Failed to execute packet.");
         assert_always();
+      } else {
+        REXGPU_DEBUG("Ignoring packet execution failure during shutdown.");
       }
-      REXGPU_WARN("Ignoring packet execution failure during shutdown.");
       break;
     }
   } while (reader.read_count());
