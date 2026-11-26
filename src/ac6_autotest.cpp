@@ -31,6 +31,7 @@
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/ui/presenter.h>
+#include <rex/ui/ac6_frame_tap.h>
 
 #include <cstdio>
 #include <filesystem>
@@ -68,6 +69,9 @@ REXCVAR_DEFINE_STRING(ac6_brightness_log, "", "AC6/Testing",
                       "Archivo CSV con el brillo de cada cuadro presentado (total y rejilla de 8x4)");
 REXCVAR_DEFINE_STRING(ac6_screenshot_burst, "", "AC6/Testing",
                       "Ráfagas de capturas seguidas: 'inicio-fin' en segundos, separadas por comas (carpeta de capturas, r*.bmp)");
+REXCVAR_DEFINE_STRING(ac6_frame_dump, "", "AC6/Testing",
+                      "Archivo con cada cuadro presentado en 160x90 gris, sin pérdida (i64 µs + 14400 bytes por cuadro)");
+REXCVAR_DEFINE_STRING(ac6_frame_dump_range, "", "AC6/Testing", "Segundos 'inicio-fin' del volcado ac6_frame_dump");
 REXCVAR_DEFINE_BOOL(ac6_screenshot_full, false, "AC6/Testing", "Capturas a tamaño completo");
 REXCVAR_DEFINE_DOUBLE(ac6_screenshot_seconds, 10.0, "AC6/Testing",
                       "Interval between ac6_screenshot_dir captures, in seconds (0 = off)");
@@ -490,10 +494,12 @@ bool FlyingForCaptures() { return g_flying.load(std::memory_order_relaxed); }
 namespace {
 void StartBurstThread(rex::ui::Presenter* presenter);
 void StartBrightnessThread(rex::ui::Presenter* presenter);
+void StartFrameDumpThread();
 }
 void StartScreenshotThread(rex::ui::Presenter* presenter) {
   StartBurstThread(presenter);
   StartBrightnessThread(presenter);
+  StartFrameDumpThread();
   const std::string dir = REXCVAR_GET(ac6_screenshot_dir);
   const double seconds = REXCVAR_GET(ac6_screenshot_seconds);
   if (dir.empty() || !presenter || seconds <= 0) return;
@@ -537,6 +543,55 @@ void StartScreenshotThread(rex::ui::Presenter* presenter) {
 namespace {
 std::jthread g_burst_thread;
 std::jthread g_brightness_thread;
+std::jthread g_frame_dump_thread;
+
+// Cada cuadro presentado (toma del grabador de video, sin pérdida) reducido a 160x90 en gris: para medir
+// si una escena avanza a 60 o a 30 cuadros por segundo. Registro: i64 µs + 160*90 bytes.
+void StartFrameDumpThread() {
+  const std::string file = REXCVAR_GET(ac6_frame_dump);
+  double from = 0, to = 0;
+  if (file.empty() || std::sscanf(REXCVAR_GET(ac6_frame_dump_range).c_str(), "%lf-%lf", &from, &to) != 2 || to <= from)
+    return;
+  g_frame_dump_thread = std::jthread([file, from, to](std::stop_token stop) {
+    while (!stop.stop_requested() && GameSeconds() < from) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (stop.stop_requested()) return;
+    FILE* out = std::fopen(file.c_str(), "wb");
+    if (!out) return;
+    namespace tap = rex::ui::ac6_tap;
+    tap::Reset();
+    tap::enabled = true;
+    constexpr uint32_t W = 160, H = 90, S = 6;  // S x S muestras por celda
+    std::vector<uint8_t> row(W * H);
+    uint64_t frames = 0;
+    while (!stop.stop_requested() && GameSeconds() < to) {
+      tap::Frame f;
+      if (!tap::Next(f, 100)) continue;
+      for (uint32_t cy = 0; cy < H; ++cy) {
+        for (uint32_t cx = 0; cx < W; ++cx) {
+          uint32_t sum = 0;
+          for (uint32_t sy = 0; sy < S; ++sy) {
+            const uint32_t y = (cy * S + sy) * f.height / (H * S);
+            const auto* line = reinterpret_cast<const uint32_t*>(f.pixels + size_t(y) * f.pitch);
+            for (uint32_t sx = 0; sx < S; ++sx) {
+              const uint32_t p = line[(cx * S + sx) * f.width / (W * S)];
+              sum += (2 * (p & 0x3FF) + 5 * ((p >> 10) & 0x3FF) + ((p >> 20) & 0x3FF)) >> 3;
+            }
+          }
+          row[cy * W + cx] = uint8_t(sum / (S * S) >> 2);
+        }
+      }
+      const int64_t t = f.time_us;
+      tap::Release(f.slot);
+      std::fwrite(&t, 8, 1, out);
+      std::fwrite(row.data(), 1, row.size(), out);
+      ++frames;
+    }
+    tap::enabled = false;
+    REXLOG_ERROR("AC6 volcado de cuadros: {} cuadros, {} descartados, en {}", frames, tap::Dropped(), file);
+    tap::Reset();
+    std::fclose(out);
+  });
+}
 void StartBrightnessThread(rex::ui::Presenter* presenter) {
   const std::string file = REXCVAR_GET(ac6_brightness_log);
   if (file.empty() || !presenter) return;
@@ -606,6 +661,7 @@ void StartBurstThread(rex::ui::Presenter* presenter) {
 
 void StopScreenshotThread() {
   g_burst_thread = std::jthread{};
+  g_frame_dump_thread = std::jthread{};
   g_brightness_thread = std::jthread{};
   g_screenshot_thread = std::jthread{};
 }
