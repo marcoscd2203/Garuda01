@@ -35,7 +35,9 @@ struct SharedImage {
   std::unique_ptr<plume::VulkanTexture> texture;
   uint32_t width = 0, height = 0;
   int kind = 0;  // 0: R8G8B8A8; 1: R10G10B10A2; 2: R32_FLOAT; 3: R32G32_FLOAT
+  uint64_t token = 0, generation = 0;  // E1: último cuadro publicado con ella; se recrea
 };
+uint64_t g_generation = 0;
 
 std::mutex g_mutex;
 std::condition_variable g_cv;
@@ -131,7 +133,9 @@ bool CreateImage(plume::VulkanDevice* dev, SharedImage& s, uint32_t width, uint3
   info.mipLevels = 1;
   info.arrayLayers = 1;
   info.samples = VK_SAMPLE_COUNT_1_BIT;
-  info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  // E1: la composición la muestrea y las capturas la copian.
+  info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+               VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
   VkImage image = VK_NULL_HANDLE;
   bool ok = vkCreateImage(dev->vk, &info, nullptr, &image) == VK_SUCCESS;
   auto properties =
@@ -170,6 +174,8 @@ bool CreateImage(plume::VulkanDevice* dev, SharedImage& s, uint32_t width, uint3
   s.width = width;
   s.height = height;
   s.kind = kind;
+  s.generation = ++g_generation;
+  s.token = 0;
   return true;
 }
 
@@ -258,13 +264,15 @@ void Submitted(plume::RenderCommandQueue* queue, bool copied) {
     p.fsr = copied ? std::move(g_current_fsr) : FsrShared{};
     p.gamma = copied && g_current_gamma;
     ++g_publish_count;
+    if (copied) g_images[g_current].token = g_publish_count;
   }
   g_cv.notify_all();
 }
 
 ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& ten_bits, FsrShared& fsr,
-                        bool* gamma_applied) {
+                        bool* gamma_applied, uint64_t* token) {
   if (gamma_applied) *gamma_applied = false;
+  if (token) *token = 0;
   std::unique_lock lock(g_mutex);
   if (g_failed) return nullptr;
   if (!g_d3d) {
@@ -284,7 +292,29 @@ ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& t
   ten_bits = g_images[p.image].kind == 1;
   fsr = p.fsr;
   if (gamma_applied) *gamma_applied = p.gamma;
+  if (token) *token = g_acquire_count;
   return g_images[p.image].resource.Get();
+}
+
+uint64_t CompletedValue() { return g_fence ? g_fence->GetCompletedValue() : 0; }
+
+std::unique_lock<std::mutex> LockImages() { return std::unique_lock<std::mutex>(g_mutex); }
+
+bool FindSource(uint64_t token, Source& out) {
+  if (!token || g_failed) return false;
+  for (const SharedImage& s : g_images) {
+    if (s.token != token || !s.texture) continue;
+    const Published& p = g_published[(token - 1) % kImages];
+    out.texture = s.texture.get();
+    out.width = s.width;
+    out.height = s.height;
+    out.ten_bits = s.kind == 1;
+    out.generation = s.generation;
+    out.semaphore = uint64_t(g_semaphore);
+    out.value = p.value;
+    return p.image == int32_t(&s - g_images);  // la ranura aún es de este cuadro
+  }
+  return false;
 }
 
 void SetGammaRamp(const uint32_t* table256, const uint32_t* pwl384) {

@@ -104,6 +104,8 @@ class D3D12Presenter final : public Presenter {
                               bool& is_8bpc_out) override;
 
   PaintResult PaintAndPresentImpl(bool execute_ui_drawers) override;
+  // AC6Recomp: presenta el búfer trasero ya pintado (D3D12 o, en E1, plume).
+  PaintResult PresentPainted();
 
  private:
   struct GuestOutputPaintRectangleConstants {

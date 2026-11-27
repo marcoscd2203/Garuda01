@@ -44,6 +44,8 @@
 
 REXCVAR_DEFINE_STRING(ac6_menu_language, "auto", "AC6",
                       "Idioma del menú F4: auto (el del juego), es o en");
+REXCVAR_DEFINE_BOOL(ac6_menu_test_open, false, "AC6/Testing",
+                    "Pruebas: abre el menú F4 (para comparar la interfaz sin teclado ni mando)");
 REXCVAR_DEFINE_BOOL(ac6_escape_quits, true, "AC6",
                     "ESC cierra el juego (no con el menú F4 abierto ni con teclado y ratón, "
                     "donde ESC es la pausa)");
@@ -1412,6 +1414,11 @@ void DrawRecording(ImGuiIO& io) {
 void SettingsMenu::OnDraw(ImGuiIO& io) {
   DrawQuickToast(io);
   DrawRecording(io);
+  static bool test_open = false;
+  if (REXCVAR_GET(ac6_menu_test_open) != test_open) {
+    test_open = REXCVAR_GET(ac6_menu_test_open);
+    g_visible.store(test_open);
+  }
   if (!g_visible.load()) {
     io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
     g_ms_count = 0;

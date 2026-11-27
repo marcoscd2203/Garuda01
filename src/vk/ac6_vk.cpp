@@ -15,6 +15,7 @@
 #include "ac6_vk.h"
 #include "ac6_vk_debug.h"
 #include "ac6_vk_present.h"
+#include <native/ui/ac6_vk_compose.h>
 #include "ac6_vk_remaster.h"
 #include "ac6_vk_shaders.h"
 
@@ -826,6 +827,12 @@ struct Renderer {
 };
 
 Renderer* g_r = nullptr;
+}  // namespace
+
+// E1: el dispositivo del renderer, para la composición (ac6_vk_compose.cpp).
+plume::RenderDevice* PlumeDevice() { return g_r && g_r->device ? g_r->device.get() : nullptr; }
+
+namespace {
 std::thread g_thread;
 
 plume::RenderFormat ColorFormat(uint32_t f) {
@@ -5267,6 +5274,7 @@ void ThreadMain() {
 }
 
 void Destroy(Renderer& r) {
+  compose::Shutdown();  // E1: antes que el dispositivo (usa sus objetos)
   StopPipelineStore();
   if (r.queue) WaitIdle(r);
   g_trash.Stop();

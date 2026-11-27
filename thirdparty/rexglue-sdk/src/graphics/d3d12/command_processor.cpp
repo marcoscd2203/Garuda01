@@ -9,6 +9,8 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <native/ui/ac6_vk_compose.h>
+#include <rex/ui/ac6_frame_tap.h>
 #include <algorithm>
 #include <array>
 #include <cstdarg>
@@ -2461,6 +2463,7 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   // AC6 Vulkan, paso 18: imagen del renderer propio (textura D3D12 compartida).
   ac6::vk::present::FsrShared ac6_fsr_frame;
   bool ac6_gamma_done = false;  // E1.1: la imagen propia ya lleva la gamma del juego
+  uint64_t ac6_token = 0;       // E1: cuadro publicado por el renderer Vulkan
   if (REXCVAR_GET(ac6_gamma_test_ramp)) {
     reg::DC_LUT_30_COLOR table[256];
     reg::DC_LUT_PWL_DATA pwl[128][3];
@@ -2491,9 +2494,13 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   ID3D12Resource* ac6_own =
       ac6::vk::Presenting()
           ? ac6::vk::present::Acquire(GetD3D12Provider().GetDevice(), GetD3D12Provider().GetDirectQueue(), ac6_ten_bits,
-                                      ac6_fsr_frame, &ac6_gamma_done)
+                                      ac6_fsr_frame, &ac6_gamma_done, &ac6_token)
           : nullptr;
   if (!ac6_own) ac6_gamma_done = false;
+  // E1: la imagen ya lleva la gamma y se compone en plume; D3D12 no hace trabajo de GPU con ella.
+  // Mientras se graba video (o se vuelcan cuadros) se usa el camino D3D12: la toma lee la imagen del buzón.
+  const bool ac6_e1 = ac6_gamma_done && ac6_token && ac6::vk::compose::Ready() &&
+                      !rex::ui::ac6_tap::enabled.load(std::memory_order_relaxed);
   // Al pasar de una rampa a la identidad (o al revés) hay que volver a subirla.
   static bool ac6_gamma_identity_uploaded = false;
   if (ac6_gamma_done != ac6_gamma_identity_uploaded) {
@@ -2656,7 +2663,8 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
       [this, &swap_texture_srv_desc, frontbuffer_format, swap_texture_resource,
        using_native_swap_texture, guest_output_width, guest_output_height, ac6_fsr,
        ac6_fsr_width, ac6_fsr_height, &ac6_real, &ac6_second,
-       frontbuffer_ptr, ac6_gamma_done](ui::Presenter::GuestOutputRefreshContext& context) -> bool {
+       frontbuffer_ptr, ac6_gamma_done, ac6_e1, ac6_token,
+       ac6_ten_bits](ui::Presenter::GuestOutputRefreshContext& context) -> bool {
         const ui::d3d12::D3D12Provider& provider = GetD3D12Provider();
         ID3D12Device* device = provider.GetDevice();
 
@@ -2691,6 +2699,12 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
         }
         bool use_fxaa = swap_post_effect == SwapPostEffect::kFxaa ||
                         swap_post_effect == SwapPostEffect::kFxaaExtreme;
+        if (ac6_e1 && !use_fxaa && !ac6_composed) {
+          // E1: el presentador compone la imagen Vulkan de este cuadro; la del buzón no se escribe.
+          context.SetIs8bpc(!ac6_ten_bits);
+          ui::Presenter::Ac6SetRefreshVulkanToken(ac6_token);
+          return true;
+        }
         if (use_fxaa) {
           // Make sure the texture of the correct size is available for FXAA.
           if (fxaa_source_texture_) {

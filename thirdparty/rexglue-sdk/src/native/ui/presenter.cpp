@@ -591,6 +591,14 @@ void Presenter::PaintFromUIThread(bool force_paint) {
   }
 }
 
+namespace {
+thread_local void* t_ac6_refreshing = nullptr;  // GuestOutputProperties* del refresco en curso
+}
+
+void Presenter::Ac6SetRefreshVulkanToken(uint64_t token) {
+  if (t_ac6_refreshing) static_cast<GuestOutputProperties*>(t_ac6_refreshing)->ac6_vk_token = token;
+}
+
 bool Presenter::RefreshGuestOutput(
     uint32_t frontbuffer_width, uint32_t frontbuffer_height, uint32_t display_aspect_ratio_x,
     uint32_t display_aspect_ratio_y,
@@ -602,10 +610,14 @@ bool Presenter::RefreshGuestOutput(
   writable_properties.display_aspect_ratio_x = display_aspect_ratio_x;
   writable_properties.display_aspect_ratio_y = display_aspect_ratio_y;
   writable_properties.is_8bpc = false;
+  writable_properties.ac6_vk_token = 0;
   bool is_active = writable_properties.IsActive();
   if (is_active) {
-    if (!RefreshGuestOutputImpl(guest_output_mailbox_writable_, frontbuffer_width,
-                                frontbuffer_height, refresher, writable_properties.is_8bpc)) {
+    t_ac6_refreshing = &writable_properties;
+    const bool refreshed = RefreshGuestOutputImpl(guest_output_mailbox_writable_, frontbuffer_width,
+                                                  frontbuffer_height, refresher, writable_properties.is_8bpc);
+    t_ac6_refreshing = nullptr;
+    if (!refreshed) {
       // If failed to refresh, don't send the currently writable image to the
       // mailbox as it may be in an undefined state. Don't disable the guest
       // output either though because the failure may be something transient.

@@ -4,6 +4,7 @@
 // conservan la ventana, los menús del port, la gamma y las capturas. Código propio.
 
 #include <array>
+#include <mutex>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -59,8 +60,23 @@ void Shutdown(plume::RenderDevice* device);
 // Hilo del CP, en cada intercambio: imagen del cuadro correspondiente; deja en la cola D3D12 la
 // espera a que Vulkan la termine. nullptr: no hay imagen propia.
 // gamma_applied: la imagen ya lleva la gamma del juego.
+// token: número del cuadro publicado (para la composición Vulkan de E1; 0 si no hay imagen).
 ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& ten_bits, FsrShared& fsr,
-                        bool* gamma_applied = nullptr);
+                        bool* gamma_applied = nullptr, uint64_t* token = nullptr);
+
+// E1: la imagen de un cuadro publicado, para componerla en el mismo dispositivo. Mientras se tiene `lock`, la
+// imagen no se reemplaza (los cambios de tamaño la recrean). semaphore/value: lo que hay que esperar en la GPU.
+struct Source {
+  plume::RenderTexture* texture = nullptr;
+  uint32_t width = 0, height = 0;
+  bool ten_bits = false;
+  uint64_t generation = 0;  // cambia si la imagen se recrea
+  uint64_t semaphore = 0;   // VkSemaphore (de línea de tiempo, compartido con D3D12)
+  uint64_t value = 0;
+};
+std::unique_lock<std::mutex> LockImages();
+uint64_t CompletedValue();  // diagnóstico: valor completado de la barrera compartida
+bool FindSource(uint64_t token, Source& out);  // con LockImages()
 
 // E1.1, rampa de gamma del juego. Hilo del CP, en cada intercambio: la tabla de 256 (DC_LUT_30_COLOR, para
 // 8_8_8_8) y la PWL de 128x3 (DC_LUT_PWL_DATA, para 2_10_10_10). Solo cambia la generación si cambian.

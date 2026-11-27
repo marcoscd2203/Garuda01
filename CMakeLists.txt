@@ -69,6 +69,7 @@ set(AC6RECOMP_SOURCES
     src/ac6_native_surfaces.cpp
     src/vk/ac6_vk.cpp
     src/vk/ac6_vk_base.cpp
+    src/vk/ac6_vk_compose.cpp
     src/vk/ac6_vk_debug.cpp
     src/vk/ac6_vk_present.cpp
     src/vk/ac6_vk_remaster.cpp

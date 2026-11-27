@@ -11,6 +11,9 @@
 
 #include <rex/graphics/stall_stats.h>
 #include <algorithm>
+#include <cstring>
+#include <native/ui/ac6_vk_compose.h>
+#include <native/ui/d3d12/ac6_record_ui_draw_context.h>
 #include <chrono>
 #include <climits>
 #include <cmath>
@@ -238,18 +241,28 @@ Surface::TypeFlags D3D12Presenter::GetSupportedSurfaceTypes() const {
 
 bool D3D12Presenter::CaptureGuestOutput(RawImage& image_out) {
   Microsoft::WRL::ComPtr<ID3D12Resource> guest_output_resource;
+  uint64_t ac6_token = 0;
   {
     uint32_t guest_output_mailbox_index;
+    GuestOutputProperties properties;
     std::unique_lock<std::mutex> guest_output_consumer_lock(
-        ConsumeGuestOutput(guest_output_mailbox_index, nullptr, nullptr));
+        ConsumeGuestOutput(guest_output_mailbox_index, &properties, nullptr));
     if (guest_output_mailbox_index != UINT32_MAX) {
       guest_output_resource = guest_output_resources_[guest_output_mailbox_index].second;
+      ac6_token = properties.ac6_vk_token;
     }
     // Incremented the reference count of the guest output resource - safe to
     // leave the consumer critical section now.
   }
   if (!guest_output_resource) {
     return false;
+  }
+  if (ac6_token) {
+    // AC6Recomp, E1: la imagen del buzón no se escribió; se lee la del renderer Vulkan.
+    image_out.data.clear();
+    if (!ac6::vk::compose::Capture(ac6_token, image_out.width, image_out.height, image_out.data)) return false;
+    image_out.stride = size_t(image_out.width) * 4;
+    return true;
   }
 
   ID3D12Device* device = provider_.GetDevice();
@@ -388,6 +401,7 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_sur
       return SurfacePaintConnectResult::kSuccessUnchanged;
     }
     paint_context_.AwaitSwapChainUsageCompletion();
+    ac6::vk::compose::ReleaseBackBuffers();
     for (auto& buffer : paint_context_.swap_chain_buffers) {
       buffer.Reset();
     }
@@ -638,6 +652,7 @@ void D3D12Presenter::PaintContext::DestroySwapChain() {
     return;
   }
   AwaitSwapChainUsageCompletion();
+  ac6::vk::compose::ReleaseBackBuffers();
   if (swap_chain_latency_waitable_object) {
     CloseHandle(swap_chain_latency_waitable_object);
     swap_chain_latency_waitable_object = nullptr;
@@ -746,6 +761,108 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
         s_sum = s_sum2 = s_worst = 0, s_count = 0, s_start = now;
       }
     }
+  }
+
+  // AC6Recomp, E1: composición en plume (efectos, recuadro e interfaz) sin trabajo de GPU en D3D12.
+  ac6::vk::compose::SetSwapchainActive(paint_context_.vk_swapchain != nullptr);
+  if (paint_context_.vk_swapchain && guest_output_resource && guest_output_properties.ac6_vk_token &&
+      ac6::vk::compose::Ready()) {
+    ac6::vk::compose::Frame frame;
+    frame.back_buffer = back_buffer;
+    frame.width = paint_context_.swap_chain_width;
+    frame.height = paint_context_.swap_chain_height;
+    frame.token = guest_output_properties.ac6_vk_token;
+    const GuestOutputPaintFlow flow = GetGuestOutputPaintFlow(
+        guest_output_properties, frame.width, frame.height, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION,
+        D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, guest_output_paint_config);
+    frame.effect_count = uint32_t(std::min<size_t>(flow.effect_count, ac6::vk::compose::kMaxEffects));
+    for (uint32_t i = 0; i < frame.effect_count; ++i) {
+      ac6::vk::compose::Effect& e = frame.effects[i];
+      const bool is_final = i + 1 >= frame.effect_count;
+      switch (flow.effects[i]) {
+        case GuestOutputPaintEffect::kBilinear: e.effect = ac6::vk::compose::kBilinear; break;
+        case GuestOutputPaintEffect::kBilinearDither: e.effect = ac6::vk::compose::kBilinearDither; break;
+#if defined(REX_HAS_FIDELITYFX_SDK)
+        case GuestOutputPaintEffect::kCasSharpen: e.effect = ac6::vk::compose::kCasSharpen; break;
+        case GuestOutputPaintEffect::kCasSharpenDither: e.effect = ac6::vk::compose::kCasSharpenDither; break;
+        case GuestOutputPaintEffect::kCasResample: e.effect = ac6::vk::compose::kCasResample; break;
+        case GuestOutputPaintEffect::kCasResampleDither: e.effect = ac6::vk::compose::kCasResampleDither; break;
+        case GuestOutputPaintEffect::kFsrEasu: e.effect = ac6::vk::compose::kFsrEasu; break;
+        case GuestOutputPaintEffect::kFsrRcas: e.effect = ac6::vk::compose::kFsrRcas; break;
+        case GuestOutputPaintEffect::kFsrRcasDither: e.effect = ac6::vk::compose::kFsrRcasDither; break;
+#endif
+        default: e.effect = ac6::vk::compose::kBilinear; break;
+      }
+      e.out_w = flow.effect_output_sizes[i].first;
+      e.out_h = flow.effect_output_sizes[i].second;
+      flow.GetEffectOutputOffset(i, e.x, e.y);
+      // Convención Vulkan (como VulkanPresenter): +Y hacia abajo, viewport del destino.
+      const float vw = is_final ? float(frame.width) : float(e.out_w);
+      const float vh = is_final ? float(frame.height) : float(e.out_h);
+      e.rect[0] = -1.0f + float(e.x) * 2.0f / vw;
+      e.rect[1] = -1.0f + float(e.y) * 2.0f / vh;
+      e.rect[2] = float(e.out_w) * 2.0f / vw;
+      e.rect[3] = float(e.out_h) * 2.0f / vh;
+      union {
+        BilinearConstants bilinear;
+#if defined(REX_HAS_FIDELITYFX_SDK)
+        CasSharpenConstants cas_sharpen;
+        CasResampleConstants cas_resample;
+        FsrEasuConstants fsr_easu;
+        FsrRcasConstants fsr_rcas;
+#endif
+      } c;
+      switch (GetGuestOutputPaintRootSignatureIndex(flow.effects[i])) {
+        case kGuestOutputPaintRootSignatureIndexBilinear:
+          c.bilinear.Initialize(flow, i);
+          e.constants_size = sizeof(c.bilinear);
+          break;
+#if defined(REX_HAS_FIDELITYFX_SDK)
+        case kGuestOutputPaintRootSignatureIndexCasSharpen:
+          c.cas_sharpen.Initialize(flow, i, guest_output_paint_config);
+          e.constants_size = sizeof(c.cas_sharpen);
+          break;
+        case kGuestOutputPaintRootSignatureIndexCasResample:
+          c.cas_resample.Initialize(flow, i, guest_output_paint_config);
+          e.constants_size = sizeof(c.cas_resample);
+          break;
+        case kGuestOutputPaintRootSignatureIndexFsrEasu:
+          c.fsr_easu.Initialize(flow, i);
+          e.constants_size = sizeof(c.fsr_easu);
+          break;
+        case kGuestOutputPaintRootSignatureIndexFsrRcas:
+          c.fsr_rcas.Initialize(flow, i, guest_output_paint_config);
+          e.constants_size = sizeof(c.fsr_rcas);
+          break;
+#endif
+        default:
+          e.constants_size = 0;
+          break;
+      }
+      std::memcpy(e.constants, &c, std::min<size_t>(e.constants_size, sizeof(e.constants)));
+    }
+    if (frame.effect_count) {
+      frame.clear_count = uint32_t(flow.letterbox_clear_rectangle_count);
+      for (uint32_t i = 0; i < frame.clear_count; ++i) {
+        const GuestOutputPaintFlow::ClearRectangle& r = flow.letterbox_clear_rectangles[i];
+        frame.clears[i][0] = r.x;
+        frame.clears[i][1] = r.y;
+        frame.clears[i][2] = r.width;
+        frame.clears[i][3] = r.height;
+      }
+    }
+    if (execute_ui_drawers) {
+      Ac6RecordUIDrawContext ui_draw_context(*this, frame.width, frame.height, frame);
+      ExecuteUIDrawersFromUIThread(ui_draw_context);
+    }
+    ID3D12Fence* compose_fence = nullptr;
+    uint64_t compose_value = 0;
+    if (ac6::vk::compose::Paint(frame, &compose_fence, &compose_value)) {
+      command_list->Close();  // abierta por el Reset de arriba; no se ejecuta
+      provider_.GetDirectQueue()->Wait(compose_fence, compose_value);
+      return PresentPainted();
+    }
+    // Si falla, sigue el camino D3D12 (la imagen del buzón de este cuadro no se escribió: un cuadro viejo).
   }
 
   if (guest_output_resource) {
@@ -1304,6 +1421,11 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
   // presentation model used in Direct3D 12).
   // AC6Recomp: present_sync elige el modo (por defecto, el comportamiento de
   // siempre: inmediato).
+  return PresentPainted();
+}
+
+// AC6Recomp: presentación del búfer trasero ya pintado (por D3D12 o, en E1, por plume).
+Presenter::PaintResult D3D12Presenter::PresentPainted() {
   UINT present_interval = 0;
   UINT present_flags = DXGI_PRESENT_RESTART;
   bool present_tear = paint_context_.SwapChainAllowsTearing();

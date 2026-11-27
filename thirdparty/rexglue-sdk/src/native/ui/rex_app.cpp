@@ -39,6 +39,9 @@
 
 #include <rex/filesystem/devices/disc_image_device.h>
 #include <rex/system/util/xex2_info.h>
+#if REX_HAS_D3D12
+#include <native/ui/ac6_vk_compose.h>
+#endif
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -685,6 +688,10 @@ bool ReXApp::OnInitialize() {
     auto* provider = graphics_system->provider();
     if (provider) {
       immediate_drawer_ = provider->CreateImmediateDrawer();
+#if REX_HAS_D3D12
+      // AC6Recomp, E1.3: las texturas de la interfaz también para la composición Vulkan.
+      immediate_drawer_ = ac6::vk::compose::WrapImmediateDrawer(std::move(immediate_drawer_));
+#endif
       if (immediate_drawer_) {
         immediate_drawer_->SetPresenter(presenter);
         imgui_drawer_ = std::make_unique<rex::ui::ImGuiDrawer>(
