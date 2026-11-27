@@ -3818,7 +3818,7 @@ void RecordDraw(Renderer& r, const Cmd& c) {
       }
     }
   }
-  if (r.ids.draw && depth && target.width == uint32_t(std::lround(1280 * scale)) && r.ids.draws < 1024 &&
+  if (r.ids.draw && depth && target.width == uint32_t(std::lround(1280 * scale)) && r.ids.draws < 2048 &&
       PrepareIds(r) && target.height >= r.ids.h) {
     uint64_t kw[24];
     std::copy(std::begin(key_words), std::end(key_words), kw);
@@ -3834,7 +3834,7 @@ void RecordDraw(Renderer& r, const Cmd& c) {
       r.ids.used = true;
       // Las piezas con la misma matriz comparten número.
       auto& number = r.ids.numbers[XXH3_64bits(r.ids.draw_matrix.data(), sizeof(r.ids.draw_matrix))];
-      if (!number && r.fsr.objects.size() < 255) {
+      if (!number && r.fsr.objects.size() < 1023) {  // kMaxObjects de ac6_fsr.cpp
         r.fsr.objects.emplace_back(r.ids.draw_key, r.ids.draw_matrix);
         number = uint32_t(r.fsr.objects.size());
       }
