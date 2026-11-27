@@ -73,6 +73,13 @@ struct Source {
   uint64_t generation = 0;  // cambia si la imagen se recrea
   uint64_t semaphore = 0;   // VkSemaphore (de línea de tiempo, compartido con D3D12)
   uint64_t value = 0;
+  // E2: imágenes de FSR del mismo cuadro (nullptr si ese cuadro no las tiene).
+  plume::RenderTexture* depth = nullptr;   // R32_FLOAT, fsr_width x fsr_height
+  plume::RenderTexture* prehud = nullptr;  // escena sin interfaz (8 o 10 bits)
+  plume::RenderTexture* hud = nullptr;     // interfaz R8G8B8A8, hud_width x hud_height
+  plume::RenderTexture* ids = nullptr;     // R32G32_FLOAT
+  uint32_t fsr_width = 0, fsr_height = 0, hud_width = 0, hud_height = 0;
+  bool prehud_ten_bits = false;
 };
 std::unique_lock<std::mutex> LockImages();
 uint64_t CompletedValue();  // diagnóstico: valor completado de la barrera compartida

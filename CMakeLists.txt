@@ -70,6 +70,7 @@ set(AC6RECOMP_SOURCES
     src/vk/ac6_vk.cpp
     src/vk/ac6_vk_base.cpp
     src/vk/ac6_vk_compose.cpp
+    src/vk/ac6_vk_dlss_xess.cpp
     src/vk/ac6_vk_debug.cpp
     src/vk/ac6_vk_present.cpp
     src/vk/ac6_vk_remaster.cpp
@@ -142,8 +143,31 @@ if(TARGET amd_fidelityfx_dx12)
                 "$<TARGET_FILE:amd_fidelityfx_dx12>" "$<TARGET_FILE_DIR:ac6recomp>")
 endif()
 
+# E2/E3: FSR 3.1 y su generación de cuadros con backend Vulkan en la composición propia. Cabeceras del SDK 2.4 de
+# AMD (cargador amd_fidelityfx_loader_vk.dll, FSR 3.1.6); la DLL 3.1.4 queda de reserva. Se cargan al usarlas.
+target_include_directories(ac6recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ffx-sdk-2.4/Kits/FidelityFX")
+if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/fidelityfx-sdk/PrebuiltSignedDLL/amd_fidelityfx_vk.dll")
+    add_custom_command(TARGET ac6recomp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/fidelityfx-sdk/PrebuiltSignedDLL/amd_fidelityfx_vk.dll"
+                "$<TARGET_FILE_DIR:ac6recomp>")
+endif()
+
+# E4: DLSS (NGX, API Vulkan) y XeSS (API Vulkan de libxess.dll) en la composición Vulkan, si están sus SDK.
+if(AC6_UPSCALER_SDK_DIR AND EXISTS "${AC6_UPSCALER_SDK_DIR}/DLSS/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
+    target_include_directories(ac6recomp PRIVATE "${AC6_UPSCALER_SDK_DIR}/DLSS/include")
+    target_link_libraries(ac6recomp PRIVATE "${AC6_UPSCALER_SDK_DIR}/DLSS/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
+    target_compile_definitions(ac6recomp PRIVATE AC6_VK_DLSS=1)
+endif()
+if(AC6_UPSCALER_SDK_DIR AND EXISTS "${AC6_UPSCALER_SDK_DIR}/XeSS/inc/xess/xess_vk.h")
+    target_include_directories(ac6recomp PRIVATE "${AC6_UPSCALER_SDK_DIR}/XeSS/inc")
+    target_compile_definitions(ac6recomp PRIVATE AC6_VK_XESS=1)
+endif()
+
 foreach(dll "DLSS/lib/Windows_x86_64/rel/nvngx_dlss.dll" "XeSS/bin/libxess.dll"
-        "FSR/amd_fidelityfx_loader_dx12.dll" "FSR/amd_fidelityfx_upscaler_dx12.dll")
+        "FSR/amd_fidelityfx_loader_dx12.dll" "FSR/amd_fidelityfx_upscaler_dx12.dll"
+        "FSR/amd_fidelityfx_loader_vk.dll" "FSR/amd_fidelityfx_upscaler_vk.dll"
+        "FSR/amd_fidelityfx_framegeneration_vk.dll")
     if(AC6_UPSCALER_SDK_DIR AND EXISTS "${AC6_UPSCALER_SDK_DIR}/${dll}")
         add_custom_command(TARGET ac6recomp POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

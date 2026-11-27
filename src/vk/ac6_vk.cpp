@@ -14,6 +14,7 @@
 #include <functional>
 #include "ac6_vk.h"
 #include "ac6_vk_debug.h"
+#include "ac6_vk_dlss_xess.h"
 #include "ac6_vk_present.h"
 #include <native/ui/ac6_vk_compose.h>
 #include "ac6_vk_remaster.h"
@@ -2077,7 +2078,7 @@ bool PrepareGammaPass(Renderer& r) {
 
 // Aplica la gamma del juego a la imagen que se va a presentar. nullptr: no se aplica (D3D12 lo hará).
 plume::RenderTexture* ApplyGamma(Renderer& r, Renderer::Resolved& src) {
-  if (!REXCVAR_GET(ac6_vk_gamma) || rex::graphics::ac6fsr::Active() || REXCVAR_GET(present_effect) == "nis")
+  if (!REXCVAR_GET(ac6_vk_gamma) || rex::graphics::ac6fsr::Active())
     return nullptr;
   if (!src.descriptor || !src.texture || !PrepareGammaPass(r)) return nullptr;
   auto& g = r.gamma;
@@ -5594,8 +5595,12 @@ std::unique_ptr<Renderer> CreateRenderer() {
   auto r = std::make_unique<Renderer>();
   r->owner.fill(~0u);
   debug::Configure();  // validación y RenderDoc: antes de crear la instancia
+  upscalers::PrepareInstance();  // E4: extensiones de DLSS/XeSS (solo si se eligió uno)
   r->iface = plume::CreateVulkanInterface();
-  if (r->iface) r->device = r->iface->createDevice();
+  if (r->iface) {
+    upscalers::PrepareDevice(r->iface.get());
+    r->device = r->iface->createDevice();
+  }
   if (r->device) {
     r->queue = r->device->createCommandQueue(plume::RenderCommandListType::DIRECT);
     r->gpu_upload = REXCVAR_GET(ac6_vk_vram_vertices) && plume::ac6HasResizableBar(r->device.get());

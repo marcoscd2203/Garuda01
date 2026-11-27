@@ -312,7 +312,22 @@ bool FindSource(uint64_t token, Source& out) {
     out.generation = s.generation;
     out.semaphore = uint64_t(g_semaphore);
     out.value = p.value;
-    return p.image == int32_t(&s - g_images);  // la ranura aún es de este cuadro
+    const int32_t i = int32_t(&s - g_images);
+    if (p.image != i) return false;  // la ranura ya es de otro cuadro
+    if (p.fsr.depth && g_depth[i].texture) out.depth = g_depth[i].texture.get();
+    if (p.fsr.prehud && g_prehud[i].texture) {
+      out.prehud = g_prehud[i].texture.get();
+      out.fsr_width = g_prehud[i].width;
+      out.fsr_height = g_prehud[i].height;
+      out.prehud_ten_bits = g_prehud[i].kind == 1;
+    }
+    if (p.fsr.hud && g_hud[i].texture) {
+      out.hud = g_hud[i].texture.get();
+      out.hud_width = g_hud[i].width;
+      out.hud_height = g_hud[i].height;
+    }
+    if (p.fsr.ids && g_ids[i].texture) out.ids = g_ids[i].texture.get();
+    return true;
   }
   return false;
 }

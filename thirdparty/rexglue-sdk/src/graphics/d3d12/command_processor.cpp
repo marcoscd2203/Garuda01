@@ -56,6 +56,7 @@
 
 REXCVAR_DEFINE_BOOL(d3d12_bindless, true, "GPU/D3D12", "Use bindless resources where available")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DECLARE(bool, ac6_fsr3_log);
 REXCVAR_DEFINE_BOOL(ac6_gamma_test_ramp, false, "AC6/Testing",
                     "E1.1 (pruebas): sustituye la rampa de gamma del juego por una sintética, con una curva "
                     "distinta por canal, para comparar la gamma de Vulkan con la de D3D12");
@@ -2650,8 +2651,53 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   // AC6Recomp (FSR 3.1): con el reescalado temporal, la salida al presentador ya va a
   // resolución de pantalla.
   uint32_t ac6_fsr_width = 0, ac6_fsr_height = 0;
-  const bool ac6_fsr = ac6fsr::PlanOutput(guest_output_width, guest_output_height,
+  bool ac6_fsr = ac6fsr::PlanOutput(guest_output_width, guest_output_height,
                                           ac6_fsr_width, ac6_fsr_height);
+  // E2: el reescalado (FSR 3.1, DLSS, XeSS o NIS) en la composición Vulkan; D3D12 no hace trabajo de GPU.
+  bool ac6_e2 = false;
+  bool ac6_e2_generate = false;  // E3: la composición genera además un cuadro intermedio
+  {
+    namespace cv = ac6::vk::compose;
+    const uint32_t mode = ac6fsr::VulkanMode();
+    if (ac6_fsr && ac6_own && ac6_token && mode != cv::kNone && cv::Ready() && cv::TemporalAvailable(mode) &&
+        !rex::ui::ac6_tap::enabled.load(std::memory_order_relaxed)) {
+      // NIS va tras la gamma (como en D3D12); los temporales, con la escena sin interfaz si la hay (vuelo) o con la
+      // imagen del cuadro (menús).
+      ac6_e2 = mode == cv::kNis ? ac6_gamma_done : true;
+    } else if (ac6_fsr && mode != cv::kNone && mode != cv::kNis && cv::Expected() && cv::TemporalAvailable(mode)) {
+      // La composición Vulkan aún no está lista (primeros cuadros): sin reescalador temporal en vez de crear también
+      // el contexto D3D12 (1-2 s y su memoria). Si en ~10 s no llega, se usa D3D12.
+      static uint32_t s_waited = 0;
+      if (s_waited < 600) {
+        ++s_waited;
+        ac6_fsr = false;
+      }
+    }
+    {
+      // Diagnóstico (ac6_fsr3_log): por qué un cuadro no va por E2 (solo cuando cambia).
+      static uint32_t last_reason = ~0u;
+      const uint32_t reason = !ac6_fsr ? 1 : !ac6_own ? 2 : !ac6_token ? 3 : mode == cv::kNone ? 4 : !cv::Ready() ? 5
+                              : !cv::TemporalAvailable(mode) ? 6
+                              : rex::ui::ac6_tap::enabled.load(std::memory_order_relaxed) ? 8
+                              : !ac6_e2 ? 9 : 0;
+      if (reason != last_reason && REXCVAR_GET(ac6_fsr3_log)) {
+        last_reason = reason;
+        REXLOG_WARN("AC6 reescalado Vulkan: {} (motivo {}; escena {} interfaz {} profundidad {})",
+                    reason ? "por D3D12" : "en Vulkan", reason, ac6_fsr_frame.prehud != nullptr,
+                    ac6_fsr_frame.hud != nullptr, ac6_fsr_frame.depth != nullptr);
+      }
+    }
+    if (ac6_e2) {
+      cv::TemporalPlan plan;
+      ac6_e2 = ac6fsr::PlanVulkan(guest_output_width, guest_output_height, ac6_fsr_width, ac6_fsr_height,
+                                  ac6_fsr_frame.depth != nullptr, ac6_fsr_frame.ids != nullptr, ac6_ten_bits, plan);
+      if (ac6_e2) {
+        // Como en D3D12, el intermedio solo se entrega si FSR no se reinicia (cámara continua).
+        ac6_e2_generate = plan.generate && !plan.reset;
+        cv::SetTemporalPlan(ac6_token, std::move(plan));
+      }
+    }
+  }
 
   // Generación de cuadros: se entrega primero el intermedio y medio intervalo después, el real.
   ID3D12Resource* ac6_real = nullptr;  // el real, cuando el que se entrega es el intermedio
@@ -2663,8 +2709,19 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
       [this, &swap_texture_srv_desc, frontbuffer_format, swap_texture_resource,
        using_native_swap_texture, guest_output_width, guest_output_height, ac6_fsr,
        ac6_fsr_width, ac6_fsr_height, &ac6_real, &ac6_second,
-       frontbuffer_ptr, ac6_gamma_done, ac6_e1, ac6_token,
+       frontbuffer_ptr, ac6_gamma_done, ac6_e1, ac6_e2, ac6_e2_generate, ac6_token,
        ac6_ten_bits](ui::Presenter::GuestOutputRefreshContext& context) -> bool {
+        if (ac6_e2) {
+          // E2: la composición Vulkan reescala este cuadro; la imagen del buzón no se escribe. E3: primero el
+          // intermedio (bit alto del token) y, medio intervalo después, el real.
+          context.SetIs8bpc(!ac6_ten_bits);
+          const bool generated = ac6_e2_generate && !ac6_second;
+          if (generated)
+            rex::graphics::ac6reflex::present_id.fetch_sub(rex::graphics::ac6reflex::kIdsPerFrame / 2);
+          ui::Presenter::Ac6SetRefreshVulkanToken(generated ? ac6_token | ac6::vk::compose::kGeneratedFrameBit
+                                                            : ac6_token);
+          return true;
+        }
         const ui::d3d12::D3D12Provider& provider = GetD3D12Provider();
         ID3D12Device* device = provider.GetDevice();
 
@@ -2699,7 +2756,7 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
         }
         bool use_fxaa = swap_post_effect == SwapPostEffect::kFxaa ||
                         swap_post_effect == SwapPostEffect::kFxaaExtreme;
-        if (ac6_e1 && !use_fxaa && !ac6_composed) {
+        if (ac6_e1 && !use_fxaa && !ac6_composed && !ac6_fsr) {
           // E1: el presentador compone la imagen Vulkan de este cuadro; la del buzón no se escribe.
           context.SetIs8bpc(!ac6_ten_bits);
           ui::Presenter::Ac6SetRefreshVulkanToken(ac6_token);
@@ -3073,8 +3130,9 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   const uint64_t ac6_frame_number = rex::graphics::ac6reflex::swap_frame.fetch_add(1);
   rex::graphics::ac6reflex::present_id.store(rex::graphics::ac6reflex::RealId(ac6_frame_number));
   refreshed = ac6_refresh();
-  rex::graphics::ac6reflex::frame_generation.store(ac6_real != nullptr, std::memory_order_relaxed);
-  if (refreshed && ac6_real) {
+  const bool ac6_two_frames = ac6_real != nullptr || ac6_e2_generate;
+  rex::graphics::ac6reflex::frame_generation.store(ac6_two_frames, std::memory_order_relaxed);
+  if (refreshed && ac6_two_frames) {
     using Clock = std::chrono::steady_clock;
     static Clock::time_point s_last{};
     static double s_interval = 16.67;
@@ -3102,7 +3160,7 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
 
   ac6fsr::EndFrame();
 
-  if (refreshed && !ac6_real) {
+  if (refreshed && !ac6_two_frames) {
     // A guest frame was actually delivered to the presenter - feed the
     // delivery-paced present pacing (see GraphicsSystem::NotifyGuestPresent).
     GraphicsSystem::NotifyGuestPresent();

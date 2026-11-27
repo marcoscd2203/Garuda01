@@ -55,6 +55,16 @@ namespace plume {
     struct VulkanPool;
     struct VulkanQueue;
 
+    // AC6Recomp: extensiones opcionales que pide la aplicación (DLSS, XeSS); rellenar antes de crear la interfaz
+    // (instancia) y el dispositivo. Se activan las que existan.
+    extern std::vector<std::string> ac6ExtraInstanceExtensions;
+    extern std::vector<std::string> ac6ExtraDeviceExtensions;
+    // AC6Recomp: si no es nulo, recibe la cadena pNext de características que plume pasa a vkCreateDevice y devuelve
+    // la nueva cabeza (XeSS pide características propias).
+    extern void *(*ac6MergeDeviceFeatures)(void *chain);
+    // AC6Recomp: versión de Vulkan de la instancia (1.2; XeSS pide 1.3).
+    extern uint32_t ac6InstanceApiVersion;
+
     struct VulkanBuffer : RenderBuffer {
         VkBuffer vk = VK_NULL_HANDLE;
         VulkanDevice *device = nullptr;

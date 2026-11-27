@@ -19,6 +19,7 @@
 #include <vector>
 
 #include <rex/ui/d3d12/d3d12_api.h>
+#include <native/ui/ac6_vk_compose.h>
 
 namespace rex::graphics {
 class Shader;
@@ -75,6 +76,15 @@ void CaptureDepth(D3D12CommandProcessor& cp, D3D12_CPU_DESCRIPTOR_HANDLE rt_srv,
 void CaptureColor(D3D12CommandProcessor& cp, ID3D12Resource* rt, uint32_t dest_base,
                   uint32_t width, uint32_t height);
 
+// E2: plan del cuadro para el reescalado en Vulkan (composición propia, sin trabajo de GPU en D3D12). Usa el
+// cuadro de SetExternalFrame. have_depth/have_ids: el renderer dio profundidad y números de objeto. pwl: gamma
+// de 10 bits. false: el modo elegido no se hace en Vulkan.
+bool PlanVulkan(uint32_t render_width, uint32_t render_height, uint32_t output_width, uint32_t output_height,
+                bool have_depth, bool have_ids, bool pwl, ::ac6::vk::compose::TemporalPlan& out);
+// Modo elegido como ::ac6::vk::compose::TemporalMode (kNone si no hay reescalador).
+uint32_t VulkanMode();
+// La generación de cuadros está pedida (E3: aún solo en D3D12).
+bool FrameGenerationWanted();
 // Decide el tamaño de salida (pantalla) para este swap. false = sin FSR 3.1.
 bool PlanOutput(uint32_t render_width, uint32_t render_height, uint32_t& output_width,
                 uint32_t& output_height);

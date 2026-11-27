@@ -81,6 +81,16 @@ namespace plume {
 #   endif
     };
     
+    // AC6Recomp: extensiones opcionales que pide la aplicación (DLSS y XeSS en Vulkan); se activan si existen.
+    std::vector<std::string> ac6ExtraInstanceExtensions;
+    std::vector<std::string> ac6ExtraDeviceExtensions;
+    void *(*ac6MergeDeviceFeatures)(void *chain) = nullptr;
+    uint32_t ac6InstanceApiVersion = VK_API_VERSION_1_2;
+
+    static bool ac6IsExtra(const std::vector<std::string> &list, const std::string &name) {
+        return std::find(list.begin(), list.end(), name) != list.end();
+    }
+
     static const std::unordered_set<std::string> RequiredDeviceExtensions = {
         VK_KHR_SWAPCHAIN_EXTENSION_NAME,
     };
@@ -3928,6 +3938,9 @@ namespace plume {
             if (OptionalDeviceExtensions.find(extensionName) != OptionalDeviceExtensions.end()) {
                 supportedOptionalExtensions.insert(extensionName);
             }
+            else if (ac6IsExtra(ac6ExtraDeviceExtensions, extensionName)) {
+                supportedOptionalExtensions.insert(extensionName);
+            }
 #       if DLSS_ENABLED
             else if (dlssExtensions.find(extensionName) != dlssExtensions.end()) {
                 supportedOptionalExtensions.insert(extensionName);
@@ -4161,6 +4174,10 @@ namespace plume {
 
         VkDeviceCreateInfo createInfo = {};
         createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+        if (ac6MergeDeviceFeatures != nullptr) {
+            createDeviceChain = ac6MergeDeviceFeatures(createDeviceChain);
+        }
+
         createInfo.pNext = createDeviceChain;
         createInfo.pQueueCreateInfos = queueCreateInfos.data();
         createInfo.queueCreateInfoCount = uint32_t(queueCreateInfos.size());
@@ -4595,7 +4612,7 @@ namespace plume {
         appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
         appInfo.pEngineName = "plume";
         appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-        appInfo.apiVersion = VK_API_VERSION_1_2;
+        appInfo.apiVersion = ac6InstanceApiVersion;  // AC6Recomp: 1.2, o 1.3 si XeSS lo pide
 
         VkInstanceCreateInfo createInfo = {};
         createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -4654,6 +4671,9 @@ namespace plume {
             missingRequiredExtensions.erase(extensionName);
 
             if (OptionalInstanceExtensions.find(extensionName) != OptionalInstanceExtensions.end()) {
+                supportedOptionalExtensions.insert(extensionName);
+            }
+            else if (ac6IsExtra(ac6ExtraInstanceExtensions, extensionName)) {
                 supportedOptionalExtensions.insert(extensionName);
             }
 #       if DLSS_ENABLED

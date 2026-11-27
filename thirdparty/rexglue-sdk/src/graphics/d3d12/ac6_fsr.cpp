@@ -1096,9 +1096,7 @@ const std::array<float, 16>* PreviousMatrix(uint64_t key, const std::array<float
 // max_disp: desplazamiento propio máximo (NDC) para aceptar la pareja del cuadro anterior. En vuelo 0,5
 // evita emparejar mal copias de la misma malla; en cinemática la cámara sigue a aviones que respecto al
 // fondo se desplazan mucho más, y si se descartan reciben el vector del fondo (fantasmas).
-uint32_t UpdateObjects(const Mat4& r, bool have_r, double max_disp, D3D12_GPU_VIRTUAL_ADDRESS& address) {
-  const uint64_t offset = (g.frame % kMatrixFrames) * uint64_t(kMaxObjects + 1) * 64;
-  address = g.matrices->GetGPUVirtualAddress() + offset;
+uint32_t UpdateObjects(const Mat4& r, bool have_r, double max_disp, float* out) {
   if (!have_r || !REXCVAR_GET(ac6_fsr_objects)) {
     std::lock_guard lock(g_dynamic_mutex);
     g_dynamic.reset();
@@ -1131,7 +1129,6 @@ uint32_t UpdateObjects(const Mat4& r, bool have_r, double max_disp, D3D12_GPU_VI
     g_dynamic = std::move(keys);
   }
   const uint32_t count = std::min<uint32_t>(uint32_t(g_objects.size()), kMaxObjects);
-  auto* out = reinterpret_cast<float*>(g.matrices_map + offset);
   for (uint32_t i = 0; i < count; ++i) {
     Mat4 o = r, inv;
     double disp = 0.0;
@@ -1141,6 +1138,79 @@ uint32_t UpdateObjects(const Mat4& r, bool have_r, double max_disp, D3D12_GPU_VI
     for (int k = 0; k < 16; ++k) out[i * 16 + k] = float(o.m[k / 4][k % 4]);
   }
   return count;
+}
+
+// Cámara y reinicio del cuadro (común a D3D12 y Vulkan).
+struct CameraPlan {
+  Mat4 r;
+  bool have_r = false, cinematic = false, reset = false;
+  double fov = 0.0;
+  uint32_t candidates = 0, inliers = 0;
+};
+
+// Ruta del último cuadro reescalado (0 D3D12, 1 Vulkan): cada una lleva su propio historial, así que al cambiar
+// (p. ej. al pausar, sin escena aparte) se reinicia.
+int g_last_path = -1;
+
+CameraPlan PlanCamera(int path) {
+  CameraPlan p;
+  const bool switched = g_last_path != path;
+  g_last_path = path;
+  p.r = Identity();
+  p.have_r = ComputeReprojection(p.r, p.candidates, p.inliers, p.fov);
+  p.reset = g.reset_next || switched;
+  // Cinemáticas: la cámara suele ir cerca de los aviones, sin draws lejanos que sirvan de referencia.
+  p.cinematic = REXCVAR_GET(ac6_fsr_cinematics) && ::ac6::CinematicPlaying();
+  static bool prev_cinematic = false;
+  if (p.cinematic != prev_cinematic) p.reset = true;  // entra o sale de la cinemática
+  prev_cinematic = p.cinematic;
+  // Corte de escena: había referencias de cámara y ya no se repite ninguna.
+  static uint32_t prev_candidates = 0;
+  if (!p.candidates && prev_candidates >= 4) p.reset = true;
+  // En cinemática, referencias que no se ponen de acuerdo = cambio de plano.
+  if (p.cinematic && !p.have_r && p.candidates > 2) p.reset = true;
+  prev_candidates = p.candidates;
+  if (p.have_r) {
+    double x, y;
+    if (!Reproject(p.r, 0.0, 0.0, 0.002, x, y) || std::abs(x) > 0.75 || std::abs(y) > 0.75) {
+      p.reset = true;  // corte de cámara
+    }
+  } else {
+    p.r = Identity();
+  }
+  return p;
+}
+
+// Constantes de ac6_fsr_motion (las mismas en D3D12 y en Vulkan).
+void MotionConstants(uint32_t* c, const CameraPlan& p, float jx, float jy, uint32_t rw, uint32_t rh,
+                     bool have_depth, bool hud_mask, uint32_t objects) {
+  float* cf = reinterpret_cast<float*>(c);
+  for (int i = 0; i < 4; ++i) {
+    for (int k = 0; k < 4; ++k) cf[i * 4 + k] = float(p.r.m[i][k]);
+  }
+  cf[16] = 2.0f * jx / float(rw);
+  cf[17] = -2.0f * jy / float(rh);
+  cf[18] = 1.0f / float(rw);
+  cf[19] = 1.0f / float(rh);
+  c[20] = rw;
+  c[21] = rh;
+  // Profundidad invertida e infinita: d ≈ 1 / distancia.
+  cf[22] = float(1.0 / std::max(1.0, double(REXCVAR_GET(ac6_fsr3_near_static))));
+  // En cinemática no hay avión propio pegado a la cámara: todo se reproyecta.
+  if (p.cinematic) cf[22] = 1.0e30f;
+  if (!have_depth) cf[22] = -1.0f;  // sin profundidad: todos los vectores a cero
+  c[23] = hud_mask ? 1u : 0u;
+  c[24] = objects;
+}
+
+float FrameDeltaMs() {
+  float dt_ms = 16.67f;
+  if (g_state.last_frame.time_since_epoch().count()) {
+    dt_ms = std::clamp(
+        std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - g_state.last_frame).count(),
+        1.0f, 100.0f);
+  }
+  return dt_ms;
 }
 
 }  // namespace
@@ -1171,30 +1241,12 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
   if (temporal == Temporal::kUnset) return false;
 
   // Reproyección de cámara.
-  Mat4 r = Identity();
-  uint32_t candidates = 0, inliers = 0;
-  double fov_y = 0.0;
-  bool have_r = ComputeReprojection(r, candidates, inliers, fov_y);
-  bool reset = g.reset_next;
-  // Cinemáticas: la cámara suele ir cerca de los aviones, sin draws lejanos que sirvan de referencia.
-  const bool cinematic = REXCVAR_GET(ac6_fsr_cinematics) && ::ac6::CinematicPlaying();
-  static bool prev_cinematic = false;
-  if (cinematic != prev_cinematic) reset = true;  // entra o sale de la cinemática
-  prev_cinematic = cinematic;
-  // Corte de escena: había referencias de cámara y ya no se repite ninguna.
-  static uint32_t prev_candidates = 0;
-  if (!candidates && prev_candidates >= 4) reset = true;
-  // En cinemática, referencias que no se ponen de acuerdo = cambio de plano.
-  if (cinematic && !have_r && candidates > 2) reset = true;
-  prev_candidates = candidates;
-  if (have_r) {
-    double x, y;
-    if (!Reproject(r, 0.0, 0.0, 0.002, x, y) || std::abs(x) > 0.75 || std::abs(y) > 0.75) {
-      reset = true;  // corte de cámara
-    }
-  } else {
-    r = Identity();
-  }
+  const CameraPlan plan = PlanCamera(0);
+  const Mat4& r = plan.r;
+  const bool have_r = plan.have_r, cinematic = plan.cinematic;
+  const uint32_t candidates = plan.candidates, inliers = plan.inliers;
+  const double fov_y = plan.fov;
+  bool reset = plan.reset;
   auto fits = [&](ID3D12Resource* t) {
     if (!t) return false;
     const D3D12_RESOURCE_DESC td = t->GetDesc();
@@ -1218,10 +1270,12 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
     prehud = fits(g_ext.prehud) ? 0 : -1;
     if (prehud >= 0) prehud_texture = g_ext.prehud;
   }
-  D3D12_GPU_VIRTUAL_ADDRESS matrices = 0;
+  const uint64_t matrices_offset = (g.frame % kMatrixFrames) * uint64_t(kMaxObjects + 1) * 64;
+  const D3D12_GPU_VIRTUAL_ADDRESS matrices = g.matrices->GetGPUVirtualAddress() + matrices_offset;
   // Sin referencia de cámara en cinemática se toma la cámara quieta: todo lo que se mueve en pantalla
   // pasa a ser objeto con su propia matriz (inv(M_actual)·M_anterior es exacto por draw).
-  const uint32_t objects_count = UpdateObjects(r, have_r || cinematic, cinematic ? 2.0 : 0.5, matrices);
+  const uint32_t objects_count = UpdateObjects(r, have_r || cinematic, cinematic ? 2.0 : 0.5,
+                                               reinterpret_cast<float*>(g.matrices_map + matrices_offset));
   static uint32_t log_cinematic = 0;
   if (cinematic) ++log_cinematic;
   ID3D12Resource* ids = objects_count && g_ext.valid && have_depth && fits(g_ext.ids) ? g_ext.ids : nullptr;
@@ -1259,23 +1313,9 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
     rex::graphics::ac6fsr::GetJitter(jx, jy);
   }
   uint32_t c[kConstantDwords] = {};
-  float* cf = reinterpret_cast<float*>(c);
-  for (int i = 0; i < 4; ++i) {
-    for (int k = 0; k < 4; ++k) cf[i * 4 + k] = float(r.m[i][k]);
-  }
-  cf[16] = 2.0f * jx / float(render_width);
-  cf[17] = -2.0f * jy / float(render_height);
-  cf[18] = 1.0f / float(render_width);
-  cf[19] = 1.0f / float(render_height);
-  c[20] = render_width;
-  c[21] = render_height;
-  // Profundidad invertida e infinita: d ≈ 1 / distancia.
-  cf[22] = float(1.0 / std::max(1.0, double(REXCVAR_GET(ac6_fsr3_near_static))));
-  // En cinemática no hay avión propio pegado a la cámara: todo se reproyecta.
-  if (cinematic) cf[22] = 1.0e30f;
-  if (!have_depth) cf[22] = -1.0f;  // sin profundidad: todos los vectores a cero
-  c[23] = prehud >= 0 && !scene ? 1u : 0u;  // con la escena aparte no hay interfaz que enmascarar
-  c[24] = ids ? objects_count : 0u;
+  // Con la escena aparte no hay interfaz que enmascarar.
+  MotionConstants(c, plan, jx, jy, render_width, render_height, have_depth, prehud >= 0 && !scene,
+                  ids ? objects_count : 0u);
   DeferredCommandList& cl = cp.GetDeferredCommandList();
   cp.SetExternalPipeline(g.pso_motion.Get());
   cl.D3DSetComputeRootSignature(g.root.Get());
@@ -1296,12 +1336,7 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
 
   // FSR 3.1.
   auto now = std::chrono::steady_clock::now();
-  float dt_ms = 16.67f;
-  if (g_state.last_frame.time_since_epoch().count()) {
-    dt_ms = std::clamp(
-        std::chrono::duration<float, std::milli>(now - g_state.last_frame).count(), 1.0f,
-        100.0f);
-  }
+  const float dt_ms = FrameDeltaMs();
 #if defined(REX_AC6_DLSS)
   if (temporal == Temporal::kDlss) {
     NVSDK_NGX_D3D12_DLSS_Eval_Params& e = g_dlss.eval;
@@ -1412,6 +1447,83 @@ bool Dispatch(D3D12CommandProcessor& cp, ID3D12Resource* swap_texture,
 #else
   return false;
 #endif
+}
+
+uint32_t VulkanMode() {
+  using M = rex::graphics::ac6fsr::Mode;
+  switch (rex::graphics::ac6fsr::Selected()) {
+    case M::kFsr3: return ::ac6::vk::compose::kFsr3;
+    case M::kDlss: return ::ac6::vk::compose::kDlss;
+    case M::kXess: return ::ac6::vk::compose::kXess;
+    case M::kNis: return ::ac6::vk::compose::kNis;
+    default: return ::ac6::vk::compose::kNone;
+  }
+}
+
+bool FrameGenerationWanted() { return REXCVAR_GET(ac6_frame_generation); }
+
+namespace {
+bool DisplayFitsGeneration();
+}  // namespace
+
+bool PlanVulkan(uint32_t render_width, uint32_t render_height, uint32_t output_width, uint32_t output_height,
+                bool have_depth, bool have_ids, bool pwl, ::ac6::vk::compose::TemporalPlan& out) {
+  out = {};
+  out.mode = VulkanMode();
+  out.rw = render_width;
+  out.rh = render_height;
+  out.ow = output_width;
+  out.oh = output_height;
+  out.pwl = pwl;
+  out.dt = FrameDeltaMs();
+  if (out.mode == ::ac6::vk::compose::kNis) {
+    out.sharpness = float(std::clamp(double(REXCVAR_GET(ac6_nis_sharpness)), 0.0, 1.0));
+    return true;
+  }
+  if (out.mode == ::ac6::vk::compose::kNone) return false;
+  // Sin datos del renderer (g_ext): sin profundidad, sin jitter y con reinicio en cada cuadro, como en los menús.
+  if (!g_ext.valid) have_depth = have_ids = false;
+  const CameraPlan plan = PlanCamera(1);
+  bool reset = plan.reset || !have_depth;
+  out.matrices.resize(size_t(kMaxObjects) * 16);
+  const uint32_t objects = UpdateObjects(plan.r, plan.have_r || plan.cinematic, plan.cinematic ? 2.0 : 0.5,
+                                         out.matrices.data());
+  out.matrices.resize(size_t(objects) * 16);
+  out.jx = g_ext.valid ? g_ext.jitter_x : 0.0f;
+  out.jy = g_ext.valid ? g_ext.jitter_y : 0.0f;
+  MotionConstants(out.constants, plan, out.jx, out.jy, render_width, render_height, have_depth, false,
+                  have_ids && have_depth ? objects : 0u);
+  out.fov = plan.fov > 0.05 && plan.fov < 3.0 ? float(plan.fov) : 0.66f;
+  out.sharpness = float(std::clamp(double(REXCVAR_GET(ac6_fsr3_sharpness)), 0.0, 1.0));
+  out.reset = reset;
+  out.have_depth = have_depth;
+  out.frame = g.frame;
+  // E3: generación de cuadros (como Generate en D3D12: con profundidad y si el monitor muestra el doble de cuadros).
+  out.generate = REXCVAR_GET(ac6_frame_generation) && have_depth && ::ac6::vk::compose::FrameGenerationAvailable() &&
+                 DisplayFitsGeneration();
+  // Estado del cuadro (lo mismo que Dispatch): fases del jitter y acumulación.
+  g.ctx_rw = render_width;
+  g.ctx_rh = render_height;
+  g.ctx_ow = output_width;
+  g.ctx_oh = output_height;
+  g.reset_next = false;
+  g.dispatched = !reset;
+  ++g_state.log_frames;
+  if (reset) ++g_state.log_resets;
+  g_state.log_candidates += plan.candidates;
+  g_state.log_inliers += plan.inliers;
+  const auto now = std::chrono::steady_clock::now();
+  if (REXCVAR_GET(ac6_fsr3_log) && now - g_state.last_log >= std::chrono::seconds(5)) {
+    REXLOG_WARN("AC6 reescalado Vulkan: {} cuadros, modo {}, {}x{} -> {}x{}, referencias {:.1f} (coinciden {:.1f}), "
+                "reinicios {}, fov {:.3f}, jitter ({:.3f},{:.3f}), objetos {}",
+                g_state.log_frames, out.mode, render_width, render_height, output_width, output_height,
+                double(g_state.log_candidates) / g_state.log_frames,
+                double(g_state.log_inliers) / g_state.log_frames, g_state.log_resets, plan.fov, out.jx, out.jy,
+                objects);
+    g_state.last_log = now;
+    g_state.log_frames = g_state.log_candidates = g_state.log_inliers = g_state.log_resets = 0;
+  }
+  return true;
 }
 
 namespace {

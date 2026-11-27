@@ -72,10 +72,38 @@ struct Frame {
   std::vector<UiDraw> draws;
 };
 
+// E2: reescalado en Vulkan. Lo calcula el CP en cada intercambio (ac6_fsr.cpp, la misma lógica que en D3D12) y la
+// composición lo aplica al cuadro `token`: vectores de movimiento, reescalador e interfaz + gamma encima.
+enum TemporalMode : uint32_t { kNone = 0, kFsr3 = 1, kDlss = 2, kXess = 3, kNis = 4 };
+struct TemporalPlan {
+  uint32_t mode = kNone;
+  uint32_t rw = 0, rh = 0, ow = 0, oh = 0;  // render y salida
+  uint32_t constants[28] = {};              // constantes de ac6_fsr_motion (cámara, jitter, tamaño...)
+  std::vector<float> matrices;              // 16 por objeto (inv(M_actual)·M_anterior)
+  float jx = 0.0f, jy = 0.0f;               // jitter en píxeles de render
+  float fov = 0.66f, dt = 16.67f, sharpness = 0.5f;
+  bool reset = true;
+  bool have_depth = false;
+  bool pwl = false;  // gamma: PWL (10 bits) o tabla (8 bits), como el front buffer
+  // E3: generación de cuadros (solo FSR): además del cuadro real, el intermedio entre el anterior y este.
+  bool generate = false;
+  uint64_t frame = 0;  // número de cuadro del CP (si no es el siguiente al anterior, la generación empieza de nuevo)
+};
+// Hilo del CP: plan del cuadro. TemporalAvailable: la composición sabe hacer ese modo en esta PC.
+void SetTemporalPlan(uint64_t token, TemporalPlan plan);
+bool TemporalAvailable(uint32_t mode);
+// E3: la generación de cuadros en Vulkan funciona (no falló al crearse). Cuadros intermedios ya presentados.
+bool FrameGenerationAvailable();
+uint64_t GeneratedFramesPresented();
+// Token con este bit: el presentador pinta el cuadro intermedio (generado) de ese cuadro en vez del real.
+constexpr uint64_t kGeneratedFrameBit = 1ull << 63;
+
 // Hilo del presentador.
 // E1 disponible: ac6_vk_compose activo, dispositivo listo y presentación por Ac6VkSwapchain (lo avisa el
 // presentador en cada cuadro con SetSwapchainActive).
 bool Ready();
+// La composición Vulkan se usará en cuanto el presentador la active (dispositivo listo, sin fallos, variables).
+bool Expected();
 void SetSwapchainActive(bool active);
 // Antes de que el presentador suelte o recree sus búferes traseros (espera a la GPU y suelta las importaciones).
 void ReleaseBackBuffers();
