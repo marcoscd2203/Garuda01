@@ -19,6 +19,7 @@
 
 #include <bit>
 #include <condition_variable>
+#include <cstring>
 #include <mutex>
 
 namespace ac6::vk::present {
@@ -51,9 +52,16 @@ struct Published {
   int32_t image = -1;
   uint64_t value = 0;
   FsrShared fsr;
+  bool gamma = false;
 };
 Published g_published[kImages];
 FsrShared g_current_fsr;
+bool g_current_gamma = false;
+
+// Rampa de gamma (E1.1): la escribe el hilo del CP y la lee el de grabación.
+std::mutex g_gamma_mutex;
+uint32_t g_gamma_table[256] = {}, g_gamma_pwl[384] = {};
+uint64_t g_gamma_generation = 0;
 uint64_t g_publish_count = 0, g_acquire_count = 0;
 
 bool CreateFenceAndSemaphore(plume::VulkanDevice* dev) {
@@ -191,7 +199,7 @@ bool CopyTo(plume::VulkanDevice* dev, plume::RenderCommandList* list, plume::Ren
 }  // namespace
 
 bool Copy(plume::RenderDevice* device, plume::RenderCommandList* list, plume::RenderTexture* source,
-          uint32_t width, uint32_t height, bool ten_bits, FsrFrame* fsr) {
+          uint32_t width, uint32_t height, bool ten_bits, FsrFrame* fsr, bool gamma) {
   std::lock_guard lock(g_mutex);
   if (!g_d3d || g_failed) return false;
   auto* dev = static_cast<plume::VulkanDevice*>(device);
@@ -221,6 +229,7 @@ bool Copy(plume::RenderDevice* device, plume::RenderCommandList* list, plume::Re
       g_current_fsr.objects = std::move(fsr->objects);
     }
   }
+  g_current_gamma = gamma;
   g_current = g_next;
   g_next = (g_next + 1) % kImages;
   return true;
@@ -247,12 +256,15 @@ void Submitted(plume::RenderCommandQueue* queue, bool copied) {
     p.image = copied ? int32_t(g_current) : -1;
     p.value = value;
     p.fsr = copied ? std::move(g_current_fsr) : FsrShared{};
+    p.gamma = copied && g_current_gamma;
     ++g_publish_count;
   }
   g_cv.notify_all();
 }
 
-ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& ten_bits, FsrShared& fsr) {
+ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& ten_bits, FsrShared& fsr,
+                        bool* gamma_applied) {
+  if (gamma_applied) *gamma_applied = false;
   std::unique_lock lock(g_mutex);
   if (g_failed) return nullptr;
   if (!g_d3d) {
@@ -271,7 +283,25 @@ ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& t
   if (FAILED(queue->Wait(g_fence.Get(), p.value))) return nullptr;
   ten_bits = g_images[p.image].kind == 1;
   fsr = p.fsr;
+  if (gamma_applied) *gamma_applied = p.gamma;
   return g_images[p.image].resource.Get();
+}
+
+void SetGammaRamp(const uint32_t* table256, const uint32_t* pwl384) {
+  std::lock_guard lock(g_gamma_mutex);
+  if (g_gamma_generation && !std::memcmp(g_gamma_table, table256, sizeof(g_gamma_table)) &&
+      !std::memcmp(g_gamma_pwl, pwl384, sizeof(g_gamma_pwl)))
+    return;
+  std::memcpy(g_gamma_table, table256, sizeof(g_gamma_table));
+  std::memcpy(g_gamma_pwl, pwl384, sizeof(g_gamma_pwl));
+  ++g_gamma_generation;
+}
+
+uint64_t GammaRamp(uint32_t* table256, uint32_t* pwl384) {
+  std::lock_guard lock(g_gamma_mutex);
+  std::memcpy(table256, g_gamma_table, sizeof(g_gamma_table));
+  std::memcpy(pwl384, g_gamma_pwl, sizeof(g_gamma_pwl));
+  return g_gamma_generation;
 }
 
 void Shutdown(plume::RenderDevice* device) {

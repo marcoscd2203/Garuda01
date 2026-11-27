@@ -49,14 +49,23 @@ struct FsrShared {
 
 // Hilo de grabación: copia `source` (en SHADER_READ; R8G8B8A8 o R10G10B10A2) a la siguiente textura
 // del anillo. Falso si el CP aún no ha dado su dispositivo o no se pudo compartir.
+// gamma: la imagen ya lleva la rampa de gamma del juego (E1.1); D3D12 aplica entonces la identidad.
 bool Copy(plume::RenderDevice* device, plume::RenderCommandList* list, plume::RenderTexture* source,
-          uint32_t width, uint32_t height, bool ten_bits, FsrFrame* fsr);
+          uint32_t width, uint32_t height, bool ten_bits, FsrFrame* fsr, bool gamma = false);
 // Tras enviar el cuadro: señala la barrera y publica la imagen (o un cuadro sin imagen).
 void Submitted(plume::RenderCommandQueue* queue, bool copied);
 void Shutdown(plume::RenderDevice* device);
 
 // Hilo del CP, en cada intercambio: imagen del cuadro correspondiente; deja en la cola D3D12 la
 // espera a que Vulkan la termine. nullptr: no hay imagen propia.
-ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& ten_bits, FsrShared& fsr);
+// gamma_applied: la imagen ya lleva la gamma del juego.
+ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& ten_bits, FsrShared& fsr,
+                        bool* gamma_applied = nullptr);
+
+// E1.1, rampa de gamma del juego. Hilo del CP, en cada intercambio: la tabla de 256 (DC_LUT_30_COLOR, para
+// 8_8_8_8) y la PWL de 128x3 (DC_LUT_PWL_DATA, para 2_10_10_10). Solo cambia la generación si cambian.
+void SetGammaRamp(const uint32_t* table256, const uint32_t* pwl384);
+// Hilo de grabación: copia la rampa; devuelve su generación (0 = el CP aún no la ha dado).
+uint64_t GammaRamp(uint32_t* table256, uint32_t* pwl384);
 
 }  // namespace ac6::vk::present

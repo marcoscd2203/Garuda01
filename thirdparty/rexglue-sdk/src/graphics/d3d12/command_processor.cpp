@@ -54,6 +54,17 @@
 
 REXCVAR_DEFINE_BOOL(d3d12_bindless, true, "GPU/D3D12", "Use bindless resources where available")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(ac6_gamma_test_ramp, false, "AC6/Testing",
+                    "E1.1 (pruebas): sustituye la rampa de gamma del juego por una sintética, con una curva "
+                    "distinta por canal, para comparar la gamma de Vulkan con la de D3D12");
+
+namespace {
+// Rampa sintética de ac6_gamma_test_ramp: rojo x^0.6, verde x^1.4, azul 0.1 + 0.8x.
+double Ac6TestCurve(uint32_t channel, double x) {
+  x = std::clamp(x, 0.0, 1.0);
+  return channel == 0 ? std::pow(x, 0.6) : channel == 1 ? std::pow(x, 1.4) : 0.1 + 0.8 * x;
+}
+}  // namespace
 
 REXCVAR_DEFINE_BOOL(d3d12_readback_memexport, false, "GPU/D3D12",
                     "Read data written by memory export in shaders on the CPU")
@@ -2449,11 +2460,47 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   bool ac6_ten_bits = false;
   // AC6 Vulkan, paso 18: imagen del renderer propio (textura D3D12 compartida).
   ac6::vk::present::FsrShared ac6_fsr_frame;
+  bool ac6_gamma_done = false;  // E1.1: la imagen propia ya lleva la gamma del juego
+  if (REXCVAR_GET(ac6_gamma_test_ramp)) {
+    reg::DC_LUT_30_COLOR table[256];
+    reg::DC_LUT_PWL_DATA pwl[128][3];
+    for (uint32_t i = 0; i < 256; ++i) {
+      table[i].value = 0;
+      table[i].color_10_red = uint32_t(std::lround(Ac6TestCurve(0, i / 255.0) * 1023.0));
+      table[i].color_10_green = uint32_t(std::lround(Ac6TestCurve(1, i / 255.0) * 1023.0));
+      table[i].color_10_blue = uint32_t(std::lround(Ac6TestCurve(2, i / 255.0) * 1023.0));
+      table[i]._pad_30 = 3;
+    }
+    for (uint32_t i = 0; i < 128; ++i)
+      for (uint32_t c = 0; c < 3; ++c) {
+        // Valores de 10 bits en las 10 cifras altas (los 6 bits bajos son cero en el hardware).
+        const uint32_t a = uint32_t(std::lround(Ac6TestCurve(c, i * 8 / 1023.0) * 1023.0)) * 64;
+        const uint32_t b = uint32_t(std::lround(Ac6TestCurve(c, (i * 8 + 8) / 1023.0) * 1023.0)) * 64;
+        pwl[i][c].value = 0;
+        pwl[i][c].base = a;
+        pwl[i][c].delta = b - a;
+      }
+    // Solo pruebas: reinicia también el componente de escritura de la rampa del juego.
+    if (std::memcmp(table, gamma_ramp_256_entry_table(), sizeof(table)) ||
+        std::memcmp(pwl, gamma_ramp_pwl_rgb(), sizeof(pwl)))
+      RestoreGammaRamp(table, pwl[0], 0);
+  }
+  if (ac6::vk::Presenting())
+    ac6::vk::present::SetGammaRamp(reinterpret_cast<const uint32_t*>(gamma_ramp_256_entry_table()),
+                                   reinterpret_cast<const uint32_t*>(gamma_ramp_pwl_rgb()));
   ID3D12Resource* ac6_own =
       ac6::vk::Presenting()
           ? ac6::vk::present::Acquire(GetD3D12Provider().GetDevice(), GetD3D12Provider().GetDirectQueue(), ac6_ten_bits,
-                                      ac6_fsr_frame)
+                                      ac6_fsr_frame, &ac6_gamma_done)
           : nullptr;
+  if (!ac6_own) ac6_gamma_done = false;
+  // Al pasar de una rampa a la identidad (o al revés) hay que volver a subirla.
+  static bool ac6_gamma_identity_uploaded = false;
+  if (ac6_gamma_done != ac6_gamma_identity_uploaded) {
+    ac6_gamma_identity_uploaded = ac6_gamma_done;
+    gamma_ramp_256_entry_table_up_to_date_ = false;
+    gamma_ramp_pwl_up_to_date_ = false;
+  }
   if (ac6_own) {
     swap_texture_resource = ac6_own;
     if (ac6_fsr_frame.valid)
@@ -2609,7 +2656,7 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
       [this, &swap_texture_srv_desc, frontbuffer_format, swap_texture_resource,
        using_native_swap_texture, guest_output_width, guest_output_height, ac6_fsr,
        ac6_fsr_width, ac6_fsr_height, &ac6_real, &ac6_second,
-       frontbuffer_ptr](ui::Presenter::GuestOutputRefreshContext& context) -> bool {
+       frontbuffer_ptr, ac6_gamma_done](ui::Presenter::GuestOutputRefreshContext& context) -> bool {
         const ui::d3d12::D3D12Provider& provider = GetD3D12Provider();
         ID3D12Device* device = provider.GetDevice();
 
@@ -2707,7 +2754,31 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
               uint32_t(frame_current_ % kQueueFrames) * ((256 + 128 * 3) * 4) +
               gamma_ramp_offset_bytes;
           uint32_t gamma_ramp_size_bytes = (use_pwl_gamma_ramp ? 128 * 3 : 256) * 4;
-          if (std::endian::native != std::endian::little && use_pwl_gamma_ramp) {
+          if (ac6_gamma_done) {
+            // E1.1: la gamma ya la aplicó el renderer Vulkan; aquí, la identidad exacta.
+            if (use_pwl_gamma_ramp) {
+              // (base + delta * (x & 7) / 8) / (1023 * 64) = x / 1023.
+              auto* pwl = reinterpret_cast<reg::DC_LUT_PWL_DATA*>(gamma_ramp_upload_buffer_mapping_ +
+                                                                  gamma_ramp_upload_offset_bytes);
+              for (uint32_t i = 0; i < 128; ++i)
+                for (uint32_t c = 0; c < 3; ++c) {
+                  pwl[i * 3 + c].value = 0;
+                  pwl[i * 3 + c].base = i * 512;
+                  pwl[i * 3 + c].delta = 512;
+                }
+            } else {
+              auto* table = reinterpret_cast<reg::DC_LUT_30_COLOR*>(gamma_ramp_upload_buffer_mapping_ +
+                                                                    gamma_ramp_upload_offset_bytes);
+              for (uint32_t i = 0; i < 256; ++i) {
+                const uint32_t val10 = (i << 2) | (i >> 6);
+                table[i].value = 0;
+                table[i].color_10_red = val10;
+                table[i].color_10_green = val10;
+                table[i].color_10_blue = val10;
+                table[i]._pad_30 = 3;
+              }
+            }
+          } else if (std::endian::native != std::endian::little && use_pwl_gamma_ramp) {
             // R16G16 is first R16, where the shader expects the base, and
             // second G16, where the delta should be, but gamma_ramp_pwl_rgb()
             // is an array of 32-bit DC_LUT_PWL_DATA registers - swap 16 bits in

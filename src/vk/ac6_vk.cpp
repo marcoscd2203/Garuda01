@@ -105,6 +105,9 @@ REXCVAR_DECLARE(bool, fullscreen);
 REXCVAR_DECLARE(std::string, present_effect);
 REXCVAR_DECLARE(std::string, ac6_fsr3_output);
 REXCVAR_DECLARE(int32_t, anisotropic_override);
+REXCVAR_DEFINE_BOOL(ac6_vk_gamma, true, "AC6/Vulkan",
+                    "E1.1: el renderer propio aplica la rampa de gamma del juego (D3D12 aplica entonces la "
+                    "identidad). Sin efecto con FSR 3.1, DLSS, XeSS o NIS, que componen antes de la gamma");
 REXCVAR_DEFINE_BOOL(ac6_vk_pass_times, false, "AC6/Vulkan",
                     "Diagnóstico: tiempo de GPU por pase y resolves que nadie lee, en el registro");
 REXCVAR_DEFINE_STRING(ac6_vk_capture, "", "AC6/Vulkan",
@@ -687,6 +690,23 @@ struct Renderer {
     std::unique_ptr<plume::RenderPipeline> pipeline[2];
     std::unique_ptr<plume::RenderPipelineLayout> transfer_layout;
   } depth_pass;
+  // E1.1: rampa de gamma del juego aplicada a la imagen presentada (antes la aplicaba D3D12).
+  struct GammaPass {
+    bool tried = false, ok = false;
+    std::unique_ptr<plume::RenderShader> ps;
+    std::unique_ptr<plume::RenderPipelineLayout> layout;
+    std::unique_ptr<plume::RenderDescriptorSet> ramp_set;  // conjunto 1: la rampa (el 0 es sets[0])
+    std::unique_ptr<plume::RenderBuffer> ramp;               // kSlots copias de 256 + 384 palabras
+    uint32_t* ramp_map = nullptr;
+    std::unique_ptr<plume::RenderPipeline> pipeline[2];      // [0] R8G8B8A8, [1] R10G10B10A2
+    std::unique_ptr<plume::RenderTexture> target;
+    std::unique_ptr<plume::RenderFramebuffer> fb;
+    uint32_t w = 0, h = 0;
+    plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
+    uint64_t generation = 0, frames = 0, logged = 0;
+    uint32_t table[256] = {}, pwl[384] = {};
+    static constexpr uint32_t kSlots = 8, kWords = 256 + 384;
+  } gamma;
   std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> transfer_pipelines;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderShader>> transfer_shaders;
   std::vector<std::pair<std::unique_ptr<plume::RenderFramebuffer>, uint64_t>> retired_framebuffers;
@@ -1981,6 +2001,132 @@ bool PrepareDepthPass(Renderer& r) {
   p.ok = true;
   REXLOG_WARN("AC6 VK resolve de profundidad: pase preparado");
   return true;
+}
+
+// E1.1: pase de gamma (tabla de 256 para 8_8_8_8 y PWL de 128x3 para 2_10_10_10), con la misma cuenta que
+// apply_gamma_table/pwl del SDK. Lee la imagen por su índice en sets[0] y escribe en gamma.target.
+bool PrepareGammaPass(Renderer& r) {
+  auto& g = r.gamma;
+  if (g.tried) return g.ok;
+  g.tried = true;
+  if (!PrepareDepthPass(r)) return false;  // su VS de pantalla completa
+  static const char* kPs =
+      "[[vk::binding(0, 0)]] Texture2D<float4> g_Tex[] : register(t0, space0);\n"
+      "[[vk::binding(0, 1)]] StructuredBuffer<uint> g_Ramp : register(t0, space1);\n"
+      "struct P { uint index; uint base; uint pwl; }; [[vk::push_constant]] P g_P;\n"
+      "float4 main(float4 pos : SV_Position) : SV_Target {\n"
+      "  float3 c = g_Tex[g_P.index].Load(int3(int2(pos.xy), 0)).rgb;\n"
+      "  if (g_P.pwl == 0) {\n"
+      "    uint3 i = min(uint3(c * 255.0 + 0.5), 255u);\n"
+      "    uint3 e = uint3(g_Ramp[g_P.base + i.r] >> 20, g_Ramp[g_P.base + i.g] >> 10, g_Ramp[g_P.base + i.b]);\n"
+      "    return float4(float3(e & 1023u) / 1023.0, 1.0);\n"
+      "  }\n"
+      "  uint3 x = min(uint3(c * 1023.0 + 0.5), 1023u);\n"
+      "  float3 o;\n"
+      "  [unroll] for (uint k = 0; k < 3; ++k) {\n"
+      "    uint e = g_Ramp[g_P.base + 256 + (x[k] >> 3) * 3 + k];\n"
+      "    o[k] = min((float((e >> 16) * (x[k] & 7u)) * 0.125 + float(e & 0xFFFFu)) * 1.52737048e-05, 1.0);\n"
+      "  }\n"
+      "  return float4(o, 1.0);\n"
+      "}\n";
+  std::vector<uint32_t> spirv;
+  std::string errors;
+  if (!shaders::CompileHlsl(kPs, true, spirv, errors)) {
+    REXLOG_ERROR("AC6 VK gamma: no compila el shader: {}", errors);
+    return false;
+  }
+  g.ps = r.device->createShader(spirv.data(), spirv.size() * 4, "main", plume::RenderShaderFormat::SPIRV);
+  const plume::RenderDescriptorRange tex(plume::RenderDescriptorRangeType::TEXTURE, 0, kTextureDescriptors);
+  const plume::RenderDescriptorRange buf(plume::RenderDescriptorRangeType::STRUCTURED_BUFFER, 0, 1);
+  const plume::RenderDescriptorSetDesc sets[2] = {plume::RenderDescriptorSetDesc(&tex, 1, true, kTextureDescriptors),
+                                                  plume::RenderDescriptorSetDesc(&buf, 1)};
+  const plume::RenderPushConstantRange push(0, 0, 0, 12, plume::RenderShaderStageFlag::PIXEL);
+  g.layout = r.device->createPipelineLayout(plume::RenderPipelineLayoutDesc(&push, 1, sets, 2, false, true));
+  g.ramp_set = r.device->createDescriptorSet(sets[1]);
+  const uint64_t bytes = uint64_t(Renderer::GammaPass::kSlots) * Renderer::GammaPass::kWords * 4;
+  g.ramp = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(bytes, plume::RenderBufferFlag::STORAGE));
+  g.ramp_map = g.ramp ? static_cast<uint32_t*>(g.ramp->map()) : nullptr;
+  if (!g.ps || !g.layout || !g.ramp_set || !g.ramp_map) return false;
+  const plume::RenderBufferStructuredView view(4);
+  g.ramp_set->setBuffer(0, g.ramp.get(), bytes, &view);
+  const plume::RenderFormat formats[2] = {plume::RenderFormat::R8G8B8A8_UNORM, plume::RenderFormat::R10G10B10A2_UNORM};
+  for (uint32_t i = 0; i < 2; ++i) {
+    plume::RenderGraphicsPipelineDesc d;
+    d.pipelineLayout = g.layout.get();
+    d.vertexShader = r.depth_pass.vs.get();
+    d.pixelShader = g.ps.get();
+    d.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+    d.cullMode = plume::RenderCullMode::NONE;
+    d.renderTargetCount = 1;
+    d.renderTargetFormat[0] = formats[i];
+    d.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+    g.pipeline[i] = r.device->createGraphicsPipeline(d);
+    if (!g.pipeline[i]) return false;
+  }
+  g.ok = true;
+  REXLOG_WARN("AC6 VK gamma: pase preparado");
+  return true;
+}
+
+// Aplica la gamma del juego a la imagen que se va a presentar. nullptr: no se aplica (D3D12 lo hará).
+plume::RenderTexture* ApplyGamma(Renderer& r, Renderer::Resolved& src) {
+  if (!REXCVAR_GET(ac6_vk_gamma) || rex::graphics::ac6fsr::Active() || REXCVAR_GET(present_effect) == "nis")
+    return nullptr;
+  if (!src.descriptor || !src.texture || !PrepareGammaPass(r)) return nullptr;
+  auto& g = r.gamma;
+  g.generation = present::GammaRamp(g.table, g.pwl);
+  if (!g.generation) return nullptr;  // el CP aún no ha dado la rampa
+  const bool ten = src.format == plume::RenderFormat::R10G10B10A2_UNORM;
+  if (!g.target || g.w != src.width || g.h != src.height || g.format != src.format) {
+    if (g.target) {
+      r.retired_framebuffers.emplace_back(std::move(g.fb), r.frame_number);
+      r.retired_textures.push_back({std::move(g.target), nullptr, 0, 0, r.frame_number});
+    }
+    g.target = r.device->createTexture(plume::RenderTextureDesc::ColorTarget(src.width, src.height, src.format));
+    if (!g.target) return nullptr;
+    const plume::RenderTexture* t = g.target.get();
+    g.fb = r.device->createFramebuffer(plume::RenderFramebufferDesc(&t, 1));
+    if (!g.fb) {
+      g.target.reset();
+      return nullptr;
+    }
+    g.w = src.width;
+    g.h = src.height;
+    g.format = src.format;
+  }
+  const uint32_t slot = uint32_t(r.frame_number % Renderer::GammaPass::kSlots);
+  const uint32_t base = slot * Renderer::GammaPass::kWords;
+  std::memcpy(g.ramp_map + base, g.table, sizeof(g.table));
+  std::memcpy(g.ramp_map + base + 256, g.pwl, sizeof(g.pwl));
+  plume::RenderCommandList& list = r.List();
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(g.target.get(), plume::RenderTextureLayout::COLOR_WRITE));
+  list.setFramebuffer(g.fb.get());
+  list.setViewports(plume::RenderViewport(0, 0, float(g.w), float(g.h)));
+  list.setScissors(plume::RenderRect(0, 0, int32_t(g.w), int32_t(g.h)));
+  list.setPipeline(g.pipeline[ten ? 1 : 0].get());
+  list.setGraphicsPipelineLayout(g.layout.get());
+  list.setGraphicsDescriptorSet(r.sets[0].get(), 0);
+  list.setGraphicsDescriptorSet(g.ramp_set.get(), 1);
+  const uint32_t push[3] = {src.descriptor, base, ten ? 1u : 0u};
+  list.setGraphicsPushConstants(0, push, 0, sizeof(push));
+  list.drawInstanced(3, 1, 0, 0);
+  list.setFramebuffer(nullptr);
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(g.target.get(), plume::RenderTextureLayout::SHADER_READ));
+  // El estado que el renderer guarda de la lista ya no vale.
+  r.current_fb = nullptr;
+  r.current_pipeline = nullptr;
+  r.sets_bound = false;
+  r.current_viewport.fill(-1.0f);
+  r.current_scissor.fill(-1);
+  ++g.frames;
+  if (g.logged != g.generation) {
+    g.logged = g.generation;
+    REXLOG_WARN("AC6 VK gamma: rampa {} aplicada en Vulkan ({}, {}x{}; tabla[128]={:08X}, pwl[64]={:08X})",
+                g.generation, ten ? "PWL 2_10_10_10" : "tabla 8_8_8_8", g.w, g.h, g.table[128], g.pwl[64 * 3]);
+  }
+  return g.target.get();
 }
 
 // Retira la textura de un destino de resolve y sus vistas.
@@ -4796,8 +4942,10 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
             (it->second.format == F::R8G8B8A8_UNORM || it->second.format == F::R10G10B10A2_UNORM))
         {
           PrepareFsr(r, it->first, it->second.width, it->second.height);
-          r.present_copied = present::Copy(r.device.get(), &r.List(), it->second.texture.get(), it->second.width,
-                                           it->second.height, it->second.format == F::R10G10B10A2_UNORM, &r.fsr);
+          plume::RenderTexture* gamma = ApplyGamma(r, it->second);
+          r.present_copied = present::Copy(r.device.get(), &r.List(), gamma ? gamma : it->second.texture.get(),
+                                           it->second.width, it->second.height,
+                                           it->second.format == F::R10G10B10A2_UNORM, &r.fsr, gamma != nullptr);
         }
       }
     }
@@ -5133,6 +5281,7 @@ void Destroy(Renderer& r) {
   r.transfer_pipelines.clear();
   r.transfer_shaders.clear();
   r.depth_pass = Renderer::DepthPass{};
+  r.gamma = Renderer::GammaPass{};  // E1.1 (su búfer está mapeado: antes que el dispositivo)
   r.hud = Renderer::HudLayer{};
   r.ids = Renderer::ObjectIds{};
   r.dumps.clear();
