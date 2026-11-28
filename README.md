@@ -1,4 +1,8 @@
-# AC6Recomp
+# Garuda01 (AC6Recomp con motor Vulkan)
+
+> Rama `vulkan-propio`: renderer Vulkan propio, launcher `AC6 Vulkan.exe` y setup sin datos del juego.
+> Créditos completos en [CREDITOS.md](CREDITOS.md). Basado en [AC6Recomp](https://github.com/sal063/AC6_recomp)
+> y el [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk).
 
 > [!CAUTION]
 > This project is still work in progress. It can boot and run in-game, but bugs, crashes, and missing functionality should be expected.

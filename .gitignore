@@ -36,6 +36,7 @@ autoresearch/
 *.bak
 *.tmp
 *.md
+!/CREDITOS.md
 tmp_*.py
 build_*.txt
 *.log
