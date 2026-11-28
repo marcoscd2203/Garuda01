@@ -3,6 +3,42 @@
 Entorno aparte para el renderer Vulkan propio. Plan en `documentos/PLAN-VULKAN.md`. El estado del
 port principal sigue en `E:\AC6\AC6Recomp-desarrollo\PENDIENTES.md`.
 
+## 28/11/2026, 09:30: compilación rápida en el launcher, primer arranque, constantes por bloques y GitHub
+
+- **Compilar desde el launcher:** antes borraba `juego\comp` al terminar y cada compilación empezaba de cero
+  (extraer, generar el código, configurar dos veces, compilar todo). Ahora la carpeta se conserva: el paquete se
+  extrae con la fecha de cada archivo y solo se reescribe lo que cambia (lista `.ac6-comp-archivos`; lo que el
+  paquete ya no trae se borra), así ninja solo recompila lo distinto. Caché de ThinLTO (`/lldltocache`) y solo
+  tablas de líneas en el pdb (`-gline-tables-only`, `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT` vacío). Procesos a la vez
+  según la memoria libre (1,5 GB cada uno; clang se quedaba sin memoria). Medido en esta PC (Ryzen 5 5600X):
+  compilación limpia 244 -> 223 s; recompilar un archivo 38 -> 10 s. Botón «Borrar archivos de compilación» en
+  Juego > Versión. Lo sacado del disco (3 GB de `extraido`, volcado y texturas ya instaladas) sí se borra.
+  `compilar.ps1` también usa la caché de ThinLTO. **Probado con el launcher nuevo** (`--compilar` en una carpeta de
+  prueba con texturas y traducción ya puestas): primera vez 606 s (contenido omitido, «ya está»; 9 procesos;
+  instala las DLL `_vk`; precarga hecha), segunda 40 s. `comp` queda en ~2 GB (sin `extraido`).
+- **Errores arreglados:** el launcher no instalaba las DLL de FSR 3.1 Vulkan ni la de la generación de cuadros
+  (ni iban en el paquete): ahora copia todas las DLL de la compilación y `empaquetar.ps1` lleva las `_vk`.
+  `herramientas\remaster\remasterizar.py` (copia de desarrollo) no tenía `--solo-lista`, que usa `generar.py`.
+  `generar.py` sin `--solo` fallaba en el paso «pack» (receta D3D12, que el motor Vulkan ya no lleva): se salta.
+- **Primer arranque:** sin `Garuda.exe`, el launcher propone compilar (con todo el contenido); con él, si faltan
+  las texturas HD o la traducción elegida, las genera desde la ISO sin compilar (`BuildForm` en modo contenido).
+  Lo que ya existe se omite (pasos de `generar.py` con `--instalado`). Marca `ac6_contenido.stamp`. Los mods son
+  del código y los cheats los crea el usuario: no hay nada que generar de ellos. El pack de shaders Vulkan sigue
+  saliendo de la caché del juego (la precarga los traduce al llegar al título); generarlo desde el disco necesita
+  una receta por hash de contenedor (pendiente).
+- **Launcher más compacto:** 6 páginas (Munición entra en Mods), cabecera 112 -> 88 px sin subtítulo, pie y filas
+  más bajos. **Menú F4:** ventana máx. 1240x800, cabecera 56, barra lateral 210, título y descripción en una línea.
+- **Motor: constantes por bloques.** Cada draw con constantes nuevas (1620 de 1820 por cuadro en misión 3) copiaba
+  los 8 KB enteros al payload y el hilo de grabación los intercambiaba enteros. Ahora viajan una máscara de 128
+  bloques de 64 bytes y solo los bloques cambiados. Los arreglos sobre las constantes (exposición, interfaz en
+  pantalla ancha) ya no pasan al draw siguiente (`consts_game`). Si la cola descarta un draw, el siguiente lleva
+  todas. Capturas: versión 11. Misión 3: «estado» del hilo de grabación 0,86 -> 0,20 ms por cuadro (0,47 -> 0,14 µs
+  por draw), 59,0 FPS en vuelo; captura de la ventana en vuelo correcta (avión, HUD, nubes, radio).
+  Instalado 8BF950CDFD49 (commit 0790c360) y launcher nuevo en `Garuda-Vulkan` (352 MB: ahora lleva las DLL de FSR
+  Vulkan; el anterior queda en `respaldos\AC6 Vulkan.anterior.exe`).
+- **GitHub:** repositorio local del proyecto en `AC6Recomp-vulkan` (rama `proyecto`, lista blanca en `.gitignore`:
+  sin nada del juego ni del motor D3D12). Subida pendiente de iniciar sesión.
+
 ## 28/11/2026, 02:30: compilación más ligera (instalado 38C45908EAD3, commit 6ebfa079)
 
 - **Sin el backend Vulkan de Xenia:** `REXGLUE_XENIA_VULKAN` (OFF) deja fuera `src/graphics/vulkan`, `src/ui/vulkan` y
