@@ -4,7 +4,7 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado (28/11/2026, 10:30)
+## Estado (28/11/2026, 12:30)
 
 - **Motor:** renderer Vulkan propio sobre plume, sin D3D12 (`ac6_sin_d3d12`, activo; si la tarjeta no tiene Vulkan
   1.2 arranca el motor D3D12 de reserva, que sigue compilado). Composición final, FSR 3.1.6, generación de cuadros,
@@ -36,13 +36,16 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   ninja, Python con numpy/Pillow, DXC; sin las bibliotecas de Microsoft, que se bajan al compilar), guarda la ISO
   (`AC6 Vulkan.exe --fijar-iso`), accesos en escritorio e Inicio, entrada en Programas y `Desinstalar.exe` (borra la
   instalación, no las partidas ni la ISO). `--prueba <carpeta> <iso>`: instala sin ventana ni registro.
-- **GitHub:** repositorio local del proyecto en `AC6Recomp-vulkan` (rama `proyecto`, lista blanca en `.gitignore`).
-  No subido: falta que el usuario inicie sesión en Git Credential Manager y confirme qué se borra del port anterior.
+- **GitHub:** público en https://github.com/marcoscd2203/Garuda01 (antes `shana2203/GarudaRecomp`, que redirige),
+  rama principal `vulkan-propio` (código, subida con los créditos). Créditos en `CREDITOS.md` (en `Source` y en el
+  proyecto): AC6Recomp de sal063 y colaboradores, ReXGlue/Xenia, plume, XenosRecomp, FidelityFX, DLSS/NIS, XeSS,
+  Real-ESRGAN y bibliotecas de `thirdparty`. Git Credential Manager tiene la sesión iniciada por el usuario.
 
 ## Falta
 
-- **GitHub:** subir `vulkan-propio` (código) y `proyecto` (Vulkan); borrar lo del port D3D12 (rama `proyecto`
-  antigua y la del código D3D12 si existe), tras confirmar con el usuario.
+- **GitHub:** siguen las ramas del port D3D12: `desarrollo` (código D3D12) y `proyecto` (proyecto antiguo). Falta que
+  el usuario confirme borrar `desarrollo` y sustituir `proyecto` por el del Vulkan (no se puede deshacer). Los
+  remotos locales aún apuntan a la URL antigua (GitHub redirige).
 - **Instalador:** probarlo en otra PC sin Visual Studio ni Python (descarga real de MsKit con el recorte; compilación
   completa desde cero). Sin firma de código: SmartScreen avisará.
 - **Shaders desde el disco:** el pack de shaders Vulkan sale de la caché del juego; en una PC nueva se traducen en la
