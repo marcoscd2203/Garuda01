@@ -112,8 +112,21 @@ bool Capture(uint64_t token, uint32_t& width, uint32_t& height, std::vector<uint
 // Ver cuántos cuadros se compusieron y por qué falló el último (registro y pruebas).
 uint64_t ComposedFrames();
 void Shutdown();
-// Pinta el cuadro; fence/value: lo que debe esperar la cola D3D12 antes de presentar.
-bool Paint(const Frame& frame, ID3D12Fence** fence, uint64_t* value);
+// Pinta el cuadro; fence/value: lo que debe esperar la cola D3D12 antes de presentar. E5: semaphore (VkSemaphore del
+// dispositivo de plume, la misma barrera con su valor `value`): lo que espera el swapchain si va en ese dispositivo.
+bool Paint(const Frame& frame, ID3D12Fence** fence, uint64_t* value, uint64_t* semaphore = nullptr);
+
+// E5: el swapchain en el dispositivo del juego (sin dispositivo Vulkan aparte). Objetos Vulkan como enteros; la cola
+// es propia (de la familia de gráficos de plume) y se usa con `queue_mutex` tomado.
+struct PresentVulkan {
+  uint64_t instance = 0, physical = 0, device = 0, queue = 0;
+  uint32_t family = 0;
+  void* queue_mutex = nullptr;  // std::mutex*
+  void* get_instance_proc = nullptr;  // PFN_vkGetInstanceProcAddr
+};
+bool GetPresentVulkan(PresentVulkan& out);
+// Se llama (una vez) antes de destruir el dispositivo de plume, para soltar lo creado con él.
+void SetBeforeDeviceDestroyed(void (*fn)());
 // Texturas de la interfaz (RGBA8). Se crean en plume la primera vez que se usan.
 uint64_t CreateUiTexture(uint32_t width, uint32_t height, const uint8_t* rgba);
 void DestroyUiTexture(uint64_t id);

@@ -19,6 +19,7 @@
 #include <wrl/client.h>
 
 #include <rex/logging.h>
+#include <native/ui/ac6_vk_compose.h>
 
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
@@ -52,6 +53,7 @@ using Microsoft::WRL::ComPtr;
   X(GetDeviceQueue)                    \
   X(DeviceWaitIdle)                    \
   X(QueueSubmit)                       \
+  X(QueueWaitIdle)                     \
   X(CreateCommandPool)                 \
   X(DestroyCommandPool)                \
   X(AllocateCommandBuffers)            \
@@ -81,6 +83,10 @@ using Microsoft::WRL::ComPtr;
   X(QueuePresentKHR)
 
 REXCVAR_DEFINE_BOOL(ac6_reflex_log, false, "UI/D3D12", "AC6Recomp (pruebas): registra la latencia de Reflex");
+REXCVAR_DEFINE_BOOL(ac6_present_shared, true, "UI/D3D12",
+                    "E5: el swapchain va en el dispositivo Vulkan del juego (sin dispositivo aparte ni relevo por la "
+                    "cola D3D12 en los cuadros que compone Vulkan). false: dispositivo propio, como antes")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_STRING(ac6_reflex, "off", "UI/D3D12",
                       "NVIDIA Reflex con la presentación Vulkan: off, on o boost")
     .allowed({"off", "on", "boost"});
@@ -115,6 +121,9 @@ struct Ac6VkSwapchain::Impl {
   VkSurfaceKHR surface = VK_NULL_HANDLE;
   VkSemaphore d3d_done = VK_NULL_HANDLE;
   VkCommandPool pool = VK_NULL_HANDLE;
+  // E5: en el dispositivo de plume (no es dueño de la instancia, el dispositivo ni la cola).
+  bool shared = false;
+  std::mutex* queue_mutex = nullptr;
 
   struct Slot {
     ComPtr<ID3D12Resource> resource;
@@ -139,6 +148,11 @@ struct Ac6VkSwapchain::Impl {
   bool device_lost = false;
 
   bool Init(HWND hwnd);
+  bool InitShared(HWND hwnd);
+  bool InitCommon(HWND hwnd, bool present_wait, bool reflex);
+  void Idle();
+  VkResult Submit(const VkSubmitInfo& submit, VkFence fence);
+  VkResult QueuePresent(const VkPresentInfoKHR& present);
   void ReleaseImages();
   void ReleaseSwapchain();
   bool CreateSlot(Slot& s, DXGI_FORMAT format);
@@ -155,6 +169,12 @@ namespace {
 std::mutex g_reflex_mutex;
 Ac6VkSwapchain::Impl* g_reflex = nullptr;
 std::atomic<int> g_reflex_sleeping{0};
+// E5: el swapchain en el dispositivo de plume se suelta antes de que el renderer lo destruya (al cerrar, el
+// presentador aún existe). Orden de cerrojos: g_shared_mutex y luego g_reflex_mutex.
+std::mutex g_shared_mutex;
+Ac6VkSwapchain::Impl* g_shared = nullptr;
+bool g_shared_dead = false;
+void ReleaseSharedBeforeDevice();
 
 void ReflexBeginFrame(uint64_t frame) {
   g_reflex_sleeping.fetch_add(1);
@@ -165,6 +185,14 @@ void ReflexBeginFrame(uint64_t frame) {
   }
   if (impl) impl->BeginReflexFrame(frame);
   g_reflex_sleeping.fetch_sub(1);
+}
+}  // namespace
+
+namespace {
+void ReleaseSharedBeforeDevice() {
+  std::lock_guard lock(g_shared_mutex);
+  if (g_shared) g_shared->Destroy();
+  g_shared_dead = true;
 }
 }  // namespace
 
@@ -357,13 +385,75 @@ bool Ac6VkSwapchain::Impl::Init(HWND hwnd) {
   AC6_DEVICE_FUNCTIONS(X)
 #undef X
   if (!all) return false;
+  GetDeviceQueue(device, family, 0, &queue);
+  return InitCommon(hwnd, present_wait, reflex);
+}
+
+// E5: el dispositivo, la instancia y una cola de plume (ac6::vk::compose::GetPresentVulkan).
+bool Ac6VkSwapchain::Impl::InitShared(HWND hwnd) {
+  ac6::vk::compose::PresentVulkan pv;
+  if (!ac6::vk::compose::GetPresentVulkan(pv) || !pv.get_instance_proc) return false;
+  shared = true;
+  auto get = PFN_vkGetInstanceProcAddr(pv.get_instance_proc);
+  instance = VkInstance(pv.instance);
+  physical = VkPhysicalDevice(pv.physical);
+  device = VkDevice(pv.device);
+  queue = VkQueue(pv.queue);
+  family = pv.family;
+  queue_mutex = static_cast<std::mutex*>(pv.queue_mutex);
+  bool all = true;
+#define X(n) all = (n = PFN_vk##n(get(instance, "vk" #n))) != nullptr && all;
+  AC6_INSTANCE_FUNCTIONS(X)
+#undef X
+  if (!all) return false;
+#define X(n) all = (n = PFN_vk##n(GetDeviceProcAddr(device, "vk" #n))) != nullptr && all;
+  AC6_DEVICE_FUNCTIONS(X)
+#undef X
+  if (!all) {
+    REXLOG_ERROR("AC6 presentación: al dispositivo del juego le faltan funciones del swapchain o compartidas");
+    return false;
+  }
+  // Las imágenes del presentador D3D12 (camino de reserva) se comparten: tiene que ser la misma tarjeta.
+  const LUID luid = d3d->GetAdapterLuid();
+  VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+  VkPhysicalDeviceProperties2 p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
+  GetPhysicalDeviceProperties2(physical, &p);
+  if (!id.deviceLUIDValid || std::memcmp(id.deviceLUID, &luid, sizeof(luid))) {
+    REXLOG_ERROR("AC6 presentación: el dispositivo del juego no es la tarjeta de D3D12");
+    return false;
+  }
+  // Funciones de extensiones: nulas si plume no las activó.
+  const bool present_wait = GetDeviceProcAddr(device, "vkWaitForPresentKHR") != nullptr;
+  const bool reflex = present_wait && GetDeviceProcAddr(device, "vkSetLatencySleepModeNV") != nullptr;
+  return InitCommon(hwnd, present_wait, reflex);
+}
+
+bool Ac6VkSwapchain::Impl::InitCommon(HWND hwnd, bool present_wait, bool reflex) {
+  if (!surface) {
+    VkWin32SurfaceCreateInfoKHR si{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
+    si.hinstance = GetModuleHandleW(nullptr);
+    si.hwnd = hwnd;
+    if (CreateWin32SurfaceKHR(instance, &si, nullptr, &surface) != VK_SUCCESS) return false;
+  }
+  VkBool32 supported = VK_FALSE;
+  GetPhysicalDeviceSurfaceSupportKHR(physical, family, surface, &supported);
+  if (!supported) {
+    REXLOG_ERROR("AC6 presentación: la cola elegida no puede presentar en la ventana");
+    return false;
+  }
+  if (modes.empty()) {
+    uint32_t n = 0;
+    GetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &n, nullptr);
+    modes.resize(n);
+    GetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &n, modes.data());
+  }
   if (present_wait)
     WaitForPresentKHR = PFN_vkWaitForPresentKHR(GetDeviceProcAddr(device, "vkWaitForPresentKHR"));
-  GetDeviceQueue(device, family, 0, &queue);
   if (reflex) {
 #define X(n) n = PFN_vk##n(GetDeviceProcAddr(device, "vk" #n));
     X(SetLatencySleepModeNV) X(LatencySleepNV) X(SetLatencyMarkerNV) X(GetLatencyTimingsNV) X(WaitSemaphoresKHR)
 #undef X
+    if (!WaitSemaphoresKHR) WaitSemaphoresKHR = PFN_vkWaitSemaphoresKHR(GetDeviceProcAddr(device, "vkWaitSemaphores"));
     VkSemaphoreTypeCreateInfoKHR type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO_KHR};
     type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE_KHR;
     VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &type};
@@ -416,6 +506,28 @@ bool Ac6VkSwapchain::Impl::Init(HWND hwnd) {
   return true;
 }
 
+// Con el dispositivo de plume no vale vkDeviceWaitIdle (otros hilos envían a sus colas): basta con esta cola.
+void Ac6VkSwapchain::Impl::Idle() {
+  if (!shared) {
+    DeviceWaitIdle(device);
+    return;
+  }
+  std::lock_guard lock(*queue_mutex);
+  QueueWaitIdle(queue);
+}
+
+VkResult Ac6VkSwapchain::Impl::Submit(const VkSubmitInfo& submit, VkFence fence) {
+  if (!queue_mutex) return QueueSubmit(queue, 1, &submit, fence);
+  std::lock_guard lock(*queue_mutex);
+  return QueueSubmit(queue, 1, &submit, fence);
+}
+
+VkResult Ac6VkSwapchain::Impl::QueuePresent(const VkPresentInfoKHR& present) {
+  if (!queue_mutex) return QueuePresentKHR(queue, &present);
+  std::lock_guard lock(*queue_mutex);
+  return QueuePresentKHR(queue, &present);
+}
+
 void Ac6VkSwapchain::Impl::ReleaseImages() {
   for (Slot& s : slots) {
     if (s.image) DestroyImage(device, s.image, nullptr);
@@ -445,7 +557,7 @@ void Ac6VkSwapchain::Impl::Destroy() {
   while (g_reflex_sleeping.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
   if (sleep_semaphore) DestroySemaphore(device, sleep_semaphore, nullptr);
   if (device && pool) {  // con todas las funciones cargadas
-    DeviceWaitIdle(device);
+    Idle();
     ReleaseSwapchain();
     ReleaseImages();
     for (Slot& s : slots) {
@@ -455,9 +567,16 @@ void Ac6VkSwapchain::Impl::Destroy() {
     DestroyCommandPool(device, pool, nullptr);
   }
   if (d3d_done && DestroySemaphore) DestroySemaphore(device, d3d_done, nullptr);
-  if (device && DestroyDevice) DestroyDevice(device, nullptr);
   if (surface && DestroySurfaceKHR) DestroySurfaceKHR(instance, surface, nullptr);
-  if (instance && DestroyInstance) DestroyInstance(instance, nullptr);
+  if (!shared) {
+    if (device && DestroyDevice) DestroyDevice(device, nullptr);
+    if (instance && DestroyInstance) DestroyInstance(instance, nullptr);
+  }
+  device = VK_NULL_HANDLE;
+  pool = VK_NULL_HANDLE;
+  surface = VK_NULL_HANDLE;
+  sleep_semaphore = VK_NULL_HANDLE;
+  d3d_done = VK_NULL_HANDLE;
 }
 
 bool Ac6VkSwapchain::Impl::CreateSlot(Slot& s, DXGI_FORMAT format) {
@@ -544,7 +663,7 @@ bool Ac6VkSwapchain::Impl::CreateSwapchain(VkPresentModeKHR wanted) {
         pick = &have;
   if (!pick) return false;
 
-  DeviceWaitIdle(device);
+  Idle();
   std::lock_guard reflex_lock(g_reflex_mutex);
   VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
   ci.surface = surface;
@@ -603,10 +722,30 @@ bool Ac6VkSwapchain::Impl::CreateSwapchain(VkPresentModeKHR wanted) {
 }
 
 Ac6VkSwapchain::Ac6VkSwapchain(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
-Ac6VkSwapchain::~Ac6VkSwapchain() { impl_->Destroy(); }
+Ac6VkSwapchain::~Ac6VkSwapchain() {
+  std::lock_guard lock(g_shared_mutex);
+  if (g_shared == impl_.get()) g_shared = nullptr;
+  if (!(impl_->shared && g_shared_dead)) impl_->Destroy();
+}
 ID3D12Resource* Ac6VkSwapchain::buffer(uint32_t i) const { return impl_->slots[i].resource.Get(); }
 
 std::unique_ptr<Ac6VkSwapchain> Ac6VkSwapchain::Create(ID3D12Device* device, HWND hwnd) {
+  if (REXCVAR_GET(ac6_present_shared)) {
+    auto impl = std::make_unique<Impl>();
+    impl->d3d = device;
+    const bool ok = impl->InitShared(hwnd);
+    std::unique_ptr<Ac6VkSwapchain> out(new Ac6VkSwapchain(std::move(impl)));
+    if (ok) {
+      std::lock_guard lock(g_shared_mutex);
+      if (!g_shared_dead) {
+        g_shared = out->impl_.get();
+        ac6::vk::compose::SetBeforeDeviceDestroyed(&ReleaseSharedBeforeDevice);
+        REXLOG_ERROR("AC6 presentación: swapchain en el dispositivo Vulkan del juego");
+        return out;
+      }
+    }
+    REXLOG_ERROR("AC6 presentación: no se pudo presentar en el dispositivo del juego; dispositivo propio");
+  }
   auto impl = std::make_unique<Impl>();
   impl->d3d = device;
   const bool ok = impl->Init(hwnd);
@@ -618,9 +757,16 @@ std::unique_ptr<Ac6VkSwapchain> Ac6VkSwapchain::Create(ID3D12Device* device, HWN
   return out;
 }
 
+bool Ac6VkSwapchain::shared() const { return impl_->shared; }
+
 bool Ac6VkSwapchain::Resize(uint32_t width, uint32_t height, DXGI_FORMAT format) {
   Impl& r = *impl_;
-  r.DeviceWaitIdle(r.device);
+  std::unique_lock<std::mutex> shared_lock;
+  if (r.shared) {
+    shared_lock = std::unique_lock<std::mutex>(g_shared_mutex);
+    if (g_shared_dead) return false;
+  }
+  r.Idle();
   r.ReleaseImages();
   r.width = width;
   r.height = height;
@@ -635,6 +781,11 @@ bool Ac6VkSwapchain::Resize(uint32_t width, uint32_t height, DXGI_FORMAT format)
 
 uint32_t Ac6VkSwapchain::BeginFrame(uint32_t max_latency) {
   Impl& r = *impl_;
+  std::unique_lock<std::mutex> shared_lock;
+  if (r.shared) {
+    shared_lock = std::unique_lock<std::mutex>(g_shared_mutex);
+    if (g_shared_dead) return r.index;
+  }
   if (r.WaitForFences(r.device, 1, &r.slots[r.index].fence, VK_TRUE, 2000000000ull) != VK_SUCCESS) {
     REXLOG_ERROR("AC6 presentación Vulkan: la copia anterior no terminó");
     r.device_lost = true;
@@ -656,20 +807,32 @@ uint32_t Ac6VkSwapchain::BeginFrame(uint32_t max_latency) {
 }
 
 bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& sync,
-                             bool allow_tearing, bool& lost) {
+                             bool allow_tearing, bool& lost, uint64_t vk_semaphore, uint64_t vk_value) {
   Impl& r = *impl_;
+  std::unique_lock<std::mutex> shared_lock;
+  if (r.shared) {
+    shared_lock = std::unique_lock<std::mutex>(g_shared_mutex);
+    if (g_shared_dead) {
+      lost = false;
+      return false;
+    }
+  }
   lost = r.device_lost;
   if (lost) return false;
   const VkPresentModeKHR wanted = r.Pick(sync, allow_tearing);
   if ((r.dirty || !r.swapchain || wanted != r.mode) && !r.CreateSwapchain(wanted)) return false;
   Impl::Slot& s = r.slots[r.index];
   uint32_t image = 0;
-  VkResult result = r.AcquireNextImageKHR(r.device, r.swapchain, 1000000000ull, s.acquired,
-                                          VK_NULL_HANDLE, &image);
+  // El swapchain lo usan también Reflex desde el hilo del juego (vkLatencySleepNV, marcadores): sincronización
+  // externa con el mismo cerrojo.
+  auto acquire = [&]() {
+    std::lock_guard lock(g_reflex_mutex);
+    return r.AcquireNextImageKHR(r.device, r.swapchain, 1000000000ull, s.acquired, VK_NULL_HANDLE, &image);
+  };
+  VkResult result = acquire();
   if (result == VK_ERROR_OUT_OF_DATE_KHR) {
     if (!r.CreateSwapchain(wanted)) return false;
-    result = r.AcquireNextImageKHR(r.device, r.swapchain, 1000000000ull, s.acquired, VK_NULL_HANDLE,
-                                   &image);
+    result = acquire();
   }
   if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
     lost = r.device_lost = result == VK_ERROR_DEVICE_LOST || result == VK_ERROR_SURFACE_LOST_KHR;
@@ -687,8 +850,13 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
     r.UpdateReflex();
     if (reflex) r.Marker(id, VK_LATENCY_MARKER_RENDERSUBMIT_END_NV);
   }
-  const UINT64 value = ++r.fence_value;
-  d3d_queue->Signal(r.fence.Get(), value);
+  // E5: si el cuadro lo compuso Vulkan en este dispositivo, se espera a su barrera (sin pasar por la cola D3D12).
+  const bool vulkan_painted = r.shared && vk_semaphore;
+  UINT64 value = vk_value;
+  if (!vulkan_painted) {
+    value = ++r.fence_value;
+    d3d_queue->Signal(r.fence.Get(), value);
+  }
 
   r.ResetCommandBuffer(s.cmd, 0);
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -703,8 +871,8 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
   b[0].image = s.image;
   b[0].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
   b[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-  b[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
-  b[0].dstQueueFamilyIndex = r.family;
+  b[0].srcQueueFamilyIndex = vulkan_painted ? VK_QUEUE_FAMILY_IGNORED : VK_QUEUE_FAMILY_EXTERNAL;
+  b[0].dstQueueFamilyIndex = vulkan_painted ? VK_QUEUE_FAMILY_IGNORED : r.family;
   b[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
   b[1].image = r.images[image];
   b[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -733,7 +901,7 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
                        0, nullptr, 0, nullptr, 2, b);
   r.EndCommandBuffer(s.cmd);
 
-  const VkSemaphore waits[2] = {s.acquired, r.d3d_done};
+  const VkSemaphore waits[2] = {s.acquired, vulkan_painted ? VkSemaphore(vk_semaphore) : r.d3d_done};
   const VkPipelineStageFlags stages[2] = {VK_PIPELINE_STAGE_TRANSFER_BIT,
                                           VK_PIPELINE_STAGE_TRANSFER_BIT};
   const uint64_t wait_values[2] = {0, value};
@@ -755,7 +923,7 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
   submit.signalSemaphoreCount = 1;
   submit.pSignalSemaphores = &r.rendered[image];
   r.ResetFences(r.device, 1, &s.fence);
-  result = r.QueueSubmit(r.queue, 1, &submit, s.fence);
+  result = r.Submit(submit, s.fence);
   if (result != VK_SUCCESS) {
     REXLOG_ERROR("AC6 presentación Vulkan: fallo al enviar la copia ({})", int(result));
     lost = r.device_lost = true;
@@ -773,14 +941,12 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
   present.swapchainCount = 1;
   present.pSwapchains = &r.swapchain;
   present.pImageIndices = &image;
-  auto mark = [&](VkLatencyMarkerNV m) {
-    if (!reflex) return;
+  {
     std::lock_guard lock(g_reflex_mutex);
-    r.Marker(id, m);
-  };
-  mark(VK_LATENCY_MARKER_PRESENT_START_NV);
-  result = r.QueuePresentKHR(r.queue, &present);
-  mark(VK_LATENCY_MARKER_PRESENT_END_NV);
+    if (reflex) r.Marker(id, VK_LATENCY_MARKER_PRESENT_START_NV);
+    result = r.QueuePresent(present);
+    if (reflex) r.Marker(id, VK_LATENCY_MARKER_PRESENT_END_NV);
+  }
   const bool presented = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
   if (presented) {
     r.present_id = id;

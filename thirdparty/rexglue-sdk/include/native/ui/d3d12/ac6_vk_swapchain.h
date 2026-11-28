@@ -25,7 +25,12 @@ class Ac6VkSwapchain {
   // Búfer en el que pintar; espera a que Vulkan haya terminado de copiarlo y limita los cuadros en cola.
   uint32_t BeginFrame(uint32_t max_latency);
   // Presenta el búfer actual, tras lo ya enviado a la cola. lost: se perdió el dispositivo.
-  bool Present(ID3D12CommandQueue* queue, const std::string& sync, bool allow_tearing, bool& lost);
+  // E5: vk_semaphore/vk_value (barrera de la composición Vulkan, mismo dispositivo): el cuadro ya está pintado
+  // por Vulkan y no se espera a la cola D3D12.
+  bool Present(ID3D12CommandQueue* queue, const std::string& sync, bool allow_tearing, bool& lost,
+               uint64_t vk_semaphore = 0, uint64_t vk_value = 0);
+  // E5: el swapchain va en el dispositivo Vulkan del juego.
+  bool shared() const;
 
  public:
   struct Impl;

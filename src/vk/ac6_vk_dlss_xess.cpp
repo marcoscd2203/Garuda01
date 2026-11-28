@@ -266,12 +266,35 @@ void PrepareDevice(plume::RenderInterface* iface) {
       break;
     }
   }
+  {
+    // E5: el swapchain va en este dispositivo; Reflex (VK_NV_low_latency2) necesita semáforos de línea de tiempo.
+    uint32_t count = 0;
+    vkEnumeratePhysicalDevices(vi->instance, &count, nullptr);
+    std::vector<VkPhysicalDevice> devices(count);
+    vkEnumeratePhysicalDevices(vi->instance, &count, devices.data());
+    bool timeline = count > 0;
+    for (VkPhysicalDevice pd : devices) {
+      VkPhysicalDeviceTimelineSemaphoreFeatures t{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES};
+      VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &t};
+      vkGetPhysicalDeviceFeatures2(pd, &f);
+      timeline = timeline && t.timelineSemaphore;
+    }
+    if (timeline) {
+      AddUnique(plume::ac6ExtraDeviceExtensions, VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
+      VkPhysicalDeviceTimelineSemaphoreFeatures t{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES};
+      t.timelineSemaphore = VK_TRUE;
+      g_feature_copies.emplace_back(sizeof(t));
+      std::memcpy(g_feature_copies.back().data(), &t, sizeof(t));
+      g_extra_features.push_back(reinterpret_cast<VkBaseOutStructure*>(g_feature_copies.back().data()));
+    }
+  }
 #if defined(AC6_VK_XESS)
   if (REXCVAR_GET(present_effect) == "xess" && LoadXess()) {
     uint32_t count = 0;
     vkEnumeratePhysicalDevices(vi->instance, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);
     vkEnumeratePhysicalDevices(vi->instance, &count, devices.data());
+    bool xess_features = false;
     for (VkPhysicalDevice pd : devices) {
       VkPhysicalDeviceProperties props{};
       vkGetPhysicalDeviceProperties(pd, &props);
@@ -281,7 +304,8 @@ void PrepareDevice(plume::RenderInterface* iface) {
       if (g_xa.device_extensions(vi->instance, pd, &n, &exts) == XESS_RESULT_SUCCESS)
         for (uint32_t i = 0; i < n; ++i) AddUnique(plume::ac6ExtraDeviceExtensions, exts[i]);
       void* features = nullptr;
-      if (g_xa.device_features(vi->instance, pd, &features) == XESS_RESULT_SUCCESS && features && g_extra_features.empty()) {
+      if (g_xa.device_features(vi->instance, pd, &features) == XESS_RESULT_SUCCESS && features && !xess_features) {
+        xess_features = true;
         std::string types;
         for (auto* s = static_cast<VkBaseOutStructure*>(features); s; s = s->pNext) {
           types += std::to_string(int(s->sType)) + " ";

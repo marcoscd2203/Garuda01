@@ -291,6 +291,8 @@ class D3D12Presenter final : public Presenter {
   // variable refresh rate support.
   bool dxgi_supports_tearing_ = false;
   bool ac6_vk_present_failed_ = false;  // AC6Recomp: se sigue con DXGI
+  // E5: barrera de la composición Vulkan que espera el swapchain (en el dispositivo del juego) este cuadro.
+  uint64_t ac6_vk_wait_semaphore_ = 0, ac6_vk_wait_value_ = 0;
 
   // Static objects for guest output presentation, used only when painting the
   // main target (can be destroyed only after awaiting main target usage

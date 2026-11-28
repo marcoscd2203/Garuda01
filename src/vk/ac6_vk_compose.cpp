@@ -1521,7 +1521,32 @@ void SetSwapchainActive(bool active) { g.swapchain.store(active, std::memory_ord
 
 uint64_t ComposedFrames() { return g.composed.load(std::memory_order_relaxed); }
 
-bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value) {
+// E5: cola propia para el swapchain del presentador (en el dispositivo de plume). Vive hasta el cierre del proceso.
+std::mutex g_present_queue_mutex;
+std::unique_ptr<plume::RenderCommandQueue> g_present_queue;
+std::atomic<void (*)()> g_before_device_destroyed{nullptr};
+
+void SetBeforeDeviceDestroyed(void (*fn)()) { g_before_device_destroyed.store(fn); }
+
+bool GetPresentVulkan(PresentVulkan& out) {
+  plume::RenderDevice* device = PlumeDevice();
+  if (!device) return false;
+  std::lock_guard lock(g_present_queue_mutex);
+  if (!g_present_queue) g_present_queue = device->createCommandQueue(plume::RenderCommandListType::DIRECT);
+  auto* q = static_cast<plume::VulkanCommandQueue*>(g_present_queue.get());
+  if (!q || !q->queue) return false;
+  auto* dev = static_cast<plume::VulkanDevice*>(device);
+  out.instance = uint64_t(dev->renderInterface->instance);
+  out.physical = uint64_t(dev->physicalDevice);
+  out.device = uint64_t(dev->vk);
+  out.queue = uint64_t(q->queue->vk);
+  out.family = q->familyIndex;
+  out.queue_mutex = q->queue->mutex.get();
+  out.get_instance_proc = reinterpret_cast<void*>(vkGetInstanceProcAddr);
+  return true;
+}
+
+bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value, uint64_t* out_semaphore) {
   std::lock_guard lock(g.mutex);
   if (g.stopped || !frame.back_buffer || !Init(frame.back_buffer)) return false;
   Slot& s = g.slots[g.slot];
@@ -1698,6 +1723,7 @@ bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value) {
   images_lock.unlock();
   *out_fence = g.fence.Get();
   *out_value = g.value;
+  if (out_semaphore) *out_semaphore = uint64_t(g.semaphore);
   {
     // Diagnóstico cada 2 s: si la cola D3D12 se queda esperando, aquí se ve.
     static auto last = std::chrono::steady_clock::now();
@@ -1884,6 +1910,12 @@ void DestroyUiTexture(uint64_t id) {
 }
 
 void Shutdown() {
+  if (auto fn = g_before_device_destroyed.exchange(nullptr)) fn();  // E5: el swapchain del presentador
+  {
+    // E5: el swapchain del presentador puede seguir vivo; su cola no se destruye después que el dispositivo.
+    std::lock_guard lock(g_present_queue_mutex);
+    (void)g_present_queue.release();
+  }
   std::lock_guard lock(g.mutex);
   if (g.stopped) return;
   g.stopped = true;

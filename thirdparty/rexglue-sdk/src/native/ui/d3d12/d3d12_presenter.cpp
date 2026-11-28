@@ -856,11 +856,19 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
       ExecuteUIDrawersFromUIThread(ui_draw_context);
     }
     ID3D12Fence* compose_fence = nullptr;
-    uint64_t compose_value = 0;
-    if (ac6::vk::compose::Paint(frame, &compose_fence, &compose_value)) {
+    uint64_t compose_value = 0, compose_semaphore = 0;
+    if (ac6::vk::compose::Paint(frame, &compose_fence, &compose_value, &compose_semaphore)) {
       command_list->Close();  // abierta por el Reset de arriba; no se ejecuta
-      provider_.GetDirectQueue()->Wait(compose_fence, compose_value);
-      return PresentPainted();
+      if (paint_context_.vk_swapchain->shared() && compose_semaphore) {
+        // E5: el swapchain está en el mismo dispositivo: espera a la composición sin pasar por la cola D3D12.
+        ac6_vk_wait_semaphore_ = compose_semaphore;
+        ac6_vk_wait_value_ = compose_value;
+      } else {
+        provider_.GetDirectQueue()->Wait(compose_fence, compose_value);
+      }
+      const PaintResult result = PresentPainted();
+      ac6_vk_wait_semaphore_ = ac6_vk_wait_value_ = 0;
+      return result;
     }
     // Si falla, sigue el camino D3D12 (la imagen del buzón de este cuadro no se escribió: un cuadro viejo).
   }
@@ -1479,7 +1487,8 @@ Presenter::PaintResult D3D12Presenter::PresentPainted() {
     bool lost = false;
     const bool presented = paint_context_.vk_swapchain->Present(
         provider_.GetDirectQueue(), REXCVAR_GET(present_sync),
-        REXCVAR_GET(d3d12_allow_variable_refresh_rate_and_tearing), lost);
+        REXCVAR_GET(d3d12_allow_variable_refresh_rate_and_tearing), lost, ac6_vk_wait_semaphore_,
+        ac6_vk_wait_value_);
     present_result = lost ? DXGI_ERROR_DEVICE_REMOVED : presented ? S_OK : E_FAIL;
   } else {
     present_result = paint_context_.swap_chain->Present(
