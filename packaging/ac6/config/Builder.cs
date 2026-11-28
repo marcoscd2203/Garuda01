@@ -836,6 +836,7 @@ class BuildJob
                 InstallContent();
                 TidyPayload();
                 Builder.WriteContentStamp();
+                succeeded = true;
                 Report(1, "Listo");
                 return;
             }
@@ -844,7 +845,10 @@ class BuildJob
             {
                 Log("Herramientas incluidas: " + Builder.KitDir);
                 if (!Builder.MsReady)
+                {
+                    msDownloaded = true;
                     MsKit.Download(Builder.MsDir, Log, (f, s) => Report(0.01 + 0.009 * f, s), () => Cancel);
+                }
             }
             env = Builder.VsEnvironment();
             if (env == null) throw new Exception(Builder.UseKit ? "Faltan las bibliotecas de Microsoft en " + Builder.MsDir + "."
@@ -918,8 +922,8 @@ class BuildJob
             if (File.Exists(Builder.GameExe))
                 File.Copy(Builder.GameExe, Path.Combine(Builder.Root, "Garuda.anterior.exe"), true);
             File.Copy(built, Builder.GameExe, true);
-            string pdb = Path.ChangeExtension(built, ".pdb");
-            if (File.Exists(pdb)) File.Copy(pdb, Path.Combine(Builder.Root, "Garuda.pdb"), true);
+            // Sin pdb: no hace falta para jugar (150 MB).
+            try { File.Delete(Path.Combine(Builder.Root, "Garuda.pdb")); } catch { }
             InstallContent();
 #if AC6_VULKAN
             InstallVulkan(Path.GetDirectoryName(built));
@@ -934,21 +938,39 @@ class BuildJob
             string anterior = Path.Combine(Builder.Root, "Garuda.anterior.exe");
             try { if (File.Exists(anterior)) { File.Delete(anterior); Log("Borrado " + anterior); } }
             catch (Exception e) { Log("Aviso: no se pudo borrar " + anterior + ": " + e.Message); }
-#if AC6_VULKAN
-            // La carpeta de compilación se queda: la próxima vez solo se recompila lo que cambie (se borra
-            // desde la pestaña Compilación).
-            if (Payload.Id != null)
-                Log(string.Format("Compilación conservada en {0} ({1:0} MB) para la próxima vez.", Payload.Dir(Builder.Root),
-                                  Payload.CacheBytes(Builder.Root) / 1048576.0));
-#endif
+            succeeded = true;
             Report(1, "Listo");
         }
         catch (OperationCanceledException) { Log("CANCELADA por el usuario."); throw; }
         catch (Exception e) { Log("ERROR: " + e.Message); throw; }
         finally
         {
+            CleanUp();
             if (log != null) { log.Dispose(); log = null; }
+            // Todo bien: el registro tampoco hace falta para jugar (si falla, se queda para ver qué pasó).
+            if (succeeded && Payload.Id != null)
+                try
+                {
+                    File.Delete(LogPath);
+                    if (!Directory.EnumerateFileSystemEntries(Builder.LogsDir).Any()) Directory.Delete(Builder.LogsDir);
+                }
+                catch { }
         }
+    }
+
+    bool succeeded, msDownloaded;
+
+    // Al terminar (bien, mal o cancelada) no queda nada que no haga falta para jugar: ni el código y la compilación
+    // (comp, unos 2 GB), ni lo sacado del disco, ni las bibliotecas de Microsoft que se bajaron para compilar. En la
+    // PC de desarrollo (sin código incluido) no se toca nada.
+    void CleanUp()
+    {
+        if (Payload.Id == null) return;
+        try { Payload.Clean(Builder.Root); Log("Borrada la carpeta de compilación " + Payload.Dir(Builder.Root)); }
+        catch (Exception e) { Log("Aviso: no se pudo borrar " + Payload.Dir(Builder.Root) + ": " + e.Message); }
+        if (msDownloaded && Builder.MsDir != null && Directory.Exists(Builder.MsDir))
+            try { Directory.Delete(Builder.MsDir, true); Log("Borradas las bibliotecas de Microsoft bajadas para compilar."); }
+            catch (Exception e) { Log("Aviso: no se pudieron borrar " + Builder.MsDir + ": " + e.Message); }
     }
 
     // herramientas\contenido\generar.py: cada paso se salta si su resultado ya existe, así que

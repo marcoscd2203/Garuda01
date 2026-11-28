@@ -449,7 +449,7 @@ static class Launcher
                string.Format(" — otra versión del disco ({0:X8}); el port está hecho con la de América/Japón", i.MediaId));
     }
 
-    static void SaveIso(string root, string iso)
+    public static void SaveIso(string root, string iso)
     {
         var t = new Toml(TomlPath(root));
         if (!t.Exists) Display.FirstRun(t, root);
@@ -757,7 +757,7 @@ partial class ConfigForm : Form
         using (var stream = typeof(ConfigForm).Assembly.GetManifestResourceStream("AC6.Config.Icon.ico"))
             Icon = new Icon(stream);
 
-        var pages = new[] { GameTab(), GraphicsTab(), DisplayTab(), ControlsTab(), ModsTab(), CheatsTab() };
+        var pages = new[] { GameTab(), GraphicsTab(), DisplayTab(), ControlsTab(), ModsTab() };
         var host = new SmoothPanel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Padding = new Padding(22, 14, 18, 8) };
         var nav = navBar = new NavBar { Dock = DockStyle.Left, Width = 200 };
         var views = new List<Control>();
@@ -1859,8 +1859,6 @@ partial class ConfigForm : Form
         lbVersion.Text = VersionText();
         LoadControls();
         LoadAmmo();
-        cheats = Cheats.Load(CheatsPath);
-        RefreshCheats(cheats.Count > 0 ? 0 : -1);
         LoadMods();
         ckTexSwaps.Checked = cfg.GetBool("ac6_texture_swaps_enabled", false);
         ckTexReplace.Checked = cfg.GetBool("ac6_texture_swaps_replace_enabled", false);
@@ -1950,15 +1948,15 @@ partial class ConfigForm : Form
             cfg.SetBool("ac6_end_quits", ckEndQuit.Checked);
             cfg.SetBool("ac6_pad_quit_combo", ckPadQuit.Checked);
             cfg.SetBool("ac6_kbm_padless", ckPadless.Checked);
-            if (!ApplyCodes()) return false;
-            cfg.SetBool("audio_mute", ckMute2.Checked);
+                cfg.SetBool("audio_mute", ckMute2.Checked);
             if (string.Equals(Path.GetFullPath(tbSaves.Text).TrimEnd('\\'), Path.GetFullPath(DefaultSaves).TrimEnd('\\'),
                               StringComparison.OrdinalIgnoreCase)) cfg.Remove("user_data_root");
             else cfg.SetString("user_data_root", tbSaves.Text);
             SaveAmmo();
-            Cheats.Save(CheatsPath, cheats);
-            Cheats.WriteActive(ActiveCheatsPath, cheats, new string[0]);
-            cfg.SetString("ac6_cheats_file", ActiveCheatsPath);
+            // Cheats retirados (28/11/2026): sin archivo, el motor del juego no aplica nada.
+            cfg.Remove("ac6_cheats_file");
+            foreach (string viejo in new[] { "cheats.txt", "cheats-activos.txt" })
+                try { File.Delete(Path.Combine(root, viejo)); } catch { }
             cfg.SetBool("ac6_texture_swaps_enabled", ckTexSwaps.Checked);
             cfg.SetBool("ac6_texture_swaps_replace_enabled", ckTexReplace.Checked);
             SaveControls();
@@ -1991,6 +1989,11 @@ static class Program
             root = Path.Combine(root, "juego");
         Directory.CreateDirectory(root);
 #endif
+        // El setup guarda la ISO que eligió el usuario (con los valores de primera vez si no hay configuración).
+        if (args.Length > 1 && args[0] == "--fijar-iso")
+        {
+            try { Launcher.SaveIso(root, args[1]); return 0; } catch { return 1; }
+        }
         if (args.Length > 0 && args[0] == "--roundtrip")
         {
             using (var f = new ConfigForm(args.Length > 1 ? args[1] : root)) return f.RoundTrip() ? 0 : 1;

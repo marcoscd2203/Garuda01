@@ -1,5 +1,5 @@
 ﻿// AC6Recomp -- pestañas de Configurar AC6.exe que siguen a las de Blaze (AC5):
-// Controles (teclas y mando), Munición y dinero, Cheats, Mods, y lo que se
+// Controles (teclas y mando), Munición y dinero, Mods, y lo que se
 // añade a Juego (carpeta de partidas, audio, compilación). C# 5.
 using System;
 using System.Collections.Generic;
@@ -159,104 +159,6 @@ class KeyCapture : Form
     static extern short GetAsyncKeyState(int vKey);
 }
 
-// ---------------------------------------------------------------- cheats
-class Cheat
-{
-    public string Name = "";
-    public bool Enabled;
-    public List<string> Lines = new List<string>();   // "ADDR tipo valor"
-}
-
-static class Cheats
-{
-    static readonly string[] Types = { "byte", "short", "word", "float" };
-
-    public static List<Cheat> Load(string path)
-    {
-        var list = new List<Cheat>();
-        if (!File.Exists(path)) return list;
-        Cheat cur = null;
-        foreach (string raw in File.ReadAllLines(path))
-        {
-            string l = raw.Trim();
-            if (l.Length == 0 || l.StartsWith("#") || l.StartsWith("//")) continue;
-            if (l.StartsWith("[") && l.EndsWith("]")) { cur = new Cheat { Name = l.Substring(1, l.Length - 2).Trim() }; list.Add(cur); continue; }
-            if (cur == null) continue;
-            if (l.StartsWith("enabled=")) { cur.Enabled = l.Substring(8).Trim() == "1"; continue; }
-            cur.Lines.Add(l);
-        }
-        return list;
-    }
-
-    public static void Save(string path, List<Cheat> list)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine("# Biblioteca de cheats de AC6Recomp (Configurar AC6.exe).");
-        sb.AppendLine("# Cada [sección] es un cheat; enabled=1 lo activa. Líneas: <dirección hex> <byte|short|word|float> <valor>");
-        foreach (var c in list)
-        {
-            sb.AppendLine();
-            sb.AppendLine("[" + c.Name + "]");
-            sb.AppendLine("enabled=" + (c.Enabled ? "1" : "0"));
-            foreach (var p in c.Lines) sb.AppendLine(p);
-        }
-        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
-    }
-
-    // Los activos, en el archivo que lee el juego (ac6_cheats_file)
-    public static int WriteActive(string path, List<Cheat> list, IEnumerable<string> extra)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine("# Generado por Configurar AC6.exe: no editar (se reescribe al guardar).");
-        int n = 0;
-        foreach (var c in list.Where(x => x.Enabled && x.Lines.Count > 0))
-        {
-            sb.AppendLine("[" + c.Name + "]");
-            foreach (var l in c.Lines) sb.AppendLine(l);
-            n++;
-        }
-        foreach (var l in extra) { sb.AppendLine(l); }
-        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
-        return n;
-    }
-
-    // Acepta "ADDR tipo valor" y códigos crudos "0aaaaaaa 000000vv" (byte), "1aaaaaaa 0000vvvv" (short), "2aaaaaaa vvvvvvvv" (word)
-    public static List<string> Parse(string text, List<string> errors)
-    {
-        var res = new List<string>();
-        int n = 0;
-        foreach (string raw in text.Split('\n'))
-        {
-            n++;
-            string l = raw.Trim();
-            if (l.Length == 0 || l.StartsWith("#") || l.StartsWith("//")) continue;
-            string[] w = l.Split(new[] { ' ', '\t', ',' }, StringSplitOptions.RemoveEmptyEntries);
-            uint a, v; float f;
-            if (w.Length == 3 && uint.TryParse(w[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out a) && Types.Contains(w[1].ToLowerInvariant()))
-            {
-                string t = w[1].ToLowerInvariant();
-                bool ok = t == "float" ? float.TryParse(w[2], NumberStyles.Float, CultureInfo.InvariantCulture, out f)
-                                       : uint.TryParse(w[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v);
-                if (!ok) { errors.Add("línea " + n + ": valor no válido (hex, o decimal con punto para float)"); continue; }
-                res.Add(a.ToString("X8") + " " + t + " " + w[2].ToUpperInvariant());
-                continue;
-            }
-            if (w.Length == 2 && w[0].Length == 8 && uint.TryParse(w[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out a)
-                && uint.TryParse(w[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v))
-            {
-                uint type = a >> 28, addr = a & 0x0FFFFFFF;
-                string t = type == 0 ? "byte" : type == 1 ? "short" : type == 2 ? "word" : null;
-                if (t == null) { errors.Add("línea " + n + ": tipo de código " + type.ToString("X") + " no admitido (solo 0, 1 y 2)"); continue; }
-                // las direcciones de datos de AC6 empiezan por 4..8: el código crudo solo lleva 28 bits
-                errors.Add("línea " + n + ": los códigos crudos de 28 bits no llevan la dirección completa de Xbox 360; escribe \"" +
-                           (0x80000000 | addr).ToString("X8") + " " + t + " " + v.ToString("X") + "\" si es la de 0x8...");
-                continue;
-            }
-            errors.Add("línea " + n + ": usa \"<dirección hex> <byte|short|word|float> <valor>\"");
-        }
-        return res;
-    }
-}
 
 partial class ConfigForm
 {
@@ -296,30 +198,9 @@ partial class ConfigForm
         };
         var bf = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         bf.Controls.Add(build); bf.Controls.Add(logs);
-        Row(t, "", bf, build.Enabled ? "Compila Garuda.exe para el procesador y la tarjeta gráfica de esta PC y lo instala aquí. La primera vez tarda bastante; " +
-                                       "las siguientes solo recompilan lo que cambió."
+        Row(t, "", bf, build.Enabled ? "Compila Garuda.exe para el procesador y la tarjeta gráfica de esta PC y lo instala aquí. La primera vez tarda bastante. " +
+                                       "Al terminar borra todo lo que no hace falta para jugar."
                                      : "Esta copia no tiene el código fuente al lado (" + Edition.Dev + ").");
-        if (Payload.Id != null)
-        {
-            var clean = Theme.MakeButton("Borrar archivos de compilación", false, 250);
-            Action show = () =>
-            {
-                long b = Payload.CacheBytes(root);
-                clean.Enabled = b > 0;
-                clean.Text = b > 0 ? string.Format("Borrar archivos de compilación ({0:0.0} GB)", b / 1073741824.0) : "Sin archivos de compilación";
-            };
-            clean.Click += delegate
-            {
-                if (MessageBox.Show(this, "Se borra la carpeta de compilación (" + Payload.Dir(root) + ").\n\nEl juego instalado no cambia; " +
-                                          "la próxima compilación volverá a empezar de cero.", Text, MessageBoxButtons.OKCancel,
-                                    MessageBoxIcon.Question) != DialogResult.OK) return;
-                try { Payload.Clean(root); }
-                catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-                show();
-            };
-            show();
-            Row(t, "", clean, "Se guardan tras compilar para que la siguiente compilación sea mucho más rápida.");
-        }
         RefreshBuild();
     }
 
@@ -547,142 +428,6 @@ partial class ConfigForm
         input.SetBool("invert_x", ckInvX.Checked, "mouse");
         input.SetBool("invert_y", ckInvY.Checked, "mouse");
         input.Save();
-    }
-
-    // ============================================================ CHEATS
-    List<Cheat> cheats = new List<Cheat>();
-    CheckedListBox clCheats;
-    TextBox tbCheatCodes;
-    string CheatsPath { get { return Path.Combine(root, "cheats.txt"); } }
-    string ActiveCheatsPath { get { return Path.Combine(root, "cheats-activos.txt"); } }
-
-    TabPage CheatsTab()
-    {
-        var split = new SplitContainer { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1, SplitterWidth = 6 };
-        // El divisor se recoloca con cada cambio de tamaño: lista a la izquierda (38 %, entre
-        // 200 y 320 px) y editor a la derecha. Antes solo se colocaba una vez y con la ventana
-        // estrecha el editor tapaba la lista.
-        split.SizeChanged += delegate
-        {
-            if (split.Width < 460) return;
-            int d = Math.Max(200, Math.Min(320, split.Width * 38 / 100));
-            if (split.SplitterDistance != d) split.SplitterDistance = d;
-        };
-        var left = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3 };
-        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var listHelp = new Label { Text = "Marca los cheats que quieres activos. El juego los aplica en marcha (relee el archivo al guardar).",
-                                   AutoSize = true, MaximumSize = new Size(270, 0) };
-        left.SizeChanged += delegate { listHelp.MaximumSize = new Size(Math.Max(150, left.ClientSize.Width - 10), 0); };
-        left.Controls.Add(listHelp, 0, 0);
-        clCheats = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true };
-        clCheats.ItemCheck += (s, e) => { if (e.Index >= 0 && e.Index < cheats.Count) cheats[e.Index].Enabled = e.NewValue == CheckState.Checked; };
-        clCheats.SelectedIndexChanged += delegate { ShowCheat(); };
-        left.Controls.Add(clCheats, 0, 1);
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        var bAdd = Theme.MakeButton("Nuevo", false, 80); bAdd.Click += delegate { AddCheat(); };
-        var bDel = Theme.MakeButton("Eliminar", false, 80); bDel.Click += delegate { DeleteCheat(); };
-        var bImp = Theme.MakeButton("Importar…", false, 90); bImp.Click += delegate { ImportCheats(); };
-        buttons.Controls.AddRange(new Control[] { bAdd, bDel, bImp });
-        left.Controls.Add(buttons, 0, 2);
-        split.Panel1.Controls.Add(left);
-
-        var right = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3 };
-        right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var codesHelp = new Label {
-            Text = "Códigos del cheat: una escritura por línea, \"<dirección hex> <byte|short|word|float> <valor>\". " +
-                   "Ejemplo: 8294A0C0 word 0000270F. Direcciones de la memoria de Xbox 360 (big-endian); se escriben unas " +
-                   "60 veces por segundo. Solo sirven para datos: el código del juego está recompilado.",
-            AutoSize = true, MaximumSize = new Size(440, 0) };
-        // los textos se ajustan al ancho de su panel (fijos, empujaban el editor fuera del borde)
-        right.SizeChanged += delegate { codesHelp.MaximumSize = new Size(Math.Max(150, right.ClientSize.Width - 10), 0); };
-        right.Controls.Add(codesHelp, 0, 0);
-        tbCheatCodes = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 9.5f), Dock = DockStyle.Fill };
-        right.Controls.Add(tbCheatCodes, 0, 1);
-        var bApply = Theme.MakeButton("Aplicar códigos al cheat", false, 190);
-        bApply.Click += delegate { ApplyCodes(); };
-        right.Controls.Add(bApply, 0, 2);
-        split.Panel2.Controls.Add(right);
-        return PageRaw("Cheats", split);
-    }
-
-    void RefreshCheats(int select)
-    {
-        clCheats.Items.Clear();
-        foreach (var c in cheats) clCheats.Items.Add(c.Name + "  (" + c.Lines.Count + ")", c.Enabled);
-        if (select >= 0 && select < cheats.Count) clCheats.SelectedIndex = select;
-        ShowCheat();
-    }
-
-    void ShowCheat()
-    {
-        int i = clCheats.SelectedIndex;
-        tbCheatCodes.Text = i >= 0 && i < cheats.Count ? string.Join("\r\n", cheats[i].Lines.ToArray()) : "";
-    }
-
-    void AddCheat()
-    {
-        string name = Prompt("Nombre del cheat", "Nuevo cheat");
-        if (string.IsNullOrEmpty(name)) return;
-        cheats.Add(new Cheat { Name = name.Replace("[", "(").Replace("]", ")") });
-        RefreshCheats(cheats.Count - 1);
-        tbCheatCodes.Focus();
-    }
-
-    void DeleteCheat()
-    {
-        int i = clCheats.SelectedIndex;
-        if (i < 0) return;
-        if (MessageBox.Show(this, "¿Eliminar \"" + cheats[i].Name + "\"?", Text, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-        cheats.RemoveAt(i);
-        RefreshCheats(Math.Min(i, cheats.Count - 1));
-    }
-
-    bool ApplyCodes()
-    {
-        int i = clCheats.SelectedIndex;
-        if (i < 0) return true;
-        var errors = new List<string>();
-        var p = Cheats.Parse(tbCheatCodes.Text, errors);
-        if (errors.Count > 0)
-        {
-            MessageBox.Show(this, "No se aplicaron los códigos:\n\n" + string.Join("\n", errors.Take(10).ToArray()), Text);
-            return false;
-        }
-        cheats[i].Lines = p;
-        RefreshCheats(i);
-        return true;
-    }
-
-    void ImportCheats()
-    {
-        using (var d = new OpenFileDialog { Filter = "Cheats de AC6Recomp (*.txt)|*.txt|Todos los archivos|*.*" })
-        {
-            if (d.ShowDialog(this) != DialogResult.OK) return;
-            var added = Cheats.Load(d.FileName);
-            foreach (var c in added) c.Enabled = false;
-            cheats.AddRange(added);
-            RefreshCheats(cheats.Count - 1);
-            MessageBox.Show(this, "Importados: " + added.Count + " cheat(s). Actívalos marcándolos en la lista.", Text);
-        }
-    }
-
-    string Prompt(string title, string def)
-    {
-        using (var f = new Form { Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
-                                  ClientSize = new Size(360, 90), MaximizeBox = false, MinimizeBox = false })
-        {
-            var tb = new TextBox { Text = def }; tb.SetBounds(12, 14, 336, 24);
-            var ok = new Button { Text = "Aceptar", DialogResult = DialogResult.OK }; ok.SetBounds(192, 52, 75, 26);
-            var no = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel }; no.SetBounds(273, 52, 75, 26);
-            f.Controls.AddRange(new Control[] { tb, ok, no });
-            f.AcceptButton = ok; f.CancelButton = no;
-            Theme.StyleDialog(f);
-            return f.ShowDialog(this) == DialogResult.OK ? tb.Text.Trim() : null;
-        }
     }
 
     // ============================================================ MODS
