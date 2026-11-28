@@ -39,13 +39,13 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 - **GitHub:** público en https://github.com/marcoscd2203/Garuda01 (antes `shana2203/GarudaRecomp`, que redirige),
   rama principal `vulkan-propio` (código, subida con los créditos). Créditos en `CREDITOS.md` (en `Source` y en el
   proyecto): AC6Recomp de sal063 y colaboradores, ReXGlue/Xenia, plume, XenosRecomp, FidelityFX, DLSS/NIS, XeSS,
-  Real-ESRGAN y bibliotecas de `thirdparty`. Git Credential Manager tiene la sesión iniciada por el usuario.
+  Real-ESRGAN y bibliotecas de `thirdparty`. Solo dos ramas: `vulkan-propio` y `proyecto` (este repositorio). Lo del
+  port D3D12 (`desarrollo` y el `proyecto` antiguo) se borró el 28/11; copia en `respaldos/github-d3d12-20261128.bundle`.
 
 ## Falta
 
-- **GitHub:** siguen las ramas del port D3D12: `desarrollo` (código D3D12) y `proyecto` (proyecto antiguo). Falta que
-  el usuario confirme borrar `desarrollo` y sustituir `proyecto` por el del Vulkan (no se puede deshacer). Los
-  remotos locales aún apuntan a la URL antigua (GitHub redirige).
+- **GitHub:** los remotos locales aún apuntan a `shana2203/GarudaRecomp` (GitHub redirige); usar
+  `https://github.com/marcoscd2203/Garuda01.git` al subir.
 - **Instalador:** probarlo en otra PC sin Visual Studio ni Python (descarga real de MsKit con el recorte; compilación
   completa desde cero). Sin firma de código: SmartScreen avisará.
 - **Shaders desde el disco:** el pack de shaders Vulkan sale de la caché del juego; en una PC nueva se traducen en la
