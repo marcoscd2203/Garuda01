@@ -6,7 +6,8 @@
   compila y genera el contenido desde la ISO del jugador.
 #>
 param([string]$Salida = (Join-Path $PSScriptRoot '..\..\..\..\..\instaladores'),
-      [string]$Kit = (Join-Path $PSScriptRoot '..\..\..\..\herramientas-compilador'))
+      [string]$Kit = (Join-Path $PSScriptRoot '..\..\..\..\herramientas-compilador'),
+      [switch]$Zip)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $cfg = (Resolve-Path (Join-Path $PSScriptRoot '..\config')).Path
@@ -51,5 +52,38 @@ $out = Join-Path $Salida "Garuda-Vulkan-Setup-$fecha-sin-datos.exe"
 & $csc @comun "/resource:$launcher,AC6.Launcher" "/resource:$kitZip,AC6.Kit" "/resource:$tmp\Desinstalar.exe,AC6.Desinstalar" `
     "/resource:$cfg\fondo-config.png,AC6.Background.png" "/out:$out" @src
 if ($LASTEXITCODE) { throw 'No se pudo compilar el instalador' }
-Remove-Item $tmp -Recurse -Force
 'Instalador: {0} ({1:n0} MB)' -f $out, ((Get-Item $out).Length / 1MB)
+
+# 4. Versión portátil en zip: el launcher y las herramientas en herramientas-compilador (donde las deja el
+#    instalador). Sin accesos, entrada en Programas ni desinstalador: se borra la carpeta y listo.
+if ($Zip) {
+    $zipOut = Join-Path $Salida "Garuda-Vulkan-$fecha-portable-sin-datos.zip"
+    if (Test-Path $zipOut) { Remove-Item $zipOut -Force }
+    $leeme = @"
+Garuda01 (Ace Combat 6 con motor Vulkan) - versión portátil, sin datos del juego
+https://github.com/marcoscd2203/Garuda01
+
+1. Descomprime esta carpeta donde quieras (hacen falta unos 9 GB libres).
+2. Abre "AC6 Vulkan.exe". La primera vez pide tu ISO de Ace Combat 6 (EE. UU.), compila el juego para tu
+   procesador (unos 10 minutos) y genera desde el disco las texturas HD y la traducción.
+3. JUGAR. F4 abre los ajustes dentro del juego.
+
+Requisitos: Windows 10/11 de 64 bits, procesador con AVX2, tarjeta con Vulkan 1.2 y tu propia copia del juego.
+Las partidas se guardan en Documentos\ac6recomp. Para quitarlo, borra la carpeta.
+"@
+    $z = [IO.Compression.ZipFile]::Open($zipOut, 'Create')
+    try {
+        $e = $z.CreateEntry('Garuda01/LEEME.txt')
+        $w = New-Object IO.StreamWriter($e.Open(), (New-Object Text.UTF8Encoding($true)))
+        $w.Write($leeme.Replace("`r`n", "`n").Replace("`n", "`r`n")); $w.Dispose()
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $launcher, 'Garuda01/AC6 Vulkan.exe', 'Optimal')
+        foreach ($f in Get-ChildItem $Kit -Recurse -File) {
+            $rel = $f.FullName.Substring($Kit.Length + 1)
+            if ($rel -match $fuera) { continue }
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $f.FullName,
+                'Garuda01/herramientas-compilador/' + $rel.Replace('\', '/'), 'Optimal')
+        }
+    } finally { $z.Dispose() }
+    'Portátil: {0} ({1:n0} MB)' -f $zipOut, ((Get-Item $zipOut).Length / 1MB)
+}
+Remove-Item $tmp -Recurse -Force
