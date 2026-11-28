@@ -168,10 +168,15 @@ partial class ConfigForm
 
     void GameExtras(TableLayoutPanel t)
     {
-
         Header(t, "Audio");
         ckMute2 = Check("Silenciar el juego");
         Row(t, "", ckMute2, "El juego arranca sin sonido.");
+
+        Header(t, "Accesos directos");
+        var sc = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), Tag = "stretch" };
+        sc.Controls.Add(SmallButton("En el escritorio", delegate { MakeShortcut(false); }));
+        sc.Controls.Add(SmallButton("En el menú Inicio", delegate { MakeShortcut(true); }));
+        Row(t, "Crear acceso directo", sc, "Abre este launcher, con su icono. Si ya existe, se actualiza.");
 
         Header(t, "Versión");
         lbVersion = new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted };
@@ -195,6 +200,42 @@ partial class ConfigForm
                                        "Al terminar borra todo lo que no hace falta para jugar."
                                      : "Esta copia no tiene el código fuente al lado (" + Edition.Dev + ").");
         RefreshBuild();
+    }
+
+    const string ShortcutName = "Ace Combat 6 Vulkan";
+
+    // Acceso directo al launcher (este exe) en el escritorio o en el menú Inicio, con WScript.Shell (como el
+    // instalador). Se pisa el que hubiera con el mismo nombre.
+    void MakeShortcut(bool startMenu)
+    {
+        string exe = Application.ExecutablePath;
+        string dir = startMenu ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutName)
+                               : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        string lnk = Path.Combine(dir, ShortcutName + ".lnk");
+        object shell = null, link = null;
+        try
+        {
+            Directory.CreateDirectory(dir);
+            shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
+            link = shell.GetType().InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+            var lt = link.GetType();
+            Action<string, object> set = (n, v) => lt.InvokeMember(n, System.Reflection.BindingFlags.SetProperty, null, link, new[] { v });
+            set("TargetPath", exe);
+            set("WorkingDirectory", Path.GetDirectoryName(exe));
+            set("IconLocation", exe + ",0");
+            set("Description", "Ace Combat 6 · Vulkan");
+            lt.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
+            MessageBox.Show(this, "Acceso directo creado:\n" + lnk, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "No se pudo crear el acceso directo:\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            if (link != null) System.Runtime.InteropServices.Marshal.FinalReleaseComObject(link);
+            if (shell != null) System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell);
+        }
     }
 
     string DevTool(string name)
