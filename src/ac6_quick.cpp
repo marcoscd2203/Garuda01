@@ -3,6 +3,7 @@
 #include "ac6_quick.h"
 
 #include "ac6_autotest.h"
+#include "ac6_menu.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -47,7 +48,9 @@ std::mutex g_toast_mutex;
 std::string g_toast;
 Clock::time_point g_toast_until;
 
-void Say(std::string text, bool error = false) {
+// Aviso en pantalla en el idioma del juego (el mismo criterio que el menú F4).
+void Say(const std::string& es, const std::string& en, bool error = false) {
+  std::string text = ac6::menu::MenuInEnglish() ? en : es;
   if (error) REXLOG_ERROR("AC6 guardado rápido: {}", text);
   else REXLOG_WARN("AC6 guardado rápido: {}", text);
   std::lock_guard lock(g_toast_mutex);
@@ -85,7 +88,7 @@ std::string Stamp() {
 bool CopyToSlot(const fs::path& root, const std::string& name, std::string& error) {
   const auto dirs = ProfileTitleDirs(root);
   if (dirs.empty()) {
-    error = "no hay ninguna partida que guardar";
+    error = ac6::menu::MenuInEnglish() ? "there is no game to save" : "no hay ninguna partida que guardar";
     return false;
   }
   std::error_code ec;
@@ -133,23 +136,24 @@ void QuickSave() {
   const std::string name = Stamp();
   std::string error;
   if (!CopyToSlot(root, name, error)) {
-    Say("no se pudo guardar la ranura: " + error, true);
+    Say("no se pudo guardar la ranura: " + error, "could not save the slot: " + error, true);
     return;
   }
   Prune(root);
-  Say("Partida guardada en la ranura " + name + " (F9 la restaura)");
+  Say("Partida guardada en la ranura " + name + " (F9 la restaura)", "Game saved in slot " + name + " (F9 restores it)");
 }
 
 void QuickLoad() {
   if (!REXCVAR_GET(ac6_quick_slots)) return;
   if (ac6::autotest::IsInFlight()) {
-    Say("F9 no funciona en vuelo: sal de la misión y vuelve a pulsarlo");
+    Say("F9 no funciona en vuelo: sal de la misión y vuelve a pulsarlo",
+        "F9 does not work in flight: leave the mission and press it again");
     return;
   }
   const fs::path root = UserRoot();
   const auto slots = Slots(root, false);
   if (slots.empty()) {
-    Say("no hay ranuras guardadas (F5 guarda una)");
+    Say("no hay ranuras guardadas (F5 guarda una)", "there are no saved slots (F5 saves one)");
     return;
   }
   const fs::path slot = slots.back();
@@ -164,13 +168,13 @@ void QuickLoad() {
     fs::create_directories(dest, ec);
     fs::copy(src, dest, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
     if (ec) {
-      Say("no se pudo restaurar la ranura: " + ec.message(), true);
+      Say("no se pudo restaurar la ranura: " + ec.message(), "could not restore the slot: " + ec.message(), true);
       return;
     }
   }
   Prune(root);
-  Say("Ranura " + slot.filename().string() +
-      " restaurada: vuelve a la pantalla de título y carga la partida");
+  Say("Ranura " + slot.filename().string() + " restaurada: vuelve a la pantalla de título y carga la partida",
+      "Slot " + slot.filename().string() + " restored: go back to the title screen and load the game");
 }
 
 // Secuencia del reintento: {botones, desde ms, hasta ms}. Menú de pausa en vuelo:
@@ -195,12 +199,12 @@ int64_t NowMs() {
 void QuickRetry() {
   if (!REXCVAR_GET(ac6_quick_retry)) return;
   if (!ac6::autotest::IsInFlight()) {
-    Say("F7 solo funciona en vuelo");
+    Say("F7 solo funciona en vuelo", "F7 only works in flight");
     return;
   }
   if (g_retry_start_ms.load() != 0) return;
   g_retry_start_ms.store(NowMs());
-  Say("Reiniciando la misión...");
+  Say("Reiniciando la misión...", "Restarting the mission...");
 }
 
 }  // namespace

@@ -17,24 +17,24 @@ static class Keys6
 {
     // Acciones de ac6_input.toml: [sección] clave, nombre en pantalla
     public static readonly string[][] Flight = {
-        new[] { "pitch_down", "Bajar el morro" }, new[] { "pitch_up", "Subir el morro" },
-        new[] { "roll_left", "Alabeo izquierda" }, new[] { "roll_right", "Alabeo derecha" },
-        new[] { "yaw_left", "Guiñada izquierda (LB)" }, new[] { "yaw_right", "Guiñada derecha (RB)" },
-        new[] { "accelerate", "Acelerar (RT)" }, new[] { "decelerate", "Frenar (LT)" },
-        new[] { "fire_machine_gun", "Cañón (A)" }, new[] { "fire_missile", "Misil / arma especial (B)" },
-        new[] { "change_weapon", "Cambiar arma (Back)" }, new[] { "camera_control", "Mantener: ratón mueve la cámara" },
-        new[] { "camera_up", "Cámara arriba" }, new[] { "camera_down", "Cámara abajo" },
-        new[] { "camera_left", "Cámara izquierda" }, new[] { "camera_right", "Cámara derecha" },
-        new[] { "autopilot", "Piloto automático (LB+RB)" }, new[] { "high_g", "Giro alto G (LT+RT)" },
-        new[] { "change_view", "Cambiar vista (RS)" }, new[] { "switch_radar_map", "Radar / mapa (X)" },
-        new[] { "switch_targets", "Cambiar blanco (Y)" }, new[] { "pause", "Pausa (Start)" },
-        new[] { "wingman_up", "Escuadrón: cruceta arriba" }, new[] { "wingman_down", "Escuadrón: cruceta abajo" },
-        new[] { "wingman_left", "Escuadrón: cruceta izquierda" }, new[] { "wingman_right", "Escuadrón: cruceta derecha" },
-        new[] { "gear", "Tren de aterrizaje (LS)" } };
+        new[] { "pitch_down", L.T("Bajar el morro") }, new[] { "pitch_up", L.T("Subir el morro") },
+        new[] { "roll_left", L.T("Alabeo izquierda") }, new[] { "roll_right", L.T("Alabeo derecha") },
+        new[] { "yaw_left", L.T("Guiñada izquierda (LB)") }, new[] { "yaw_right", L.T("Guiñada derecha (RB)") },
+        new[] { "accelerate", L.T("Acelerar (RT)") }, new[] { "decelerate", L.T("Frenar (LT)") },
+        new[] { "fire_machine_gun", L.T("Cañón (A)") }, new[] { "fire_missile", L.T("Misil / arma especial (B)") },
+        new[] { "change_weapon", L.T("Cambiar arma (Back)") }, new[] { "camera_control", L.T("Mantener: ratón mueve la cámara") },
+        new[] { "camera_up", L.T("Cámara arriba") }, new[] { "camera_down", L.T("Cámara abajo") },
+        new[] { "camera_left", L.T("Cámara izquierda") }, new[] { "camera_right", L.T("Cámara derecha") },
+        new[] { "autopilot", L.T("Piloto automático (LB+RB)") }, new[] { "high_g", L.T("Giro alto G (LT+RT)") },
+        new[] { "change_view", L.T("Cambiar vista (RS)") }, new[] { "switch_radar_map", L.T("Radar / mapa (X)") },
+        new[] { "switch_targets", L.T("Cambiar blanco (Y)") }, new[] { "pause", L.T("Pausa (Start)") },
+        new[] { "wingman_up", L.T("Escuadrón: cruceta arriba") }, new[] { "wingman_down", L.T("Escuadrón: cruceta abajo") },
+        new[] { "wingman_left", L.T("Escuadrón: cruceta izquierda") }, new[] { "wingman_right", L.T("Escuadrón: cruceta derecha") },
+        new[] { "gear", L.T("Tren de aterrizaje (LS)") } };
     public static readonly string[][] Menu = {
-        new[] { "up", "Menú: arriba" }, new[] { "down", "Menú: abajo" }, new[] { "left", "Menú: izquierda" },
-        new[] { "right", "Menú: derecha" }, new[] { "confirm", "Menú: aceptar (A)" }, new[] { "cancel", "Menú: volver (B)" },
-        new[] { "start", "Menú: Start" }, new[] { "back", "Menú: Back" } };
+        new[] { "up", L.T("Menú: arriba") }, new[] { "down", L.T("Menú: abajo") }, new[] { "left", L.T("Menú: izquierda") },
+        new[] { "right", L.T("Menú: derecha") }, new[] { "confirm", L.T("Menú: aceptar (A)") }, new[] { "cancel", L.T("Menú: volver (B)") },
+        new[] { "start", L.T("Menú: Start") }, new[] { "back", L.T("Menú: Back") } };
 
     // Windows -> nombres que entiende el runtime (ParseKeyName / keybinds.cpp)
     public static string Name(Keys k)
@@ -64,12 +64,12 @@ static class Keys6
     }
 
     static readonly Dictionary<string, string> Pretty = new Dictionary<string, string> {
-        { "Mouse1", "Clic izq." }, { "Mouse2", "Clic der." }, { "Mouse3", "Clic central" }, { "Mouse4", "Ratón atrás" },
-        { "Mouse5", "Ratón adelante" }, { "MouseWheelUp", "Rueda arriba" }, { "MouseWheelDown", "Rueda abajo" },
-        { "LeftControl", "Ctrl izq." }, { "RightControl", "Ctrl der." }, { "LeftAlt", "Alt izq." }, { "RightAlt", "Alt der." },
-        { "Space", "Espacio" }, { "Escape", "Esc" }, { "Backspace", "Retroceso" }, { "Delete", "Supr" },
-        { "Left", "Izquierda" }, { "Right", "Derecha" }, { "Up", "Arriba" }, { "Down", "Abajo" }, { "Home", "Inicio" },
-        { "End", "Fin" }, { "PageUp", "RePág" }, { "PageDown", "AvPág" }, { "Enter", "Intro" } };
+        { "Mouse1", L.T("Clic izq.") }, { "Mouse2", L.T("Clic der.") }, { "Mouse3", L.T("Clic central") }, { "Mouse4", L.T("Ratón atrás") },
+        { "Mouse5", L.T("Ratón adelante") }, { "MouseWheelUp", L.T("Rueda arriba") }, { "MouseWheelDown", L.T("Rueda abajo") },
+        { "LeftControl", L.T("Ctrl izq.") }, { "RightControl", L.T("Ctrl der.") }, { "LeftAlt", L.T("Alt izq.") }, { "RightAlt", L.T("Alt der.") },
+        { "Space", L.T("Espacio") }, { "Escape", L.T("Esc") }, { "Backspace", L.T("Retroceso") }, { "Delete", L.T("Supr") },
+        { "Left", L.T("Izquierda") }, { "Right", L.T("Derecha") }, { "Up", L.T("Arriba") }, { "Down", L.T("Abajo") }, { "Home", L.T("Inicio") },
+        { "End", L.T("Fin") }, { "PageUp", L.T("RePág") }, { "PageDown", L.T("AvPág") }, { "Enter", L.T("Intro") } };
 
     public static string Show(string n)
     {
@@ -116,14 +116,14 @@ class KeyCapture : Form
     public string Result;        // null = cancelado, "" = sin tecla
     public KeyCapture(string action)
     {
-        Text = "Asignar tecla";
+        Text = L.T("Asignar tecla");
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = MinimizeBox = false;
         ClientSize = new Size(420, 170);
         KeyPreview = true;
         var area = new Label {
-            Text = "Pulsa una tecla, un botón del ratón o mueve la rueda\nsobre este recuadro para \"" + action + "\".",
+            Text = L.T("Pulsa una tecla, un botón del ratón o mueve la rueda\nsobre este recuadro para \"") + action + "\".",
             TextAlign = ContentAlignment.MiddleCenter, BorderStyle = BorderStyle.FixedSingle };
         area.SetBounds(12, 12, 396, 100);
         area.MouseDown += (s, e) =>
@@ -134,10 +134,10 @@ class KeyCapture : Form
             if (n != null) { Result = n; Close(); }
         };
         MouseWheel += (s, e) => { Result = e.Delta > 0 ? "MouseWheelUp" : "MouseWheelDown"; Close(); };
-        var clear = new Button { Text = "Dejar sin tecla", TabStop = false };
+        var clear = new Button { Text = L.T("Dejar sin tecla"), TabStop = false };
         clear.SetBounds(150, 124, 130, 30);
         clear.Click += delegate { Result = ""; Close(); };
-        var cancel = new Button { Text = "Cancelar", TabStop = false };
+        var cancel = new Button { Text = L.T("Cancelar"), TabStop = false };
         cancel.SetBounds(290, 124, 118, 30);
         cancel.Click += delegate { Result = null; Close(); };
         Controls.AddRange(new Control[] { area, clear, cancel });
@@ -168,27 +168,27 @@ partial class ConfigForm
 
     void GameExtras(TableLayoutPanel t)
     {
-        Header(t, "Audio");
-        ckMute2 = Check("Silenciar el juego");
-        Row(t, "", ckMute2, "El juego arranca sin sonido.");
+        Header(t, L.T("Audio"));
+        ckMute2 = Check(L.T("Silenciar el juego"));
+        Row(t, "", ckMute2, L.T("El juego arranca sin sonido."));
 
-        Header(t, "Accesos directos");
+        Header(t, L.T("Accesos directos"));
         var sc = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), Tag = "stretch" };
-        sc.Controls.Add(SmallButton("En el escritorio", delegate { MakeShortcut(false); }));
-        sc.Controls.Add(SmallButton("En el menú Inicio", delegate { MakeShortcut(true); }));
-        Row(t, "Crear acceso directo", sc, "Abre este launcher, con su icono. Si ya existe, se actualiza.");
+        sc.Controls.Add(SmallButton(L.T("En el escritorio"), delegate { MakeShortcut(false); }));
+        sc.Controls.Add(SmallButton(L.T("En el menú Inicio"), delegate { MakeShortcut(true); }));
+        Row(t, L.T("Crear acceso directo"), sc, L.T("Abre este launcher, con su icono. Si ya existe, se actualiza."));
 
-        Header(t, "Versión");
+        Header(t, L.T("Versión"));
         lbVersion = new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted };
-        Row(t, "Versión instalada", lbVersion, null);
+        Row(t, L.T("Versión instalada"), lbVersion, null);
         // Compilador por PC (Builder.cs): -march=native y ajustes según el hardware.
         Builder.Init(root);
         lbBuild = new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted };
-        Row(t, "Compilación", lbBuild, null);
-        var build = Theme.MakeButton("Compilar e instalar para esta PC", false, 250);
+        Row(t, L.T("Compilación"), lbBuild, null);
+        var build = Theme.MakeButton(L.T("Compilar e instalar para esta PC"), false, 250);
         build.Enabled = Builder.SourceAvailable;
         build.Click += delegate { BuildNow(); lbVersion.Text = VersionText(); };
-        var logs = Theme.MakeButton("Ver registros", false, 120);
+        var logs = Theme.MakeButton(L.T("Ver registros"), false, 120);
         logs.Click += delegate
         {
             Directory.CreateDirectory(Builder.LogsDir);
@@ -196,9 +196,9 @@ partial class ConfigForm
         };
         var bf = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         bf.Controls.Add(build); bf.Controls.Add(logs);
-        Row(t, "", bf, build.Enabled ? "Compila Garuda.exe para el procesador y la tarjeta gráfica de esta PC y lo instala aquí. La primera vez tarda bastante. " +
-                                       "Al terminar borra todo lo que no hace falta para jugar."
-                                     : "Esta copia no tiene el código fuente al lado (" + Edition.Dev + ").");
+        Row(t, "", bf, build.Enabled ? L.T("Compila Garuda.exe para el procesador y la tarjeta gráfica de esta PC y lo instala aquí. La primera vez tarda bastante. ") +
+                                       L.T("Al terminar borra todo lo que no hace falta para jugar.")
+                                     : L.T("Esta copia no tiene el código fuente al lado (") + Edition.Dev + ").");
         RefreshBuild();
     }
 
@@ -206,6 +206,27 @@ partial class ConfigForm
 
     // Acceso directo al launcher (este exe) en el escritorio o en el menú Inicio, con WScript.Shell (como el
     // instalador). Se pisa el que hubiera con el mismo nombre.
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+
+    // Icono del juego en HD (16 a 256 px, con el arte) junto al launcher, para los accesos directos: el
+    // escritorio y el menú Inicio lo leen de este archivo a la resolución que necesiten.
+    static string HdIcon(string dir)
+    {
+        string ico = Path.Combine(dir, ShortcutName + ".ico");
+        try
+        {
+            using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("AC6.Config.Icon.ico"))
+            {
+                if (s == null) return Application.ExecutablePath;
+                var b = new byte[s.Length]; s.Read(b, 0, b.Length);
+                if (!File.Exists(ico) || new FileInfo(ico).Length != b.Length) File.WriteAllBytes(ico, b);
+            }
+            return ico;
+        }
+        catch { return Application.ExecutablePath; }
+    }
+
     void MakeShortcut(bool startMenu)
     {
         string exe = Application.ExecutablePath;
@@ -222,14 +243,15 @@ partial class ConfigForm
             Action<string, object> set = (n, v) => lt.InvokeMember(n, System.Reflection.BindingFlags.SetProperty, null, link, new[] { v });
             set("TargetPath", exe);
             set("WorkingDirectory", Path.GetDirectoryName(exe));
-            set("IconLocation", exe + ",0");
-            set("Description", "Ace Combat 6 · Vulkan");
+            set("IconLocation", HdIcon(Path.GetDirectoryName(exe)) + ",0");
+            set("Description", L.T("Ace Combat 6 · Vulkan"));
             lt.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
-            MessageBox.Show(this, "Acceso directo creado:\n" + lnk, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);   // SHCNE_ASSOCCHANGED: Windows recarga los iconos
+            MessageBox.Show(this, L.T("Acceso directo creado:\n") + lnk, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "No se pudo crear el acceso directo:\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, L.T("No se pudo crear el acceso directo:\n") + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
@@ -246,9 +268,9 @@ partial class ConfigForm
     string VersionText()
     {
         string exe = Launcher.Exe(root);
-        if (!File.Exists(exe)) return "No está Garuda.exe en esta carpeta.";
+        if (!File.Exists(exe)) return L.T("No está Garuda.exe en esta carpeta.");
         var fi = new FileInfo(exe);
-        return string.Format("Garuda.exe del {0:dd/MM/yyyy HH:mm} ({1:0.0} MB)", fi.LastWriteTime, fi.Length / 1048576.0);
+        return string.Format(L.T("Garuda.exe del {0:dd/MM/yyyy HH:mm} ({1:0.0} MB)"), fi.LastWriteTime, fi.Length / 1048576.0);
     }
 
     // Cambia la carpeta de partidas (user_data_root). Copia sin sobrescribir y solo si
@@ -257,7 +279,7 @@ partial class ConfigForm
     {
         if (dir == null)
         {
-            using (var d = new FolderBrowserDialog { Description = "Carpeta donde guardar las partidas de AC6", ShowNewFolderButton = true })
+            using (var d = new FolderBrowserDialog { Description = L.T("Carpeta donde guardar las partidas de AC6"), ShowNewFolderButton = true })
             {
                 d.SelectedPath = tbSaves.Text;
                 if (d.ShowDialog(this) != DialogResult.OK) return;
@@ -272,13 +294,13 @@ partial class ConfigForm
             bool oldHas = Directory.Exists(old) && Directory.EnumerateFileSystemEntries(old).Any();
             bool newHas = Directory.EnumerateFileSystemEntries(dir).Any();
             if (oldHas && !newHas &&
-                MessageBox.Show(this, "¿Copiar tus partidas actuales a la nueva carpeta?\n\n" + old + "\n→ " + dir +
-                                "\n\nLa carpeta anterior no se modifica.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                MessageBox.Show(this, L.T("¿Copiar tus partidas actuales a la nueva carpeta?\n\n") + old + "\n→ " + dir +
+                                L.T("\n\nLa carpeta anterior no se modifica."), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 CopyTree(old, dir);
             else if (newHas)
-                MessageBox.Show(this, "La carpeta elegida ya tiene contenido; el juego usará esas partidas.", Text);
+                MessageBox.Show(this, L.T("La carpeta elegida ya tiene contenido; el juego usará esas partidas."), Text);
         }
-        catch (Exception e) { MessageBox.Show(this, "No se pudo usar esa carpeta:\n" + e.Message, Text); return; }
+        catch (Exception e) { MessageBox.Show(this, L.T("No se pudo usar esa carpeta:\n") + e.Message, Text); return; }
         tbSaves.Text = Path.GetFullPath(dir);
     }
 
@@ -299,8 +321,8 @@ partial class ConfigForm
     TrackBar tbDzL, tbDzR, tbPadSens, tbTrigDz;
     ComboBox cbInvL, cbInvR;
     static readonly string[] PadButtons = { "A", "B", "X", "Y", "LB", "RB", "BACK", "START", "LS", "RS", "UP", "DOWN", "LEFT", "RIGHT" };
-    static readonly string[] PadNames = { "A", "B", "X", "Y", "LB", "RB", "Back", "Start", "Clic stick izq. (LS)", "Clic stick der. (RS)",
-                                          "Cruceta arriba", "Cruceta abajo", "Cruceta izquierda", "Cruceta derecha" };
+    static readonly string[] PadNames = { "A", "B", "X", "Y", "LB", "RB", "Back", "Start", L.T("Clic stick izq. (LS)"), L.T("Clic stick der. (RS)"),
+                                          L.T("Cruceta arriba"), L.T("Cruceta abajo"), L.T("Cruceta izquierda"), L.T("Cruceta derecha") };
     readonly ComboBox[] remapBoxes = new ComboBox[14];
 
     TabPage ControlsTab()
@@ -316,24 +338,24 @@ partial class ConfigForm
         var t = Grid();
         t.Dock = DockStyle.None; t.AutoScroll = false; t.AutoSize = true; t.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         t.Anchor = AnchorStyles.Left | AnchorStyles.Right;   // la columna de controles se estira
-        Header(t, "Mando");
-        Note(t, "Los mandos XInput (Xbox) funcionan sin configurar nada. Esto ajusta cómo los lee el juego.");
-        tbDzL = Slider(0, 50); Row(t, "Zona muerta stick izquierdo", tbDzL, "0 = la del juego. Súbela si el avión se mueve solo.");
-        tbDzR = Slider(0, 50); Row(t, "Zona muerta stick derecho", tbDzR, "0 = la del juego. Súbela si la cámara se mueve sola.");
-        tbPadSens = Slider(50, 200); Row(t, "Sensibilidad de los sticks", tbPadSens, "100 = original.");
-        tbTrigDz = Slider(0, 50); Row(t, "Zona muerta de gatillos", tbTrigDz, "Cuánto hay que apretar el gatillo para que cuente.");
-        string[] inv = { "No", "Izquierda/derecha", "Arriba/abajo", "Ambos" };
-        cbInvL = Combo(inv); Row(t, "Invertir stick izquierdo", cbInvL, "Cambia el sentido del avión (stick izquierdo).");
-        cbInvR = Combo(inv); Row(t, "Invertir stick derecho", cbInvR, "Cambia el sentido de la cámara (stick derecho).");
+        Header(t, L.T("Mando"));
+        Note(t, L.T("Los mandos XInput (Xbox) funcionan sin configurar nada. Esto ajusta cómo los lee el juego."));
+        tbDzL = Slider(0, 50); Row(t, L.T("Zona muerta stick izquierdo"), tbDzL, L.T("0 = la del juego. Súbela si el avión se mueve solo."));
+        tbDzR = Slider(0, 50); Row(t, L.T("Zona muerta stick derecho"), tbDzR, L.T("0 = la del juego. Súbela si la cámara se mueve sola."));
+        tbPadSens = Slider(50, 200); Row(t, L.T("Sensibilidad de los sticks"), tbPadSens, "100 = original.");
+        tbTrigDz = Slider(0, 50); Row(t, L.T("Zona muerta de gatillos"), tbTrigDz, L.T("Cuánto hay que apretar el gatillo para que cuente."));
+        string[] inv = { "No", "Izquierda/derecha", "Arriba/abajo", L.T("Ambos") };
+        cbInvL = Combo(inv); Row(t, L.T("Invertir stick izquierdo"), cbInvL, L.T("Cambia el sentido del avión (stick izquierdo)."));
+        cbInvR = Combo(inv); Row(t, L.T("Invertir stick derecho"), cbInvR, L.T("Cambia el sentido de la cámara (stick derecho)."));
         Advanced(t);
-        Header(t, "Reasignar botones del mando");
+        Header(t, L.T("Reasignar botones del mando"));
         for (int i = 0; i < PadButtons.Length; i++)
         {
             var c = Combo(PadNames);
             remapBoxes[i] = c;
-            Row(t, "Botón " + PadNames[i] + " hace", c, null);
+            Row(t, L.T("Botón ") + PadNames[i] + " hace", c, null);
         }
-        var resetPad = Theme.MakeButton("Botones originales", false, 160);
+        var resetPad = Theme.MakeButton(L.T("Botones originales"), false, 160);
         resetPad.Click += delegate { for (int i = 0; i < remapBoxes.Length; i++) remapBoxes[i].SelectedIndex = i; };
         Row(t, "", resetPad, null);
         FoldAdvanced(t);
@@ -343,23 +365,23 @@ partial class ConfigForm
         var k = Grid();
         k.Dock = DockStyle.None; k.AutoScroll = false; k.AutoSize = true; k.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         k.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        Header(k, "Teclado y ratón");
-        ckKbm = Check("Activar teclado y ratón (controles estilo AC7)"); Row(k, "", ckKbm, "Vuela con el ratón y el teclado; las teclas se eligen más abajo.");
-        ckEndQuit = Check("Fin (End) cierra el juego, también con teclado y ratón"); Row(k, "", ckEndQuit, "Salida rápida del juego, con guardado normal.");
-        ckPadQuit = Check("Mando: BACK (Select) mantenido 3 s cierra el juego"); Row(k, "", ckPadQuit, "Salir sin soltar el mando.");
-        ckEscQuit = Check("ESC cierra el juego"); Row(k, "", ckEscQuit, "Con teclado y ratón activado, ESC es la pausa y no cierra el juego.");
-        ckPadless = Check("Mando virtual si no hay ninguno conectado"); Row(k, "", ckPadless, "Necesario para jugar solo con teclado y ratón.");
-        tbSensX = Slider(1, 50); Row(k, "Sensibilidad horizontal del ratón", tbSensX, "Cuánto vira la cámara o el avión al mover el ratón a los lados.");
-        tbSensY = Slider(1, 50); Row(k, "Sensibilidad vertical del ratón", tbSensY, "Cuánto cabecea al mover el ratón arriba o abajo.");
-        ckInvX = Check("Invertir eje horizontal"); Row(k, "", ckInvX, "Mover el ratón a la derecha vira a la izquierda.");
-        ckInvY = Check("Ratón abajo = morro abajo"); Row(k, "", ckInvY, "Como una palanca de avión invertida.");
+        Header(k, L.T("Teclado y ratón"));
+        ckKbm = Check(L.T("Activar teclado y ratón (controles estilo AC7)")); Row(k, "", ckKbm, L.T("Vuela con el ratón y el teclado; las teclas se eligen más abajo."));
+        ckEndQuit = Check(L.T("Fin (End) cierra el juego, también con teclado y ratón")); Row(k, "", ckEndQuit, L.T("Salida rápida del juego, con guardado normal."));
+        ckPadQuit = Check(L.T("Mando: BACK (Select) mantenido 3 s cierra el juego")); Row(k, "", ckPadQuit, L.T("Salir sin soltar el mando."));
+        ckEscQuit = Check(L.T("ESC cierra el juego")); Row(k, "", ckEscQuit, L.T("Con teclado y ratón activado, ESC es la pausa y no cierra el juego."));
+        ckPadless = Check(L.T("Mando virtual si no hay ninguno conectado")); Row(k, "", ckPadless, L.T("Necesario para jugar solo con teclado y ratón."));
+        tbSensX = Slider(1, 50); Row(k, L.T("Sensibilidad horizontal del ratón"), tbSensX, L.T("Cuánto vira la cámara o el avión al mover el ratón a los lados."));
+        tbSensY = Slider(1, 50); Row(k, L.T("Sensibilidad vertical del ratón"), tbSensY, L.T("Cuánto cabecea al mover el ratón arriba o abajo."));
+        ckInvX = Check(L.T("Invertir eje horizontal")); Row(k, "", ckInvX, L.T("Mover el ratón a la derecha vira a la izquierda."));
+        ckInvY = Check(L.T("Ratón abajo = morro abajo")); Row(k, "", ckInvY, L.T("Como una palanca de avión invertida."));
         outer.Controls.Add(k);
 
         var g = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 3, Padding = new Padding(2, 4, 8, 4) };
         g.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 260));
         g.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
         g.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
-        foreach (string h in new[] { "Acción", "Tecla 1", "Tecla 2" })
+        foreach (string h in new[] { L.T("Acción"), "Tecla 1", "Tecla 2" })
             g.Controls.Add(new Label { Text = h, Font = Theme.Section, ForeColor = Theme.Accent2, Tag = "header", AutoSize = true });
         foreach (var sec in new[] { "flight", "menu" })
             foreach (var a in sec == "flight" ? Keys6.Flight : Keys6.Menu)
@@ -379,10 +401,10 @@ partial class ConfigForm
                 bindButtons[id] = bs;
             }
         outer.Controls.Add(g);
-        var resetKeys = Theme.MakeButton("Teclas por defecto", false, 160);
+        var resetKeys = Theme.MakeButton(L.T("Teclas por defecto"), false, 160);
         resetKeys.Click += delegate { LoadBindings(new Toml(null, Keys6.DefaultFile)); };
         outer.Controls.Add(resetKeys);
-        return PageRaw("Controles", scroll);
+        return PageRaw(L.T("Controles"), scroll);
     }
 
     void CaptureKey(string id, string label, int slot)
@@ -476,8 +498,8 @@ partial class ConfigForm
     TabPage ModsTab()
     {
         var t = Grid();
-        Header(t, "Mods instalados");
-        var help = new Label { Text = "Marca los mods que quieras usar. Los de la carpeta de mods se activan o desactivan al guardar.",
+        Header(t, L.T("Mods instalados"));
+        var help = new Label { Text = L.T("Marca los mods que quieras usar. Los de la carpeta de mods se activan o desactivan al guardar."),
                                AutoSize = true, Tag = "muted", Font = Theme.Hint, ForeColor = Theme.Muted, MaximumSize = new Size(760, 0),
                                Margin = new Padding(3, 0, 3, 6) };
         t.Controls.Add(help);
@@ -498,28 +520,28 @@ partial class ConfigForm
                 modList.SetItemChecked(IntroModIndex, ckSkipIntro.Checked);
         };
         var f = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
-        f.Controls.Add(SmallButton("Abrir carpeta de mods", delegate { OpenFolder(ModsDir); }));
-        f.Controls.Add(SmallButton("Actualizar lista", LoadModFolders));
+        f.Controls.Add(SmallButton(L.T("Abrir carpeta de mods"), delegate { OpenFolder(ModsDir); }));
+        f.Controls.Add(SmallButton(L.T("Actualizar lista"), LoadModFolders));
         t.Controls.Add(f);
         t.SetColumnSpan(f, 2);
         AmmoRows(t);
-        Header(t, "Texturas propias");
-        ckTexSwaps = Check("Activar el sistema de texturas (volcado y reemplazo)");
-        Row(t, "", ckTexSwaps, "Desactivado por defecto: comprueba el disco en cada carga de textura.");
-        ckTexReplace = Check("Cargar texturas de reemplazo (.dds)");
-        Row(t, "", ckTexReplace, "Usa tus texturas en lugar de las del juego.");
-        return Page("Mods", t);
+        Header(t, L.T("Texturas propias"));
+        ckTexSwaps = Check(L.T("Activar el sistema de texturas (volcado y reemplazo)"));
+        Row(t, "", ckTexSwaps, L.T("Desactivado por defecto: comprueba el disco en cada carga de textura."));
+        ckTexReplace = Check(L.T("Cargar texturas de reemplazo (.dds)"));
+        Row(t, "", ckTexReplace, L.T("Usa tus texturas en lugar de las del juego."));
+        return Page(L.T("Mods"), t);
     }
 
     void LoadMods()
     {
         modList.Items.Clear();
-        modList.Items.Add("Saltar la intro hasta la pantalla de título", ckSkipIntro.Checked);
+        modList.Items.Add(L.T("Saltar la intro hasta la pantalla de título"), ckSkipIntro.Checked);
         bool hasMissileAdjustments = tbMissileGuidance.Value > 0 || tbMissileLockRange.Value > 0;
-        modList.Items.Add("Guiado y alcance de misiles", cfg.GetBool("ac6_missile_mod_enabled", hasMissileAdjustments));
-        modList.Items.Add("Barra de vida del avión", cfg.GetBool("ac6_health_bar", false));
-        modList.Items.Add("Barra de velocidad del avión", cfg.GetBool("ac6_speed_bar", false));
-        modList.Items.Add("Barras de vida de aliados y enemigos", cfg.GetBool("ac6_target_health_bars", false));
+        modList.Items.Add(L.T("Guiado y alcance de misiles"), cfg.GetBool("ac6_missile_mod_enabled", hasMissileAdjustments));
+        modList.Items.Add(L.T("Barra de vida del avión"), cfg.GetBool("ac6_health_bar", false));
+        modList.Items.Add(L.T("Barra de velocidad del avión"), cfg.GetBool("ac6_speed_bar", false));
+        modList.Items.Add(L.T("Barras de vida de aliados y enemigos"), cfg.GetBool("ac6_target_health_bars", false));
         LoadModFolders();
     }
 
@@ -557,9 +579,10 @@ partial class ConfigForm
 
     // ============================================================ MUNICIÓN
     readonly CheckBox ammoMaster = new DarkCheckBox {
-        Text = "Activar opciones de munición", AutoSize = true };
+        Text = L.T("Activar opciones de munición"), AutoSize = true };
     CheckBox ckInfGun, ckInfMissiles, ckInfSpecial;
     TrackBar tbExtraGun, tbExtraMissiles, tbExtraSpecial, tbMissileGuidance, tbMissileLockRange;
+    NumericUpDown nuCredits;
     readonly List<Control> ammoControls = new List<Control>();
 
     Control Percent(TrackBar tb)
@@ -575,34 +598,41 @@ partial class ConfigForm
 
     void AmmoRows(TableLayoutPanel t)
     {
-        Header(t, "Munición");
+        Header(t, L.T("Munición"));
         t.Controls.Add(ammoMaster);
         t.SetColumnSpan(ammoMaster, 2);
         ammoMaster.CheckedChanged += delegate { foreach (var c in ammoControls) c.Enabled = ammoMaster.Checked; };
-        ckInfGun = Check("Cañón infinito"); Row(t, "", ckInfGun, "En Fácil y Normal el cañón ya es infinito; esto lo hace infinito también en Difícil, Experto y As.");
+        ckInfGun = Check(L.T("Cañón infinito")); Row(t, "", ckInfGun, L.T("En Fácil y Normal el cañón ya es infinito; esto lo hace infinito también en Difícil, Experto y As."));
         tbExtraGun = new TrackBar { Minimum = 0, Maximum = 500, TickFrequency = 50, LargeChange = 25, SmallChange = 5, AutoSize = false, Height = 32 };
         var eg = Percent(tbExtraGun);
-        Row(t, "Cañón extra", eg, "Proyectiles de más al cargar el armamento en las dificultades con cañón limitado (p. ej. +100% = 1600 en vez de 800 con el F-16C en Difícil). No hace falta con «Cañón infinito».");
-        ckInfMissiles = Check("Misiles comunes infinitos"); Row(t, "", ckInfMissiles, "Los misiles estándar no se acaban.");
-        ckInfSpecial = Check("Arma especial infinita (bombas, QAAM, XMAA...)"); Row(t, "", ckInfSpecial, "El arma especial no se acaba.");
+        Row(t, L.T("Cañón extra"), eg, L.T("Proyectiles de más al cargar el armamento en las dificultades con cañón limitado (p. ej. +100% = 1600 en vez de 800 con el F-16C en Difícil). No hace falta con «Cañón infinito»."));
+        ckInfMissiles = Check(L.T("Misiles comunes infinitos")); Row(t, "", ckInfMissiles, L.T("Los misiles estándar no se acaban."));
+        ckInfSpecial = Check(L.T("Arma especial infinita (bombas, QAAM, XMAA...)")); Row(t, "", ckInfSpecial, L.T("El arma especial no se acaba."));
         tbExtraMissiles = new TrackBar { Minimum = 0, Maximum = 150, TickFrequency = 15, LargeChange = 25, SmallChange = 5, AutoSize = false, Height = 32 };
         var em = Percent(tbExtraMissiles);
-        Row(t, "Misiles comunes extra", em, "Se suma al cargar el armamento, hasta un total de 9999.");
+        Row(t, L.T("Misiles comunes extra"), em, L.T("Se suma al cargar el armamento, hasta un total de 9999."));
         tbExtraSpecial = new TrackBar { Minimum = 0, Maximum = 500, TickFrequency = 50, LargeChange = 25, SmallChange = 5, AutoSize = false, Height = 32 };
         var es = Percent(tbExtraSpecial);
-        Row(t, "Arma especial extra", es, "Se suma al cargar el armamento, hasta un total de 9999.");
+        Row(t, L.T("Arma especial extra"), es, L.T("Se suma al cargar el armamento, hasta un total de 9999."));
         ammoControls.AddRange(new Control[] { ckInfGun, eg, ckInfMissiles, ckInfSpecial, em, es });
-        Header(t, "Guiado");
+        Header(t, L.T("Créditos"));
+        nuCredits = Num(0, 99999999);
+        nuCredits.Width = 130;
+        nuCredits.ThousandsSeparator = true;
+        Row(t, L.T("Créditos de la campaña"), nuCredits,
+            L.T("0 = los del juego, sin cambios (una campaña nueva empieza con 0). Con otra cantidad, tu cuenta del hangar pasa a tenerla al cargar la partida o empezar una campaña; comprar y vender la siguen cambiando."));
+        Header(t, L.T("Guiado"));
         tbMissileGuidance = new TrackBar { Minimum = 0, Maximum = 200, TickFrequency = 25, LargeChange = 25, SmallChange = 5, AutoSize = false, Height = 32 };
-        Row(t, "Guiado de misiles comunes", Percent(tbMissileGuidance), "+0% usa el guiado original. Sube la barra para aumentar el giro y el ángulo de seguimiento.");
+        Row(t, L.T("Guiado de misiles comunes"), Percent(tbMissileGuidance), L.T("+0% usa el guiado original. Sube la barra para aumentar el giro y el ángulo de seguimiento."));
         tbMissileLockRange = new TrackBar { Minimum = 0, Maximum = 200, TickFrequency = 25, LargeChange = 25, SmallChange = 5, AutoSize = false, Height = 32 };
-        Row(t, "Alcance de fijación", Percent(tbMissileLockRange), "Aumenta la distancia a la que puedes fijar blancos con el arma seleccionada.");
+        Row(t, L.T("Alcance de fijación"), Percent(tbMissileLockRange), L.T("Aumenta la distancia a la que puedes fijar blancos con el arma seleccionada."));
     }
 
     void LoadAmmo()
     {
         tbMissileLockRange.Value = Math.Max(100, Math.Min(300, cfg.GetInt("ac6_missile_lock_range_percent", 100))) - 100;
         tbMissileGuidance.Value = Math.Max(100, Math.Min(300, cfg.GetInt("ac6_missile_guidance_percent", 100))) - 100;
+        nuCredits.Value = Math.Max(0, Math.Min(99999999, cfg.GetInt("ac6_credits", 0)));
         ckInfGun.Checked = cfg.GetBool("ac6_ammo_infinite_gun", false);
         ckInfMissiles.Checked = cfg.GetBool("ac6_ammo_infinite_missiles", false);
         ckInfSpecial.Checked = cfg.GetBool("ac6_ammo_infinite_special", false);
@@ -622,6 +652,7 @@ partial class ConfigForm
         cfg.SetBool("ac6_missile_mod_enabled", modList.GetItemChecked(MissileModIndex));
         cfg.SetInt("ac6_missile_lock_range_percent", 100 + tbMissileLockRange.Value);
         cfg.SetInt("ac6_missile_guidance_percent", 100 + tbMissileGuidance.Value);
+        cfg.SetInt("ac6_credits", (int)nuCredits.Value);
         bool on = ammoMaster.Checked;
         cfg.SetBool("ac6_ammo_infinite_gun", on && ckInfGun.Checked);
         cfg.SetBool("ac6_ammo_infinite_missiles", on && ckInfMissiles.Checked);

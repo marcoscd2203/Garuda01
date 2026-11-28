@@ -14,6 +14,13 @@ $lista = [Collections.Generic.SortedDictionary[string, string]]::new([StringComp
 
 # Código: lo que sigue git, menos el propio launcher y la documentación.
 $fuera = '^(\.github/|docs/|packaging/ac6/config/|thirdparty/fidelityfx-sdk$|thirdparty/rexglue-sdk/\.github/)'
+# Lo que la compilación no lee (comprobado con «ninja -t deps/inputs» el 28/11/2026; ~70 MB menos en el paquete):
+# pruebas y documentación del SDK (REXGLUE_BUILD_TESTS está en OFF; las binutils de PowerPC solo las usan las
+# pruebas), las bibliotecas de FFmpeg que no se compilan (solo libavutil y libavcodec, más 5 cabeceras de
+# libavformat) y las pruebas y ejemplos de SDL3, glslang y SPIRV-Tools.
+$fuera += '|^thirdparty/rexglue-sdk/(tools/binutils|tests|docs)/' +
+          '|^thirdparty/rexglue-sdk/thirdparty/(catch2/|FFmpeg/(doc|tests|fftools|libavdevice|libavfilter|libpostproc|libswscale|libavresample|libswresample)/' +
+          '|sdl3/(test|examples|docs|VisualC[^/]*|Xcode|android-project)/|glslang/Test/|spirv-tools/test/)'
 # También los archivos nuevos aún sin «git add» (sin ellos el paquete no compila: faltó src/ac6_cutscene.cpp).
 foreach ($f in (& git -C $src -c core.quotepath=off ls-files)) {
     if ($f -notmatch $fuera -and [IO.File]::Exists("$src\$f")) { $lista["Source/$f"] = "$src\$f" }

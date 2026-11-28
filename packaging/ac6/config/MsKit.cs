@@ -63,7 +63,7 @@ static class MsKit
                     using (var s = File.OpenRead(file))
                     using (var sha = SHA256.Create())
                         if (!string.Equals(BitConverter.ToString(sha.ComputeHash(s)).Replace("-", ""), p.Sha256, StringComparison.OrdinalIgnoreCase))
-                            throw new IOException("La descarga de " + p.Name + " llegó dañada.");
+                            throw new IOException(L.T("La descarga de ") + p.Name + L.T(" llegó dañada."));
                 return;
             }
             catch (Exception)
@@ -83,12 +83,12 @@ static class MsKit
         using (var wc = new WebClient())
         {
             wc.Headers[HttpRequestHeader.UserAgent] = "AC6Recomp";
-            report(0, "Bajando de Microsoft el catálogo de bibliotecas de C++");
+            report(0, L.T("Bajando de Microsoft el catálogo de bibliotecas de C++"));
             object channel = Json().DeserializeObject(wc.DownloadString(Channel));
             string vsmanUrl = null;
             foreach (object it in (IEnumerable)Get(channel, "channelItems"))
                 if (Str(it, "id") == "Microsoft.VisualStudio.Manifests.VisualStudio") vsmanUrl = Items(it)[0].Url;
-            if (vsmanUrl == null) throw new Exception("El catálogo de Microsoft no tiene el manifiesto de Visual Studio.");
+            if (vsmanUrl == null) throw new Exception(L.T("El catálogo de Microsoft no tiene el manifiesto de Visual Studio."));
             object vsman = Json().DeserializeObject(wc.DownloadString(vsmanUrl));
             var pkgs = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             foreach (object p in (IEnumerable)Get(vsman, "packages"))
@@ -112,14 +112,14 @@ static class MsKit
                     vc = m.Groups[1].Value;
                 }
             }
-            if (vc == null) throw new Exception("El catálogo de Microsoft no tiene las bibliotecas de C++.");
+            if (vc == null) throw new Exception(L.T("El catálogo de Microsoft no tiene las bibliotecas de C++."));
             var vsix = new[] { "CRT.Headers.base", "CRT.x64.Desktop.base", "CRT.x64.Store.base" }
                 .SelectMany(s => Items(pkgs["Microsoft.VC." + vc + "." + s])).ToList();
 
             // Windows SDK: el más nuevo.
             string sdkId = pkgs.Keys.Where(i => Regex.IsMatch(i, @"^Win1[01]SDK_10\.0\.\d+$"))
                                .OrderBy(i => int.Parse(i.Substring(i.LastIndexOf('.') + 1))).LastOrDefault();
-            if (sdkId == null) throw new Exception("El catálogo de Microsoft no tiene el Windows SDK.");
+            if (sdkId == null) throw new Exception(L.T("El catálogo de Microsoft no tiene el Windows SDK."));
             var byName = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in Items(pkgs[sdkId])) byName[p.Name] = p;
             var msis = new List<Item>();
@@ -129,13 +129,13 @@ static class MsKit
                 if (!byName.TryGetValue(n, out p)) throw new Exception("Falta " + n + " en " + sdkId + ".");
                 msis.Add(p);
             }
-            log("Microsoft: MSVC " + vc + ", " + sdkId);
+            log(L.T("Microsoft: MSVC ") + vc + ", " + sdkId);
 
             // Descargas (el SDK pide además los CAB que nombra cada MSI).
             long total = vsix.Sum(p => p.Size) + msis.Sum(p => p.Size) + 175L * 1024 * 1024, done = 0;
             Action<Item, string> get = (p, f) =>
             {
-                report(Math.Min(0.94, (double)done / total), "Bajando de Microsoft " + p.Name + " (" + (done >> 20) + " de ~" + (total >> 20) + " MB)");
+                report(Math.Min(0.94, (double)done / total), L.T("Bajando de Microsoft ") + p.Name + " (" + (done >> 20) + " de ~" + (total >> 20) + " MB)");
                 Fetch(wc, p, f, cancel);
                 done += new FileInfo(f).Length;
             };
@@ -172,7 +172,7 @@ static class MsKit
                 Item p;
                 if (byName.TryGetValue(c, out p)) get(p, Path.Combine(msiDir, c));
             }
-            report(0.95, "Extrayendo el Windows SDK");
+            report(0.95, L.T("Extrayendo el Windows SDK"));
             string sdkTmp = Path.Combine(tmp, "x");
             foreach (var p in msis)
             {
@@ -182,13 +182,13 @@ static class MsKit
                 using (var pr = Process.Start(psi))
                 {
                     pr.WaitForExit();
-                    if (pr.ExitCode != 0) throw new Exception("msiexec no pudo extraer " + p.Name + " (código " + pr.ExitCode + ").");
+                    if (pr.ExitCode != 0) throw new Exception(L.T("msiexec no pudo extraer ") + p.Name + L.T(" (código ") + pr.ExitCode + ").");
                 }
             }
             string kits = Path.Combine(sdkTmp, @"Windows Kits\10");
             string ver = Directory.GetDirectories(Path.Combine(kits, "Lib")).Select(d => Path.GetFileName(d))
                              .Where(d => File.Exists(Path.Combine(kits, "Lib", d, @"um\x64\kernel32.lib"))).OrderBy(d => d).LastOrDefault();
-            if (ver == null) throw new Exception("El Windows SDK extraído no tiene kernel32.lib.");
+            if (ver == null) throw new Exception(L.T("El Windows SDK extraído no tiene kernel32.lib."));
             string sdkDir = Path.Combine(tmp, "sdk");
             foreach (string d in new[] { "ucrt", "um", "shared", "winrt" })
                 MoveDir(Path.Combine(kits, "Include", ver, d), Path.Combine(sdkDir, "include", d));
@@ -201,8 +201,8 @@ static class MsKit
         }
         if (Directory.Exists(dest)) Directory.Delete(dest, true);
         Directory.Move(tmp, dest);
-        report(1, "Bibliotecas de Microsoft listas");
-        log("Bibliotecas de Microsoft en " + dest);
+        report(1, L.T("Bibliotecas de Microsoft listas"));
+        log(L.T("Bibliotecas de Microsoft en ") + dest);
     }
 
     // Lo que una compilación /MD de x64 con clang no usa (como herramientas\preparar-herramientas.ps1): los .idl, las
@@ -244,7 +244,7 @@ static class MsKit
 
     static void MoveDir(string from, string to)
     {
-        if (!Directory.Exists(from)) throw new Exception("Falta " + from + " en el Windows SDK extraído.");
+        if (!Directory.Exists(from)) throw new Exception("Falta " + from + L.T(" en el Windows SDK extraído."));
         Directory.CreateDirectory(Path.GetDirectoryName(to));
         Directory.Move(from, to);
     }

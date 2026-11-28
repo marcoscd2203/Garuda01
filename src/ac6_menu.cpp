@@ -12,6 +12,7 @@
 // (ac6_menu_language: auto sigue el idioma del juego).
 
 #include "ac6_menu.h"
+#include "ac6_credits.h"
 #include "ac6_media.h"
 #include "ac6_quick.h"
 #include "ac6_session_log.h"
@@ -1303,6 +1304,7 @@ void SetupFonts(ImFontAtlas* atlas) {
 }
 
 void OnPadPoll(uint8_t* s) {
+  ac6::credits::Poll();
   static uint16_t prev = 0;
   const uint16_t b = rex::memory::load_and_swap<uint16_t>(s + 4);
   const bool combo = (b & (kLThumb | kRThumb)) == (kLThumb | kRThumb);

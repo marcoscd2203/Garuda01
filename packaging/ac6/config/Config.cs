@@ -225,6 +225,29 @@ static class Display
         t.SetString("ac6_graphics_backend", "d3d12");
         string iso = Launcher.FindIso(root);
         if (iso != null) t.SetString("game_iso", iso);
+        SetLanguage(t);
+        // Mods y munición como el juego original; las texturas HD de los menús, activadas. Cada uno lo
+        // cambia luego a su gusto en Mods.
+        foreach (string k in new[] { "ac6_skip_intro", "ac6_missile_mod_enabled", "ac6_health_bar", "ac6_speed_bar",
+                                     "ac6_target_health_bars", "ac6_texture_swaps_enabled", "ac6_texture_swaps_replace_enabled",
+                                     "ac6_ammo_infinite_gun", "ac6_ammo_infinite_missiles", "ac6_ammo_infinite_special" })
+            t.SetBool(k, false);
+        foreach (string k in new[] { "ac6_ammo_extra_gun", "ac6_ammo_extra_missiles", "ac6_ammo_extra_special", "ac6_credits" })
+            t.SetInt(k, 0);
+        t.SetInt("ac6_missile_guidance_percent", 100);
+        t.SetInt("ac6_missile_lock_range_percent", 100);
+        t.SetBool("ac6_remaster", true);
+    }
+
+    // Idioma del juego según el de los textos. Inglés: el de la ISO. Español: con el setup, la traducción propia
+    // al español neutro (se genera desde la ISO al compilar); en la versión zip (sin Desinstalar.exe junto al
+    // launcher), el español de España que trae la ISO. Luego se cambia en Juego > Idioma o en el menú F4.
+    public static void SetLanguage(Toml t)
+    {
+        bool portable = !File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Desinstalar.exe"));
+        t.SetInt("user_language", L.En || portable ? 1 : 5);
+        if (!L.En && portable) t.SetString("ac6_disc_text_language", "spanish");
+        else t.Remove("ac6_disc_text_language");
     }
 }
 
@@ -294,14 +317,14 @@ static class Launcher
         {
             get
             {
-                if (Regions == 0xFFFFFFFF) return "todas las regiones";
+                if (Regions == 0xFFFFFFFF) return L.T("todas las regiones");
                 var r = new List<string>();
-                if ((Regions & 0xFF) != 0) r.Add("América");
-                if ((Regions & 0x100) != 0) r.Add("Japón");
-                if ((Regions & 0xFC00) != 0) r.Add("Asia");
-                if ((Regions & 0x200) != 0) r.Add("China");
+                if ((Regions & 0xFF) != 0) r.Add(L.T("América"));
+                if ((Regions & 0x100) != 0) r.Add(L.T("Japón"));
+                if ((Regions & 0xFC00) != 0) r.Add(L.T("Asia"));
+                if ((Regions & 0x200) != 0) r.Add(L.T("China"));
                 if ((Regions & 0xFF0000) != 0) r.Add("Europa/Australia");
-                return r.Count > 0 ? string.Join(", ", r.ToArray()) : string.Format("región {0:X8}", Regions);
+                return r.Count > 0 ? string.Join(", ", r.ToArray()) : string.Format(L.T("región {0:X8}"), Regions);
             }
         }
     }
@@ -443,17 +466,21 @@ static class Launcher
     public static string Describe(string iso)
     {
         var i = ReadIso(iso);
-        if (i == null) return "no se pudo leer como disco de Xbox 360";
-        if (!i.IsAc6) return string.Format("no es Ace Combat 6 (título {0:X8})", i.TitleId);
-        return "Ace Combat 6, " + i.Region + (i.SameAsPort ? "" :
-               string.Format(" — otra versión del disco ({0:X8}); el port está hecho con la de América/Japón", i.MediaId));
+        if (i == null) return L.T("no se pudo leer como disco de Xbox 360");
+        if (!i.IsAc6) return string.Format(L.T("no es Ace Combat 6 (título {0:X8})"), i.TitleId);
+        return L.T("Ace Combat 6, ") + i.Region + (i.SameAsPort ? "" :
+               string.Format(L.T(" — otra versión del disco ({0:X8}); el port está hecho con la de América/Japón"), i.MediaId));
     }
 
-    public static void SaveIso(string root, string iso)
+    public static void SaveIso(string root, string iso) { SaveIso(root, iso, false); }
+
+    // setLanguage: el setup eligió idioma (L.En): se guarda como idioma del juego.
+    public static void SaveIso(string root, string iso, bool setLanguage)
     {
         var t = new Toml(TomlPath(root));
         if (!t.Exists) Display.FirstRun(t, root);
         t.SetString("game_iso", iso);
+        if (setLanguage) Display.SetLanguage(t);
         t.Save();
     }
 
@@ -467,10 +494,10 @@ static class Launcher
         Cursor.Current = Cursors.Default;
         if (iso == null)
         {
-            MessageBox.Show(owner, "No se encontró la ISO de Ace Combat 6 en esta PC (Descargas, Escritorio, Documentos ni los discos).\n\n" +
-                            "Elige el archivo .iso del disco para sacar los datos del juego.",
-                            "ISO de Ace Combat 6", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            using (var d = new OpenFileDialog { Filter = "Imagen de disco (*.iso)|*.iso|Todos los archivos|*.*", Title = "ISO de Ace Combat 6" })
+            MessageBox.Show(owner, L.T("No se encontró la ISO de Ace Combat 6 en esta PC (Descargas, Escritorio, Documentos ni los discos).\n\n") +
+                            L.T("Elige el archivo .iso del disco para sacar los datos del juego."),
+                            L.T("ISO de Ace Combat 6"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            using (var d = new OpenFileDialog { Filter = L.T("Imagen de disco (*.iso)|*.iso|Todos los archivos|*.*"), Title = L.T("ISO de Ace Combat 6") })
             {
                 try { d.InitialDirectory = Downloads(); } catch { }
                 if (d.ShowDialog(owner) != DialogResult.OK) return null;
@@ -484,7 +511,7 @@ static class Launcher
     public static void Play(string root, IWin32Window owner)
     {
         string exe = Exe(root);
-        if (!File.Exists(exe)) throw new FileNotFoundException("No está Garuda.exe en " + root);
+        if (!File.Exists(exe)) throw new FileNotFoundException(L.T("No está Garuda.exe en ") + root);
         var t = new Toml(TomlPath(root));
         if (!t.Exists) { Display.FirstRun(t, root); t.Save(); }
         try
@@ -559,7 +586,7 @@ static class Firewall
         }
         catch (System.ComponentModel.Win32Exception)   // aviso de administrador rechazado
         {
-            try { File.WriteAllText(mark, "No se creó el permiso de firewall. Borra este archivo para que el launcher lo vuelva a pedir.\r\n"); } catch { }
+            try { File.WriteAllText(mark, L.T("No se creó el permiso de firewall. Borra este archivo para que el launcher lo vuelva a pedir.\r\n")); } catch { }
         }
         catch { }
     }
@@ -739,9 +766,9 @@ partial class ConfigForm : Form
     {
         this.root = root;
 #if AC6_VULKAN
-        Text = "Ace Combat 6 - Vulkan";
+        Text = L.T("Ace Combat 6 - Vulkan");
 #else
-        Text = "AC6Recomp - Configuración (Ace Combat 6)";
+        Text = L.T("AC6Recomp - Configuración (Ace Combat 6)");
 #endif
         Font = Theme.Body;
         FormBorderStyle = FormBorderStyle.None;
@@ -780,20 +807,25 @@ partial class ConfigForm : Form
         bottom.WrapContents = false;
         bottom.Height = 58;
         bottom.Padding = new Padding(16, 11, 12, 11);
-        var bPlay = Theme.MakeButton(Edition.Play, true, 160);
+        var bPlay = Theme.MakeButton(L.T(Edition.Play), true, 160);
         bPlay.Click += delegate { if (SaveAll()) PlayAndClose(); };
-        var bSave = Theme.MakeButton("Guardar", false, 100);
+        var bSave = Theme.MakeButton(L.T("Guardar"), false, 100);
         bSave.Click += delegate
         {
             if (!SaveAll()) return;
             MessageBox.Show(this, Builder.SpanishMissing()
-                ? "Configuración guardada.\n\nPara jugar en «Español (neutro)» hay que crear su traducción: pulsa «Compilar e instalar para esta PC» en la pestaña Juego."
-                : "Configuración guardada.", Text);
+                ? L.T("Configuración guardada.\n\nPara jugar en «Español (neutro)» hay que crear su traducción: pulsa «Compilar e instalar para esta PC» en la pestaña Juego.")
+                : L.T("Configuración guardada."), Text);
+            // Cambió entre español y otro idioma: el launcher se vuelve a abrir en el nuevo.
+            if (L.SpanishFor(Langs[cbLang.SelectedIndex], DiscLangs[cbLang.SelectedIndex]) == L.En)
+            {
+                try { System.Diagnostics.Process.Start(Application.ExecutablePath); Close(); return; } catch { }
+            }
             RefreshBuild();
         };
-        var bClose = Theme.MakeButton("Cerrar", false, 90);
+        var bClose = Theme.MakeButton(L.T("Cerrar"), false, 90);
         bClose.Click += delegate { Close(); };
-        var bDefaults = Theme.MakeButton("Valores recomendados", false, 170);
+        var bDefaults = Theme.MakeButton(L.T("Valores recomendados"), false, 170);
         bDefaults.Click += delegate { Recommended(); };
         bottom.Controls.AddRange(new Control[] { bPlay, bSave, bClose, bDefaults });
 
@@ -822,21 +854,21 @@ partial class ConfigForm : Form
         var falta = noExe ? new List<string>() : Builder.MissingContent();
         if (!noExe && falta.Count == 0) return;
         string msg = noExe
-            ? "Primera vez en esta PC: hay que preparar el juego desde tu ISO de Ace Combat 6.\n\n" +
-              "Se compila Garuda.exe para este procesador y se generan las texturas HD, la traducción y la caché de shaders. " +
-              "Tarda un buen rato la primera vez; lo que ya exista se omite.\n\n¿Empezar ahora?"
-            : "Falta contenido que se saca de tu ISO:\n\n  · " + string.Join("\n  · ", falta.ToArray()) +
-              "\n\nSe genera ahora (lo que ya existe se omite). ¿Empezar?";
+            ? L.T("Primera vez en esta PC: hay que preparar el juego desde tu ISO de Ace Combat 6.\n\n") +
+              L.T("Se compila Garuda.exe para este procesador y se generan las texturas HD, la traducción y la caché de shaders. ") +
+              L.T("Tarda un buen rato la primera vez; lo que ya exista se omite.\n\n¿Empezar ahora?")
+            : L.T("Falta contenido que se saca de tu ISO:\n\n  · ") + string.Join("\n  · ", falta.ToArray()) +
+              L.T("\n\nSe genera ahora (lo que ya existe se omite). ¿Empezar?");
         if (MessageBox.Show(this, msg, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         if (noExe) { BuildNow(); lbVersion.Text = VersionText(); return; }
         if (Launcher.EnsureIso(root, this) == null) return;
         if (Builder.MissingTools().Any(m => m.Name.StartsWith("Python")))
         {
-            MessageBox.Show(this, "Falta Python 3 para sacar el contenido del disco: usa «Compilar e instalar para esta PC» en Juego > Versión.",
+            MessageBox.Show(this, L.T("Falta Python 3 para sacar el contenido del disco: usa «Compilar e instalar para esta PC» en Juego > Versión."),
                             Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        using (var f = new BuildForm("Texturas HD" + (Builder.WantsSpanish() ? " y traducción" : "") + " desde tu disco; lo que ya existe se omite.", true))
+        using (var f = new BuildForm(L.T("Texturas HD") + (Builder.WantsSpanish() ? L.T(" y traducción") : "") + L.T(" desde tu disco; lo que ya existe se omite."), true))
             f.ShowDialog(this);
         RefreshBuild();
     }
@@ -1241,8 +1273,8 @@ partial class ConfigForm : Form
         g.DrawImageUnscaled(HeaderArt.Get(new Size(W, HeaderH)), Point.Empty);
 
         using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, 28, 24, 26, 3);
-        Theme.DrawSpaced(g, "AC6RECOMP  ·  ACE COMBAT 6  ·  FIRES OF LIBERATION", Theme.Label, Theme.Muted, 64, 17, 1.5f);
-        using (var b = new SolidBrush(Theme.Ink)) g.DrawString(Edition.Title, Theme.Title, b, 25, 36);
+        Theme.DrawSpaced(g, L.T("AC6RECOMP  ·  ACE COMBAT 6  ·  FIRES OF LIBERATION"), Theme.Label, Theme.Muted, 64, 17, 1.5f);
+        using (var b = new SolidBrush(Theme.Ink)) g.DrawString(L.T(Edition.Title), Theme.Title, b, 25, 36);
         using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, 0, HeaderH - 1, W, HeaderH - 1);
 
         if (hoverMin) using (var b = new SolidBrush(Color.FromArgb(40, 255, 255, 255))) g.FillRectangle(b, rMin);
@@ -1304,7 +1336,7 @@ partial class ConfigForm : Form
     // Lo que se añade después queda plegado bajo «Opciones avanzadas».
     void Advanced(TableLayoutPanel t)
     {
-        var b = SmallButton("▸  Opciones avanzadas", null);
+        var b = SmallButton(L.T("▸  Opciones avanzadas"), null);
         b.Margin = new Padding(3, 14, 3, 4);
         b.Tag = "advanced";
         b.Click += delegate
@@ -1417,7 +1449,7 @@ partial class ConfigForm : Form
         box.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         f.Controls.Add(box, 0, 0);
         f.Controls.Add(SmallButton(buttonText, pick), 1, 0);
-        if (clear != null) f.Controls.Add(SmallButton("Por defecto", clear), 2, 0);
+        if (clear != null) f.Controls.Add(SmallButton(L.T("Por defecto"), clear), 2, 0);
         return f;
     }
 
@@ -1470,16 +1502,16 @@ partial class ConfigForm : Form
     {
         if (!Builder.SourceAvailable)
         {
-            lbBuild.Text = "No está el código del port (" + Edition.Dev + "\\Source junto al juego, o 'source' dentro de su carpeta).";
+            lbBuild.Text = L.T("No está el código del port (") + Edition.Dev + L.T("\\Source junto al juego, o 'source' dentro de su carpeta).");
             return;
         }
         var st = Builder.ReadStamp();
         string v;
-        string s = st.TryGetValue("built", out v) ? "Compilado para esta PC el " + v + "." : "Versión genérica (x86-64-v3).";
+        string s = st.TryGetValue("built", out v) ? L.T("Compilado para esta PC el ") + v + "." : L.T("Versión genérica (x86-64-v3).");
         if (st.TryGetValue("cpu", out v)) s += "\nProcesador: " + v.Split('|')[0].Trim();
         string why = Builder.RebuildReason();
-        s += why != null ? "\n" + why : "\nAl día: no hace falta recompilar.";
-        s += "\nCódigo: " + (Payload.Id != null ? "incluido en este programa (" + Payload.Id.Substring(0, 8) + ")" : Builder.Src);
+        s += why != null ? "\n" + why : L.T("\nAl día: no hace falta recompilar.");
+        s += L.T("\nCódigo: ") + (Payload.Id != null ? L.T("incluido en este programa (") + Payload.Id.Substring(0, 8) + ")" : Builder.Src);
         lbBuild.Text = s;
     }
 
@@ -1488,40 +1520,13 @@ partial class ConfigForm : Form
         if (!Builder.SourceAvailable) { RefreshBuild(); return; }
         // Las bibliotecas de Microsoft de las herramientas incluidas las baja la propia compilación.
         var missing = Builder.MissingTools().Where(m => m.WingetId != Builder.MsDownload).ToList();
-        if (Builder.UseKit && !Builder.MsReady &&
-            MessageBox.Show(this, "Para compilar sin Visual Studio se bajarán de Microsoft las bibliotecas de C++ y del Windows SDK " +
-                                  "(unos 250 MB, sin instalar nada), en:\n" + Builder.MsDir + "\n\n¿Seguir?",
-                            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-            return;
+        // Las bibliotecas de C++ y del Windows SDK (no se pueden incluir) las baja la compilación sola, sin preguntar.
+        // Todo va en el kit incluido (sin Visual Studio ni instalaciones): si falta algo, solo se avisa.
         if (missing.Count > 0)
         {
-            string list = string.Join("\n", missing.Select(m => "  · " + m.Name + "  (winget " + m.WingetId + ")").ToArray());
-            if (MessageBox.Show(this, "Faltan herramientas para compilar:\n\n" + list +
-                                "\n\n¿Instalarlas ahora con winget? Se abrirá una ventana por cada una y pueden pedir permiso de administrador.",
-                                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-                return;
-            foreach (var m in missing)
-            {
-                string args = "install -e --id " + m.WingetId + " --accept-package-agreements --accept-source-agreements";
-                if (m.WingetId.Contains("VisualStudio"))
-                    args += " --override \"--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended\"";
-                try
-                {
-                    using (var p = System.Diagnostics.Process.Start("winget.exe", args)) p.WaitForExit();
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(this, "No se pudo ejecutar winget: " + ex.Message, Text);
-                    return;
-                }
-            }
-            missing = Builder.MissingTools().Where(m => m.WingetId != Builder.MsDownload).ToList();
-            if (missing.Count > 0)
-            {
-                MessageBox.Show(this, "Siguen faltando: " + string.Join(", ", missing.Select(m => m.Name).ToArray()) +
-                                ". Si acabas de instalarlas, cierra y vuelve a abrir el configurador.", Text);
-                return;
-            }
+            string list = string.Join("\n", missing.Select(m => "  · " + m.Name + (m.Note != null ? " — " + m.Note : "")).ToArray());
+            MessageBox.Show(this, L.T("Faltan herramientas para compilar:\n\n") + list, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
         }
         // La compilación usa la ISO del configurador aunque no se haya pulsado Guardar; si no hay, se busca en la PC.
         string iso = tbIso.Text.Trim();
@@ -1531,7 +1536,7 @@ partial class ConfigForm : Form
             if (iso == null) { PickIso(); iso = tbIso.Text.Trim(); }
             if (iso.Length == 0 || !File.Exists(iso))
             {
-                MessageBox.Show(this, "Sin la ISO de Ace Combat 6 no se pueden sacar los datos del juego. Elígela en «Imagen del disco».",
+                MessageBox.Show(this, L.T("Sin la ISO de Ace Combat 6 no se pueden sacar los datos del juego. Elígela en «Imagen del disco»."),
                                 Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -1539,11 +1544,11 @@ partial class ConfigForm : Form
         }
         var info = Launcher.ReadIso(iso);
         if ((info == null || !info.IsAc6) &&
-            MessageBox.Show(this, "La ISO elegida " + Launcher.Describe(iso) + ":\n" + iso + "\n\n¿Compilar igualmente con ella?",
+            MessageBox.Show(this, L.T("La ISO elegida ") + Launcher.Describe(iso) + ":\n" + iso + L.T("\n\n¿Compilar igualmente con ella?"),
                             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
         if (info != null && info.IsAc6 && !info.SameAsPort &&
-            MessageBox.Show(this, "La ISO es " + Launcher.Describe(iso) + ".\n\nPuede que no funcione. ¿Compilar igualmente?",
+            MessageBox.Show(this, L.T("La ISO es ") + Launcher.Describe(iso) + L.T(".\n\nPuede que no funcione. ¿Compilar igualmente?"),
                             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
         try
@@ -1555,8 +1560,8 @@ partial class ConfigForm : Form
             else cfg.Remove("ac6_disc_text_language");
             cfg.Save();
         }
-        catch (Exception ex) { MessageBox.Show(this, "No se pudo guardar la ruta de la ISO: " + ex.Message, Text); return; }
-        string reason = Builder.RebuildReason() ?? "Ya está compilado para esta PC; se vuelve a compilar igualmente.";
+        catch (Exception ex) { MessageBox.Show(this, L.T("No se pudo guardar la ruta de la ISO: ") + ex.Message, Text); return; }
+        string reason = Builder.RebuildReason() ?? L.T("Ya está compilado para esta PC; se vuelve a compilar igualmente.");
         using (var f = new BuildForm(reason)) f.ShowDialog(this);
         RefreshBuild();
     }
@@ -1565,50 +1570,50 @@ partial class ConfigForm : Form
     TabPage GameTab()
     {
         var t = Grid();
-        Header(t, "Disco y contenido");
-        Row(t, "Imagen del disco (.iso)", PathRow(tbIso, "Elegir…", PickIso, null),
-            "La ISO de tu Ace Combat 6 (USA). También vale una carpeta 'assets' con los archivos del disco junto al exe.");
-        Row(t, "Carpeta de DLC", PathRow(tbDlc, "Elegir…", delegate { PickFolder(tbDlc, "Carpeta con los paquetes de DLC"); },
+        Header(t, L.T("Disco y contenido"));
+        Row(t, L.T("Imagen del disco (.iso)"), PathRow(tbIso, L.T("Elegir…"), PickIso, null),
+            L.T("La ISO de tu Ace Combat 6 (USA). También vale una carpeta 'assets' con los archivos del disco junto al exe."));
+        Row(t, L.T("Carpeta de DLC"), PathRow(tbDlc, L.T("Elegir…"), delegate { PickFolder(tbDlc, L.T("Carpeta con los paquetes de DLC")); },
                                          delegate { tbDlc.Text = ""; }),
-            "Paquetes de DLC (aviones, misiones). Vacío = carpeta 'dlc' junto al exe.");
+            L.T("Paquetes de DLC (aviones, misiones). Vacío = carpeta 'dlc' junto al exe."));
         // Abrir, Cambiar y Por defecto en la misma fila que la carpeta (antes Cambiar y Por defecto salían sueltos,
         // sin etiqueta, al final de «En partida»).
-        var saves = (TableLayoutPanel)PathRow(tbSaves, "Abrir", OpenSaves, null);
+        var saves = (TableLayoutPanel)PathRow(tbSaves, L.T("Abrir"), OpenSaves, null);
         saves.ColumnCount = 4;
         saves.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         saves.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        saves.Controls.Add(SmallButton("Cambiar…", delegate { ChangeSavesDir(); }), 2, 0);
-        saves.Controls.Add(SmallButton("Por defecto", delegate { ChangeSavesDir(DefaultSaves); }), 3, 0);
-        Row(t, "Carpeta de partidas", saves,
-            "Donde el juego guarda tus partidas. Al cambiarla, si la nueva está vacía ofrece copiar las actuales; la anterior nunca se modifica.");
-        ckSkipIntro = Check("Saltar la intro");
-        Row(t, "", ckSkipIntro, "Va directo a la pantalla de título, sin logotipos ni vídeos.");
-        Header(t, "Idioma");
-        cbLang = Combo("English", "日本語 (japonés)", "Español (neutro, traducción propia)", "Español (España, texto del disco)", "Français (texto del disco)", "Deutsch (texto del disco)", "Italiano (texto del disco)");
-        Row(t, "Idioma del juego", cbLang, "Cambia los textos. Las voces y los vídeos siguen en inglés (o japonés).");
-        Header(t, "En partida");
-        ckFps = Check("Contador de FPS");
-        Row(t, "", ckFps, "Muestra los FPS y los milisegundos por cuadro. Verde: 57 o más; amarillo: 45-56; rojo: menos de 45.");
-        cbFpsCorner = Combo("Arriba a la izquierda", "Arriba a la derecha", "Abajo a la izquierda", "Abajo a la derecha");
+        saves.Controls.Add(SmallButton(L.T("Cambiar…"), delegate { ChangeSavesDir(); }), 2, 0);
+        saves.Controls.Add(SmallButton(L.T("Por defecto"), delegate { ChangeSavesDir(DefaultSaves); }), 3, 0);
+        Row(t, L.T("Carpeta de partidas"), saves,
+            L.T("Donde el juego guarda tus partidas. Al cambiarla, si la nueva está vacía ofrece copiar las actuales; la anterior nunca se modifica."));
+        ckSkipIntro = Check(L.T("Saltar la intro"));
+        Row(t, "", ckSkipIntro, L.T("Va directo a la pantalla de título, sin logotipos ni vídeos."));
+        Header(t, L.T("Idioma"));
+        cbLang = Combo("English", L.T("日本語 (japonés)"), L.T("Español (neutro, traducción propia)"), L.T("Español (España, texto del disco)"), L.T("Français (texto del disco)"), L.T("Deutsch (texto del disco)"), L.T("Italiano (texto del disco)"));
+        Row(t, L.T("Idioma del juego"), cbLang, L.T("Cambia los textos. Las voces y los vídeos siguen en inglés (o japonés)."));
+        Header(t, L.T("En partida"));
+        ckFps = Check(L.T("Contador de FPS"));
+        Row(t, "", ckFps, L.T("Muestra los FPS y los milisegundos por cuadro. Verde: 57 o más; amarillo: 45-56; rojo: menos de 45."));
+        cbFpsCorner = Combo(L.T("Arriba a la izquierda"), L.T("Arriba a la derecha"), L.T("Abajo a la izquierda"), L.T("Abajo a la derecha"));
         ckFps.CheckedChanged += delegate { cbFpsCorner.Enabled = ckFps.Checked; };
-        Row(t, "Posición del contador", cbFpsCorner, "Esquina de la pantalla donde se ve el contador.");
-        ckQuickSlots = Check("Guardado rápido: F5 guarda, F9 restaura");
-        Row(t, "", ckQuickSlots, "Copia tu progreso entre misiones (no el vuelo) en una ranura con fecha. Al restaurar se guarda antes la partida actual; se carga desde la pantalla de título.");
-        ckQuickRetry = Check("Reintentar misión con F7");
-        Row(t, "", ckQuickRetry, "Reinicia la misión desde el principio, como RETRY del menú de pausa.");
-        ckMedia = Check("Grabar video con F8 y capturar con F12");
-        Row(t, "", ckMedia, "F8 empieza y termina un video MP4 con sonido (carpeta videos); F12 guarda una captura PNG (carpeta capturas), dentro de la carpeta del juego.");
-        ckSession = Check("Registro de rendimiento");
-        Row(t, "", ckSession, "Al cerrar el juego apunta FPS, tirones y memoria de la sesión en la carpeta rendimiento (resumen.txt e historial.csv).");
+        Row(t, L.T("Posición del contador"), cbFpsCorner, L.T("Esquina de la pantalla donde se ve el contador."));
+        ckQuickSlots = Check(L.T("Guardado rápido: F5 guarda, F9 restaura"));
+        Row(t, "", ckQuickSlots, L.T("Copia tu progreso entre misiones (no el vuelo) en una ranura con fecha. Al restaurar se guarda antes la partida actual; se carga desde la pantalla de título."));
+        ckQuickRetry = Check(L.T("Reintentar misión con F7"));
+        Row(t, "", ckQuickRetry, L.T("Reinicia la misión desde el principio, como RETRY del menú de pausa."));
+        ckMedia = Check(L.T("Grabar video con F8 y capturar con F12"));
+        Row(t, "", ckMedia, L.T("F8 empieza y termina un video MP4 con sonido (carpeta videos); F12 guarda una captura PNG (carpeta capturas), dentro de la carpeta del juego."));
+        ckSession = Check(L.T("Registro de rendimiento"));
+        Row(t, "", ckSession, L.T("Al cerrar el juego apunta FPS, tirones y memoria de la sesión en la carpeta rendimiento (resumen.txt e historial.csv)."));
         GameExtras(t);
         Advanced(t);
-        ckPerf = Check("Modo rendimiento");
-        Row(t, "", ckPerf, "Sin diagnósticos ni registro detallado. Desactívalo solo para informar de un fallo.");
-        cbWait = Combo("Espera activa", "Ceder el núcleo", "Ceder y dormir", "Ceder solo fuera del vuelo");
-        Row(t, "Espera del juego a la GPU", cbWait, "Cómo espera el juego cuando la GPU va por detrás. Ceder el núcleo usa menos CPU; la espera activa responde antes.");
-        ckStamp = Check("Mostrar la versión en una esquina");
-        Row(t, "", ckStamp, "Útil para saber con qué compilación se hizo una captura.");
-        return Page("Juego", t);
+        ckPerf = Check(L.T("Modo rendimiento"));
+        Row(t, "", ckPerf, L.T("Sin diagnósticos ni registro detallado. Desactívalo solo para informar de un fallo."));
+        cbWait = Combo(L.T("Espera activa"), L.T("Ceder el núcleo"), L.T("Ceder y dormir"), L.T("Ceder solo fuera del vuelo"));
+        Row(t, L.T("Espera del juego a la GPU"), cbWait, L.T("Cómo espera el juego cuando la GPU va por detrás. Ceder el núcleo usa menos CPU; la espera activa responde antes."));
+        ckStamp = Check(L.T("Mostrar la versión en una esquina"));
+        Row(t, "", ckStamp, L.T("Útil para saber con qué compilación se hizo una captura."));
+        return Page(L.T("Juego"), t);
     }
 
     // Los mismos perfiles que el menú F4 (kProfiles de ac6_menu.cpp).
@@ -1618,11 +1623,11 @@ partial class ConfigForm : Form
     }
     static readonly Profile[] Profiles =
     {
-        new Profile { Name = "Consola - como en Xbox 360", Effect = "bilinear", Quality = "manual", Scale = 1, Aniso = -1, Lod = 1 },
-        new Profile { Name = "Rendimiento - equipos modestos o portátiles", Effect = "fsr3", Quality = "performance", Scale = 1, Aniso = 2, Lod = 1 },
-        new Profile { Name = "Equilibrado - buena imagen, GPU media", Effect = "fsr3", Quality = "quality", Scale = 1, Terrain = true, Aniso = 4, Lod = 1 },
-        new Profile { Name = "Calidad - resolución de la pantalla", Effect = "fsr3", Quality = "native", Scale = 1, Terrain = true, FullFx = true, Remaster = true, Aniso = 5, Lod = 1.5 },
-        new Profile { Name = "Ultra - por encima de la pantalla (GPU potente)", Effect = "lanczos", Quality = "manual", Scale = 3, Terrain = true, FullFx = true, Remaster = true, Aniso = 5, Lod = 2 },
+        new Profile { Name = L.T("Consola - como en Xbox 360"), Effect = "bilinear", Quality = "manual", Scale = 1, Aniso = -1, Lod = 1 },
+        new Profile { Name = L.T("Rendimiento - equipos modestos o portátiles"), Effect = "fsr3", Quality = "performance", Scale = 1, Aniso = 2, Lod = 1 },
+        new Profile { Name = L.T("Equilibrado - buena imagen, GPU media"), Effect = "fsr3", Quality = "quality", Scale = 1, Terrain = true, Aniso = 4, Lod = 1 },
+        new Profile { Name = L.T("Calidad - resolución de la pantalla"), Effect = "fsr3", Quality = "native", Scale = 1, Terrain = true, FullFx = true, Remaster = true, Aniso = 5, Lod = 1.5 },
+        new Profile { Name = L.T("Ultra - por encima de la pantalla (GPU potente)"), Effect = "lanczos", Quality = "manual", Scale = 3, Terrain = true, FullFx = true, Remaster = true, Aniso = 5, Lod = 2 },
     };
     ComboBox cbProfile;
     bool applyingProfile;
@@ -1657,40 +1662,40 @@ partial class ConfigForm : Form
     TabPage GraphicsTab()
     {
         var t = Grid();
-        Header(t, "Perfil gráfico");
-        cbProfile = Combo(Profiles.Select(p => p.Name).Concat(new[] { "Personalizado" }).ToArray());
-        Row(t, "Perfil", cbProfile, "Ajusta de una vez la resolución, el escalado y el detalle. Después puedes cambiar cualquier opción.");
+        Header(t, L.T("Perfil gráfico"));
+        cbProfile = Combo(Profiles.Select(p => p.Name).Concat(new[] { L.T("Personalizado") }).ToArray());
+        Row(t, L.T("Perfil"), cbProfile, L.T("Ajusta de una vez la resolución, el escalado y el detalle. Después puedes cambiar cualquier opción."));
         cbProfile.SelectedIndexChanged += delegate
         {
             if (!applyingProfile && cbProfile.SelectedIndex >= 0 && cbProfile.SelectedIndex < Profiles.Length) ApplyProfile(Profiles[cbProfile.SelectedIndex]);
         };
-        Header(t, "Resolución y escalado");
-        cbEngine = Combo("Vulkan - motor propio, más ligero", "D3D12 - motor anterior");
+        Header(t, L.T("Resolución y escalado"));
+        cbEngine = Combo(L.T("Vulkan - motor propio, más ligero"), L.T("D3D12 - motor anterior"));
 #if !AC6_VULKAN
-        Row(t, "Motor gráfico", cbEngine, "Las resoluciones fraccionarias y la calidad de FSR son del motor Vulkan.");
+        Row(t, L.T("Motor gráfico"), cbEngine, L.T("Las resoluciones fraccionarias y la calidad de FSR son del motor Vulkan."));
 #endif
-        cbEffect = Combo("Bilineal - suave", "AMD CAS - realce de nitidez", "AMD FSR 1.0 - espacial, bordes nítidos", "AMD FSR 3.1.6 - temporal", "Lanczos - nítido al ampliar o reducir",
-                         "NVIDIA DLSS - temporal (GeForce RTX)", "Intel XeSS - temporal", "NVIDIA NIS - espacial con nitidez");
-        Row(t, "Escalado", cbEffect, "Cómo se lleva la imagen a tu pantalla. Los temporales (FSR 3.1.6, DLSS, XeSS) combinan varios cuadros: suavizan mejor los bordes y dejan la interfaz nítida. Los espaciales son más ligeros. Si tu tarjeta no admite DLSS o XeSS, se usa FSR 3.1.6.");
-        cbQuality = Combo("Manual - la resolución interna elegida", "Nativa - solo antialiasing", "Calidad - 1.5x", "Equilibrado - 1.7x", "Rendimiento - 2x", "Ultrarrendimiento - 3x");
-        Row(t, "Calidad del escalado", cbQuality, "Cuánto se reduce la resolución interna respecto a tu pantalla. Menos resolución, más FPS. Solo con FSR, DLSS, XeSS o NIS.");
-        cbRes = Combo("1x - 1280x720 (como la consola)", "1.25x - 1600x900 (Vulkan)", "1.5x - 1920x1080 (Vulkan)", "2x - 2560x1440", "2.5x - 3200x1800 (Vulkan)", "3x - 3840x2160 (4K)", "4x - 5120x2880", "Personalizada");
-        Row(t, "Resolución interna", cbRes, "A la que se dibuja el juego; es lo que más carga la GPU. Se usa con la calidad «Manual».");
+        cbEffect = Combo("Bilineal - suave", L.T("AMD CAS - realce de nitidez"), L.T("AMD FSR 1.0 - espacial, bordes nítidos"), L.T("AMD FSR 3.1.6 - temporal"), L.T("Lanczos - nítido al ampliar o reducir"),
+                         L.T("NVIDIA DLSS - temporal (GeForce RTX)"), L.T("Intel XeSS - temporal"), L.T("NVIDIA NIS - espacial con nitidez"));
+        Row(t, L.T("Escalado"), cbEffect, L.T("Cómo se lleva la imagen a tu pantalla. Los temporales (FSR 3.1.6, DLSS, XeSS) combinan varios cuadros: suavizan mejor los bordes y dejan la interfaz nítida. Los espaciales son más ligeros. Si tu tarjeta no admite DLSS o XeSS, se usa FSR 3.1.6."));
+        cbQuality = Combo(L.T("Manual - la resolución interna elegida"), L.T("Nativa - solo antialiasing"), "Calidad - 1.5x", "Equilibrado - 1.7x", "Rendimiento - 2x", "Ultrarrendimiento - 3x");
+        Row(t, L.T("Calidad del escalado"), cbQuality, L.T("Cuánto se reduce la resolución interna respecto a tu pantalla. Menos resolución, más FPS. Solo con FSR, DLSS, XeSS o NIS."));
+        cbRes = Combo(L.T("1x - 1280x720 (como la consola)"), "1.25x - 1600x900 (Vulkan)", "1.5x - 1920x1080 (Vulkan)", "2x - 2560x1440", "2.5x - 3200x1800 (Vulkan)", "3x - 3840x2160 (4K)", "4x - 5120x2880", L.T("Personalizada"));
+        Row(t, L.T("Resolución interna"), cbRes, L.T("A la que se dibuja el juego; es lo que más carga la GPU. Se usa con la calidad «Manual»."));
         tbSharp = Slider(0, 100);
-        Row(t, "Nitidez", tbSharp, "Realce de bordes de CAS, FSR y NIS. DLSS y XeSS no la usan.");
-        Header(t, "Detalle");
-        ckTerrain = Check("Terreno HD");
-        Row(t, "", ckTerrain, "El doble de detalle en el suelo que en la consola. Cuesta GPU.");
-        ckFullFx = Check("Nubes, humo y explosiones a resolución completa");
-        Row(t, "", ckFullFx, "El juego los dibuja a la mitad de resolución. Más nítidos, con algo menos de rendimiento.");
-        ckRemaster = Check("Menús remasterizados");
-        Row(t, "", ckRemaster, "Menús, hangar y briefings con texturas tres veces más detalladas. Se nota sobre todo en 4K.");
-        cbAniso = Combo("Según el juego", "Desactivado", "1x", "2x", "4x", "8x", "16x");
-        Row(t, "Filtrado anisotrópico", cbAniso, "Texturas más nítidas vistas en ángulo (pistas, terreno lejano). Casi gratis.");
+        Row(t, L.T("Nitidez"), tbSharp, L.T("Realce de bordes de CAS, FSR y NIS. DLSS y XeSS no la usan."));
+        Header(t, L.T("Detalle"));
+        ckTerrain = Check(L.T("Terreno HD"));
+        Row(t, "", ckTerrain, L.T("El doble de detalle en el suelo que en la consola. Cuesta GPU."));
+        ckFullFx = Check(L.T("Nubes, humo y explosiones a resolución completa"));
+        Row(t, "", ckFullFx, L.T("El juego los dibuja a la mitad de resolución. Más nítidos, con algo menos de rendimiento."));
+        ckRemaster = Check(L.T("Menús remasterizados"));
+        Row(t, "", ckRemaster, L.T("Menús, hangar y briefings con texturas tres veces más detalladas. Se nota sobre todo en 4K."));
+        cbAniso = Combo(L.T("Según el juego"), L.T("Desactivado"), "1x", "2x", "4x", "8x", "16x");
+        Row(t, L.T("Filtrado anisotrópico"), cbAniso, L.T("Texturas más nítidas vistas en ángulo (pistas, terreno lejano). Casi gratis."));
         cbLod = Combo("1x (consola)", "1,5x", "2x", "3x", "4x");
-        Row(t, "Distancia de dibujado", cbLod, "Edificios y modelos conservan su detalle más lejos. Cuesta CPU y GPU.");
-        cbExposure = Combo("Original", "Suave", "Muy suave");
-        Row(t, "Adaptación del brillo", cbExposure, "La exposición automática del juego aclara u oscurece la imagen según la luz que se ve. Más suave: los cambios de brillo son más lentos.");
+        Row(t, L.T("Distancia de dibujado"), cbLod, L.T("Edificios y modelos conservan su detalle más lejos. Cuesta CPU y GPU."));
+        cbExposure = Combo(L.T("Original"), L.T("Suave"), L.T("Muy suave"));
+        Row(t, L.T("Adaptación del brillo"), cbExposure, L.T("La exposición automática del juego aclara u oscurece la imagen según la luz que se ve. Más suave: los cambios de brillo son más lentos."));
         Advanced(t);
         nuScaleX = Num(1, 8); nuScaleY = Num(1, 8);
         nuScaleX.ValueChanged += delegate { ScaleTyped(); };
@@ -1698,87 +1703,87 @@ partial class ConfigForm : Form
         var xy = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         xy.Controls.Add(nuScaleX); xy.Controls.Add(new Label { Text = "x  (ancho)   ", AutoSize = true, Margin = new Padding(4, 7, 4, 0) });
         xy.Controls.Add(nuScaleY); xy.Controls.Add(new Label { Text = "y  (alto)", AutoSize = true, Margin = new Padding(4, 7, 4, 0) });
-        Row(t, "Escala personalizada", xy, "Para pantallas ultrapanorámicas: p. ej. 3 de ancho y 2 de alto para 1440p 21:9.");
+        Row(t, L.T("Escala personalizada"), xy, L.T("Para pantallas ultrapanorámicas: p. ej. 3 de ancho y 2 de alto para 1440p 21:9."));
         cbRes.SelectedIndexChanged += delegate { SyncScaleBoxes(); };
-        ckDither = Check("Tramado de color");
-        Row(t, "", ckDither, "Reduce las bandas en degradados como el cielo.");
-        ckEffectFix = Check("Corregir el parpadeo de nubes y postcombustión");
-        Row(t, "", ckEffectFix, "Actívalo solo si ves parpadear las nubes o la postcombustión.");
-        Header(t, "Correcciones del juego");
-        Note(t, "Todas activadas por defecto. Desactivar una devuelve el fallo original, para comparar.");
-        ckFixScale = Check("Mosaico al escalar"); Row(t, "", ckFixScale, "Quita la cuadrícula que aparece al subir la resolución interna.");
-        ckFixSwz = Check("Mosaico y rayas de texturas"); Row(t, "", ckFixSwz, "Ordena bien las texturas que se veían con rayas.");
-        ckFixDof = Check("Profundidad de campo"); Row(t, "", ckFixDof, "Corrige el desenfoque del fondo en las cinemáticas.");
-        ckFixWater = Check("Líneas brillantes sobre el agua"); Row(t, "", ckFixWater, "Quita las líneas claras del mar.");
-        ckFixTrails = Check("Estelas invisibles"); Row(t, "", ckFixTrails, "Muestra las estelas de misiles y aviones.");
-        ckFixFlicker = Check("Parpadeo de luces"); Row(t, "", ckFixFlicker, "Las luces y destellos se atenúan al taparse en vez de encenderse y apagarse.");
-        ckFixFlare = Check("Rectángulo alrededor del sol"); Row(t, "", ckFixFlare, "Quita el recuadro del destello del sol.");
+        ckDither = Check(L.T("Tramado de color"));
+        Row(t, "", ckDither, L.T("Reduce las bandas en degradados como el cielo."));
+        ckEffectFix = Check(L.T("Corregir el parpadeo de nubes y postcombustión"));
+        Row(t, "", ckEffectFix, L.T("Actívalo solo si ves parpadear las nubes o la postcombustión."));
+        Header(t, L.T("Correcciones del juego"));
+        Note(t, L.T("Todas activadas por defecto. Desactivar una devuelve el fallo original, para comparar."));
+        ckFixScale = Check(L.T("Mosaico al escalar")); Row(t, "", ckFixScale, L.T("Quita la cuadrícula que aparece al subir la resolución interna."));
+        ckFixSwz = Check(L.T("Mosaico y rayas de texturas")); Row(t, "", ckFixSwz, L.T("Ordena bien las texturas que se veían con rayas."));
+        ckFixDof = Check(L.T("Profundidad de campo")); Row(t, "", ckFixDof, L.T("Corrige el desenfoque del fondo en las cinemáticas."));
+        ckFixWater = Check(L.T("Líneas brillantes sobre el agua")); Row(t, "", ckFixWater, L.T("Quita las líneas claras del mar."));
+        ckFixTrails = Check(L.T("Estelas invisibles")); Row(t, "", ckFixTrails, L.T("Muestra las estelas de misiles y aviones."));
+        ckFixFlicker = Check(L.T("Parpadeo de luces")); Row(t, "", ckFixFlicker, L.T("Las luces y destellos se atenúan al taparse en vez de encenderse y apagarse."));
+        ckFixFlare = Check(L.T("Rectángulo alrededor del sol")); Row(t, "", ckFixFlare, L.T("Quita el recuadro del destello del sol."));
         foreach (var c in new[] { cbEffect, cbQuality, cbRes, cbAniso, cbLod }) c.SelectedIndexChanged += delegate { MatchProfile(); };
         foreach (var c in new[] { ckTerrain, ckFullFx, ckRemaster }) c.CheckedChanged += delegate { MatchProfile(); };
-        return Page("Gráficos", t);
+        return Page(L.T("Gráficos"), t);
     }
 
     TabPage DisplayTab()
     {
         var t = Grid();
-        Header(t, "Ventana");
-        cbWindow = Combo("Ventana", "Pantalla completa sin bordes");
-        Row(t, "Modo", cbWindow, "Sin bordes: cambia de programa al instante. F11 lo cambia durante el juego.");
+        Header(t, L.T("Ventana"));
+        cbWindow = Combo(L.T("Ventana"), L.T("Pantalla completa sin bordes"));
+        Row(t, L.T("Modo"), cbWindow, L.T("Sin bordes: cambia de programa al instante. F11 lo cambia durante el juego."));
         nuW = Num(640, 16384); nuH = Num(360, 16384);
         var wh = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         wh.Controls.Add(nuW); wh.Controls.Add(new Label { Text = "x", AutoSize = true, Margin = new Padding(4, 7, 4, 0) }); wh.Controls.Add(nuH);
-        var bNative = SmallButton("La del monitor", delegate { Size s = Display.Native(); nuW.Value = s.Width; nuH.Value = s.Height; });
+        var bNative = SmallButton(L.T("La del monitor"), delegate { Size s = Display.Native(); nuW.Value = s.Width; nuH.Value = s.Height; });
         bNative.Margin = new Padding(10, 1, 0, 0);
         wh.Controls.Add(bNative);
-        Row(t, "Tamaño de la ventana", wh, "Ancho y alto en píxeles.");
-        ckWide = Check("Ultrapanorámico en las misiones");
-        Row(t, "", ckWide, "Ensancha el campo de visión en 21:9 y 32:9. Menús y hangar siguen en 16:9.");
-        Header(t, "Fluidez");
-        ckUnlock = Check("Desbloquear FPS en vuelo");
-        Row(t, "", ckUnlock, "Vuela por encima de los 30 FPS de la consola.");
-        cbFps = Combo("60 FPS (monitor de 60 Hz)", "Automático (divisor del refresco del monitor)", "30 FPS (como la consola)",
-                      "90 FPS (experimental, monitor de 90 Hz)", "120 FPS (experimental, monitor de 120 Hz)");
-        Row(t, "FPS objetivo", cbFps, "Se aplica en vuelo. La física está validada hasta 60 FPS.");
-        cbSync = Combo("Desactivada (mínima latencia)", "Mailbox (sin tearing, poca latencia)",
-                       "FIFO (VSync clásico)", "Adaptativa (VSync; tearing solo si un cuadro llega tarde)");
-        Row(t, "Sincronización vertical", cbSync, "Evita el corte horizontal de la imagen (tearing). Desactivada: mejor con G-Sync/FreeSync. FIFO: la más regular.");
-        cbReflex = Combo("Desactivado", "Activado", "Activado + Boost");
-        Row(t, "NVIDIA Reflex", cbReflex, "Reduce el retraso del mando con tarjetas NVIDIA. Boost mantiene además la GPU a más velocidad.");
-        ckFrameGen = Check("Generación de cuadros (AMD FSR 3)");
-        Row(t, "", ckFrameGen, "Crea un cuadro entre cada dos del juego, en vuelo y con FSR 3.1.6, DLSS o XeSS. Necesita un monitor con el doble de Hz que los FPS del juego (si no, se pausa sola). Añade retraso al mando.");
-        ckCine60 = Check("Cinemáticas del motor a 60 FPS");
-        Row(t, "", ckCine60, "Cámara y personajes se calculan en cada cuadro, al ritmo del sonido. Desactivada: 30 FPS, como en la consola. Necesita «Desbloquear FPS en vuelo».");
+        Row(t, L.T("Tamaño de la ventana"), wh, L.T("Ancho y alto en píxeles."));
+        ckWide = Check(L.T("Ultrapanorámico en las misiones"));
+        Row(t, "", ckWide, L.T("Ensancha el campo de visión en 21:9 y 32:9. Menús y hangar siguen en 16:9."));
+        Header(t, L.T("Fluidez"));
+        ckUnlock = Check(L.T("Desbloquear FPS en vuelo"));
+        Row(t, "", ckUnlock, L.T("Vuela por encima de los 30 FPS de la consola."));
+        cbFps = Combo(L.T("60 FPS (monitor de 60 Hz)"), L.T("Automático (divisor del refresco del monitor)"), L.T("30 FPS (como la consola)"),
+                      L.T("90 FPS (experimental, monitor de 90 Hz)"), L.T("120 FPS (experimental, monitor de 120 Hz)"));
+        Row(t, L.T("FPS objetivo"), cbFps, L.T("Se aplica en vuelo. La física está validada hasta 60 FPS."));
+        cbSync = Combo(L.T("Desactivada (mínima latencia)"), L.T("Mailbox (sin tearing, poca latencia)"),
+                       L.T("FIFO (VSync clásico)"), L.T("Adaptativa (VSync; tearing solo si un cuadro llega tarde)"));
+        Row(t, L.T("Sincronización vertical"), cbSync, L.T("Evita el corte horizontal de la imagen (tearing). Desactivada: mejor con G-Sync/FreeSync. FIFO: la más regular."));
+        cbReflex = Combo(L.T("Desactivado"), L.T("Activado"), "Activado + Boost");
+        Row(t, L.T("NVIDIA Reflex"), cbReflex, L.T("Reduce el retraso del mando con tarjetas NVIDIA. Boost mantiene además la GPU a más velocidad."));
+        ckFrameGen = Check(L.T("Generación de cuadros (AMD FSR 3)"));
+        Row(t, "", ckFrameGen, L.T("Crea un cuadro entre cada dos del juego, en vuelo y con FSR 3.1.6, DLSS o XeSS. Necesita un monitor con el doble de Hz que los FPS del juego (si no, se pausa sola). Añade retraso al mando."));
+        ckCine60 = Check(L.T("Cinemáticas del motor a 60 FPS"));
+        Row(t, "", ckCine60, L.T("Cámara y personajes se calculan en cada cuadro, al ritmo del sonido. Desactivada: 30 FPS, como en la consola. Necesita «Desbloquear FPS en vuelo»."));
         Advanced(t);
-        ckWideCine = Check("Ultrapanorámico también en las cinemáticas");
-        Row(t, "", ckWideCine, "Están preparadas para 16:9: pueden verse los bordes del decorado.");
-        ckLetterbox = Check("Barras negras si la imagen no llena la pantalla");
-        Row(t, "", ckLetterbox, "Conserva el 16:9 sin deformar la imagen.");
-        ckDynVblank = Check("Menús y cinemáticas a su ritmo original (60 Hz)");
-        Row(t, "", ckDynVblank, "Evita que vayan acelerados cuando el vuelo corre más rápido.");
-        ckCineClamp = Check("Cinemáticas del motor a su velocidad original");
-        Row(t, "", ckCineClamp, "Solo con las cinemáticas a 30 FPS: evita que vayan al doble de velocidad.");
-        ckTearing = Check("Permitir G-Sync / FreeSync");
-        Row(t, "", ckTearing, "Refresco variable del monitor cuando la sincronización está desactivada.");
-        ckVsync = Check("Esperas de la GPU emulada sin gastar CPU");
-        Row(t, "", ckVsync, "Desactivado, la espera ocupa un núcleo a cambio de un poco de rapidez.");
-        cbLatency = Combo("1 cuadro (mínima latencia)", "2 cuadros", "3 cuadros (más estable)");
-        Row(t, "Cuadros en cola", cbLatency, "Menos cuadros responden antes; más cuadros dan un ritmo más estable.");
+        ckWideCine = Check(L.T("Ultrapanorámico también en las cinemáticas"));
+        Row(t, "", ckWideCine, L.T("Están preparadas para 16:9: pueden verse los bordes del decorado."));
+        ckLetterbox = Check(L.T("Barras negras si la imagen no llena la pantalla"));
+        Row(t, "", ckLetterbox, L.T("Conserva el 16:9 sin deformar la imagen."));
+        ckDynVblank = Check(L.T("Menús y cinemáticas a su ritmo original (60 Hz)"));
+        Row(t, "", ckDynVblank, L.T("Evita que vayan acelerados cuando el vuelo corre más rápido."));
+        ckCineClamp = Check(L.T("Cinemáticas del motor a su velocidad original"));
+        Row(t, "", ckCineClamp, L.T("Solo con las cinemáticas a 30 FPS: evita que vayan al doble de velocidad."));
+        ckTearing = Check(L.T("Permitir G-Sync / FreeSync"));
+        Row(t, "", ckTearing, L.T("Refresco variable del monitor cuando la sincronización está desactivada."));
+        ckVsync = Check(L.T("Esperas de la GPU emulada sin gastar CPU"));
+        Row(t, "", ckVsync, L.T("Desactivado, la espera ocupa un núcleo a cambio de un poco de rapidez."));
+        cbLatency = Combo(L.T("1 cuadro (mínima latencia)"), "2 cuadros", L.T("3 cuadros (más estable)"));
+        Row(t, L.T("Cuadros en cola"), cbLatency, L.T("Menos cuadros responden antes; más cuadros dan un ritmo más estable."));
         nuCursor = Num(0, 60);
-        Row(t, "Ocultar el puntero tras (s)", nuCursor, "0 = no ocultarlo nunca.");
+        Row(t, L.T("Ocultar el puntero tras (s)"), nuCursor, L.T("0 = no ocultarlo nunca."));
         string lsExe = Lossless.FindExe();
-        ckLossless = Check(lsExe != null ? "Abrir Lossless Scaling al jugar" : "Abrir Lossless Scaling al jugar (no está instalado)");
+        ckLossless = Check(lsExe != null ? L.T("Abrir Lossless Scaling al jugar") : L.T("Abrir Lossless Scaling al jugar (no está instalado)"));
         ckLossless.Enabled = lsExe != null;
         if (lsExe != null)
-            Row(t, "Lossless Scaling", ckLossless, "Se abre con «" + Edition.Play + "». En Lossless Scaling, crea un perfil para Garuda.exe con «Auto Scale» activado y elige la generación de cuadros (LSFG) que quieras.");
+            Row(t, L.T("Lossless Scaling"), ckLossless, L.T("Se abre con «") + L.T(Edition.Play) + L.T("». En Lossless Scaling, crea un perfil para Garuda.exe con «Auto Scale» activado y elige la generación de cuadros (LSFG) que quieras."));
         else
         {
             // Con la ventana estrecha el botón baja a la línea siguiente (antes se salía por la derecha).
             var lsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), Tag = "stretch" };
             lsRow.Controls.Add(ckLossless);
-            lsRow.Controls.Add(SmallButton("Ver en Steam", delegate { try { Process.Start("steam://store/993090"); } catch { } }));
-            Row(t, "Lossless Scaling", lsRow, "No se encontró en tus bibliotecas de Steam. Es un programa de pago de terceros.");
+            lsRow.Controls.Add(SmallButton(L.T("Ver en Steam"), delegate { try { Process.Start("steam://store/993090"); } catch { } }));
+            Row(t, L.T("Lossless Scaling"), lsRow, L.T("No se encontró en tus bibliotecas de Steam. Es un programa de pago de terceros."));
         }
-        return Page("Pantalla", t);
+        return Page(L.T("Pantalla"), t);
     }
 
     // ------------------------------------------------------------ acciones
@@ -1806,7 +1811,7 @@ partial class ConfigForm : Form
 
     void PickIso()
     {
-        using (var d = new OpenFileDialog { Filter = "Imagen de disco (*.iso)|*.iso|Todos los archivos|*.*", Title = "ISO de Ace Combat 6" })
+        using (var d = new OpenFileDialog { Filter = L.T("Imagen de disco (*.iso)|*.iso|Todos los archivos|*.*"), Title = L.T("ISO de Ace Combat 6") })
         {
             if (tbIso.Text.Length > 0) try { d.InitialDirectory = Path.GetDirectoryName(tbIso.Text); } catch { }
             if (d.ShowDialog(this) == DialogResult.OK) tbIso.Text = d.FileName;
@@ -1834,7 +1839,7 @@ partial class ConfigForm : Form
     void OpenFolder(string dir)
     {
         try { Directory.CreateDirectory(dir); Process.Start("explorer.exe", "\"" + dir + "\""); }
-        catch (Exception e) { MessageBox.Show(this, "No se pudo abrir la carpeta:\n" + e.Message, Text); }
+        catch (Exception e) { MessageBox.Show(this, L.T("No se pudo abrir la carpeta:\n") + e.Message, Text); }
     }
 
     string InputPath()
@@ -1848,8 +1853,8 @@ partial class ConfigForm : Form
         string p = InputPath();
         if (!File.Exists(p))
         {
-            MessageBox.Show(this, "Todavía no existe " + Path.GetFileName(p) + ".\n\nActiva el teclado y ratón, guarda y abre el juego una vez: " +
-                            "se crea con las teclas por defecto.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, L.T("Todavía no existe ") + Path.GetFileName(p) + L.T(".\n\nActiva el teclado y ratón, guarda y abre el juego una vez: ") +
+                            L.T("se crea con las teclas por defecto."), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         try { Process.Start("notepad.exe", "\"" + p + "\""); }
@@ -1859,7 +1864,7 @@ partial class ConfigForm : Form
     void PlayAndClose()
     {
         try { Launcher.Play(root, this); Close(); }
-        catch (Exception e) { MessageBox.Show(this, "No se pudo iniciar el juego:\n\n" + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception e) { MessageBox.Show(this, L.T("No se pudo iniciar el juego:\n\n") + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     // Valores recomendados (gráficos y pantalla); el resto no cambia.
@@ -2091,7 +2096,7 @@ partial class ConfigForm : Form
         }
         catch (Exception e)
         {
-            MessageBox.Show(this, "No se pudo guardar la configuración:\n\n" + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, L.T("No se pudo guardar la configuración:\n\n") + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
     }
@@ -2114,10 +2119,22 @@ static class Program
             root = Path.Combine(root, "juego");
         Directory.CreateDirectory(root);
 #endif
-        // El setup guarda la ISO que eligió el usuario (con los valores de primera vez si no hay configuración).
+        // Idioma de los textos: el del juego; sin configuración, el de Windows (o el que eligió el setup).
+        int idioma = Array.IndexOf(args, "--idioma");
+        string forzado = idioma >= 0 && idioma + 1 < args.Length ? args[idioma + 1].ToLowerInvariant() : null;
+        try
+        {
+            var t = new Toml(Launcher.TomlPath(root));
+            L.En = forzado != null ? forzado == "en"
+                 : t.Exists ? !L.SpanishFor(t.GetInt("user_language", 1), t.GetString("ac6_disc_text_language", ""))
+                 : !L.SystemIsSpanish;
+        }
+        catch { L.En = !L.SystemIsSpanish; }
+        // El setup guarda la ISO que eligió el usuario (con los valores de primera vez si no hay configuración)
+        // y el idioma elegido en el setup (--idioma es|en).
         if (args.Length > 1 && args[0] == "--fijar-iso")
         {
-            try { Launcher.SaveIso(root, args[1]); return 0; } catch { return 1; }
+            try { Launcher.SaveIso(root, args[1], forzado != null); return 0; } catch { return 1; }
         }
         if (args.Length > 0 && args[0] == "--roundtrip")
         {

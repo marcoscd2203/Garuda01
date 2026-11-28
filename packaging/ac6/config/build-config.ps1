@@ -1,4 +1,4 @@
-<#
+﻿<#
   Compila "Configurar AC6.exe" con el compilador de C# que trae Windows
   (.NET Framework 4.x). Por defecto los deja en E:\AC6\AC6Recomp.
     build-config.ps1 [-Destino <carpeta>]
@@ -6,7 +6,7 @@
 param([string]$Destino = (Join-Path $PSScriptRoot '..\..\..\..\..\AC6Recomp'), [switch]$Vulkan)
 $ErrorActionPreference = 'Stop'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$src = @((Join-Path $PSScriptRoot 'Config.cs'), (Join-Path $PSScriptRoot 'Tabs.cs'), (Join-Path $PSScriptRoot 'Theme.cs'), (Join-Path $PSScriptRoot 'Builder.cs'), (Join-Path $PSScriptRoot 'MsKit.cs'))
+$src = @((Join-Path $PSScriptRoot 'Config.cs'), (Join-Path $PSScriptRoot 'Tabs.cs'), (Join-Path $PSScriptRoot 'Theme.cs'), (Join-Path $PSScriptRoot 'Builder.cs'), (Join-Path $PSScriptRoot 'MsKit.cs'), (Join-Path $PSScriptRoot 'Idioma.cs'))
 $refs = '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll', '/r:System.IO.Compression.dll',
         '/r:System.IO.Compression.FileSystem.dll', '/r:System.Web.Extensions.dll'
 $Destino = [IO.Path]::GetFullPath($Destino)
@@ -24,7 +24,7 @@ if ($Vulkan) {
     & (Join-Path $PSScriptRoot 'empaquetar.ps1') -Salida $zip
     $dentro = "/resource:$zip,AC6.Fuente", "/resource:$zip.id,AC6.Fuente.id"
 }
-& $csc @comun @refs "/win32icon:$icono" "/resource:$icono,AC6.Config.Icon.ico" "/resource:$fondo,AC6.Config.Background.png" @dentro "/out:$Destino\$nombre" @src
+& $csc @comun @refs "/win32icon:$icono" "/resource:$icono,AC6.Config.Icon.ico" "/resource:$fondo,AC6.Config.Background.png" "/resource:$(Join-Path $PSScriptRoot 'ingles.json'),AC6.Ingles.json" @dentro "/out:$Destino\$nombre" @src
 $codigo = $LASTEXITCODE
 if ($Vulkan) { Remove-Item -LiteralPath $zip, "$zip.id" }
 if ($codigo) { throw 'No se pudo compilar el launcher' }

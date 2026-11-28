@@ -7,8 +7,9 @@
 // código se compiló, y la pestaña avisa cuando conviene recompilar.
 //
 // Código: Source del port, junto al juego (AC6Recomp-desarrollo\Source) o en source\ dentro de
-// la carpeta del juego. Necesita Visual Studio con C++ (o sus Build Tools), LLVM (clang), CMake
-// y Python; si falta alguno, ofrece instalarlo con winget. Python ya solo sirve para sacar el contenido
+// la carpeta del juego. Compila solo con las herramientas incluidas (herramientas-compilador: clang, CMake,
+// Ninja, Python y DXC portátiles; las bibliotecas de C++ y del Windows SDK se bajan de Microsoft sin instalar
+// nada): no necesita Visual Studio ni instalar programas. Python ya solo sirve para sacar el contenido
 // del disco (texturas, traducción); la compilación del juego no lo usa (sin el backend Vulkan de Xenia). El código recompilado (generated\)
 // se genera desde el default.xex del disco si aún no existe.
 //
@@ -154,7 +155,7 @@ static class Builder
     // Carpeta «herramientas-compilador» junto al programa o al juego (herramientas\preparar-herramientas.ps1):
     // clang, CMake, ninja y Python portátiles. Las bibliotecas de C++ y del Windows SDK de Microsoft van en
     // «microsoft» dentro de ella; si faltan, MsKit las baja de Microsoft (sin instalar Visual Studio).
-    // Se usa solo cuando falta algo de lo instalado: el PC de desarrollo sigue con Visual Studio y LLVM.
+    // El launcher compila siempre con ellas (sin Visual Studio); el PC de desarrollo usa herramientas\compilar.ps1.
     public static string KitDir
     {
         get
@@ -182,19 +183,9 @@ static class Builder
     }
     public const string MsDownload = "descarga de Microsoft";
 
-    static bool? useKit;
-    // Las incluidas cuando están y a lo instalado le falta algo (se decide una vez por sesión).
-    public static bool UseKit
-    {
-        get
-        {
-            // AC6_HERRAMIENTAS_INCLUIDAS=1: las incluidas aunque esté todo instalado (pruebas en el PC de desarrollo).
-            if (useKit == null)
-                useKit = KitDir != null && (Environment.GetEnvironmentVariable("AC6_HERRAMIENTAS_INCLUIDAS") == "1" ||
-                                            InstalledTools().Any(t => !t.Found));
-            return useKit.Value;
-        }
-    }
+    // Siempre las herramientas incluidas (las menos dependencias posibles: nada que instalar, ni Visual Studio).
+    // Sin la carpeta del kit no se puede compilar: viene en el setup y en el zip.
+    public static bool UseKit { get { return KitDir != null; } }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
     static extern bool CreateHardLink(string newName, string existing, IntPtr security);
@@ -222,46 +213,25 @@ static class Builder
         string k = KitDir;
         EnsureKitAliases(k);
         var list = new List<Tool>();
-        list.Add(new Tool { Name = "Bibliotecas de C++ y Windows SDK de Microsoft", WingetId = MsDownload,
+        list.Add(new Tool { Name = L.T("Bibliotecas de C++ y Windows SDK de Microsoft"), WingetId = MsDownload,
                             Path = MsReady ? Path.Combine(MsDir, @"msvc\include\vector") : null,
-                            Note = "se bajan de Microsoft al compilar (unos 250 MB), sin instalar nada" });
-        list.Add(new Tool { Name = "LLVM (clang, incluido)", Path = Path.Combine(k, @"llvm\bin\clang++.exe") });
-        list.Add(new Tool { Name = "CMake (incluido)", Path = Path.Combine(k, @"cmake\bin\cmake.exe") });
-        list.Add(new Tool { Name = "Ninja (incluido)", Path = FirstExisting(Path.Combine(k, @"ninja\ninja.exe")) });
+                            Note = L.T("se bajan de Microsoft al compilar (unos 250 MB), sin instalar nada") });
+        list.Add(new Tool { Name = L.T("LLVM (clang, incluido)"), Path = Path.Combine(k, @"llvm\bin\clang++.exe") });
+        list.Add(new Tool { Name = L.T("CMake (incluido)"), Path = Path.Combine(k, @"cmake\bin\cmake.exe") });
+        list.Add(new Tool { Name = L.T("Ninja (incluido)"), Path = FirstExisting(Path.Combine(k, @"ninja\ninja.exe")) });
         list.Add(new Tool { Name = "Python 3 (incluido)", Path = FirstExisting(Path.Combine(k, @"python\python.exe")) });
 #if AC6_VULKAN
-        list.Add(new Tool { Name = "Traductor de shaders (dxcompiler, incluido)", WingetId = "KhronosGroup.VulkanSDK", Path = DxcPath() });
+        list.Add(new Tool { Name = L.T("Traductor de shaders (dxcompiler, incluido)"), WingetId = "KhronosGroup.VulkanSDK", Path = DxcPath() });
 #endif
         return list;
     }
 
-    public static List<Tool> Tools() { return UseKit ? KitTools() : InstalledTools(); }
+    public static List<Tool> Tools() { return UseKit ? KitTools() : NoKit(); }
 
-    static List<Tool> InstalledTools()
+    static List<Tool> NoKit()
     {
-        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        string vs = VsPath();
-        var list = new List<Tool>();
-        list.Add(new Tool {
-            Name = "Visual Studio C++ (Build Tools)", WingetId = "Microsoft.VisualStudio.2022.BuildTools",
-            Path = vs != null ? FirstExisting(System.IO.Path.Combine(vs, @"VC\Auxiliary\Build\vcvars64.bat")) : null,
-            Note = "compilador de Windows, SDK y enlazador" });
-        list.Add(new Tool {
-            Name = "LLVM (clang)", WingetId = "LLVM.LLVM",
-            Path = FirstExisting(System.IO.Path.Combine(pf, @"LLVM\bin\clang++.exe")) ?? Which("clang++.exe") });
-        string vsCmake = vs != null ? System.IO.Path.Combine(vs, @"Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe") : null;
-        list.Add(new Tool {
-            Name = "CMake", WingetId = "Kitware.CMake",
-            Path = Which("cmake.exe") ?? FirstExisting(System.IO.Path.Combine(pf, @"CMake\bin\cmake.exe"), vsCmake) });
-        string vsNinja = vs != null ? System.IO.Path.Combine(vs, @"Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe") : null;
-        list.Add(new Tool {
-            Name = "Ninja", WingetId = "Ninja-build.Ninja",
-            Path = Which("ninja.exe") ?? FirstExisting(vsNinja) });
-        list.Add(new Tool { Name = "Python 3", WingetId = "Python.Python.3.12", Path = PythonPath() });
-#if AC6_VULKAN
-        list.Add(new Tool { Name = "Vulkan SDK (traductor de shaders)", WingetId = "KhronosGroup.VulkanSDK", Path = DxcPath() });
-#endif
-        return list;
+        return new List<Tool> { new Tool { Name = L.T("Herramientas para compilar (carpeta herramientas-compilador)"),
+                                           Note = L.T("vienen en el setup y en el zip de Garuda01: reinstálalo o descomprímelo de nuevo") } };
     }
 
     // dxcompiler.dll con SPIR-V: la que ya está junto al juego o la del SDK de Vulkan.
@@ -379,7 +349,7 @@ static class Builder
     static string ToolchainId()
     {
         var clang = Tools()[1];
-        if (!clang.Found) return "falta clang";
+        if (!clang.Found) return L.T("falta clang");
         string v = RunCapture(clang.Path, "--version", null) ?? "";
         return v.Split('\n')[0].Trim();
     }
@@ -461,7 +431,7 @@ static class Builder
         try
         {
             File.WriteAllText(ContentStampPath, "# AC6Recomp: contenido sacado de tu disco (texturas HD" +
-                              (WantsSpanish() ? " y traducción" : "") + ").\nhecho=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") +
+                              (WantsSpanish() ? L.T(" y traducción") : "") + ").\nhecho=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") +
                               "\ncodigo=" + (Payload.Id ?? "local") + "\n", new UTF8Encoding(false));
         }
         catch { }
@@ -475,8 +445,8 @@ static class Builder
         var falta = new List<string>();
         string rem = Path.Combine(Root, "remaster");
         bool texturas = Directory.Exists(rem) && Directory.EnumerateFiles(rem, "*.dds", SearchOption.AllDirectories).Any();
-        if (!texturas) falta.Add("texturas HD de los menús (Real-ESRGAN)");
-        if (SpanishMissing()) falta.Add("traducción al español neutro");
+        if (!texturas) falta.Add(L.T("texturas HD de los menús (Real-ESRGAN)"));
+        if (SpanishMissing()) falta.Add(L.T("traducción al español neutro"));
         return falta;
     }
 
@@ -502,17 +472,17 @@ static class Builder
     {
         if (!SourceAvailable) return null;
 #if AC6_VULKAN
-        if (SpanishMissing()) return "Elegiste «Español (neutro)» y falta su traducción: compila para crearla.";
+        if (SpanishMissing()) return L.T("Elegiste «Español (neutro)» y falta su traducción: compila para crearla.");
 #endif
         var old = ReadStamp();
-        if (old.Count == 0) return "Garuda.exe es la versión genérica: compilarlo para este procesador puede darle algo más de rendimiento.";
+        if (old.Count == 0) return L.T("Garuda.exe es la versión genérica: compilarlo para este procesador puede darle algo más de rendimiento.");
         var now = Fingerprint();
         string v;
-        if (!old.TryGetValue("cpu", out v) || v != now["cpu"]) return "Cambió el procesador desde la última compilación.";
-        if (!old.TryGetValue("gpu", out v) || v.Split('|')[0] != now["gpu"].Split('|')[0]) return "Cambió la tarjeta gráfica desde la última compilación.";
-        if (!old.TryGetValue("recipe", out v) || v != now["recipe"]) return "Hay una receta de compilación nueva.";
-        if (!old.TryGetValue("toolchain", out v) || v != now["toolchain"]) return "Cambió la versión de clang.";
-        if (!old.TryGetValue("source", out v) || v != now["source"]) return "El código del port cambió desde la última compilación.";
+        if (!old.TryGetValue("cpu", out v) || v != now["cpu"]) return L.T("Cambió el procesador desde la última compilación.");
+        if (!old.TryGetValue("gpu", out v) || v.Split('|')[0] != now["gpu"].Split('|')[0]) return L.T("Cambió la tarjeta gráfica desde la última compilación.");
+        if (!old.TryGetValue("recipe", out v) || v != now["recipe"]) return L.T("Hay una receta de compilación nueva.");
+        if (!old.TryGetValue("toolchain", out v) || v != now["toolchain"]) return L.T("Cambió la versión de clang.");
+        if (!old.TryGetValue("source", out v) || v != now["source"]) return L.T("El código del port cambió desde la última compilación.");
         return null;
     }
 
@@ -655,8 +625,8 @@ static class Payload
         {
             if (File.Exists(marca) && File.ReadAllText(marca).Trim() == Id) return;
             if (!File.Exists(marca) && Directory.EnumerateFileSystemEntries(dir).Any())
-                throw new Exception("La carpeta " + dir + " ya existe y no es del compilador: cámbiale el nombre.");
-            if (Enlace(dir)) throw new Exception("La carpeta " + dir + " es un enlace: no se usa.");
+                throw new Exception(L.T("La carpeta ") + dir + L.T(" ya existe y no es del compilador: cámbiale el nombre."));
+            if (Enlace(dir)) throw new Exception(L.T("La carpeta ") + dir + L.T(" es un enlace: no se usa."));
         }
         Directory.CreateDirectory(dir);
         File.WriteAllText(marca, "extrayendo");
@@ -673,7 +643,7 @@ static class Payload
                 if (cancel()) throw new OperationCanceledException();
                 if (e.FullName.EndsWith("/")) continue;
                 string f = Path.GetFullPath(Path.Combine(dir, e.FullName.Replace('/', '\\')));
-                if (!f.StartsWith(top, StringComparison.OrdinalIgnoreCase)) throw new Exception("Ruta no válida en el paquete: " + e.FullName);
+                if (!f.StartsWith(top, StringComparison.OrdinalIgnoreCase)) throw new Exception(L.T("Ruta no válida en el paquete: ") + e.FullName);
                 ahora.Add(e.FullName);
                 DateTime fecha = e.LastWriteTime.UtcDateTime;
                 var fi = new FileInfo(f);
@@ -717,7 +687,7 @@ static class Payload
         string dir = Dir(root);
         if (!Directory.Exists(dir) || Enlace(dir) || !File.Exists(Path.Combine(dir, Marca))) return;
         foreach (string d in Directory.GetDirectories(dir, "*", SearchOption.AllDirectories))
-            if (Enlace(d)) throw new Exception("Hay un enlace en " + d + ": no se borra.");
+            if (Enlace(d)) throw new Exception(L.T("Hay un enlace en ") + d + L.T(": no se borra."));
         Directory.Delete(dir, true);
     }
 }
@@ -796,7 +766,7 @@ class BuildJob
 
     void Must(int code, string what)
     {
-        if (code != 0) throw new Exception(what + " terminó con el código " + code + ". Detalles en " + LogPath);
+        if (code != 0) throw new Exception(what + L.T(" terminó con el código ") + code + L.T(". Detalles en ") + LogPath);
     }
 
     string Q(string p) { return "\"" + p + "\""; }
@@ -809,15 +779,15 @@ class BuildJob
         log = new StreamWriter(LogPath, false, new UTF8Encoding(false)) { AutoFlush = true };
         try
         {
-            Log("AC6Recomp: compilación para esta PC, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-            Log("Código: " + Builder.Src);
+            Log(L.T("AC6Recomp: compilación para esta PC, ") + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            Log(L.T("Código: ") + Builder.Src);
             foreach (var kv in Builder.Fingerprint()) Log("  " + kv.Key + ": " + kv.Value);
 
 #if AC6_VULKAN
             if (Payload.Id != null)
             {
-                Report(0.001, "Extrayendo el código incluido");
-                Payload.Extract(Builder.Root, f => Report(0.009 * f, "Extrayendo el código incluido"), () => Cancel);
+                Report(0.001, L.T("Extrayendo el código incluido"));
+                Payload.Extract(Builder.Root, f => Report(0.009 * f, L.T("Extrayendo el código incluido")), () => Cancel);
                 // Lo que ya se instaló dice con qué textos se hizo la traducción.
                 string m = Path.Combine(Builder.Root, "traduccion", "es-419", "ac6_es419.fuentes");
                 string md = Path.Combine(Path.GetDirectoryName(Builder.Src), "traduccion", "es-419");
@@ -829,21 +799,21 @@ class BuildJob
                 // Primera vez con Garuda.exe ya instalado: solo el contenido desde la ISO (sin compilar ni bajar nada).
                 env = Builder.ContentEnvironment();
                 var py = Builder.Tools()[4];
-                if (!py.Found) throw new Exception("Falta Python 3 para sacar el contenido del disco.");
+                if (!py.Found) throw new Exception(L.T("Falta Python 3 para sacar el contenido del disco."));
                 contentBase = 0.02; contentSpan = 0.18;
                 GenerateContent(py.Path);
-                Report(0.95, "Instalando el contenido");
+                Report(0.95, L.T("Instalando el contenido"));
                 InstallContent();
                 TidyPayload();
                 Builder.WriteContentStamp();
                 succeeded = true;
-                Report(1, "Listo");
+                Report(1, L.T("Listo"));
                 return;
             }
-            Report(0.01, "Preparando el entorno de compilación");
+            Report(0.01, L.T("Preparando el entorno de compilación"));
             if (Builder.UseKit)
             {
-                Log("Herramientas incluidas: " + Builder.KitDir);
+                Log(L.T("Herramientas incluidas: ") + Builder.KitDir);
                 if (!Builder.MsReady)
                 {
                     msDownloaded = true;
@@ -851,8 +821,8 @@ class BuildJob
                 }
             }
             env = Builder.VsEnvironment();
-            if (env == null) throw new Exception(Builder.UseKit ? "Faltan las bibliotecas de Microsoft en " + Builder.MsDir + "."
-                                                                : "No se pudo cargar el entorno de Visual Studio (vcvars64.bat).");
+            if (env == null) throw new Exception(Builder.UseKit ? L.T("Faltan las bibliotecas de Microsoft en ") + Builder.MsDir + "."
+                                                                : L.T("No se pudo cargar el entorno de Visual Studio (vcvars64.bat)."));
             var tools = Builder.Tools();
             string cmake = tools[2].Path, ninja = tools[3].Path;
             string clang = Path.Combine(Path.GetDirectoryName(tools[1].Path), "clang.exe");
@@ -867,10 +837,10 @@ class BuildJob
                          " -DPYTHON_EXECUTABLE=" + Q(Fwd(tools[4].Path)) + " -DREXSDK_DIR=" + Q(Fwd(sdk)) + Builder.KitCMakeArgs()
 #if AC6_VULKAN
                          + " -DREXGLUE_USE_VULKAN=ON"
-                         // Solo tablas de líneas en el pdb (sirven para los informes de fallo) y caché de ThinLTO:
-                         // compila y enlaza antes, y al recompilar solo se reoptimiza lo que cambió.
+                         // Solo tablas de líneas en el pdb (sirven para los informes de fallo). Sin caché de ThinLTO:
+                         // la carpeta de compilación se borra al terminar (no la aprovecharía) y su ruta en las
+                         // opciones del enlazador se partía si la carpeta del juego tiene espacios.
                          + " -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT="
-                         + " \"-DCMAKE_EXE_LINKER_FLAGS=-Xlinker /lldltocache:" + Fwd(Path.Combine(dir, "lto-cache")) + "\""
 #endif
                          ;
 
@@ -890,35 +860,35 @@ class BuildJob
                     File.Copy(copy, Builder.Xex);
                 }
                 if (!File.Exists(Builder.Xex))
-                    throw new Exception("Falta el código del juego (Source\\generated) y no está " + Builder.Xex +
-                                        " para generarlo. Sácalo del disco con herramientas\\xiso.py.");
-                Report(0.02, "Configurando");
-                Must(Exec(cmake, cfg, null), "La configuración");
-                Report(0.04, "Generando el código del juego desde tu disco");
-                Must(Exec(cmake, "--build " + Q(dir) + " --target ac6recomp_codegen", null), "La generación del código");
+                    throw new Exception(L.T("Falta el código del juego (Source\\generated) y no está ") + Builder.Xex +
+                                        L.T(" para generarlo. Sácalo del disco con herramientas\\xiso.py."));
+                Report(0.02, L.T("Configurando"));
+                Must(Exec(cmake, cfg, null), L.T("La configuración"));
+                Report(0.04, L.T("Generando el código del juego desde tu disco"));
+                Must(Exec(cmake, "--build " + Q(dir) + " --target ac6recomp_codegen", null), L.T("La generación del código"));
             }
-            Report(0.08, "Configurando para este procesador");
-            Must(Exec(cmake, cfg, null), "La configuración");
+            Report(0.08, L.T("Configurando para este procesador"));
+            Must(Exec(cmake, cfg, null), L.T("La configuración"));
 
-            Report(0.10, "Compilando el juego");
+            Report(0.10, L.T("Compilando el juego"));
             var rx = new Regex(@"^\[(\d+)/(\d+)\]");
             int jobs = Builder.Jobs();
-            Log("Compilando con " + jobs + " procesos a la vez.");
+            Log(L.T("Compilando con ") + jobs + L.T(" procesos a la vez."));
             Must(Exec(cmake, "--build " + Q(dir) + " -j " + jobs, line =>
             {
                 var m = rx.Match(line);
                 if (m.Success)
                 {
                     double n = double.Parse(m.Groups[1].Value), t = double.Parse(m.Groups[2].Value);
-                    if (t > 0) Report(0.10 + 0.85 * n / t, "Compilando el juego (" + m.Groups[1].Value + " de " + m.Groups[2].Value + ")");
+                    if (t > 0) Report(0.10 + 0.85 * n / t, L.T("Compilando el juego (") + m.Groups[1].Value + " de " + m.Groups[2].Value + ")");
                 }
-            }), "La compilación");
+            }), L.T("La compilación"));
 
-            Report(0.96, "Instalando");
+            Report(0.96, L.T("Instalando"));
             string built = Directory.GetFiles(dir, "Garuda.exe", SearchOption.AllDirectories).FirstOrDefault();
-            if (built == null) throw new Exception("La compilación no dejó Garuda.exe en " + dir);
+            if (built == null) throw new Exception(L.T("La compilación no dejó Garuda.exe en ") + dir);
             if (Process.GetProcessesByName("Garuda").Any(p => { try { return string.Equals(p.MainModule.FileName, Builder.GameExe, StringComparison.OrdinalIgnoreCase); } catch { return false; } }))
-                throw new Exception("El juego está abierto: ciérralo y vuelve a compilar.");
+                throw new Exception(L.T("El juego está abierto: ciérralo y vuelve a compilar."));
             if (File.Exists(Builder.GameExe))
                 File.Copy(Builder.GameExe, Path.Combine(Builder.Root, "Garuda.anterior.exe"), true);
             File.Copy(built, Builder.GameExe, true);
@@ -932,16 +902,16 @@ class BuildJob
 #endif
             Builder.WriteStamp();
             Log("Instalado: " + Builder.GameExe);
-            Report(0.98, "Precargando shaders y pipelines");
+            Report(0.98, L.T("Precargando shaders y pipelines"));
             Precache();
             // El exe anterior solo hace falta si algo falla durante la instalación.
             string anterior = Path.Combine(Builder.Root, "Garuda.anterior.exe");
             try { if (File.Exists(anterior)) { File.Delete(anterior); Log("Borrado " + anterior); } }
-            catch (Exception e) { Log("Aviso: no se pudo borrar " + anterior + ": " + e.Message); }
+            catch (Exception e) { Log(L.T("Aviso: no se pudo borrar ") + anterior + ": " + e.Message); }
             succeeded = true;
-            Report(1, "Listo");
+            Report(1, L.T("Listo"));
         }
-        catch (OperationCanceledException) { Log("CANCELADA por el usuario."); throw; }
+        catch (OperationCanceledException) { Log(L.T("CANCELADA por el usuario.")); throw; }
         catch (Exception e) { Log("ERROR: " + e.Message); throw; }
         finally
         {
@@ -966,11 +936,11 @@ class BuildJob
     void CleanUp()
     {
         if (Payload.Id == null) return;
-        try { Payload.Clean(Builder.Root); Log("Borrada la carpeta de compilación " + Payload.Dir(Builder.Root)); }
-        catch (Exception e) { Log("Aviso: no se pudo borrar " + Payload.Dir(Builder.Root) + ": " + e.Message); }
+        try { Payload.Clean(Builder.Root); Log(L.T("Borrada la carpeta de compilación ") + Payload.Dir(Builder.Root)); }
+        catch (Exception e) { Log(L.T("Aviso: no se pudo borrar ") + Payload.Dir(Builder.Root) + ": " + e.Message); }
         if (msDownloaded && Builder.MsDir != null && Directory.Exists(Builder.MsDir))
-            try { Directory.Delete(Builder.MsDir, true); Log("Borradas las bibliotecas de Microsoft bajadas para compilar."); }
-            catch (Exception e) { Log("Aviso: no se pudieron borrar " + Builder.MsDir + ": " + e.Message); }
+            try { Directory.Delete(Builder.MsDir, true); Log(L.T("Borradas las bibliotecas de Microsoft bajadas para compilar.")); }
+            catch (Exception e) { Log(L.T("Aviso: no se pudieron borrar ") + Builder.MsDir + ": " + e.Message); }
     }
 
     // herramientas\contenido\generar.py: cada paso se salta si su resultado ya existe, así que
@@ -980,15 +950,15 @@ class BuildJob
     {
         string dev = Path.GetDirectoryName(Builder.Src);
         string gen = Path.Combine(dev, "herramientas", "contenido", "generar.py");
-        if (!File.Exists(gen)) { Log("Sin generador de contenido (" + gen + "): se usa lo que haya."); return; }
+        if (!File.Exists(gen)) { Log(L.T("Sin generador de contenido (") + gen + L.T("): se usa lo que haya.")); return; }
         string iso = Launcher.ConfiguredIso(Builder.Root);
         if (iso == null) iso = Launcher.FindIso(dev);
         if (iso == null) iso = Launcher.SearchIso(Builder.Root);   // --compilar sin ventana
-        Log(iso != null ? "ISO del juego: " + iso + " (" + Launcher.Describe(iso) + ")"
-                        : "Sin ISO del juego (se usa el contenido ya sacado, si lo hay)");
-        Report(0.01, "Preparando Python para el contenido del juego");
+        Log(iso != null ? L.T("ISO del juego: ") + iso + " (" + Launcher.Describe(iso) + ")"
+                        : L.T("Sin ISO del juego (se usa el contenido ya sacado, si lo hay)"));
+        Report(0.01, L.T("Preparando Python para el contenido del juego"));
         if (Exec(python, "-c \"import numpy, PIL, xxhash\"", null) != 0)
-            Must(Exec(python, "-m pip install --user numpy pillow xxhash", null), "La instalación de los módulos de Python");
+            Must(Exec(python, "-m pip install --user numpy pillow xxhash", null), L.T("La instalación de los módulos de Python"));
         string args = "-u -X utf8 " + Q(gen) + (string.IsNullOrEmpty(iso) ? "" : " --iso " + Q(iso)) +
                       " --instalado " + Q(Builder.Root)
 #if AC6_VULKAN
@@ -997,8 +967,8 @@ class BuildJob
 #endif
                       ;
 #if AC6_VULKAN
-        Log(Builder.WantsSpanish() ? "Idioma: español neutro, se prepara la traducción."
-                                   : "Idioma distinto de «Español (neutro)»: no se crea la traducción.");
+        Log(Builder.WantsSpanish() ? L.T("Idioma: español neutro, se prepara la traducción.")
+                                   : L.T("Idioma distinto de «Español (neutro)»: no se crea la traducción."));
 #endif
         string[] pasos = { "Disco", "Traducción", "Texturas", "Remasterización", "Pack" };
         string fase = "";
@@ -1010,19 +980,19 @@ class BuildJob
             if (m.Success)
             {
                 double n = double.Parse(m.Groups[1].Value), t = double.Parse(m.Groups[2].Value);
-                if (t > 0) Report(en + contentSpan * n / t, fase + " (" + m.Groups[1].Value + " de " + m.Groups[2].Value + ")");
+                if (t > 0) Report(en + contentSpan * n / t, fase + " (" + m.Groups[1].Value + L.T(" de ") + m.Groups[2].Value + ")");
                 return;
             }
             if (!line.StartsWith("== ")) return;
             string nombre = line.Substring(3);
             en = contentBase + contentSpan * Math.Max(0, Array.FindIndex(pasos, x => nombre.StartsWith(x)));
-            fase = "Contenido desde tu disco: " + nombre;
+            fase = L.T("Contenido desde tu disco: ") + L.T(nombre);
             Report(en, fase);
         });
         if (rc != 0 && iso == null)
-            throw new Exception("No se encontró la ISO de Ace Combat 6. Vuelve a compilar y elige el archivo .iso cuando " +
-                                "se pida, o ponlo en la carpeta del juego o en la de arriba.");
-        Must(rc, "La generación del contenido desde la ISO");
+            throw new Exception(L.T("No se encontró la ISO de Ace Combat 6. Vuelve a compilar y elige el archivo .iso cuando ") +
+                                L.T("se pida, o ponlo en la carpeta del juego o en la de arriba."));
+        Must(rc, L.T("La generación del contenido desde la ISO"));
     }
 
     // Lo sacado del disco solo hace falta para generar (3 GB de datos y el volcado de texturas): lo instalado junto al
@@ -1039,10 +1009,10 @@ class BuildJob
                 if (Directory.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) == 0)
                 {
                     Directory.Delete(full, true);
-                    Log("Borrado " + full + " (ya instalado o se vuelve a sacar del disco si hace falta).");
+                    Log("Borrado " + full + L.T(" (ya instalado o se vuelve a sacar del disco si hace falta)."));
                 }
             }
-            catch (Exception e) { Log("Aviso: no se pudo borrar " + full + ": " + e.Message); }
+            catch (Exception e) { Log(L.T("Aviso: no se pudo borrar ") + full + ": " + e.Message); }
         }
     }
 
@@ -1086,7 +1056,7 @@ class BuildJob
         string fuentes = Path.Combine(dev, "traduccion", "es-419", "ac6_es419.fuentes");
         if (File.Exists(fuentes) && Directory.Exists(Path.Combine(Builder.Root, "traduccion", "es-419")))
             CopyIfNew(fuentes, Path.Combine(Builder.Root, "traduccion", "es-419", "ac6_es419.fuentes"));
-        Log("Contenido instalado (texturas HD y traducción).");
+        Log(L.T("Contenido instalado (texturas HD y traducción)."));
 #else
         string pack = Path.Combine(dev, "pack-pipelines");
         string[] seed = { "4E4D07D1.xsh", "4E4D07D1.rtv.d3d12.xpso" };
@@ -1096,7 +1066,7 @@ class BuildJob
             Directory.CreateDirectory(d);
             foreach (string n in seed) CopyIfNew(Path.Combine(pack, n), Path.Combine(d, n));
         }
-        Log("Contenido instalado (texturas HD, traducción y pack de shaders).");
+        Log(L.T("Contenido instalado (texturas HD, traducción y pack de shaders)."));
 #endif
     }
 
@@ -1105,7 +1075,7 @@ class BuildJob
     void InstallVulkan(string buildDir)
     {
         string dxc = Builder.DxcPath(), dst = Path.Combine(Builder.Root, "dxcompiler.dll");
-        if (dxc == null) throw new Exception("No se encontró dxcompiler.dll (Vulkan SDK).");
+        if (dxc == null) throw new Exception(L.T("No se encontró dxcompiler.dll (Vulkan SDK)."));
         if (!string.Equals(dxc, dst, StringComparison.OrdinalIgnoreCase)) CopyIfNew(dxc, dst);
         // Las DLL que la compilación deja junto al exe: FSR 3.1 y su generación de cuadros (Vulkan), DLSS y XeSS.
         foreach (string f in Directory.GetFiles(buildDir, "*.dll"))
@@ -1139,9 +1109,9 @@ class BuildJob
             Directory.CreateDirectory(semillas);
             foreach (string n in new[] { "vk-shaders.pak", "vk-pipelines.bin" })
                 if (File.Exists(Path.Combine(pack, n))) CopyIfNew(Path.Combine(pack, n), Path.Combine(semillas, n));
-            Log("Motor Vulkan instalado (DXC, FSR y pack de shaders y pipelines).");
+            Log(L.T("Motor Vulkan instalado (DXC, FSR y pack de shaders y pipelines)."));
         }
-        else Log("Motor Vulkan instalado (DXC, FSR y semilla de pipelines).");
+        else Log(L.T("Motor Vulkan instalado (DXC, FSR y semilla de pipelines)."));
     }
 #endif
 
@@ -1178,13 +1148,13 @@ class BuildJob
                 bool done = p.WaitForExit(plazo);
                 lock (procLock) current = null;
                 if (Cancel) throw new OperationCanceledException();
-                if (!done) { try { p.Kill(); } catch { } Log("Aviso: la precarga no terminó a tiempo."); }
-                else if (p.ExitCode != 0) Log("Aviso: la precarga terminó con el código " + p.ExitCode + ".");
-                else Log(conPackLog ? "Pipelines del pack creados y guardados en la caché del controlador." : "Precarga de shaders y pipelines hecha.");
+                if (!done) { try { p.Kill(); } catch { } Log(L.T("Aviso: la precarga no terminó a tiempo.")); }
+                else if (p.ExitCode != 0) Log(L.T("Aviso: la precarga terminó con el código ") + p.ExitCode + ".");
+                else Log(conPackLog ? L.T("Pipelines del pack creados y guardados en la caché del controlador.") : L.T("Precarga de shaders y pipelines hecha."));
             }
         }
         catch (OperationCanceledException) { throw; }
-        catch (Exception e) { Log("Aviso: no se pudo precargar: " + e.Message); }
+        catch (Exception e) { Log(L.T("Aviso: no se pudo precargar: ") + e.Message); }
 #if AC6_VULKAN
         finally { try { Directory.Delete(partidas, true); } catch { } }
 #endif
@@ -1214,15 +1184,15 @@ class BuildForm : Form
     public BuildForm(string reason, bool onlyContent = false)
     {
         this.onlyContent = job.OnlyContent = onlyContent;
-        Text = onlyContent ? "Preparar el contenido de AC6" : "Compilar AC6 para esta PC";
+        Text = onlyContent ? L.T("Preparar el contenido de AC6") : L.T("Compilar AC6 para esta PC");
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(860, 500);
         MinimizeBox = true;
         MaximizeBox = false;
         FormBorderStyle = FormBorderStyle.FixedDialog;
-        var title = new Label { Text = onlyContent ? "Sacando el contenido de tu disco" : "Compilando Garuda.exe para este procesador", Font = Theme.Section, AutoSize = false, Height = 28 };
+        var title = new Label { Text = onlyContent ? L.T("Sacando el contenido de tu disco") : L.T("Compilando Garuda.exe para este procesador"), Font = Theme.Section, AutoSize = false, Height = 28 };
         var why = new Label { Text = reason, AutoSize = false, Height = 40 };
-        cancel = Theme.MakeButton("Cancelar", false, 120);
+        cancel = Theme.MakeButton(L.T("Cancelar"), false, 120);
         var top = new SmoothTable { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(16) };
         foreach (Control c in new Control[] { title, why, phase, bar, time, tail })
         {
@@ -1251,7 +1221,7 @@ class BuildForm : Form
         cancel.Click += delegate
         {
             if (done) { Close(); return; }
-            if (MessageBox.Show(this, "¿Cancelar la compilación? El juego instalado no cambia.", Text,
+            if (MessageBox.Show(this, L.T("¿Cancelar la compilación? El juego instalado no cambia."), Text,
                                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 job.Abort();
         };
@@ -1268,7 +1238,7 @@ class BuildForm : Form
         {
             FlushPending();
             double el = clock.Elapsed.TotalSeconds;
-            string eta = fraction > 0.12 && fraction < 1 ? ", quedan unos " + Fmt(el * (1 - fraction) / fraction) : "";
+            string eta = fraction > 0.12 && fraction < 1 ? L.T(", quedan unos ") + Fmt(el * (1 - fraction) / fraction) : "";
             string now = string.Format("{0:0} %  ·  {1}{2}", fraction * 100, Fmt(el), eta);
             if (time.Text != now) time.Text = now;
         };
@@ -1325,21 +1295,21 @@ class BuildForm : Form
         done = true;
         FlushPending();
         tick.Stop();
-        cancel.Text = "Cerrar";
+        cancel.Text = L.T("Cerrar");
         Ok = error == null && !cancelled;
         if (Ok)
         {
-            phase.Text = (onlyContent ? "Listo: contenido sacado del disco e instalado (" : "Listo: Garuda.exe compilado para esta PC e instalado (") +
+            phase.Text = (onlyContent ? L.T("Listo: contenido sacado del disco e instalado (") : L.T("Listo: Garuda.exe compilado para esta PC e instalado (")) +
                          Fmt(clock.Elapsed.TotalSeconds) + ").";
             fraction = 1;
             bar.Value = 1000;
             time.Text = "100 %  ·  " + Fmt(clock.Elapsed.TotalSeconds);
         }
         else if (cancelled)
-            phase.Text = onlyContent ? "Cancelado. Lo que ya estaba hecho se conserva." : "Compilación cancelada. El juego instalado no ha cambiado.";
+            phase.Text = onlyContent ? L.T("Cancelado. Lo que ya estaba hecho se conserva.") : L.T("Compilación cancelada. El juego instalado no ha cambiado.");
         else
         {
-            phase.Text = onlyContent ? "No se pudo sacar el contenido. Detalles en el registro." : "La compilación falló. El juego instalado no ha cambiado.";
+            phase.Text = onlyContent ? L.T("No se pudo sacar el contenido. Detalles en el registro.") : L.T("La compilación falló. El juego instalado no ha cambiado.");
             MessageBox.Show(this, error, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
