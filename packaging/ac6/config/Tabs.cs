@@ -168,13 +168,6 @@ partial class ConfigForm
 
     void GameExtras(TableLayoutPanel t)
     {
-        var pick = Theme.MakeButton("Cambiar…", false, 90);
-        pick.Click += delegate { ChangeSavesDir(); };
-        var def = Theme.MakeButton("Por defecto", false, 90);
-        def.Click += delegate { ChangeSavesDir(DefaultSaves); };
-        var f = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        f.Controls.Add(pick); f.Controls.Add(def);
-        Row(t, "", f, "Cambia la carpeta donde el juego guarda las partidas. Si la nueva está vacía, ofrece copiar las actuales; la carpeta anterior nunca se modifica.");
 
         Header(t, "Audio");
         ckMute2 = Check("Silenciar el juego");

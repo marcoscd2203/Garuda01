@@ -943,6 +943,100 @@ partial class ConfigForm : Form
         Hide();
     }
 
+    // "--revisar <carpeta> [ancho x alto]": cada página entera (con las opciones avanzadas abiertas) como PNG y
+    // solapes.txt con los controles que se pisan o que se salen de su contenedor. No guarda nada.
+    public int Review(string dir, Size size)
+    {
+        previewOnly = true;
+        Directory.CreateDirectory(dir);
+        StartPosition = FormStartPosition.Manual;
+        Location = new Point(-6000, -6000);
+        ShowInTaskbar = false;
+        if (!size.IsEmpty) Size = size;
+        Show();
+        var report = new StringBuilder();
+        int problems = 0;
+        for (int i = 0; i < navBar.Items.Count; i++)
+        {
+            navBar.SelectedIndex = i;
+            Application.DoEvents();
+            var page = FindScrollable(this);
+            if (page == null) continue;
+            foreach (Control c in Descendants(page).ToList())
+                if ("advanced".Equals(c.Tag) && c.Text.StartsWith("▸")) ((Button)c).PerformClick();
+            Application.DoEvents();
+            page.PerformLayout();
+            Application.DoEvents();
+            var leaves = Descendants(page).Where(c => c.Visible && IsVisibleChain(c, page) &&
+                                                      !(c is TableLayoutPanel || c is FlowLayoutPanel || (c is Panel && !(c is NumericUpDown))))
+                                          .ToList();
+            // Ancestros de los controles con varias piezas (NumericUpDown, ComboBox...) no cuentan dos veces.
+            leaves = leaves.Where(c => !leaves.Any(o => o != c && o.Contains(c))).ToList();
+            var rects = leaves.Select(c => page.RectangleToClient(c.RectangleToScreen(c.ClientRectangle))).ToList();
+            for (int a = 0; a < leaves.Count; a++)
+            {
+                var ra = rects[a];
+                if (ra.Width <= 0 || ra.Height <= 0) continue;
+                // Se sale de su contenedor (texto cortado o control fuera de la página).
+                var parent = leaves[a].Parent;
+                var pr = page.RectangleToClient(parent.RectangleToScreen(parent.ClientRectangle));
+                if (!(parent is Form) && (ra.Right > pr.Right + 1 || ra.Bottom > pr.Bottom + 1))
+                {
+                    problems++;
+                    report.AppendFormat("{0}\tFUERA\t{1} «{2}» {3} en {4}\r\n", navBar.Items[i], leaves[a].GetType().Name, Short(leaves[a].Text), ra, pr);
+                }
+                for (int b = a + 1; b < leaves.Count; b++)
+                {
+                    var inter = Rectangle.Intersect(ra, rects[b]);
+                    if (inter.Width > 2 && inter.Height > 2)
+                    {
+                        problems++;
+                        if (Environment.GetEnvironmentVariable("AC6_REVISAR_ORDEN") == "1" && !report.ToString().Contains("ORDEN"))
+                        {
+                            report.Append("ORDEN\r\n");
+                            int k = 0;
+                            foreach (Control x in leaves[a].Parent.Controls)
+                                report.AppendFormat("  {0} {1} «{2}» visible={3}\r\n", k++, x.GetType().Name, Short(x.Text), x.Visible);
+                        }
+                        report.AppendFormat("{0}\tSOLAPE\t{1} «{2}» {3} {7}  con  {4} «{5}» {6} {8}\r\n", navBar.Items[i],
+                                            leaves[a].GetType().Name, Short(leaves[a].Text), ra,
+                                            leaves[b].GetType().Name, Short(leaves[b].Text), rects[b], Cell(leaves[a]), Cell(leaves[b]));
+                    }
+                }
+            }
+            // La página entera: el contenido desplazable a su altura completa.
+            var content = page.Controls.Count > 0 ? page.Controls[0] : page;
+            int h = Math.Max(content.Height, page.ClientSize.Height), w = page.ClientSize.Width;
+            using (var bmp = new Bitmap(w, Math.Min(h, 12000)))
+            {
+                var old = page.AutoScrollPosition;
+                page.AutoScrollPosition = Point.Empty;
+                content.DrawToBitmap(bmp, new Rectangle(0, 0, w, bmp.Height));
+                bmp.Save(Path.Combine(dir, string.Format("{0}-{1}.png", i, navBar.Items[i])));
+            }
+        }
+        report.Insert(0, string.Format("Tamaño {0}: {1} problemas\r\n", Size, problems));
+        File.WriteAllText(Path.Combine(dir, "solapes.txt"), report.ToString(), new UTF8Encoding(false));
+        Hide();
+        return problems;
+    }
+
+    static string Cell(Control c)
+    {
+        var t = c.Parent as TableLayoutPanel;
+        if (t == null) return "";
+        var p = t.GetPositionFromControl(c);
+        return string.Format("[n.º {0}, fila {1} col {2}, span {3}]", t.Controls.IndexOf(c), p.Row, p.Column, t.GetColumnSpan(c));
+    }
+
+    static bool IsVisibleChain(Control c, Control top)
+    {
+        for (var p = c; p != null && p != top; p = p.Parent) if (!p.Visible) return false;
+        return true;
+    }
+
+    static string Short(string s) { s = (s ?? "").Replace("\n", " ").Replace("\r", ""); return s.Length > 40 ? s.Substring(0, 40) + "…" : s; }
+
     static IEnumerable<Control> Descendants(Control c)
     {
         foreach (Control child in c.Controls)
@@ -1226,8 +1320,30 @@ partial class ConfigForm : Form
         t.SetColumnSpan(b, 2);
     }
 
+    // Fija la celda de cada control tal como la pondría la tabla ahora. Sin esto, un control que se crea oculto
+    // (bajo «Opciones avanzadas») puede cambiar de orden en la colección cuando Windows recrea su ventana (pasaba con
+    // los desplegables de «Reasignar botones»: quedaban de dos en dos, encima de otras filas, y sus etiquetas debajo).
+    public static void PinCells(TableLayoutPanel t)
+    {
+        int cols = Math.Max(1, t.ColumnCount), row = 0, col = 0;
+        foreach (Control c in t.Controls)
+        {
+            var at = t.GetCellPosition(c);
+            if (at.Row >= 0 || at.Column >= 0) return;   // ya hay posiciones fijas: se deja como está
+        }
+        foreach (Control c in t.Controls.Cast<Control>().ToList())
+        {
+            int span = Math.Min(cols, Math.Max(1, t.GetColumnSpan(c)));
+            if (col + span > cols) { row++; col = 0; }
+            t.SetCellPosition(c, new TableLayoutPanelCellPosition(col, row));
+            col += span;
+            if (col >= cols) { row++; col = 0; }
+        }
+    }
+
     static void FoldAdvanced(TableLayoutPanel t)
     {
+        PinCells(t);
         bool after = false;
         foreach (Control c in t.Controls)
         {
@@ -1455,8 +1571,16 @@ partial class ConfigForm : Form
         Row(t, "Carpeta de DLC", PathRow(tbDlc, "Elegir…", delegate { PickFolder(tbDlc, "Carpeta con los paquetes de DLC"); },
                                          delegate { tbDlc.Text = ""; }),
             "Paquetes de DLC (aviones, misiones). Vacío = carpeta 'dlc' junto al exe.");
-        Row(t, "Carpeta de partidas", PathRow(tbSaves, "Abrir", OpenSaves, null),
-            "Donde el juego guarda tus partidas.");
+        // Abrir, Cambiar y Por defecto en la misma fila que la carpeta (antes Cambiar y Por defecto salían sueltos,
+        // sin etiqueta, al final de «En partida»).
+        var saves = (TableLayoutPanel)PathRow(tbSaves, "Abrir", OpenSaves, null);
+        saves.ColumnCount = 4;
+        saves.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        saves.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        saves.Controls.Add(SmallButton("Cambiar…", delegate { ChangeSavesDir(); }), 2, 0);
+        saves.Controls.Add(SmallButton("Por defecto", delegate { ChangeSavesDir(DefaultSaves); }), 3, 0);
+        Row(t, "Carpeta de partidas", saves,
+            "Donde el juego guarda tus partidas. Al cambiarla, si la nueva está vacía ofrece copiar las actuales; la anterior nunca se modifica.");
         ckSkipIntro = Check("Saltar la intro");
         Row(t, "", ckSkipIntro, "Va directo a la pantalla de título, sin logotipos ni vídeos.");
         Header(t, "Idioma");
@@ -1648,7 +1772,8 @@ partial class ConfigForm : Form
             Row(t, "Lossless Scaling", ckLossless, "Se abre con «" + Edition.Play + "». En Lossless Scaling, crea un perfil para Garuda.exe con «Auto Scale» activado y elige la generación de cuadros (LSFG) que quieras.");
         else
         {
-            var lsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            // Con la ventana estrecha el botón baja a la línea siguiente (antes se salía por la derecha).
+            var lsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), Tag = "stretch" };
             lsRow.Controls.Add(ckLossless);
             lsRow.Controls.Add(SmallButton("Ver en Steam", delegate { try { Process.Start("steam://store/993090"); } catch { } }));
             Row(t, "Lossless Scaling", lsRow, "No se encontró en tus bibliotecas de Steam. Es un programa de pago de terceros.");
@@ -2028,6 +2153,12 @@ static class Program
                 f.ScrollPreview(args[1], args.Contains("--en-pantalla"), size);
             }
             return 0;
+        }
+        if (args.Length > 1 && args[0] == "--revisar")
+        {
+            var size = Size.Empty;
+            if (args.Length > 2) { var wh = args[2].Split('x'); size = new Size(int.Parse(wh[0]), int.Parse(wh[1])); }
+            using (var f = new ConfigForm(args.Length > 3 ? args[3] : root)) return f.Review(args[1], size) > 0 ? 3 : 0;
         }
         if (args.Length > 1 && args[0] == "--config-preview")
         {
