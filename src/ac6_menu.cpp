@@ -1486,8 +1486,9 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
   style.C(ImGuiCol_ScrollbarGrab, ImVec4(0.25f, 0.32f, 0.45f, 1.0f));
   style.C(ImGuiCol_ModalWindowDimBg, ImVec4(0, 0, 0, 0.5f));
 
-  const ImVec2 size(std::min(io.DisplaySize.x * 0.94f, 1360.0f * g_s),
-                    std::min(io.DisplaySize.y * 0.90f, 860.0f * g_s));
+  // Compacto: deja ver el juego alrededor y cabe a 1280x720 sin desplazar la barra lateral.
+  const ImVec2 size(std::min(io.DisplaySize.x * 0.92f, 1240.0f * g_s),
+                    std::min(io.DisplaySize.y * 0.88f, 800.0f * g_s));
   ImGui::SetNextWindowSize(size, ImGuiCond_Always);
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                           ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -1500,9 +1501,9 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
     const ImVec2 ws = ImGui::GetWindowSize();
-    const float header_h = 70 * g_s;
-    const float footer_h = 52 * g_s;
-    const float sidebar_w = 250 * g_s;
+    const float header_h = 56 * g_s;
+    const float footer_h = 44 * g_s;
+    const float sidebar_w = 210 * g_s;
 
     // ---- cabecera
     dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + header_h), Col(kSidebarBg), 12 * g_s,
@@ -1510,7 +1511,7 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
     dl->AddRectFilled(ImVec2(wp.x, wp.y + header_h - 2 * g_s), ImVec2(wp.x + ws.x, wp.y + header_h),
                       Col(kAccent, 0.55f));
     {
-      FontScope f(28.0f * g_s);
+      FontScope f(24.0f * g_s);
       const float ty = wp.y + (header_h - ImGui::GetFontSize()) * 0.5f;
       dl->AddText(ImVec2(wp.x + 26 * g_s, ty), Col(kAccent), "AC6RECOMP");
       const float w1 = ImGui::CalcTextSize("AC6RECOMP").x;
@@ -1536,22 +1537,22 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
     ImGui::SetCursorPos(ImVec2(0, header_h));
     {
       StyleScope side;
-      side.V(ImGuiStyleVar_WindowPadding, ImVec2(12 * g_s, 14 * g_s));
+      side.V(ImGuiStyleVar_WindowPadding, ImVec2(10 * g_s, 10 * g_s));
       side.V(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
       if (ImGui::BeginChild("##side", ImVec2(sidebar_w, body_h),
                             ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding)) {
         ImDrawList* sdl = ImGui::GetWindowDrawList();
         for (int p = 0; p < kPageCount; ++p) {
-          FontScope f(20.0f * g_s);
+          FontScope f(19.0f * g_s);
           const bool sel = p == g_page;
           const ImVec2 ip = ImGui::GetCursorScreenPos();
           ImGui::PushID(p);
           char label[64];
           std::snprintf(label, sizeof(label), "   %s", L(kPages[p].name));
-          if (ImGui::Selectable(label, sel, 0, ImVec2(0, 44 * g_s))) g_page = p;
+          if (ImGui::Selectable(label, sel, 0, ImVec2(0, 38 * g_s))) g_page = p;
           ImGui::PopID();
           if (sel)
-            sdl->AddRectFilled(ImVec2(ip.x, ip.y + 9 * g_s), ImVec2(ip.x + 4 * g_s, ip.y + 35 * g_s),
+            sdl->AddRectFilled(ImVec2(ip.x, ip.y + 8 * g_s), ImVec2(ip.x + 4 * g_s, ip.y + 30 * g_s),
                                Col(kAccent), 2 * g_s);
         }
       }
@@ -1562,19 +1563,21 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
     ImGui::SetCursorPos(ImVec2(sidebar_w, header_h));
     {
       StyleScope body;
-      body.V(ImGuiStyleVar_WindowPadding, ImVec2(26 * g_s, 18 * g_s));
+      body.V(ImGuiStyleVar_WindowPadding, ImVec2(22 * g_s, 12 * g_s));
       if (ImGui::BeginChild("##body", ImVec2(ws.x - sidebar_w, body_h),
                             ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding)) {
         if (g_page_shown != g_page) {
           ImGui::SetScrollY(0);
           g_page_shown = g_page;
         }
+        // Título y descripción en una sola línea.
         {
-          FontScope f(32.0f * g_s);
+          FontScope f(26.0f * g_s);
           ImGui::TextUnformatted(L(kPages[g_page].name));
         }
+        ImGui::SameLine(0, 14 * g_s);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6 * g_s);
         ImGui::TextColored(kTextDim, "%s", L(kPages[g_page].desc));
-        ImGui::Dummy(ImVec2(0, 4 * g_s));
 
         if (g_page == kGraficos) DrawPresets();
         if (g_page == kRendimiento) {

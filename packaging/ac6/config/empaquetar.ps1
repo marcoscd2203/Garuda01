@@ -38,7 +38,7 @@ function Agregar([string]$de, [string]$a, [string]$excepto = '^$') {
 }
 $ffx = "$src\thirdparty\fidelityfx-sdk"
 Agregar "$ffx\ffx-api\include" 'Source/thirdparty/fidelityfx-sdk/ffx-api/include'
-foreach ($n in 'amd_fidelityfx_dx12.dll', 'amd_fidelityfx_dx12.lib') {
+foreach ($n in 'amd_fidelityfx_dx12.dll', 'amd_fidelityfx_dx12.lib', 'amd_fidelityfx_vk.dll') {
     Agregar "$ffx\PrebuiltSignedDLL\$n" "Source/thirdparty/fidelityfx-sdk/PrebuiltSignedDLL/$n"
 }
 if (Test-Path "$ffx\sdk\include") { Agregar "$ffx\sdk\include" 'Source/thirdparty/fidelityfx-sdk/sdk/include' }
@@ -51,7 +51,10 @@ Agregar "$Base\localizacion" 'localizacion'
 Agregar "$Base\remaster" 'remaster' '^(texturas|volcado[^/]*)/'
 foreach ($n in 'DLSS/LICENSE.txt', 'DLSS/include', 'DLSS/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib',
                'DLSS/lib/Windows_x86_64/rel/nvngx_dlss.dll', 'XeSS/LICENSE.txt', 'XeSS/inc', 'XeSS/bin/libxess.dll',
-               'FSR/license.md', 'FSR/amd_fidelityfx_loader_dx12.dll', 'FSR/amd_fidelityfx_upscaler_dx12.dll') {
+               'FSR/license.md', 'FSR/amd_fidelityfx_loader_dx12.dll', 'FSR/amd_fidelityfx_upscaler_dx12.dll',
+               # FSR 3.1.6 y su generación de cuadros (motor Vulkan): sin ellas el launcher instalaba el juego sin FSR 3.
+               'FSR/amd_fidelityfx_loader_vk.dll', 'FSR/amd_fidelityfx_upscaler_vk.dll',
+               'FSR/amd_fidelityfx_framegeneration_vk.dll') {
     Agregar "$Base\sdk\$n" "sdk/$n"
 }
 

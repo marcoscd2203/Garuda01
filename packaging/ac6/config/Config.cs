@@ -757,7 +757,7 @@ partial class ConfigForm : Form
         using (var stream = typeof(ConfigForm).Assembly.GetManifestResourceStream("AC6.Config.Icon.ico"))
             Icon = new Icon(stream);
 
-        var pages = new[] { GameTab(), GraphicsTab(), DisplayTab(), ControlsTab(), AmmoTab(), CheatsTab(), ModsTab() };
+        var pages = new[] { GameTab(), GraphicsTab(), DisplayTab(), ControlsTab(), ModsTab(), CheatsTab() };
         var host = new SmoothPanel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Padding = new Padding(22, 14, 18, 8) };
         var nav = navBar = new NavBar { Dock = DockStyle.Left, Width = 200 };
         var views = new List<Control>();
@@ -778,8 +778,8 @@ partial class ConfigForm : Form
         bottom.Dock = DockStyle.Bottom;
         bottom.FlowDirection = FlowDirection.RightToLeft;
         bottom.WrapContents = false;
-        bottom.Height = 68;
-        bottom.Padding = new Padding(16, 16, 12, 16);
+        bottom.Height = 58;
+        bottom.Padding = new Padding(16, 11, 12, 11);
         var bPlay = Theme.MakeButton(Edition.Play, true, 160);
         bPlay.Click += delegate { if (SaveAll()) PlayAndClose(); };
         var bSave = Theme.MakeButton("Guardar", false, 100);
@@ -805,10 +805,45 @@ partial class ConfigForm : Form
         LoadAll();
         ActiveControl = navBar;   // sin esto, la ruta de la ISO aparece seleccionada
         tbIso.SelectionStart = 0;
+#if AC6_VULKAN
+        Shown += delegate { if (!previewOnly) BeginInvoke((Action)FirstRunSetup); };
+#endif
     }
 
+    bool previewOnly;   // vistas previas (--config-preview, --scroll-preview): sin avisos
+
+#if AC6_VULKAN
+    // Primera vez en una PC (o tras borrar algo): todo lo que el port usa sale de la ISO del usuario. Sin Garuda.exe
+    // se compila (con el contenido); con él, solo se genera el contenido que falte. Lo que ya existe se omite.
+    void FirstRunSetup()
+    {
+        if (!Builder.SourceAvailable) return;
+        bool noExe = !File.Exists(Launcher.Exe(root));
+        var falta = noExe ? new List<string>() : Builder.MissingContent();
+        if (!noExe && falta.Count == 0) return;
+        string msg = noExe
+            ? "Primera vez en esta PC: hay que preparar el juego desde tu ISO de Ace Combat 6.\n\n" +
+              "Se compila Garuda.exe para este procesador y se generan las texturas HD, la traducción y la caché de shaders. " +
+              "Tarda un buen rato la primera vez; lo que ya exista se omite.\n\n¿Empezar ahora?"
+            : "Falta contenido que se saca de tu ISO:\n\n  · " + string.Join("\n  · ", falta.ToArray()) +
+              "\n\nSe genera ahora (lo que ya existe se omite). ¿Empezar?";
+        if (MessageBox.Show(this, msg, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (noExe) { BuildNow(); lbVersion.Text = VersionText(); return; }
+        if (Launcher.EnsureIso(root, this) == null) return;
+        if (Builder.MissingTools().Any(m => m.Name.StartsWith("Python")))
+        {
+            MessageBox.Show(this, "Falta Python 3 para sacar el contenido del disco: usa «Compilar e instalar para esta PC» en Juego > Versión.",
+                            Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        using (var f = new BuildForm("Texturas HD" + (Builder.WantsSpanish() ? " y traducción" : "") + " desde tu disco; lo que ya existe se omite.", true))
+            f.ShowDialog(this);
+        RefreshBuild();
+    }
+#endif
+
     // ------------------------------------------------------------ marco de la ventana
-    const int HeaderH = 112;
+    const int HeaderH = 88;
     NavBar navBar;
     Rectangle rClose, rMin;
     bool hoverClose, hoverMin;
@@ -816,6 +851,7 @@ partial class ConfigForm : Form
     // "--config-preview <carpeta>": guarda cada página como PNG (no guarda nada)
     public void Preview(string dir)
     {
+        previewOnly = true;
         Directory.CreateDirectory(dir);
         StartPosition = FormStartPosition.Manual;
         Location = new Point(-4000, -4000);
@@ -839,6 +875,7 @@ partial class ConfigForm : Form
     // con PrintWindow, que lee lo que Windows tiene dibujado (no un repintado limpio).
     public void ScrollPreview(string dir, bool onScreen = false, Size size = default(Size))
     {
+        previewOnly = true;
         Directory.CreateDirectory(dir);
         StartPosition = FormStartPosition.Manual;
         WindowState = FormWindowState.Normal;
@@ -1109,11 +1146,9 @@ partial class ConfigForm : Form
         var head = new Rectangle(0, 0, W, HeaderH);
         g.DrawImageUnscaled(HeaderArt.Get(new Size(W, HeaderH)), Point.Empty);
 
-        using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, 28, 30, 26, 3);
-        Theme.DrawSpaced(g, "AC6RECOMP  ·  ACE COMBAT 6  ·  FIRES OF LIBERATION", Theme.Label, Theme.Muted, 64, 23, 1.5f);
-        using (var b = new SolidBrush(Theme.Ink)) g.DrawString(Edition.Title, Theme.Title, b, 25, 44);
-        using (var b = new SolidBrush(Theme.Accent2))
-            g.DrawString("Juego, gráficos, pantalla, controles, audio y mods", Theme.Body, b, 29, 84);
+        using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, 28, 24, 26, 3);
+        Theme.DrawSpaced(g, "AC6RECOMP  ·  ACE COMBAT 6  ·  FIRES OF LIBERATION", Theme.Label, Theme.Muted, 64, 17, 1.5f);
+        using (var b = new SolidBrush(Theme.Ink)) g.DrawString(Edition.Title, Theme.Title, b, 25, 36);
         using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, 0, HeaderH - 1, W, HeaderH - 1);
 
         if (hoverMin) using (var b = new SolidBrush(Color.FromArgb(40, 255, 255, 255))) g.FillRectangle(b, rMin);
@@ -1144,7 +1179,7 @@ partial class ConfigForm : Form
 
     void Row(TableLayoutPanel t, string label, Control c, string tip)
     {
-        var l = new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 8, 3, 3) };
+        var l = new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 3, 2) };
         c.Anchor = AnchorStyles.Left;
         if (c is ComboBox || c is TrackBar || "stretch".Equals(c.Tag))
         {
@@ -1161,13 +1196,13 @@ partial class ConfigForm : Form
         t.Controls.Add(new Label { AutoSize = true, Margin = new Padding(0) });
         t.Controls.Add(new Label { Text = tip, AutoSize = true, Tag = "muted", Font = Theme.Hint, ForeColor = Theme.Muted,
                                    Anchor = AnchorStyles.Left | AnchorStyles.Right, MaximumSize = new Size(760, 0),
-                                   Margin = new Padding(c is CheckBox ? 26 : 3, c is CheckBox ? 0 : 3, 3, 8) });
+                                   Margin = new Padding(c is CheckBox ? 26 : 3, c is CheckBox ? 0 : 2, 3, 5) });
     }
 
     static void Header(TableLayoutPanel t, string text)
     {
         var l = new Label { Text = text, Font = Theme.Section, ForeColor = Theme.Accent2, Tag = "header", AutoSize = true };
-        l.Margin = new Padding(3, t.Controls.Count == 0 ? 2 : 18, 3, 6);
+        l.Margin = new Padding(3, t.Controls.Count == 0 ? 0 : 12, 3, 4);
         t.Controls.Add(l);
         t.SetColumnSpan(l, 2);
     }
@@ -1176,7 +1211,7 @@ partial class ConfigForm : Form
     void Advanced(TableLayoutPanel t)
     {
         var b = SmallButton("▸  Opciones avanzadas", null);
-        b.Margin = new Padding(3, 20, 3, 4);
+        b.Margin = new Padding(3, 14, 3, 4);
         b.Tag = "advanced";
         b.Click += delegate
         {

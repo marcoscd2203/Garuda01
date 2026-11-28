@@ -296,8 +296,30 @@ partial class ConfigForm
         };
         var bf = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         bf.Controls.Add(build); bf.Controls.Add(logs);
-        Row(t, "", bf, build.Enabled ? "Compila Garuda.exe para el procesador y la tarjeta gráfica de esta PC y lo instala aquí. La primera vez tarda bastante."
+        Row(t, "", bf, build.Enabled ? "Compila Garuda.exe para el procesador y la tarjeta gráfica de esta PC y lo instala aquí. La primera vez tarda bastante; " +
+                                       "las siguientes solo recompilan lo que cambió."
                                      : "Esta copia no tiene el código fuente al lado (" + Edition.Dev + ").");
+        if (Payload.Id != null)
+        {
+            var clean = Theme.MakeButton("Borrar archivos de compilación", false, 250);
+            Action show = () =>
+            {
+                long b = Payload.CacheBytes(root);
+                clean.Enabled = b > 0;
+                clean.Text = b > 0 ? string.Format("Borrar archivos de compilación ({0:0.0} GB)", b / 1073741824.0) : "Sin archivos de compilación";
+            };
+            clean.Click += delegate
+            {
+                if (MessageBox.Show(this, "Se borra la carpeta de compilación (" + Payload.Dir(root) + ").\n\nEl juego instalado no cambia; " +
+                                          "la próxima compilación volverá a empezar de cero.", Text, MessageBoxButtons.OKCancel,
+                                    MessageBoxIcon.Question) != DialogResult.OK) return;
+                try { Payload.Clean(root); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                show();
+            };
+            show();
+            Row(t, "", clean, "Se guardan tras compilar para que la siguiente compilación sea mucho más rápida.");
+        }
         RefreshBuild();
     }
 
@@ -671,29 +693,24 @@ partial class ConfigForm
     string ModsDir { get { return Path.Combine(SavesRoot(), "mods"); } }
     string ModsOffDir { get { return Path.Combine(SavesRoot(), "mods-desactivados"); } }
 
+    // Mods, munición y guiado en una sola página (antes eran dos con remisiones entre ellas).
     TabPage ModsTab()
     {
-        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1 };
-        t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var top = Grid();
-        top.Dock = DockStyle.None; top.AutoScroll = false; top.AutoSize = true; top.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        top.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        Header(top, "Texturas");
-        ckTexSwaps = Check("Activar el sistema de texturas (volcado y reemplazo)");
-        Row(top, "", ckTexSwaps, "Desactivado por defecto: comprueba el disco en cada carga de textura.");
-        ckTexReplace = Check("Cargar texturas de reemplazo (.dds)");
-        Row(top, "", ckTexReplace, "Usa tus texturas en lugar de las del juego.");
-        Header(top, "Mods instalados");
-        t.Controls.Add(top, 0, 0);
-        var help = new Label { Text = "Marca los mods que quieras usar y guarda los cambios. Ajusta el guiado y el alcance en Munición.",
-                               AutoSize = true, MaximumSize = new Size(640, 0), Margin = new Padding(3, 0, 3, 6) };
-        // el texto se ajusta al ancho de la ventana (antes se cortaba con la ventana estrecha)
-        t.SizeChanged += delegate { help.MaximumSize = new Size(Math.Max(200, Math.Min(900, t.ClientSize.Width - 12)), 0); };
-        t.Controls.Add(help, 0, 1);
-        t.Controls.Add(modList, 0, 2);
+        var t = Grid();
+        Header(t, "Mods instalados");
+        var help = new Label { Text = "Marca los mods que quieras usar. Los de la carpeta de mods se activan o desactivan al guardar.",
+                               AutoSize = true, Tag = "muted", Font = Theme.Hint, ForeColor = Theme.Muted, MaximumSize = new Size(760, 0),
+                               Margin = new Padding(3, 0, 3, 6) };
+        t.Controls.Add(help);
+        t.SetColumnSpan(help, 2);
+        // Alto fijo dentro de un panel: la tabla reserva su fila (la lista sola pedía la altura de cero elementos).
+        modList.Dock = DockStyle.Fill;
+        modList.IntegralHeight = false;
+        var holder = new Panel { Height = 124, Anchor = AnchorStyles.Left | AnchorStyles.Right, MinimumSize = new Size(300, 124),
+                                 MaximumSize = new Size(860, 124), Margin = new Padding(3, 0, 3, 4) };
+        holder.Controls.Add(modList);
+        t.Controls.Add(holder);
+        t.SetColumnSpan(holder, 2);
         modList.ItemCheck += delegate(object sender, ItemCheckEventArgs e) {
             if (e.Index == IntroModIndex) ckSkipIntro.Checked = e.NewValue == CheckState.Checked;
         };
@@ -701,14 +718,18 @@ partial class ConfigForm
             if (modList.Items.Count > IntroModIndex)
                 modList.SetItemChecked(IntroModIndex, ckSkipIntro.Checked);
         };
-        var f = new FlowLayoutPanel { AutoSize = true };
-        var open = Theme.MakeButton("Abrir carpeta de mods", false, 190);
-        open.Click += delegate { OpenFolder(ModsDir); };
-        var refresh = Theme.MakeButton("Actualizar lista", false, 140);
-        refresh.Click += delegate { LoadModFolders(); };
-        f.Controls.Add(open); f.Controls.Add(refresh);
-        t.Controls.Add(f, 0, 3);
-        return PageRaw("Mods", t);
+        var f = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+        f.Controls.Add(SmallButton("Abrir carpeta de mods", delegate { OpenFolder(ModsDir); }));
+        f.Controls.Add(SmallButton("Actualizar lista", LoadModFolders));
+        t.Controls.Add(f);
+        t.SetColumnSpan(f, 2);
+        AmmoRows(t);
+        Header(t, "Texturas propias");
+        ckTexSwaps = Check("Activar el sistema de texturas (volcado y reemplazo)");
+        Row(t, "", ckTexSwaps, "Desactivado por defecto: comprueba el disco en cada carga de textura.");
+        ckTexReplace = Check("Cargar texturas de reemplazo (.dds)");
+        Row(t, "", ckTexReplace, "Usa tus texturas en lugar de las del juego.");
+        return Page("Mods", t);
     }
 
     void LoadMods()
@@ -773,13 +794,12 @@ partial class ConfigForm
         return f;
     }
 
-    TabPage AmmoTab()
+    void AmmoRows(TableLayoutPanel t)
     {
-        var t = Grid();
+        Header(t, "Munición");
         t.Controls.Add(ammoMaster);
         t.SetColumnSpan(ammoMaster, 2);
         ammoMaster.CheckedChanged += delegate { foreach (var c in ammoControls) c.Enabled = ammoMaster.Checked; };
-        Header(t, "Munición");
         ckInfGun = Check("Cañón infinito"); Row(t, "", ckInfGun, "En Fácil y Normal el cañón ya es infinito; esto lo hace infinito también en Difícil, Experto y As.");
         tbExtraGun = new TrackBar { Minimum = 0, Maximum = 500, TickFrequency = 50, LargeChange = 25, SmallChange = 5, AutoSize = false, Height = 32 };
         var eg = Percent(tbExtraGun);
@@ -798,7 +818,6 @@ partial class ConfigForm
         Row(t, "Guiado de misiles comunes", Percent(tbMissileGuidance), "+0% usa el guiado original. Sube la barra para aumentar el giro y el ángulo de seguimiento.");
         tbMissileLockRange = new TrackBar { Minimum = 0, Maximum = 200, TickFrequency = 25, LargeChange = 25, SmallChange = 5, AutoSize = false, Height = 32 };
         Row(t, "Alcance de fijación", Percent(tbMissileLockRange), "Aumenta la distancia a la que puedes fijar blancos con el arma seleccionada.");
-        return Page("Munición", t);
     }
 
     void LoadAmmo()

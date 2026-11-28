@@ -202,6 +202,10 @@ constexpr uint32_t kDevBoolLoop = 0x2780, kBoolLoopWords = 40;
 constexpr uint32_t kStateBoolLoop = kStateFetch + native::kFetchConstants.count;
 constexpr uint32_t kStateWords = kStateBoolLoop + kBoolLoopWords;
 constexpr uint32_t kConstWords = native::kAluConstants.count;  // 0x4000-0x47FF, big-endian
+// Las constantes viajan por bloques de 64 bytes: 4 palabras de máscara (128 bloques) y luego solo los
+// bloques que cambiaron desde el draw anterior, en ese orden. Casi todos los draws cambian unas pocas
+// matrices: así no se copian ni se intercambian los 8 KB enteros por draw (1600 veces por cuadro).
+constexpr uint32_t kConstBlockWords = 16, kConstBlocks = kConstWords / kConstBlockWords, kConstMaskWords = kConstBlocks / 32;
 
 struct Cmd {
   CmdType type;
@@ -232,8 +236,8 @@ static_assert(std::is_trivially_copyable_v<Cmd>);
 // Formato de captura (.ac6vk): cabecera, memoria física (si la hay) y los Cmd tal cual.
 struct CaptureHeader {
   char magic[8] = {'A', 'C', '6', 'V', 'K', 'C', 'A', 'P'};
-  uint32_t version = 10;  // 2: tipos del paso 7; 3: colores de borrado (paso 8); 4: estado (paso 9);
-                         // 5: bool y loop en la instantánea (paso 11)
+  uint32_t version = 11;  // 2: tipos del paso 7; 3: colores de borrado (paso 8); 4: estado (paso 9);
+                         // 5: bool y loop en la instantánea (paso 11); 11: constantes por bloques cambiados
   uint32_t cmd_size = sizeof(Cmd);
   uint32_t frames = 0;
   uint32_t has_memory = 0;
@@ -356,6 +360,8 @@ void Push(const Cmd& c, const uint32_t* state = nullptr, uint32_t state_words = 
     }
     if (g_queue.size() >= kMaxQueue) {
       g_dropped.fetch_add(1, std::memory_order_relaxed);
+      // Las constantes van por diferencias: el siguiente draw tiene que llevarlas enteras.
+      if (consts) g_force_consts.store(true, std::memory_order_relaxed);
       return;
     }
     Cmd k = c;
@@ -604,6 +610,8 @@ struct Renderer {
   std::vector<uint32_t> inline_data;
   std::vector<uint32_t> vs_code;  // microcódigo del anillo del draw (big-endian), vacío si no hay
   std::array<uint32_t, kConstWords> consts{};
+  std::array<uint32_t, kConstWords> consts_game{};  // las del juego, sin los arreglos de ApplyGameFixes
+  bool consts_patched = false;                       // consts difiere de consts_game por un arreglo
   bool have_consts = false;
   uint64_t state_draws = 0, const_uploads = 0, draws_without_consts = 0, draws_no_shader = 0;
   uint64_t indexed_draws = 0, draw_primitives = 0;
@@ -4729,6 +4737,7 @@ void ApplyGameFixes(Renderer& r, Cmd& c) {
     if (k1 != k0) {
       k = std::bit_cast<uint32_t>(k1);
       r.alu_dirty = true;
+      r.consts_patched = true;
     }
   }
   r.marker_quads = false;
@@ -4737,7 +4746,7 @@ void ApplyGameFixes(Renderer& r, Cmd& c) {
     const uint64_t code = VsCodeHash(r);
     const float half = std::abs(RegF(r, 0x210F));
     if (r.have_consts && ac6::WidescreenPatchUiOrtho(r.consts.data(), code, half >= 1.0f && half < 576.0f))
-      r.alu_dirty = true;
+      r.alu_dirty = r.consts_patched = true;
     r.marker_quads = c.a == 13 && r.inline_data.empty() && ac6::WidescreenWantsMarkerQuadFix(code);
   }
   if (c.a == 5 && c.flags && REXCVAR_GET(ac6_terrain_hd)) {
@@ -4782,7 +4791,18 @@ void ProcessDraw(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
   r.inline_data.assign(tail, tail + s[kStateInlineWords]);
   if (c.const_payload != kNoPayload) {
     const uint32_t* k = payload + c.const_payload;
-    for (uint32_t i = 0; i < kConstWords; ++i) r.consts[i] = Swap32(k[i]);
+    const uint32_t* block = k + kConstMaskWords;
+    for (uint32_t m = 0; m < kConstMaskWords; ++m)
+      for (uint32_t bits = k[m]; bits; bits &= bits - 1) {
+        const uint32_t at = (m * 32 + uint32_t(std::countr_zero(bits))) * kConstBlockWords;
+        for (uint32_t i = 0; i < kConstBlockWords; ++i) r.consts_game[at + i] = Swap32(block[i]);
+        if (!r.consts_patched) std::memcpy(&r.consts[at], &r.consts_game[at], 4 * kConstBlockWords);
+        block += kConstBlockWords;
+      }
+    if (r.consts_patched) {
+      r.consts = r.consts_game;  // un arreglo del draw anterior no pasa a este
+      r.consts_patched = false;
+    }
     r.have_consts = true;
     ++r.const_uploads;
   }
@@ -5966,21 +5986,32 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
   }
   if (REXCVAR_GET(ac6_vk_pm4_consts)) ScanPm4(device, base);
   touched |= std::exchange(g_gpu_consts_touched, false);
-  const bool force = g_force_consts.exchange(false, std::memory_order_relaxed);
-  bool changed = force || !g_have_last_consts;
+  const bool force = g_force_consts.exchange(false, std::memory_order_relaxed) || !g_have_last_consts;
   static std::array<uint32_t, kConstWords> consts;
-  if (touched || changed || vs != last_vs || ps != last_ps) {
+  // Diferencias con el último draw encolado: máscara de bloques y los bloques cambiados.
+  static std::array<uint32_t, kConstMaskWords + kConstWords> delta;
+  uint32_t delta_words = 0;
+  if (touched || force || vs != last_vs || ps != last_ps) {
     consts = g_gpu_consts;
     ApplyLiterals(base, vs, native::kVsHeader, native::kVsLiteralBase, consts.data());
     ApplyLiterals(base, ps, native::kPsHeader, native::kPsLiteralBase, consts.data());
-    changed |= std::memcmp(consts.data(), g_last_consts.data(), 4 * kConstWords) != 0;
-    if (changed) {
-      g_last_consts = consts;
-      g_have_last_consts = true;
+    uint32_t* out = delta.data() + kConstMaskWords;
+    std::fill_n(delta.data(), kConstMaskWords, 0u);
+    for (uint32_t b = 0; b < kConstBlocks; ++b) {
+      const uint32_t at = b * kConstBlockWords;
+      if (!force && std::memcmp(&consts[at], &g_last_consts[at], 4 * kConstBlockWords) == 0) continue;
+      delta[b / 32] |= 1u << (b % 32);
+      std::memcpy(out, &consts[at], 4 * kConstBlockWords);
+      std::memcpy(&g_last_consts[at], &consts[at], 4 * kConstBlockWords);
+      out += kConstBlockWords;
     }
+    delta_words = uint32_t(out - delta.data());
+    if (delta_words == kConstMaskWords) delta_words = 0;  // nada cambió
+    else g_have_last_consts = true;
     last_vs = vs;
     last_ps = ps;
   }
+  const bool changed = delta_words != 0;
   Cmd d{CmdType::kDraw};
   d.a = prim;
   d.b = count;
@@ -5993,7 +6024,7 @@ void OnDraw(uint32_t device, uint32_t prim, bool indexed, uint32_t start, uint32
     state.resize(k + inline_bytes / 4);
     std::memcpy(&state[k], inline_vertices, inline_bytes / 4 * 4);
   }
-  Push(d, state.data(), uint32_t(state.size()), changed ? consts.data() : nullptr, changed ? kConstWords : 0);
+  Push(d, state.data(), uint32_t(state.size()), changed ? delta.data() : nullptr, delta_words);
 }
 
 void ReadVector4(const uint8_t* base, uint32_t address, Cmd& c);
