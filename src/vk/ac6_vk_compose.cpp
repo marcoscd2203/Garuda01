@@ -1955,7 +1955,10 @@ void DestroyUiTexture(uint64_t id) {
 }
 
 void Shutdown() {
+  // Marcas del cierre (si se queda colgado, la última dice dónde).
+  REXLOG_WARN("AC6 cierre: composición Vulkan");
   if (auto fn = g_before_device_destroyed.exchange(nullptr)) fn();  // E5: el swapchain del presentador
+  REXLOG_WARN("AC6 cierre: swapchain del presentador soltado");
   {
     // E5: el swapchain del presentador puede seguir vivo; su cola no se destruye después que el dispositivo.
     std::lock_guard lock(g_present_queue_mutex);
@@ -1966,6 +1969,7 @@ void Shutdown() {
   g.stopped = true;
   if (!g.device || !g.tried) return;
   if (g.queue) WaitAll();
+  REXLOG_WARN("AC6 cierre: composición sin trabajo pendiente");
   auto* dev = static_cast<plume::VulkanDevice*>(g.device);
   for (BackBuffer& b : g.back_buffers) RetireBackBuffer(b);
   g.back_buffers.clear();
@@ -1981,7 +1985,9 @@ void Shutdown() {
   FreeRetired(true);
 
   DestroyFsrContext();
+  REXLOG_WARN("AC6 cierre: contextos de FidelityFX destruidos");
   upscalers::Shutdown();
+  REXLOG_WARN("AC6 cierre: DLSS/XeSS cerrados");
   g_up = Up{};
   for (Intermediate& m : g.intermediate) m = Intermediate{};
   g.input = Intermediate{};
