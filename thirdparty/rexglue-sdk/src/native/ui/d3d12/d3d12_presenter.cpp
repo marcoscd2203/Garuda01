@@ -632,8 +632,8 @@ bool D3D12Presenter::RefreshGuestOutputImpl(
   }
   D3D12GuestOutputRefreshContext context(is_8bpc_out_ref, guest_output_resource_ref.second.Get());
   bool refresher_succeeded = refresher(context);
-  // AC6Recomp: grabación de video.
-  if (refresher_succeeded) {
+  // AC6Recomp: grabación de video. E5: si el cuadro lo compone Vulkan, lo entrega la composición.
+  if (refresher_succeeded && !Ac6RefreshVulkanToken()) {
     ac6_tap::Capture(provider_.GetDevice(), provider_.GetDirectQueue(),
                      guest_output_resource_ref.second.Get(), kGuestOutputInternalState);
   }

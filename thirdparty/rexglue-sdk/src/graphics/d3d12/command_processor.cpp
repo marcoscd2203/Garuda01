@@ -2500,8 +2500,7 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   if (!ac6_own) ac6_gamma_done = false;
   // E1: la imagen ya lleva la gamma y se compone en plume; D3D12 no hace trabajo de GPU con ella.
   // Mientras se graba video (o se vuelcan cuadros) se usa el camino D3D12: la toma lee la imagen del buzón.
-  const bool ac6_e1 = ac6_gamma_done && ac6_token && ac6::vk::compose::Ready() &&
-                      !rex::ui::ac6_tap::enabled.load(std::memory_order_relaxed);
+  const bool ac6_e1 = ac6_gamma_done && ac6_token && ac6::vk::compose::Ready();
   // Al pasar de una rampa a la identidad (o al revés) hay que volver a subirla.
   static bool ac6_gamma_identity_uploaded = false;
   if (ac6_gamma_done != ac6_gamma_identity_uploaded) {
@@ -2659,8 +2658,7 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
   {
     namespace cv = ac6::vk::compose;
     const uint32_t mode = ac6fsr::VulkanMode();
-    if (ac6_fsr && ac6_own && ac6_token && mode != cv::kNone && cv::Ready() && cv::TemporalAvailable(mode) &&
-        !rex::ui::ac6_tap::enabled.load(std::memory_order_relaxed)) {
+    if (ac6_fsr && ac6_own && ac6_token && mode != cv::kNone && cv::Ready() && cv::TemporalAvailable(mode)) {
       // NIS va tras la gamma (como en D3D12); los temporales, con la escena sin interfaz si la hay (vuelo) o con la
       // imagen del cuadro (menús).
       ac6_e2 = mode == cv::kNis ? ac6_gamma_done : true;
@@ -2678,7 +2676,6 @@ bool D3D12CommandProcessor::IssueSwapInternal(uint32_t frontbuffer_ptr,
       static uint32_t last_reason = ~0u;
       const uint32_t reason = !ac6_fsr ? 1 : !ac6_own ? 2 : !ac6_token ? 3 : mode == cv::kNone ? 4 : !cv::Ready() ? 5
                               : !cv::TemporalAvailable(mode) ? 6
-                              : rex::ui::ac6_tap::enabled.load(std::memory_order_relaxed) ? 8
                               : !ac6_e2 ? 9 : 0;
       if (reason != last_reason && REXCVAR_GET(ac6_fsr3_log)) {
         last_reason = reason;

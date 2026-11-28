@@ -189,6 +189,8 @@ class Presenter {
   // AC6Recomp, E1: dentro del refresher de RefreshGuestOutput, marca el cuadro como compuesto en Vulkan (la
   // imagen D3D12 del buzón no se escribe).
   static void Ac6SetRefreshVulkanToken(uint64_t token);
+  // Token puesto en el refresco en curso (0: la imagen del buzón se escribió como siempre).
+  static uint64_t Ac6RefreshVulkanToken();
 
   class GuestOutputRefreshContext {
    public:

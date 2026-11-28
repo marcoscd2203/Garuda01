@@ -15,6 +15,7 @@
 #include <wrl/client.h>
 
 #include <native/ui/ac6_vk_compose.h>
+#include <rex/ui/ac6_frame_tap.h>
 
 #include "ac6_vk_present.h"
 #include "ac6_vk_shaders.h"
@@ -166,6 +167,12 @@ struct Slot {
   void* vertex_map = nullptr;
   std::unique_ptr<plume::RenderDescriptorSet> vertex_set;
   std::vector<std::unique_ptr<plume::RenderBuffer>> staging;
+  // E5: grabación de video / volcado de cuadros (ac6_tap): copia de la imagen del juego de este cuadro.
+  std::unique_ptr<plume::RenderBuffer> tap;
+  uint64_t tap_bytes = 0;
+  bool tap_pending = false, tap_rgba8 = false;
+  uint32_t tap_w = 0, tap_h = 0;
+  int64_t tap_time = 0;
 };
 
 struct State {
@@ -208,6 +215,7 @@ struct State {
   std::vector<Retired> retired;
   std::atomic<uint64_t> composed{0};
   uint64_t failures = 0;
+  uint64_t tap_last_token = 0;
 };
 State g;
 
@@ -242,10 +250,17 @@ void WaitSlot(Slot& s) {
   g.completed = std::max(g.completed, s.submit);
   s.submit = 0;
   s.staging.clear();
+  if (s.tap_pending) {
+    s.tap_pending = false;
+    if (const auto* p = static_cast<const uint8_t*>(s.tap->map())) {
+      rex::ui::ac6_tap::Push(p, s.tap_w, s.tap_h, s.tap_w * 4, s.tap_rgba8, s.tap_time);
+      s.tap->unmap();
+    }
+  }
 }
 
 void WaitAll() {
-  for (Slot& s : g.slots) WaitSlot(s);
+  for (uint32_t i = 0; i < kSlots; ++i) WaitSlot(g.slots[(g.slot + i) % kSlots]);  // del más viejo (ac6_tap en orden)
   FreeRetired(true);
 }
 
@@ -1602,6 +1617,36 @@ bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value, uin
   if (token == g_up.last_token && g_up.last_real) {
     // Cuadro ya reescalado (otra pintada del mismo cuadro, o el real después del intermedio).
     chain = want_generated && g_up.last_generated ? g_up.last_generated : g_up.last_real;
+  }
+  // E5: grabación de video y volcado de cuadros: la imagen del juego (con la gamma, reescalada si toca), sin la
+  // interfaz del presentador; una vez por cuadro entregado (el intermedio de la generación también cuenta).
+  if (rex::ui::ac6_tap::enabled.load(std::memory_order_relaxed) && frame.token != g.tap_last_token) {
+    g.tap_last_token = frame.token;
+    const bool rgba8 = chain->format == plume::RenderFormat::R8G8B8A8_UNORM;
+    if (rgba8 || chain->format == plume::RenderFormat::R10G10B10A2_UNORM) {
+      const uint64_t bytes = uint64_t(chain->w) * chain->h * 4;
+      if (s.tap_bytes < bytes) {
+        s.tap.reset();
+        s.tap = g.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(bytes));
+        s.tap_bytes = s.tap ? bytes : 0;
+      }
+      if (s.tap) {
+        list.barriers(plume::RenderBarrierStage::COPY,
+                      plume::RenderTextureBarrier(chain->texture.get(), plume::RenderTextureLayout::COPY_SOURCE));
+        list.copyTextureRegion(
+            plume::RenderTextureCopyLocation::PlacedFootprint(s.tap.get(), chain->format, chain->w, chain->h, 1, chain->w),
+            plume::RenderTextureCopyLocation::Subresource(chain->texture.get()));
+        list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                      plume::RenderTextureBarrier(chain->texture.get(), plume::RenderTextureLayout::SHADER_READ));
+        s.tap_pending = true;
+        s.tap_rgba8 = rgba8;
+        s.tap_w = chain->w;
+        s.tap_h = chain->h;
+        s.tap_time = std::chrono::duration_cast<std::chrono::microseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+      }
+    }
   }
   // Texturas nuevas de la interfaz (antes de abrir el pase).
   std::vector<uint32_t> ui_descriptors(frame.draws.size(), 0);

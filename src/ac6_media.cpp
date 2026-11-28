@@ -223,12 +223,11 @@ struct Converter {
   std::vector<uint32_t> columns, row0, row1;
 
   const uint32_t* Row(const tap::Frame& f, uint32_t y, std::vector<uint32_t>& scratch) {
-    if (f.width == w && f.height == h)
+    if (f.width == w && f.height == h && !f.rgba8)
       return reinterpret_cast<const uint32_t*>(f.pixels + size_t(y) * f.pitch);
-    const auto* src = reinterpret_cast<const uint32_t*>(
-        f.pixels + size_t(uint64_t(y) * f.height / h) * f.pitch);
+    const uint8_t* src = f.pixels + size_t(uint64_t(y) * f.height / h) * f.pitch;
     scratch.resize(w);
-    for (uint32_t x = 0; x < w; ++x) scratch[x] = src[uint64_t(x) * f.width / w];
+    for (uint32_t x = 0; x < w; ++x) scratch[x] = tap::Pixel10(f, src, uint32_t(uint64_t(x) * f.width / w));
     return scratch.data();
   }
 

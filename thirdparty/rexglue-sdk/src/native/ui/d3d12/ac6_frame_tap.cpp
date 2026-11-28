@@ -8,7 +8,9 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <cstring>
 #include <utility>
+#include <vector>
 
 #include <wrl/client.h>
 
@@ -29,6 +31,7 @@ struct Slot {
   void* mapped = nullptr;
   Frame frame;
   bool busy = false;
+  std::vector<uint8_t> cpu;  // E5: cuadro entregado por Push
 };
 
 std::mutex g_mutex;
@@ -131,12 +134,41 @@ void Capture(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* so
   if (FAILED(queue->Signal(g_fence.Get(), s.fence_value))) return;
   s.busy = true;
   s.frame.pixels = static_cast<const uint8_t*>(s.mapped) + dst.PlacedFootprint.Offset;
+  s.frame.rgba8 = false;
   s.frame.width = uint32_t(desc.Width);
   s.frame.height = desc.Height;
   s.frame.pitch = dst.PlacedFootprint.Footprint.RowPitch;
   s.frame.time_us = std::chrono::duration_cast<std::chrono::microseconds>(
                         std::chrono::steady_clock::now().time_since_epoch())
                         .count();
+  s.frame.slot = index;
+  g_queue.push_back(index);
+  g_cv.notify_one();
+}
+
+void Push(const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t pitch, bool rgba8, int64_t time_us) {
+  if (!enabled.load(std::memory_order_acquire) || !pixels || !width || !height) return;
+  std::lock_guard lock(g_mutex);
+  int index = -1;
+  for (int i = 0; i < kSlots && index < 0; ++i) {
+    if (Idle(g_slots[i])) index = i;
+  }
+  if (index < 0) {
+    g_dropped.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  Slot& s = g_slots[index];
+  s.source.Reset();
+  s.cpu.resize(size_t(pitch) * height);
+  std::memcpy(s.cpu.data(), pixels, s.cpu.size());
+  s.fence_value = 0;
+  s.busy = true;
+  s.frame.pixels = s.cpu.data();
+  s.frame.rgba8 = rgba8;
+  s.frame.width = width;
+  s.frame.height = height;
+  s.frame.pitch = pitch;
+  s.frame.time_us = time_us;
   s.frame.slot = index;
   g_queue.push_back(index);
   g_cv.notify_one();

@@ -599,6 +599,10 @@ void Presenter::Ac6SetRefreshVulkanToken(uint64_t token) {
   if (t_ac6_refreshing) static_cast<GuestOutputProperties*>(t_ac6_refreshing)->ac6_vk_token = token;
 }
 
+uint64_t Presenter::Ac6RefreshVulkanToken() {
+  return t_ac6_refreshing ? static_cast<GuestOutputProperties*>(t_ac6_refreshing)->ac6_vk_token : 0;
+}
+
 bool Presenter::RefreshGuestOutput(
     uint32_t frontbuffer_width, uint32_t frontbuffer_height, uint32_t display_aspect_ratio_x,
     uint32_t display_aspect_ratio_y,

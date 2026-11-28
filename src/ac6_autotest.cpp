@@ -571,9 +571,9 @@ void StartFrameDumpThread() {
           uint32_t sum = 0;
           for (uint32_t sy = 0; sy < S; ++sy) {
             const uint32_t y = (cy * S + sy) * f.height / (H * S);
-            const auto* line = reinterpret_cast<const uint32_t*>(f.pixels + size_t(y) * f.pitch);
+            const uint8_t* line = f.pixels + size_t(y) * f.pitch;
             for (uint32_t sx = 0; sx < S; ++sx) {
-              const uint32_t p = line[(cx * S + sx) * f.width / (W * S)];
+              const uint32_t p = tap::Pixel10(f, line, (cx * S + sx) * f.width / (W * S));
               sum += (2 * (p & 0x3FF) + 5 * ((p >> 10) & 0x3FF) + ((p >> 20) & 0x3FF)) >> 3;
             }
           }
