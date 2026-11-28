@@ -132,7 +132,8 @@ struct Retired {
 };
 
 struct BackBuffer {
-  ID3D12Resource* key = nullptr;
+  uint64_t key = 0;  // ID3D12Resource* o, sin D3D12, la VkImage
+  bool owned = true;  // E5: la imagen de Ac6VkSwapchain no es nuestra
   bool initialized = false;
   uint32_t w = 0, h = 0;
   VkImage image = VK_NULL_HANDLE;
@@ -325,13 +326,24 @@ bool Init(ID3D12Resource* back_buffer) {
   return false;
 }
 
+bool CreateNativeSemaphore(plume::VulkanDevice* dev) {
+  VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+  type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+  VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &type};
+  return vkCreateSemaphore(dev->vk, &info, nullptr, &g.semaphore) == VK_SUCCESS;
+}
+
 bool InitImpl(ID3D12Resource* back_buffer) {
   g.device = PlumeDevice();
   if (!g.device) return false;  // aún no: se reintenta
   g.tried = true;
   auto* dev = static_cast<plume::VulkanDevice*>(g.device);
   g.queue = g.device->createCommandQueue(plume::RenderCommandListType::DIRECT);
-  if (!g.queue || FAILED(back_buffer->GetDevice(IID_PPV_ARGS(&g.d3d))) || !CreateSharedFence(dev)) {
+  // E5: sin D3D12, la barrera es un semáforo de línea de tiempo propio.
+  const bool sync = present::Native() ? CreateNativeSemaphore(dev)
+                                      : back_buffer && SUCCEEDED(back_buffer->GetDevice(IID_PPV_ARGS(&g.d3d))) &&
+                                            CreateSharedFence(dev);
+  if (!g.queue || !sync) {
     Fail("no se pudo crear la cola o la barrera compartida");
     return false;
   }
@@ -467,14 +479,15 @@ bool InitImpl(ID3D12Resource* back_buffer) {
 }
 
 // Importa en plume un búfer trasero D3D12 compartido (B8G8R8A8).
+BackBuffer* WrapBackBuffer(VkImage image, uint32_t w, uint32_t h);
 BackBuffer* ImportBackBuffer(ID3D12Resource* resource, uint32_t w, uint32_t h) {
   for (BackBuffer& b : g.back_buffers)
-    if (b.key == resource && b.w == w && b.h == h) return &b;
+    if (b.key == uint64_t(resource) && b.w == w && b.h == h) return &b;
   auto* dev = static_cast<plume::VulkanDevice*>(g.device);
   HANDLE handle = nullptr;
   if (FAILED(g.d3d->CreateSharedHandle(resource, nullptr, GENERIC_ALL, nullptr, &handle))) return nullptr;
   BackBuffer b;
-  b.key = resource;
+  b.key = uint64_t(resource);
   b.w = w;
   b.h = h;
   VkExternalMemoryImageCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
@@ -533,11 +546,35 @@ BackBuffer* ImportBackBuffer(ID3D12Resource* resource, uint32_t w, uint32_t h) {
   return &g.back_buffers.back();
 }
 
+// E5 (sin D3D12): búfer trasero de Ac6VkSwapchain en el mismo dispositivo; la imagen es suya.
+BackBuffer* WrapBackBuffer(VkImage image, uint32_t w, uint32_t h) {
+  for (BackBuffer& b : g.back_buffers)
+    if (b.key == uint64_t(image) && b.w == w && b.h == h) return &b;
+  auto* dev = static_cast<plume::VulkanDevice*>(g.device);
+  BackBuffer b;
+  b.key = uint64_t(image);
+  b.owned = false;
+  b.w = w;
+  b.h = h;
+  b.image = image;
+  b.texture = std::make_unique<plume::VulkanTexture>(dev, image);
+  b.texture->desc = plume::RenderTextureDesc::ColorTarget(w, h, kBackFormat);
+  b.texture->imageFormat = VK_FORMAT_B8G8R8A8_UNORM;
+  b.texture->fillSubresourceRange();
+  b.texture->createImageView(VK_FORMAT_B8G8R8A8_UNORM);
+  const plume::RenderTexture* t = b.texture.get();
+  b.fb = g.device->createFramebuffer(plume::RenderFramebufferDesc(&t, 1));
+  if (!b.fb) return nullptr;
+  b.initialized = true;  // Ac6VkSwapchain la deja en GENERAL al crearla
+  g.back_buffers.push_back(std::move(b));
+  return &g.back_buffers.back();
+}
+
 void RetireBackBuffer(BackBuffer& b) {
   Retired r;
   r.fb = std::move(b.fb);
   r.texture = std::move(b.texture);  // no es dueña de la imagen; suelta su vista
-  r.image = b.image;
+  r.image = b.owned ? b.image : VK_NULL_HANDLE;
   r.memory = b.memory;
   r.after = g.submits + 1;  // también la lista que se está grabando
   g.retired.push_back(std::move(r));
@@ -637,15 +674,21 @@ bool Submit(Slot& s, const present::Source& src) {
   const uint64_t signal = g.value + 1;
   const uint64_t wait = src.value;
   VkSemaphore wait_semaphore = VkSemaphore(src.semaphore);
+  const uint32_t waits = wait_semaphore ? 1 : 0;  // E5: sin imagen del juego no se espera a nada
   VkD3D12FenceSubmitInfoKHR values{VK_STRUCTURE_TYPE_D3D12_FENCE_SUBMIT_INFO_KHR};
-  values.waitSemaphoreValuesCount = 1;
+  values.waitSemaphoreValuesCount = waits;
   values.pWaitSemaphoreValues = &wait;
   values.signalSemaphoreValuesCount = 1;
   values.pSignalSemaphoreValues = &signal;
+  VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+  timeline.waitSemaphoreValueCount = waits;
+  timeline.pWaitSemaphoreValues = &wait;
+  timeline.signalSemaphoreValueCount = 1;
+  timeline.pSignalSemaphoreValues = &signal;
   const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-  submit.pNext = &values;
-  submit.waitSemaphoreCount = 1;
+  submit.pNext = present::Native() ? static_cast<const void*>(&timeline) : &values;
+  submit.waitSemaphoreCount = waits;
   submit.pWaitSemaphores = &wait_semaphore;
   submit.pWaitDstStageMask = &stage;
   submit.commandBufferCount = 1;
@@ -1563,14 +1606,15 @@ bool GetPresentVulkan(PresentVulkan& out) {
 
 bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value, uint64_t* out_semaphore) {
   std::lock_guard lock(g.mutex);
-  if (g.stopped || !frame.back_buffer || !Init(frame.back_buffer)) return false;
+  if (g.stopped || (!frame.back_buffer && !frame.vk_back_buffer) || !Init(frame.back_buffer)) return false;
   Slot& s = g.slots[g.slot];
   g.slot = (g.slot + 1) % kSlots;
   WaitSlot(s);
   CollectDeadUiTextures();
   FreeRetired(false);
 
-  BackBuffer* bb = ImportBackBuffer(frame.back_buffer, frame.width, frame.height);
+  BackBuffer* bb = frame.vk_back_buffer ? WrapBackBuffer(VkImage(frame.vk_back_buffer), frame.width, frame.height)
+                                        : ImportBackBuffer(frame.back_buffer, frame.width, frame.height);
   if (!bb) {
     Fail("no se pudo importar el búfer trasero");
     return false;
@@ -1580,12 +1624,14 @@ bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value, uin
   const uint64_t token = frame.token & ~kGeneratedFrameBit;
   auto images_lock = present::LockImages();
   present::Source src;
-  if (!present::FindSource(token, src)) {
+  if (token && !present::FindSource(token, src)) {
     Fail("la imagen del cuadro ya no está en el anillo");
     return false;
   }
   plume::RenderCommandList& list = *s.list;
   list.begin();
+  Intermediate* chain = nullptr;  // E5: sin imagen del juego (token 0), negro con la interfaz
+  if (token) {
   // La imagen del cuadro se copia a una textura propia y se muestrea esa (muestrear la del anillo leía contenido
   // de cuadros antiguos).
   Intermediate* input = EnsureInput(src.width, src.height, src.ten_bits);
@@ -1601,7 +1647,7 @@ bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value, uin
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(input->texture.get(), plume::RenderTextureLayout::SHADER_READ));
   // E2: reescalado del cuadro (si el CP lo planeó); su salida entra en la cadena de efectos.
-  Intermediate* chain = input;
+  chain = input;
   TemporalPlan plan;
   if (TakePlan(token, plan)) {
     const UpResult up = RunUpscale(list, s, src, plan, input);
@@ -1648,6 +1694,7 @@ bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value, uin
       }
     }
   }
+  }  // token
   // Texturas nuevas de la interfaz (antes de abrir el pase).
   std::vector<uint32_t> ui_descriptors(frame.draws.size(), 0);
   for (size_t i = 0; i < frame.draws.size(); ++i)
@@ -1665,7 +1712,7 @@ bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value, uin
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(bb->texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
   bool painted_final = false;
-  for (uint32_t i = 0; i < frame.effect_count; ++i) {
+  for (uint32_t i = 0; chain && i < frame.effect_count; ++i) {
     const Effect& e = frame.effects[i];
     const bool final = i + 1 >= frame.effect_count;
     if (e.effect >= kEffectCount || !e.out_w || !e.out_h) break;
@@ -1766,14 +1813,14 @@ bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value, uin
     return false;
   }
   images_lock.unlock();
-  *out_fence = g.fence.Get();
+  if (out_fence) *out_fence = g.fence.Get();
   *out_value = g.value;
   if (out_semaphore) *out_semaphore = uint64_t(g.semaphore);
   {
     // Diagnóstico cada 2 s: si la cola D3D12 se queda esperando, aquí se ve.
     static auto last = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
-    if (REXCVAR_GET(ac6_vk_compose_test) && now - last >= std::chrono::seconds(2)) {
+    if (REXCVAR_GET(ac6_vk_compose_test) && g.fence && token && now - last >= std::chrono::seconds(2)) {
       last = now;
       REXLOG_WARN("AC6 VK composición: {} cuadros; señal {} (D3D12 ve {}); fuente cuadro {} espera {} (completado {})",
                   g.composed.load() + 1, g.value, g.fence->GetCompletedValue(), frame.token, src.value,
@@ -1894,9 +1941,12 @@ bool Capture(uint64_t token, uint32_t& width, uint32_t& height, std::vector<uint
   VkD3D12FenceSubmitInfoKHR values{VK_STRUCTURE_TYPE_D3D12_FENCE_SUBMIT_INFO_KHR};
   values.waitSemaphoreValuesCount = 1;
   values.pWaitSemaphoreValues = &wait;
+  VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+  timeline.waitSemaphoreValueCount = 1;
+  timeline.pWaitSemaphoreValues = &wait;
   const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-  submit.pNext = &values;
+  submit.pNext = present::Native() ? static_cast<const void*>(&timeline) : &values;
   submit.waitSemaphoreCount = 1;
   submit.pWaitSemaphores = &wait_semaphore;
   submit.pWaitDstStageMask = &stage;

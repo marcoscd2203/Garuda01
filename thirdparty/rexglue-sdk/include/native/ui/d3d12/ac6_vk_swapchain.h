@@ -16,12 +16,15 @@ class Ac6VkSwapchain {
   static constexpr uint32_t kBuffers = 3;
 
   // nullptr: no hay Vulkan en esta tarjeta o no se pudo compartir (se usa DXGI).
+  // E5: device nulo = sin D3D12 (solo en el dispositivo de plume; búferes Vulkan propios, vk_buffer).
   static std::unique_ptr<Ac6VkSwapchain> Create(ID3D12Device* device, HWND hwnd);
   ~Ac6VkSwapchain();
 
   // Crea las texturas en las que dibuja D3D12 (estado inicial PRESENT); el swapchain, al presentar.
   bool Resize(uint32_t width, uint32_t height, DXGI_FORMAT format);
   ID3D12Resource* buffer(uint32_t i) const;
+  // E5 (sin D3D12): VkImage B8G8R8A8 del búfer i (en GENERAL entre cuadros).
+  uint64_t vk_buffer(uint32_t i) const;
   // Búfer en el que pintar; espera a que Vulkan haya terminado de copiarlo y limita los cuadros en cola.
   uint32_t BeginFrame(uint32_t max_latency);
   // Presenta el búfer actual, tras lo ya enviado a la cola. lost: se perdió el dispositivo.

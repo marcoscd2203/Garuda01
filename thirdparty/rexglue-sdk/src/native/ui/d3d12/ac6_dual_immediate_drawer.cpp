@@ -1,6 +1,7 @@
 // AC6Recomp, E1.3: ImmediateDrawer doble (ver native/ui/ac6_vk_compose.h). Envuelve el de la aplicación
 // (D3D12): cada textura se crea en los dos lados y, si el contexto es de grabación (Ac6RecordUIDrawContext),
-// los draws se copian al Frame de la composición Vulkan en lugar de pintarse con D3D12. Código propio.
+// los draws se copian al Frame de la composición Vulkan en lugar de pintarse con D3D12. E5.4: sin dibujador interior
+// (presentador sin D3D12) solo se graba para plume; con otros contextos no se pinta nada. Código propio.
 
 #include <native/ui/ac6_vk_compose.h>
 #include <native/ui/d3d12/ac6_record_ui_draw_context.h>
@@ -34,13 +35,18 @@ class DualTexture final : public rex::ui::ImmediateTexture {
 class DualImmediateDrawer final : public rex::ui::ImmediateDrawer {
  public:
   explicit DualImmediateDrawer(std::unique_ptr<rex::ui::ImmediateDrawer> inner) : inner_(std::move(inner)) {}
-  ~DualImmediateDrawer() override { inner_->SetPresenter(nullptr); }
+  ~DualImmediateDrawer() override {
+    if (inner_) inner_->SetPresenter(nullptr);
+  }
 
   std::unique_ptr<rex::ui::ImmediateTexture> CreateTexture(uint32_t width, uint32_t height,
                                                            rex::ui::ImmediateTextureFilter filter,
                                                            bool is_repeated, const uint8_t* data) override {
-    auto inner = inner_->CreateTexture(width, height, filter, is_repeated, data);
-    if (!inner) return nullptr;
+    std::unique_ptr<rex::ui::ImmediateTexture> inner;
+    if (inner_) {
+      inner = inner_->CreateTexture(width, height, filter, is_repeated, data);
+      if (!inner) return nullptr;
+    }
     const uint64_t id = data ? CreateUiTexture(width, height, data) : 0;
     return std::make_unique<DualTexture>(width, height, std::move(inner), id,
                                          filter == rex::ui::ImmediateTextureFilter::kLinear, is_repeated);
@@ -50,12 +56,12 @@ class DualImmediateDrawer final : public rex::ui::ImmediateDrawer {
              float coordinate_space_height) override {
     ImmediateDrawer::Begin(context, coordinate_space_width, coordinate_space_height);
     record_ = dynamic_cast<rex::ui::d3d12::Ac6RecordUIDrawContext*>(&context);
-    if (!record_) inner_->Begin(context, coordinate_space_width, coordinate_space_height);
+    if (!record_ && inner_) inner_->Begin(context, coordinate_space_width, coordinate_space_height);
   }
 
   void BeginDrawBatch(const rex::ui::ImmediateDrawBatch& batch) override {
     if (!record_) {
-      inner_->BeginDrawBatch(batch);
+      if (inner_) inner_->BeginDrawBatch(batch);
       return;
     }
     batch_ = batch;
@@ -64,6 +70,7 @@ class DualImmediateDrawer final : public rex::ui::ImmediateDrawer {
   void Draw(const rex::ui::ImmediateDraw& draw) override {
     auto* texture = static_cast<DualTexture*>(draw.texture);
     if (!record_) {
+      if (!inner_) return;
       rex::ui::ImmediateDraw inner_draw = draw;
       inner_draw.texture = texture ? texture->inner() : nullptr;
       inner_->Draw(inner_draw);
@@ -107,21 +114,25 @@ class DualImmediateDrawer final : public rex::ui::ImmediateDrawer {
 
   void EndDrawBatch() override {
     if (!record_) {
-      inner_->EndDrawBatch();
+      if (inner_) inner_->EndDrawBatch();
       return;
     }
     batch_ = {};
   }
 
   void End() override {
-    if (!record_) inner_->End();
+    if (!record_ && inner_) inner_->End();
     record_ = nullptr;
     ImmediateDrawer::End();
   }
 
  protected:
-  void OnLeavePresenter() override { inner_->SetPresenter(nullptr); }
-  void OnEnterPresenter() override { inner_->SetPresenter(presenter()); }
+  void OnLeavePresenter() override {
+    if (inner_) inner_->SetPresenter(nullptr);
+  }
+  void OnEnterPresenter() override {
+    if (inner_) inner_->SetPresenter(presenter());
+  }
 
  private:
   std::unique_ptr<rex::ui::ImmediateDrawer> inner_;
@@ -132,7 +143,7 @@ class DualImmediateDrawer final : public rex::ui::ImmediateDrawer {
 }  // namespace
 
 std::unique_ptr<rex::ui::ImmediateDrawer> WrapImmediateDrawer(std::unique_ptr<rex::ui::ImmediateDrawer> inner) {
-  if (!inner) return nullptr;
+  // E5.4: sin dibujador interior (presentador sin D3D12), solo para plume.
   return std::make_unique<DualImmediateDrawer>(std::move(inner));
 }
 

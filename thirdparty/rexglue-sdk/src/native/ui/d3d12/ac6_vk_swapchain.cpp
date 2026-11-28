@@ -47,7 +47,8 @@ using Microsoft::WRL::ComPtr;
   X(GetPhysicalDeviceSurfaceSupportKHR)      \
   X(GetPhysicalDeviceSurfaceCapabilitiesKHR) \
   X(GetPhysicalDeviceSurfaceFormatsKHR)      \
-  X(GetPhysicalDeviceSurfacePresentModesKHR)
+  X(GetPhysicalDeviceSurfacePresentModesKHR) \
+  X(GetPhysicalDeviceMemoryProperties)
 #define AC6_DEVICE_FUNCTIONS(X)        \
   X(DestroyDevice)                     \
   X(GetDeviceQueue)                    \
@@ -62,6 +63,7 @@ using Microsoft::WRL::ComPtr;
   X(EndCommandBuffer)                  \
   X(CmdPipelineBarrier)                \
   X(CmdBlitImage)                      \
+  X(CmdClearColorImage)                \
   X(CreateFence)                       \
   X(DestroyFence)                      \
   X(WaitForFences)                     \
@@ -156,6 +158,8 @@ struct Ac6VkSwapchain::Impl {
   void ReleaseImages();
   void ReleaseSwapchain();
   bool CreateSlot(Slot& s, DXGI_FORMAT format);
+  bool CreateNativeSlot(Slot& s);
+  bool ClearNativeSlots();
   VkPresentModeKHR Pick(const std::string& sync, bool tearing);
   bool CreateSwapchain(VkPresentModeKHR wanted);
   void Destroy();
@@ -414,11 +418,12 @@ bool Ac6VkSwapchain::Impl::InitShared(HWND hwnd) {
     return false;
   }
   // Las imágenes del presentador D3D12 (camino de reserva) se comparten: tiene que ser la misma tarjeta.
-  const LUID luid = d3d->GetAdapterLuid();
   VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
   VkPhysicalDeviceProperties2 p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
   GetPhysicalDeviceProperties2(physical, &p);
-  if (!id.deviceLUIDValid || std::memcmp(id.deviceLUID, &luid, sizeof(luid))) {
+  LUID luid{};
+  if (d3d) luid = d3d->GetAdapterLuid();  // E5: sin D3D12 no hay nada que compartir
+  if (d3d && (!id.deviceLUIDValid || std::memcmp(id.deviceLUID, &luid, sizeof(luid)))) {
     REXLOG_ERROR("AC6 presentación: el dispositivo del juego no es la tarjeta de D3D12");
     return false;
   }
@@ -469,14 +474,14 @@ bool Ac6VkSwapchain::Impl::InitCommon(HWND hwnd, bool present_wait, bool reflex)
     REXLOG_ERROR("AC6 Reflex: esta tarjeta o controlador no lo admite");
   }
 
-  // Barrera compartida: Vulkan espera a que D3D12 termine de componer.
+  // Barrera compartida: Vulkan espera a que D3D12 termine de componer (E5: sin D3D12, no hay).
   HANDLE handle = nullptr;
   VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-  if (FAILED(d3d->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&fence))) ||
-      FAILED(d3d->CreateSharedHandle(fence.Get(), nullptr, GENERIC_ALL, nullptr, &handle)))
+  if (d3d && (FAILED(d3d->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&fence))) ||
+              FAILED(d3d->CreateSharedHandle(fence.Get(), nullptr, GENERIC_ALL, nullptr, &handle))))
     return false;
-  bool ok = CreateSemaphore(device, &semaphore, nullptr, &d3d_done) == VK_SUCCESS;
-  if (ok) {
+  bool ok = !d3d || CreateSemaphore(device, &semaphore, nullptr, &d3d_done) == VK_SUCCESS;
+  if (ok && d3d) {
     VkImportSemaphoreWin32HandleInfoKHR import{
         VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR};
     import.semaphore = d3d_done;
@@ -484,7 +489,7 @@ bool Ac6VkSwapchain::Impl::InitCommon(HWND hwnd, bool present_wait, bool reflex)
     import.handle = handle;
     ok = ImportSemaphoreWin32HandleKHR(device, &import) == VK_SUCCESS;
   }
-  CloseHandle(handle);
+  if (handle) CloseHandle(handle);
   if (!ok) return false;
 
   VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -632,6 +637,73 @@ bool Ac6VkSwapchain::Impl::CreateSlot(Slot& s, DXGI_FORMAT format) {
   return ok;
 }
 
+// E5 (sin D3D12): búfer propio en memoria de la tarjeta; la composición pinta en él y aquí se copia al swapchain.
+bool Ac6VkSwapchain::Impl::CreateNativeSlot(Slot& s) {
+  VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  info.imageType = VK_IMAGE_TYPE_2D;
+  info.format = VK_FORMAT_B8G8R8A8_UNORM;
+  info.extent = {width, height, 1};
+  info.mipLevels = 1;
+  info.arrayLayers = 1;
+  info.samples = VK_SAMPLE_COUNT_1_BIT;
+  info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  if (CreateImage(device, &info, nullptr, &s.image) != VK_SUCCESS) return false;
+  VkMemoryRequirements req;
+  GetImageMemoryRequirements(device, s.image, &req);
+  VkPhysicalDeviceMemoryProperties mp{};
+  GetPhysicalDeviceMemoryProperties(physical, &mp);
+  uint32_t type = UINT32_MAX;
+  for (uint32_t i = 0; i < mp.memoryTypeCount && type == UINT32_MAX; ++i)
+    if ((req.memoryTypeBits & (1u << i)) &&
+        (mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+      type = i;
+  if (type == UINT32_MAX) return false;
+  VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+  dedicated.image = s.image;
+  VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &dedicated};
+  alloc.allocationSize = req.size;
+  alloc.memoryTypeIndex = type;
+  return AllocateMemory(device, &alloc, nullptr, &s.memory) == VK_SUCCESS &&
+         BindImageMemory(device, s.image, s.memory, 0) == VK_SUCCESS;
+}
+
+// Los búferes nuevos, en negro y en GENERAL (lo que espera la composición y la copia al swapchain).
+bool Ac6VkSwapchain::Impl::ClearNativeSlots() {
+  Slot& first = slots[0];
+  if (WaitForFences(device, 1, &first.fence, VK_TRUE, 2000000000ull) != VK_SUCCESS) return false;
+  ResetCommandBuffer(first.cmd, 0);
+  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  BeginCommandBuffer(first.cmd, &begin);
+  const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  for (Slot& s : slots) {
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.subresourceRange = range;
+    b.image = s.image;
+    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    CmdPipelineBarrier(first.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
+                       0, nullptr, 1, &b);
+    const VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};
+    CmdClearColorImage(first.cmd, s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+    b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    CmdPipelineBarrier(first.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,
+                       0, nullptr, 1, &b);
+  }
+  EndCommandBuffer(first.cmd);
+  VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  submit.commandBufferCount = 1;
+  submit.pCommandBuffers = &first.cmd;
+  ResetFences(device, 1, &first.fence);
+  if (Submit(submit, first.fence) != VK_SUCCESS) return false;
+  return WaitForFences(device, 1, &first.fence, VK_TRUE, 2000000000ull) == VK_SUCCESS;
+}
+
 VkPresentModeKHR Ac6VkSwapchain::Impl::Pick(const std::string& sync, bool tearing) {
   auto has = [&](VkPresentModeKHR m) { return std::find(modes.begin(), modes.end(), m) != modes.end(); };
   if (sync == "fifo") return VK_PRESENT_MODE_FIFO_KHR;
@@ -728,9 +800,10 @@ Ac6VkSwapchain::~Ac6VkSwapchain() {
   if (!(impl_->shared && g_shared_dead)) impl_->Destroy();
 }
 ID3D12Resource* Ac6VkSwapchain::buffer(uint32_t i) const { return impl_->slots[i].resource.Get(); }
+uint64_t Ac6VkSwapchain::vk_buffer(uint32_t i) const { return uint64_t(impl_->slots[i].image); }
 
 std::unique_ptr<Ac6VkSwapchain> Ac6VkSwapchain::Create(ID3D12Device* device, HWND hwnd) {
-  if (REXCVAR_GET(ac6_present_shared)) {
+  if (REXCVAR_GET(ac6_present_shared) || !device) {
     auto impl = std::make_unique<Impl>();
     impl->d3d = device;
     const bool ok = impl->InitShared(hwnd);
@@ -743,6 +816,10 @@ std::unique_ptr<Ac6VkSwapchain> Ac6VkSwapchain::Create(ID3D12Device* device, HWN
         REXLOG_ERROR("AC6 presentación: swapchain en el dispositivo Vulkan del juego");
         return out;
       }
+    }
+    if (!device) {
+      REXLOG_ERROR("AC6 presentación: no se pudo crear el swapchain en el dispositivo del juego");
+      return nullptr;
     }
     REXLOG_ERROR("AC6 presentación: no se pudo presentar en el dispositivo del juego; dispositivo propio");
   }
@@ -772,10 +849,14 @@ bool Ac6VkSwapchain::Resize(uint32_t width, uint32_t height, DXGI_FORMAT format)
   r.height = height;
   r.dirty = true;
   for (Impl::Slot& s : r.slots)
-    if (!r.CreateSlot(s, format)) {
-      REXLOG_ERROR("AC6 presentación Vulkan: no se pudo compartir la imagen {}x{}", width, height);
+    if (!(r.d3d ? r.CreateSlot(s, format) : r.CreateNativeSlot(s))) {
+      REXLOG_ERROR("AC6 presentación Vulkan: no se pudo crear la imagen {}x{}", width, height);
       return false;
     }
+  if (!r.d3d && !r.ClearNativeSlots()) {
+    REXLOG_ERROR("AC6 presentación Vulkan: no se pudieron preparar los búferes");
+    return false;
+  }
   return true;
 }
 
@@ -852,8 +933,9 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
   }
   // E5: si el cuadro lo compuso Vulkan en este dispositivo, se espera a su barrera (sin pasar por la cola D3D12).
   const bool vulkan_painted = r.shared && vk_semaphore;
+  const bool native = !r.d3d;  // E5: sin D3D12 (sin cuadro pintado: se copia el búfer tal cual)
   UINT64 value = vk_value;
-  if (!vulkan_painted) {
+  if (!vulkan_painted && !native) {
     value = ++r.fence_value;
     d3d_queue->Signal(r.fence.Get(), value);
   }
@@ -871,8 +953,8 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
   b[0].image = s.image;
   b[0].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
   b[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-  b[0].srcQueueFamilyIndex = vulkan_painted ? VK_QUEUE_FAMILY_IGNORED : VK_QUEUE_FAMILY_EXTERNAL;
-  b[0].dstQueueFamilyIndex = vulkan_painted ? VK_QUEUE_FAMILY_IGNORED : r.family;
+  b[0].srcQueueFamilyIndex = vulkan_painted || native ? VK_QUEUE_FAMILY_IGNORED : VK_QUEUE_FAMILY_EXTERNAL;
+  b[0].dstQueueFamilyIndex = vulkan_painted || native ? VK_QUEUE_FAMILY_IGNORED : r.family;
   b[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
   b[1].image = r.images[image];
   b[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -911,11 +993,17 @@ bool Ac6VkSwapchain::Present(ID3D12CommandQueue* d3d_queue, const std::string& s
   values.pWaitSemaphoreValues = wait_values;
   values.signalSemaphoreValuesCount = 1;
   values.pSignalSemaphoreValues = &signal_value;
+  // E5: sin D3D12, el semáforo de la composición es de línea de tiempo propio.
+  VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+  timeline.waitSemaphoreValueCount = vulkan_painted ? 2 : 1;
+  timeline.pWaitSemaphoreValues = wait_values;
+  timeline.signalSemaphoreValueCount = 1;
+  timeline.pSignalSemaphoreValues = &signal_value;
   VkLatencySubmissionPresentIdNV submission{VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV};
   submission.presentID = id;
-  if (reflex) values.pNext = &submission;
-  VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO, &values};
-  submit.waitSemaphoreCount = 2;
+  if (reflex) values.pNext = timeline.pNext = &submission;
+  VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO, native ? static_cast<const void*>(&timeline) : &values};
+  submit.waitSemaphoreCount = native && !vulkan_painted ? 1 : 2;
   submit.pWaitSemaphores = waits;
   submit.pWaitDstStageMask = stages;
   submit.commandBufferCount = 1;

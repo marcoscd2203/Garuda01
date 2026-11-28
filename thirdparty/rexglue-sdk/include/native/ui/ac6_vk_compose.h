@@ -62,8 +62,9 @@ struct UiDraw {
 
 struct Frame {
   ID3D12Resource* back_buffer = nullptr;  // B8G8R8A8, compartido
+  uint64_t vk_back_buffer = 0;             // E5 (sin D3D12): VkImage B8G8R8A8 del dispositivo de plume
   uint32_t width = 0, height = 0;
-  uint64_t token = 0;  // cuadro del renderer (present::Acquire); 0 = sin imagen del juego
+  uint64_t token = 0;  // cuadro del renderer (present::Acquire); 0 = sin imagen del juego (E5: negro + interfaz)
   uint32_t effect_count = 0;
   Effect effects[kMaxEffects];
   uint32_t clear_count = 0;
@@ -112,7 +113,7 @@ bool Capture(uint64_t token, uint32_t& width, uint32_t& height, std::vector<uint
 // Ver cuántos cuadros se compusieron y por qué falló el último (registro y pruebas).
 uint64_t ComposedFrames();
 void Shutdown();
-// Pinta el cuadro; fence/value: lo que debe esperar la cola D3D12 antes de presentar. E5: semaphore (VkSemaphore del
+// Pinta el cuadro; fence/value: lo que debe esperar la cola D3D12 antes de presentar (E5 sin D3D12: fence nulo). E5: semaphore (VkSemaphore del
 // dispositivo de plume, la misma barrera con su valor `value`): lo que espera el swapchain si va en ese dispositivo.
 bool Paint(const Frame& frame, ID3D12Fence** fence, uint64_t* value, uint64_t* semaphore = nullptr);
 

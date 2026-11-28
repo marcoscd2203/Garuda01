@@ -43,6 +43,7 @@ if(REXGLUE_USE_D3D12)
         d3d12/ac6_dual_immediate_drawer.cpp
         d3d12/ac6_frame_tap.cpp
         d3d12/ac6_vk_swapchain.cpp
+        d3d12/ac6_vk_presenter.cpp
         d3d12/d3d12_cpu_descriptor_pool.cpp
         d3d12/d3d12_descriptor_heap_pool.cpp
         d3d12/d3d12_immediate_drawer.cpp

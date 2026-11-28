@@ -18,6 +18,7 @@
 #include <rex/logging.h>
 
 #include <bit>
+#include <atomic>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
@@ -31,8 +32,8 @@ constexpr uint32_t kImages = 6;  // el CP y la GPU de D3D12 van como mucho 3 cua
 
 struct SharedImage {
   ComPtr<ID3D12Resource> resource;
-  VkDeviceMemory memory = VK_NULL_HANDLE;
-  std::unique_ptr<plume::VulkanTexture> texture;
+  VkDeviceMemory memory = VK_NULL_HANDLE;  // importada de D3D12 (la imagen no es de plume)
+  std::unique_ptr<plume::RenderTexture> texture;
   uint32_t width = 0, height = 0;
   int kind = 0;  // 0: R8G8B8A8; 1: R10G10B10A2; 2: R32_FLOAT; 3: R32G32_FLOAT
   uint64_t token = 0, generation = 0;  // E1: último cuadro publicado con ella; se recrea
@@ -65,6 +66,17 @@ std::mutex g_gamma_mutex;
 uint32_t g_gamma_table[256] = {}, g_gamma_pwl[384] = {};
 uint64_t g_gamma_generation = 0;
 uint64_t g_publish_count = 0, g_acquire_count = 0;
+// E5: sin D3D12 (SetNative).
+std::atomic<bool> g_native{false};
+VkDevice g_vk = VK_NULL_HANDLE;
+
+bool CreateNativeSemaphore(plume::VulkanDevice* dev) {
+  VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+  type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+  VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &type};
+  g_vk = dev->vk;
+  return vkCreateSemaphore(dev->vk, &info, nullptr, &g_semaphore) == VK_SUCCESS;
+}
 
 bool CreateFenceAndSemaphore(plume::VulkanDevice* dev) {
   if (FAILED(g_d3d->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&g_fence)))) return false;
@@ -87,11 +99,12 @@ bool CreateFenceAndSemaphore(plume::VulkanDevice* dev) {
 }
 
 void Release(plume::VulkanDevice* dev, SharedImage& s) {
-  if (s.texture) {
-    const VkImage image = s.texture->vk;
+  if (s.texture && s.memory) {
+    const VkImage image = static_cast<plume::VulkanTexture*>(s.texture.get())->vk;
     s.texture.reset();  // no es dueña de la imagen
     vkDestroyImage(dev->vk, image, nullptr);
   }
+  s.texture.reset();  // E5: textura de plume (dueña de su imagen)
   if (s.memory) vkFreeMemory(dev->vk, s.memory, nullptr);
   s = SharedImage{};
 }
@@ -102,6 +115,22 @@ bool CreateImage(plume::VulkanDevice* dev, SharedImage& s, uint32_t width, uint3
     s.resource.Detach();        // D3D12 aún puede estar leyéndola (muy rara vez: se deja)
   }
   Release(dev, s);
+  const plume::RenderFormat plume_format = kind == 3 ? plume::RenderFormat::R32G32_FLOAT
+                                           : kind == 2 ? plume::RenderFormat::R32_FLOAT
+                                           : kind      ? plume::RenderFormat::R10G10B10A2_UNORM
+                                                       : plume::RenderFormat::R8G8B8A8_UNORM;
+  if (g_native.load(std::memory_order_relaxed)) {
+    // E5: textura de plume (la composición la muestrea y las capturas la copian).
+    s.texture = dev->createTexture(
+        plume::RenderTextureDesc::Texture2D(width, height, 1, plume_format, plume::RenderTextureFlag::RENDER_TARGET));
+    if (!s.texture) return false;
+    s.width = width;
+    s.height = height;
+    s.kind = kind;
+    s.generation = ++g_generation;
+    s.token = 0;
+    return true;
+  }
   D3D12_HEAP_PROPERTIES heap{};
   heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   D3D12_RESOURCE_DESC desc{};
@@ -166,11 +195,11 @@ bool CreateImage(plume::VulkanDevice* dev, SharedImage& s, uint32_t width, uint3
     if (image) vkDestroyImage(dev->vk, image, nullptr);
     return false;
   }
-  s.texture = std::make_unique<plume::VulkanTexture>(dev, image);
-  s.texture->desc = plume::RenderTextureDesc::Texture2D(
-      width, height, 1, kind == 3 ? plume::RenderFormat::R32G32_FLOAT : kind == 2 ? plume::RenderFormat::R32_FLOAT : kind ? plume::RenderFormat::R10G10B10A2_UNORM : plume::RenderFormat::R8G8B8A8_UNORM);
-  s.texture->imageFormat = format;
-  s.texture->fillSubresourceRange();
+  auto texture = std::make_unique<plume::VulkanTexture>(dev, image);
+  texture->desc = plume::RenderTextureDesc::Texture2D(width, height, 1, plume_format);
+  texture->imageFormat = format;
+  texture->fillSubresourceRange();
+  s.texture = std::move(texture);
   s.width = width;
   s.height = height;
   s.kind = kind;
@@ -188,7 +217,7 @@ bool CopyTo(plume::VulkanDevice* dev, plume::RenderCommandList* list, plume::Ren
     REXLOG_ERROR("AC6 VK presentar: no se pudo compartir la imagen {}x{} con D3D12 (clase {})", width, height, kind);
     return false;
   }
-  s.texture->textureLayout = plume::RenderTextureLayout::UNKNOWN;
+  static_cast<plume::VulkanTexture*>(s.texture.get())->textureLayout = plume::RenderTextureLayout::UNKNOWN;
   list->barriers(plume::RenderBarrierStage::COPY,
                  plume::RenderTextureBarrier(source, plume::RenderTextureLayout::COPY_SOURCE));
   list->barriers(plume::RenderBarrierStage::COPY,
@@ -207,9 +236,10 @@ bool CopyTo(plume::VulkanDevice* dev, plume::RenderCommandList* list, plume::Ren
 bool Copy(plume::RenderDevice* device, plume::RenderCommandList* list, plume::RenderTexture* source,
           uint32_t width, uint32_t height, bool ten_bits, FsrFrame* fsr, bool gamma) {
   std::lock_guard lock(g_mutex);
-  if (!g_d3d || g_failed) return false;
+  const bool native = g_native.load(std::memory_order_relaxed);
+  if ((!g_d3d && !native) || g_failed) return false;
   auto* dev = static_cast<plume::VulkanDevice*>(device);
-  if (!g_semaphore && !CreateFenceAndSemaphore(dev)) {
+  if (!g_semaphore && !(native ? CreateNativeSemaphore(dev) : CreateFenceAndSemaphore(dev))) {
     g_failed = true;
     REXLOG_ERROR("AC6 VK presentar: no se pudo compartir la barrera con D3D12");
     return false;
@@ -221,17 +251,18 @@ bool Copy(plume::RenderDevice* device, plume::RenderCommandList* list, plume::Re
     g_current_fsr.jitter_x = fsr->jitter_x;
     g_current_fsr.jitter_y = fsr->jitter_y;
     g_current_fsr.draws = std::move(fsr->draws);
+    auto mark = [native](SharedImage& s) { return native ? kNativeImage : s.resource.Get(); };
     if (fsr->depth && CopyTo(dev, list, fsr->depth, g_depth[g_next], fsr->width, fsr->height, 2))
-      g_current_fsr.depth = g_depth[g_next].resource.Get();
+      g_current_fsr.depth = mark(g_depth[g_next]);
     if (fsr->prehud && CopyTo(dev, list, fsr->prehud, g_prehud[g_next], fsr->width, fsr->height,
                               fsr->hud && fsr->ten_bits ? 1 : 0))
-      g_current_fsr.prehud = g_prehud[g_next].resource.Get();
+      g_current_fsr.prehud = mark(g_prehud[g_next]);
     if (fsr->hud && g_current_fsr.prehud &&
         CopyTo(dev, list, fsr->hud, g_hud[g_next], fsr->hud_width, fsr->hud_height, 0))
-      g_current_fsr.hud = g_hud[g_next].resource.Get();
+      g_current_fsr.hud = mark(g_hud[g_next]);
     if (fsr->ids && g_current_fsr.depth &&
         CopyTo(dev, list, fsr->ids, g_ids[g_next], fsr->width, fsr->height, 3)) {
-      g_current_fsr.ids = g_ids[g_next].resource.Get();
+      g_current_fsr.ids = mark(g_ids[g_next]);
       g_current_fsr.objects = std::move(fsr->objects);
     }
   }
@@ -249,8 +280,11 @@ void Submitted(plume::RenderCommandQueue* queue, bool copied) {
     VkD3D12FenceSubmitInfoKHR values{VK_STRUCTURE_TYPE_D3D12_FENCE_SUBMIT_INFO_KHR};
     values.signalSemaphoreValuesCount = 1;
     values.pSignalSemaphoreValues = &value;
+    VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+    timeline.signalSemaphoreValueCount = 1;
+    timeline.pSignalSemaphoreValues = &value;
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    submit.pNext = &values;
+    submit.pNext = g_native.load(std::memory_order_relaxed) ? static_cast<const void*>(&timeline) : &values;
     submit.signalSemaphoreCount = 1;
     submit.pSignalSemaphores = &g_semaphore;
     std::lock_guard lock(*q->queue->mutex);
@@ -296,7 +330,43 @@ ID3D12Resource* Acquire(ID3D12Device* device, ID3D12CommandQueue* queue, bool& t
   return g_images[p.image].resource.Get();
 }
 
-uint64_t CompletedValue() { return g_fence ? g_fence->GetCompletedValue() : 0; }
+bool AcquireNative(bool& ten_bits, FsrShared& fsr, bool* gamma_applied, uint64_t* token) {
+  if (gamma_applied) *gamma_applied = false;
+  if (token) *token = 0;
+  std::unique_lock lock(g_mutex);
+  if (g_failed || !g_native.load(std::memory_order_relaxed)) return false;
+  ++g_acquire_count;
+  // Cada intercambio del CP es un Swap del juego, en el mismo orden (como Acquire).
+  if (!g_cv.wait_for(lock, std::chrono::milliseconds(250), [] { return g_publish_count >= g_acquire_count; }))
+    g_acquire_count = g_publish_count;
+  if (g_publish_count > g_acquire_count + 3) g_acquire_count = g_publish_count;
+  if (!g_acquire_count || !g_publish_count) return false;
+  const Published& p = g_published[(g_acquire_count - 1) % kImages];
+  if (p.image < 0) return false;
+  ten_bits = g_images[p.image].kind == 1;
+  fsr = p.fsr;
+  if (gamma_applied) *gamma_applied = p.gamma;
+  if (token) *token = g_acquire_count;
+  return true;
+}
+
+void SetNative() {
+  std::lock_guard lock(g_mutex);
+  if (g_native.exchange(true)) return;
+  g_acquire_count = g_publish_count;
+  REXLOG_ERROR("AC6 VK presentar: sin D3D12 (imágenes y barrera de Vulkan)");
+}
+
+bool Native() { return g_native.load(std::memory_order_relaxed); }
+
+uint64_t CompletedValue() {
+  if (g_native.load(std::memory_order_relaxed)) {
+    uint64_t v = 0;
+    if (g_semaphore && g_vk) vkGetSemaphoreCounterValue(g_vk, g_semaphore, &v);
+    return v;
+  }
+  return g_fence ? g_fence->GetCompletedValue() : 0;
+}
 
 std::unique_lock<std::mutex> LockImages() { return std::unique_lock<std::mutex>(g_mutex); }
 
@@ -305,7 +375,7 @@ bool FindSource(uint64_t token, Source& out) {
   for (const SharedImage& s : g_images) {
     if (s.token != token || !s.texture) continue;
     const Published& p = g_published[(token - 1) % kImages];
-    out.texture = s.texture.get();
+    out.texture = s.texture.get();  // E5: de plume o importada
     out.width = s.width;
     out.height = s.height;
     out.ten_bits = s.kind == 1;
@@ -366,3 +436,38 @@ void Shutdown(plume::RenderDevice* device) {
 }
 
 }  // namespace ac6::vk::present
+
+namespace ac6::vk {
+bool VulkanUsable() {
+  // Con el cargador del sistema y sin plume (aún no hay dispositivo): instancia 1.2 y una tarjeta que la admita.
+  HMODULE dll = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!dll) return false;
+  auto get = PFN_vkGetInstanceProcAddr(GetProcAddress(dll, "vkGetInstanceProcAddr"));
+  auto create = get ? PFN_vkCreateInstance(get(nullptr, "vkCreateInstance")) : nullptr;
+  bool usable = false;
+  VkInstance instance = VK_NULL_HANDLE;
+  VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+  app.pApplicationName = "Garuda";
+  app.apiVersion = VK_API_VERSION_1_2;
+  VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+  info.pApplicationInfo = &app;
+  if (create && create(&info, nullptr, &instance) == VK_SUCCESS) {
+    auto enumerate = PFN_vkEnumeratePhysicalDevices(get(instance, "vkEnumeratePhysicalDevices"));
+    auto properties = PFN_vkGetPhysicalDeviceProperties(get(instance, "vkGetPhysicalDeviceProperties"));
+    auto destroy = PFN_vkDestroyInstance(get(instance, "vkDestroyInstance"));
+    uint32_t n = 0;
+    if (enumerate && properties && enumerate(instance, &n, nullptr) == VK_SUCCESS && n) {
+      std::vector<VkPhysicalDevice> devices(n);
+      enumerate(instance, &n, devices.data());
+      for (VkPhysicalDevice d : devices) {
+        VkPhysicalDeviceProperties p{};
+        properties(d, &p);
+        if (p.apiVersion >= VK_API_VERSION_1_2 && p.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) usable = true;
+      }
+    }
+    if (destroy) destroy(instance, nullptr);
+  }
+  FreeLibrary(dll);
+  return usable;
+}
+}  // namespace ac6::vk

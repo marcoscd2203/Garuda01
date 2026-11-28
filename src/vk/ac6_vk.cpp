@@ -92,6 +92,10 @@ REXCVAR_DEFINE_BOOL(ac6_vk_draws, true, "AC6/Vulkan",
 REXCVAR_DEFINE_STRING(ac6_vk_renderer, "todo", "AC6/Vulkan",
                       "Renderer Vulkan propio: todo (por defecto) | off (motor D3D12) | presenta | sombra (V1: superficies y borrados reales en "
                       "una cola aparte, sin presentar)");
+REXCVAR_DEFINE_BOOL(ac6_sin_d3d12, true, "AC6/Vulkan",
+                    "E5: con el renderer propio (todo), sin D3D12: procesador de órdenes, presentador y ventana en "
+                    "Vulkan, sin crear el dispositivo D3D12. false: el motor D3D12 del SDK sigue debajo (como antes)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_DOUBLE(ac6_vk_scale, 0.0, "AC6/Vulkan",
                       "Escala de las superficies del renderer propio (1.5 = 1080p nativo; 0 = la de los ajustes)");
 REXCVAR_DEFINE_STRING(ac6_upscale_quality, "manual", "AC6/Vulkan",

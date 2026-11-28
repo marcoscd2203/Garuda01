@@ -36,7 +36,7 @@ struct FsrFrame {
   float jitter_x = 0.0f, jitter_y = 0.0f;
   std::vector<std::pair<uint64_t, std::array<float, 16>>> draws;
 };
-// Igual, del lado de D3D12.
+// Igual, del lado de D3D12. E5 (sin D3D12): los punteros solo dicen si el cuadro tiene esa imagen (kNativeImage).
 struct FsrShared {
   bool valid = false;
   ID3D12Resource* depth = nullptr;
@@ -55,6 +55,14 @@ bool Copy(plume::RenderDevice* device, plume::RenderCommandList* list, plume::Re
           uint32_t width, uint32_t height, bool ten_bits, FsrFrame* fsr, bool gamma = false);
 // Tras enviar el cuadro: señala la barrera y publica la imagen (o un cuadro sin imagen).
 void Submitted(plume::RenderCommandQueue* queue, bool copied);
+// E5: sin D3D12. Las imágenes son texturas de plume y la barrera, un semáforo de línea de tiempo del mismo
+// dispositivo. Lo activa el CP Vulkan (Ac6VkCommandProcessor) antes del primer cuadro.
+void SetNative();
+bool Native();
+// Marca de FsrShared en ese modo: hay imagen (no es un recurso D3D12).
+inline ID3D12Resource* const kNativeImage = reinterpret_cast<ID3D12Resource*>(uintptr_t(1));
+// Hilo del CP, en cada intercambio (modo sin D3D12): como Acquire, sin textura D3D12. Falso: no hay imagen propia.
+bool AcquireNative(bool& ten_bits, FsrShared& fsr, bool* gamma_applied, uint64_t* token);
 void Shutdown(plume::RenderDevice* device);
 
 // Hilo del CP, en cada intercambio: imagen del cuadro correspondiente; deja en la cola D3D12 la

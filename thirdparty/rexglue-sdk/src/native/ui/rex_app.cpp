@@ -687,7 +687,7 @@ bool ReXApp::OnInitialize() {
     auto* presenter = graphics_system->presenter();
     auto* provider = graphics_system->provider();
     if (provider) {
-      immediate_drawer_ = provider->CreateImmediateDrawer();
+      immediate_drawer_ = provider->CreateImmediateDrawer();  // E5.4: nulo en el sistema sin D3D12
 #if REX_HAS_D3D12
       // AC6Recomp, E1.3: las texturas de la interfaz también para la composición Vulkan.
       immediate_drawer_ = ac6::vk::compose::WrapImmediateDrawer(std::move(immediate_drawer_));
