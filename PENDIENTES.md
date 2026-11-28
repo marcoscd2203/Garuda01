@@ -19,6 +19,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   por la derecha con la ventana estrecha; «Cambiar… / Por defecto» de la carpeta de partidas salían sueltos en «En
   partida» (ahora en la fila de la carpeta). Ejecutarla tras tocar el launcher.
 - **Launcher (`AC6 Vulkan.exe`):** 5 páginas (Juego, Gráficos, Pantalla, Controles, Mods; Munición dentro de Mods).
+  Juego > Accesos directos: «En el escritorio» y «En el menú Inicio» crean «Ace Combat 6 Vulkan.lnk» al launcher
+  (mismo nombre y carpeta que el instalador, así que lo actualizan en vez de duplicarlo).
   **Sin cheats** (retirados: al guardar se quitan `ac6_cheats_file`, `cheats.txt` y `cheats-activos.txt`). Lleva
   dentro todo el código y las herramientas de contenido (nada del juego). Primer arranque: sin `Garuda.exe` propone
   compilar; con él, genera desde la ISO el contenido que falte (texturas HD, traducción). Lo que existe se omite.
