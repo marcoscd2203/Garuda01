@@ -11,6 +11,13 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   DLSS, XeSS y NIS en Vulkan. Misión 3: 59 FPS en vuelo; hilo de grabación ~5,5 ms por cuadro (constantes ALU por
   bloques de 64 bytes cambiados).
 - **Instalado:** `Garuda-Vulkan\juego` (Garuda.exe 8BF950CDFD49, commit 0790c360) y `Garuda-Vulkan\AC6 Vulkan.exe`.
+- **Revisión de la disposición del launcher:** `AC6 Vulkan.exe --revisar <carpeta> [ancho x alto]` abre cada página
+  con las opciones avanzadas desplegadas, la guarda entera como PNG y escribe `solapes.txt` (controles que se pisan o
+  se salen de su contenedor). 0 problemas a 900x560, 1060x720, 1400x900 y 1920x1040 (28/11). Arreglado: los
+  desplegables de «Reasignar botones del mando» se iban de dos en dos encima de otras filas (al crearse ocultos,
+  Windows los reordenaba en la tabla; ahora cada control tiene su celda fija, `PinCells`); «Ver en Steam» se salía
+  por la derecha con la ventana estrecha; «Cambiar… / Por defecto» de la carpeta de partidas salían sueltos en «En
+  partida» (ahora en la fila de la carpeta). Ejecutarla tras tocar el launcher.
 - **Launcher (`AC6 Vulkan.exe`):** 5 páginas (Juego, Gráficos, Pantalla, Controles, Mods; Munición dentro de Mods).
   **Sin cheats** (retirados: al guardar se quitan `ac6_cheats_file`, `cheats.txt` y `cheats-activos.txt`). Lleva
   dentro todo el código y las herramientas de contenido (nada del juego). Primer arranque: sin `Garuda.exe` propone
