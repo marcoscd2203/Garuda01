@@ -1,4 +1,4 @@
-# Garuda Vulkan — Ace Combat 6 en PC con motor Vulkan propio
+# Garuda01 — Ace Combat 6 en PC con motor Vulkan propio
 
 Port recompilado de *Ace Combat 6: Fires of Liberation* (Xbox 360) con un renderer Vulkan propio, sin
 D3D12. Hace falta **tu propia ISO** del juego: aquí no hay nada sacado de él (ni código, ni texturas,
@@ -27,4 +27,4 @@ ni textos). Todo lo que el port usa se genera desde tu disco en tu PC.
 - `herramientas/contenido/generar.py --iso <iso>`: contenido desde el disco (cada paso se salta si ya está).
 - `PENDIENTES.md`: estado y decisiones; `documentos/PLAN-VULKAN.md`: el plan del motor.
 
-Licencias de terceros: `documentos/ATTRIBUTION.txt` y las de cada SDK.
+Créditos: `CREDITOS.md`. Licencias de terceros: `documentos/ATTRIBUTION.txt` y las de cada SDK.
