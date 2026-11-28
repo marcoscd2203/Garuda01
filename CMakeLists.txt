@@ -112,6 +112,10 @@ target_include_directories(ac6_plume PUBLIC thirdparty/plume)
 target_compile_definitions(ac6_plume PUBLIC AC6_PLUME_SHARED_LOADERS PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(ac6_plume PUBLIC volk::volk GPUOpen::VulkanMemoryAllocator Vulkan::Headers)
 target_compile_options(ac6_plume PRIVATE -w)
+# Sin el backend Vulkan de Xenia (por defecto) el SDK ya no compila la implementación de VMA: la pone plume.
+if(NOT REXGLUE_XENIA_VULKAN)
+    target_compile_definitions(ac6_plume PRIVATE AC6_PLUME_OWN_VMA)
+endif()
 # XenosRecomp (hedge-dev): el traductor de microcódigo Xenos a HLSL, como biblioteca.
 add_library(ac6_xenosrecomp STATIC thirdparty/xenosrecomp/XenosRecomp/shader_recompiler.cpp)
 target_include_directories(ac6_xenosrecomp PUBLIC thirdparty/xenosrecomp/XenosRecomp)

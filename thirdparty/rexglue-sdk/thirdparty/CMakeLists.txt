@@ -279,9 +279,9 @@ if(REXGLUE_USE_D3D12)
 endif()
 
 #=============================================================================
-# SPIR-V toolchain (only when Vulkan backend is enabled)
+# SPIR-V toolchain (only when the Xenia Vulkan backend is enabled)
 #=============================================================================
-if(REXGLUE_USE_VULKAN)
+if(REXGLUE_XENIA_VULKAN_ACTIVE)
     # SPIRV-Headers
     set(SPIRV_HEADERS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
     set(SPIRV_HEADERS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)

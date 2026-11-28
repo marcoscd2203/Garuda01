@@ -24,7 +24,7 @@ set(REXGLUE_INSTALL_TARGETS
     rexglue
 )
 
-if(REXGLUE_USE_VULKAN)
+if(REXGLUE_XENIA_VULKAN_ACTIVE)
     list(APPEND REXGLUE_INSTALL_TARGETS
         SPIRV glslang MachineIndependent GenericCodeGen OSDependent OGLCompiler  # glslang
         SPIRV-Tools-static
@@ -106,7 +106,7 @@ install(FILES
 )
 
 # Install SPIRV-Tools headers (only the public API, not opt/linker)
-if(REXGLUE_USE_VULKAN)
+if(REXGLUE_XENIA_VULKAN_ACTIVE)
     install(FILES
         thirdparty/spirv-tools/include/spirv-tools/libspirv.h
         thirdparty/spirv-tools/include/spirv-tools/libspirv.hpp

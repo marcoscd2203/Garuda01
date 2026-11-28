@@ -8,7 +8,8 @@
 //
 // Código: Source del port, junto al juego (AC6Recomp-desarrollo\Source) o en source\ dentro de
 // la carpeta del juego. Necesita Visual Studio con C++ (o sus Build Tools), LLVM (clang), CMake
-// y Python; si falta alguno, ofrece instalarlo con winget. El código recompilado (generated\)
+// y Python; si falta alguno, ofrece instalarlo con winget. Python ya solo sirve para sacar el contenido
+// del disco (texturas, traducción); la compilación del juego no lo usa (sin el backend Vulkan de Xenia). El código recompilado (generated\)
 // se genera desde el default.xex del disco si aún no existe.
 //
 // AC6 Vulkan.exe lleva dentro todo el código (empaquetar.ps1): no usa ninguna carpeta Source. Lo
@@ -136,7 +137,7 @@ static class Builder
             foreach (string d in new[] { Path.Combine(app, "herramientas-compilador"),
                                          Path.Combine(Path.GetDirectoryName(Root) ?? Root, "herramientas-compilador"),
                                          Path.Combine(Root, "herramientas-compilador") })
-                if (File.Exists(Path.Combine(d, "llvm", "bin", "clang++.exe")) && File.Exists(Path.Combine(d, "cmake", "bin", "cmake.exe")))
+                if (File.Exists(Path.Combine(d, "llvm", "bin", "clang.exe")) && File.Exists(Path.Combine(d, "cmake", "bin", "cmake.exe")))
                     return d;
             return null;
         }
@@ -169,9 +170,31 @@ static class Builder
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateHardLink(string newName, string existing, IntPtr security);
+
+    // clang++, llvm-lib y llvm-ranlib son clang y llvm-ar con otro nombre (eligen el modo por el nombre): el kit no los
+    // lleva (150 MB) y aquí se crean como enlaces duros (copias si el disco no los admite).
+    static bool aliasesDone;
+    static void EnsureKitAliases(string k)
+    {
+        if (aliasesDone || k == null) return;
+        aliasesDone = true;
+        string bin = Path.Combine(k, @"llvm\bin");
+        foreach (var par in new[] { new[] { "clang.exe", "clang++.exe" }, new[] { "llvm-ar.exe", "llvm-lib.exe" },
+                                    new[] { "llvm-ar.exe", "llvm-ranlib.exe" } })
+        {
+            string from = Path.Combine(bin, par[0]), to = Path.Combine(bin, par[1]);
+            if (File.Exists(to) || !File.Exists(from)) continue;
+            try { if (!CreateHardLink(to, from, IntPtr.Zero)) File.Copy(from, to); }
+            catch { }
+        }
+    }
+
     static List<Tool> KitTools()
     {
         string k = KitDir;
+        EnsureKitAliases(k);
         var list = new List<Tool>();
         list.Add(new Tool { Name = "Bibliotecas de C++ y Windows SDK de Microsoft", WingetId = MsDownload,
                             Path = MsReady ? Path.Combine(MsDir, @"msvc\include\vector") : null,

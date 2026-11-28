@@ -10,6 +10,12 @@
 #define VMA_IMPLEMENTATION
 #define VOLK_IMPLEMENTATION
 #endif
+// AC6Recomp: sin el backend Vulkan de Xenia (REXGLUE_XENIA_VULKAN=OFF) nadie más implementa VMA: aquí, con las
+// funciones que plume le pasa (como hacía el SDK, sin funciones estáticas).
+#if defined(AC6_PLUME_SHARED_LOADERS) && defined(AC6_PLUME_OWN_VMA)
+#define VMA_STATIC_VULKAN_FUNCTIONS 0
+#define VMA_IMPLEMENTATION
+#endif
 
 #include "plume_vulkan.h"
 

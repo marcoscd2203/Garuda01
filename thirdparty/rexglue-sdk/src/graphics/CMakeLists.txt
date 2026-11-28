@@ -99,7 +99,7 @@ set(REXGRAPHICS_SOURCES
     ${REXGRAPHICS_SYSTEM_SOURCES}
 )
 
-if(REXGLUE_USE_VULKAN)
+if(REXGLUE_XENIA_VULKAN_ACTIVE)
     list(APPEND REXGRAPHICS_SOURCES ${REXGRAPHICS_SPIRV_SOURCES} ${REXGRAPHICS_VULKAN_SOURCES})
 endif()
 
@@ -147,9 +147,11 @@ target_link_libraries(rexgraphics PUBLIC
 if(REXGLUE_USE_VULKAN)
     target_link_libraries(rexgraphics PUBLIC
         volk::volk
-        glslang::SPIRV
         GPUOpen::VulkanMemoryAllocator
     )
+endif()
+if(REXGLUE_XENIA_VULKAN_ACTIVE)
+    target_link_libraries(rexgraphics PUBLIC glslang::SPIRV)
     target_link_libraries(rexgraphics PRIVATE
         glslang
         MachineIndependent

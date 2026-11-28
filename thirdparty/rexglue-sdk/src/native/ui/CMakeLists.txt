@@ -75,7 +75,7 @@ set(REXUI_SOURCES
     ${REXUI_PLATFORM_SOURCES}
 )
 
-if(REXGLUE_USE_VULKAN)
+if(REXGLUE_XENIA_VULKAN_ACTIVE)
     list(APPEND REXUI_SOURCES ${REXUI_VULKAN_SOURCES})
 endif()
 
@@ -125,8 +125,10 @@ if(REXGLUE_USE_VULKAN)
     target_link_libraries(rexui PUBLIC
         volk::volk
         GPUOpen::VulkanMemoryAllocator
-        SPIRV-Tools-static
     )
+endif()
+if(REXGLUE_XENIA_VULKAN_ACTIVE)
+    target_link_libraries(rexui PUBLIC SPIRV-Tools-static)
 endif()
 
 if(WIN32)

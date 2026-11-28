@@ -197,11 +197,49 @@ static class MsKit
             Directory.Delete(msiDir, true);
             Directory.Delete(sdkTmp, true);
             File.WriteAllText(Path.Combine(tmp, "versiones.txt"), "msvc=" + msvcVer + "\nsdk=" + ver + "\n");
+            Prune(tmp);
         }
         if (Directory.Exists(dest)) Directory.Delete(dest, true);
         Directory.Move(tmp, dest);
         report(1, "Bibliotecas de Microsoft listas");
         log("Bibliotecas de Microsoft en " + dest);
+    }
+
+    // Lo que una compilación /MD de x64 con clang no usa (como herramientas\preparar-herramientas.ps1): los .idl, las
+    // proyecciones WinRT (windows.*.h) que no incluyen ni las demás cabeceras de winrt (wrl, inspectable...) ni
+    // windows.gaming.input.h (mandos de SDL3), las estáticas de publicación y las de C++/CLI. Las de importación de
+    // depuración (msvcrtd, ucrtd...) se quedan: las pide la prueba de LTO de CMake.
+    static void Prune(string dir)
+    {
+        foreach (string f in Directory.GetFiles(dir, "*.idl", SearchOption.AllDirectories)) File.Delete(f);
+        string winrt = Path.Combine(dir, @"sdk\include\winrt");
+        if (Directory.Exists(winrt))
+        {
+            var all = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string f in Directory.GetFiles(winrt, "*.h")) all[Path.GetFileName(f)] = f;
+            var pending = new Stack<string>(all.Keys.Where(n => !n.StartsWith("windows.", StringComparison.OrdinalIgnoreCase)));
+            pending.Push("windows.gaming.input.h");
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var include = new Regex(@"^\s*#\s*include\s*[<""]([^>""]+)[>""]", RegexOptions.Multiline);
+            while (pending.Count > 0)
+            {
+                string n = pending.Pop(), path;
+                if (used.Contains(n) || !all.TryGetValue(n, out path)) continue;
+                used.Add(n);
+                foreach (Match m in include.Matches(File.ReadAllText(path)))
+                    pending.Push(Path.GetFileName(m.Groups[1].Value));
+            }
+            foreach (var kv in all)
+                if (kv.Key.StartsWith("windows.", StringComparison.OrdinalIgnoreCase) && !used.Contains(kv.Key)) File.Delete(kv.Value);
+        }
+        var rx = new Regex(@"^(libcmt|libcpmt|libconcrt|libvcruntime|msvcmrt|vccorlib|vcamp|ptrustm|libucrt)", RegexOptions.IgnoreCase);
+        foreach (string d in new[] { @"msvc\lib\x64", @"sdk\lib\ucrt\x64" })
+        {
+            string p = Path.Combine(dir, d);
+            if (!Directory.Exists(p)) continue;
+            foreach (string f in Directory.GetFiles(p, "*.lib"))
+                if (rx.IsMatch(Path.GetFileName(f))) File.Delete(f);
+        }
     }
 
     static void MoveDir(string from, string to)

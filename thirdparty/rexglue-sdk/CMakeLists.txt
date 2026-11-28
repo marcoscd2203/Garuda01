@@ -26,6 +26,15 @@ else()
     option(REXGLUE_USE_VULKAN "Enable Vulkan graphics backend" ON)
 endif()
 
+# AC6Recomp: el backend de GPU Vulkan de Xenia (src/graphics/vulkan, src/ui/vulkan y el traductor a SPIR-V) es lo
+# único que necesita glslang, SPIRV-Tools y Python para compilar. El renderer propio del juego (plume) solo usa volk,
+# VMA y las cabeceras de Vulkan, que siguen con REXGLUE_USE_VULKAN.
+option(REXGLUE_XENIA_VULKAN "Compilar el backend de GPU Vulkan de Xenia (glslang, SPIRV-Tools, Python)" OFF)
+set(REXGLUE_XENIA_VULKAN_ACTIVE OFF)
+if(REXGLUE_USE_VULKAN AND REXGLUE_XENIA_VULKAN)
+    set(REXGLUE_XENIA_VULKAN_ACTIVE ON)
+endif()
+
 if(NOT REXGLUE_USE_D3D12 AND NOT REXGLUE_USE_VULKAN)
     message(FATAL_ERROR "At least one graphics backend must be enabled (REXGLUE_USE_D3D12 or REXGLUE_USE_VULKAN)")
 endif()
