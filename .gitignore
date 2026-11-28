@@ -1,0 +1,39 @@
+# Repositorio del proyecto Garuda Vulkan: herramientas, documentos, recetas, listas de claves y la
+# traducción propia. El código (Source) es otro repositorio (rama «vulkan-propio»). Nada del juego va
+# aquí: se genera desde tu ISO (el launcher lo hace la primera vez; herramientas/contenido/generar.py).
+# Lista blanca: todo fuera salvo lo de abajo.
+/*
+!/.gitignore
+!/LEEME.md
+!/AGENTS.md
+!/PENDIENTES.md
+!/herramientas/
+!/documentos/
+!/paquete/
+
+# paquete: solo la traducción propia y las listas de claves (herramientas es copia de /herramientas;
+# sdk son los SDK de NVIDIA, Intel y AMD, que se bajan de sus webs)
+/paquete/*
+!/paquete/localizacion/
+!/paquete/remaster/
+/paquete/remaster/*
+!/paquete/remaster/*.txt
+/paquete/localizacion/*/fuente/
+
+# Solo del motor D3D12 (retirado): receta de shaders, pipelines y su empaquetador
+/herramientas/pack_pipelines.py
+/herramientas/contenido/receta-shaders.json
+/herramientas/contenido/*.xpso
+
+# Real-ESRGAN: solo el ejecutable y los dos modelos que se usan
+/herramientas/remaster/realesrgan/*.mp4
+/herramientas/remaster/realesrgan/*.jpg
+/herramientas/remaster/realesrgan/vcomp140d.dll
+/herramientas/remaster/realesrgan/models/realesr-animevideov3*
+
+# Compilados y temporales
+/herramientas/perfil/*.exe
+/herramientas/cuadros/*.exe
+/herramientas/cuadros/*.obj
+__pycache__/
+*.pyc

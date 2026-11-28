@@ -1,0 +1,351 @@
+"""Genera desde la ISO del juego todo el contenido que el repositorio no lleva.
+
+    python herramientas/contenido/generar.py --iso "E:/AC6/Ace Combat 6 ... .iso"
+    python herramientas/contenido/generar.py --iso ... --solo disco texturas
+    python herramientas/contenido/generar.py --iso ... --forzar        # rehace lo que ya exista
+
+Con --instalado <carpeta del juego> también cuenta como hecho lo que ya está instalado allí.
+Pasos (en este orden; cada uno se salta si su resultado ya está, salvo con --forzar):
+  disco       default.xex -> disco/ y DATA.TBL, DATA00.PAC, DATA01.PAC -> extraido/disco
+  traduccion  textos en inglés del disco + localizacion/es-419/traduccion -> ac6_es419.pak
+  texturas    volcado de las texturas de la receta (receta-texturas.json) -> remaster/volcado
+              (del disco y del pak: sus fuentes llevan las letras añadidas)
+  remaster    Real-ESRGAN: menús 3x y aviso ESRB en español
+  pack        microcódigo de los shaders (receta-shaders.json) + pipelines -> pack-pipelines
+
+La traducción nativa del disco (textos europeos, ac6_disc_text_language) no necesita nada
+generado: el port la lee del disco al arrancar.
+Solo lee la ISO. Nada de lo generado va al repositorio (.gitignore).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import xxhash
+
+AQUI = Path(__file__).resolve().parent
+RAIZ = AQUI.parents[1]
+HERR = RAIZ / "herramientas"
+sys.path.insert(0, str(AQUI))
+sys.path.insert(0, str(HERR))
+sys.path.insert(0, str(HERR / "traduccion"))
+import xenos  # noqa: E402
+
+DISCO = RAIZ / "extraido" / "disco"
+XEX = RAIZ / "disco" / "default.xex"
+XEX_FUENTE = RAIZ / "Source" / "assets" / "default.xex"
+VOLCADO = RAIZ / "remaster" / "volcado"
+TEXTURAS = RAIZ / "remaster" / "texturas"
+PACK = RAIZ / "pack-pipelines"
+PAK = RAIZ / "traduccion" / "es-419" / "ac6_es419.pak"
+MARCA_PAK = PAK.with_name("ac6_es419.fuentes")
+TRAD = RAIZ / "localizacion" / "es-419"
+TEXTOS_EN = TRAD / "fuente" / "textos-en.json"
+RECETA_TEX = AQUI / "receta-texturas.json"
+RECETA_SH = AQUI / "receta-shaders.json"
+PIPELINES = AQUI / "4E4D07D1.rtv.d3d12.xpso"
+ARCHIVOS_DISCO = ("DATA.TBL", "DATA00.PAC", "DATA01.PAC")
+AVISO = "cBBF49BCB364E49E9_1280x720_m1_f20"   # aviso ESRB (remaster/aviso_esrb.py)
+INSTALADO: Path | None = None
+PASOS = ("disco", "traduccion", "texturas", "remaster", "pack")
+
+
+def paso(nombre: str):
+    print(f"== {nombre}", flush=True)
+
+
+# ------------------------------------------------------------------------------- lo que ya existe
+
+def existe(propio: Path, *instalado: str) -> bool:
+    """El resultado está en la carpeta de desarrollo o en la del juego (--instalado)."""
+    return propio.exists() or (INSTALADO is not None and INSTALADO.joinpath(*instalado).exists())
+
+
+def texturas_pendientes(forzar: bool):
+    """(claves de la receta sin versión HD, falta el aviso ESRB en español)."""
+    claves = json.loads(RECETA_TEX.read_text(encoding="utf-8"))["texturas"]
+    pend = [c for c in claves if forzar or not existe(TEXTURAS / f"{c}.dds", "remaster", f"{c}.dds")]
+    aviso = forzar or not existe(TEXTURAS / "es-419" / f"{AVISO}.dds", "remaster", "es-419", f"{AVISO}.dds")
+    return pend, aviso
+
+
+def volcados_que_faltan(forzar: bool) -> set:
+    pend, aviso = texturas_pendientes(forzar)
+    return {c for c in pend + ([AVISO] if aviso else []) if forzar or not (VOLCADO / f"{c}.dds").exists()}
+
+
+def fuentes_traduccion():
+    return sorted(p for d in (TRAD, HERR / "traduccion") for p in d.rglob("*")
+                  if p.is_file() and p.suffix in (".json", ".py", ".txt"))
+
+
+def huella_traduccion() -> str:
+    h = hashlib.sha256()
+    for p in fuentes_traduccion():
+        if p != TEXTOS_EN:
+            h.update(p.relative_to(RAIZ).as_posix().encode() + p.read_bytes().replace(b"\r\n", b"\n"))
+    return h.hexdigest()
+
+
+def marcar_traduccion():
+    MARCA_PAK.parent.mkdir(parents=True, exist_ok=True)
+    MARCA_PAK.write_text(huella_traduccion())
+
+
+def traduccion_pendiente(forzar: bool):
+    """Motivo para construir el pak, o None si el que hay vale."""
+    if forzar:
+        return "--forzar"
+    if not existe(PAK, "traduccion", "es-419", PAK.name):
+        return "no existe"
+    if MARCA_PAK.exists():
+        return None if MARCA_PAK.read_text().strip() == huella_traduccion() else "tu traducción cambió"
+    if PAK.exists() and any(p.stat().st_mtime > PAK.stat().st_mtime for p in fuentes_traduccion()):
+        return "tu traducción cambió"
+    marcar_traduccion()   # el pak que ya había vale: se recuerda con qué textos
+    return None
+
+
+def pack_completo(carpeta: Path) -> bool:
+    """La carpeta tiene los dos archivos del pack y todo lo de la receta."""
+    from pack_pipelines import PIPELINES as PSO, SHADERS, leer_xpso, leer_xsh
+    if not (carpeta / SHADERS).is_file() or not (carpeta / PSO).is_file():
+        return False
+    hay = {k[0] for k, _ in leer_xsh(carpeta / SHADERS)[1]}
+    pso = {k for k, _ in leer_xpso(carpeta / PSO)[1]}
+    receta = {k for k, _ in leer_xpso(PIPELINES)[1]}
+    nombres = json.loads(RECETA_SH.read_text(encoding="utf-8"))["shaders"]
+    return all(int(h, 16) in hay for h in nombres) and receta <= pso
+
+
+def pack_pendiente(forzar: bool) -> bool:
+    if forzar:
+        return True
+    return not (pack_completo(PACK) or (INSTALADO is not None and pack_completo(INSTALADO / "cache-seed")))
+
+
+# ------------------------------------------------------------------------------------------ disco
+
+def sacar_disco(iso, forzar: bool, con_datos: bool):
+    """con_datos: hacen falta DATA.TBL/PAC (algún paso posterior tiene algo que generar)."""
+    quiero = {}
+    if forzar or not (XEX.exists() or XEX_FUENTE.exists()):
+        quiero["default.xex"] = XEX
+    if con_datos:
+        quiero.update({n.lower(): DISCO / n for n in ARCHIVOS_DISCO if forzar or not (DISCO / n).exists()})
+    if not quiero:
+        print("ya está")
+        return
+    if not iso:
+        raise SystemExit("Falta --iso para sacar los datos del disco")
+    from xiso import Xiso
+    x = Xiso(str(iso))
+    for path, start, length, is_dir in x.walk():
+        dest = quiero.get(path.lower())
+        if is_dir or dest is None:
+            continue
+        t0 = time.time()
+        x.copy(start, length, str(dest))
+        print(f"{path} -> {dest} ({length / 1048576:.0f} MB, {time.time() - t0:.0f} s)", flush=True)
+    for d in quiero.values():
+        if not d.exists():
+            raise SystemExit(f"No está en la ISO: {d.name} (¿es la ISO de Ace Combat 6?)")
+    # La copia que lee la compilación (Source/assets) se hace en compilar.ps1.
+
+
+# --------------------------------------------------------------------------------------- texturas
+
+def volcado_desde_disco(disco, salida: Path, forzar: bool = True, solo=None):
+    """Escribe <clave>.dds y <clave>.json para cada textura de la receta. Devuelve (hechas, malas)."""
+    from recetas import clave_partes
+    receta = json.loads(RECETA_TEX.read_text(encoding="utf-8"))
+    salida.mkdir(parents=True, exist_ok=True)
+    por_entrada: dict[int, list] = {}
+    for clave, r in receta["texturas"].items():
+        if solo is not None and clave not in solo:
+            continue
+        if not forzar and (salida / f"{clave}.dds").exists():
+            continue
+        por_entrada.setdefault(r["entrada"], []).append((clave, r))
+    hechas = malas = 0
+    for ent in sorted(por_entrada):
+        d = disco.entry(ent)
+        for clave, r in por_entrada[ent]:
+            content, w, h, m, f = clave_partes(clave)
+            lay = xenos.diseno(w, h, f, m, r["tileada"], r["mips_empaquetados"])
+            s = r["pos"]
+            base = d[s:s + lay.base.extent]
+            hs = xxhash.xxh3_64_intdigest(base)
+            mips = b""
+            if r.get("mips_rel") is not None and lay.mips_extent:
+                mips = d[s + r["mips_rel"]:s + r["mips_rel"] + lay.mips_extent]
+                hs = xxhash.xxh3_64_intdigest(mips, seed=hs)
+            if hs != content:
+                print(f"aviso: {clave}: el disco no coincide con la receta (¿otra versión del juego?)")
+                malas += 1
+                continue
+            niveles = xenos.niveles_host(base, mips, w, h, f, m, r["endian"], r["tileada"],
+                                         r["mips_empaquetados"], lay)
+            (salida / f"{clave}.dds").write_bytes(xenos.dds_volcado(w, h, f, niveles))
+            meta = {"stable_key": clave, "width": w, "height": h, "mip_count": m, "guest_format": f,
+                    "endianness": r["endian"], "tiled": r["tileada"],
+                    "packed_mips": r["mips_empaquetados"], "dxgi_format": xenos.FORMATOS[f][3],
+                    "origen": f"disco: entrada {ent}, 0x{s:X}"}
+            (salida / f"{clave}.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+            hechas += 1
+    return hechas, malas
+
+
+def generar_texturas(forzar: bool):
+    solo = volcados_que_faltan(forzar)
+    if not solo:
+        print("ya está")
+        return
+    from recetas import Disco
+    # Con el pak: las fuentes que amplía la traducción también se remasterizan.
+    pak = PAK if PAK.exists() or INSTALADO is None else INSTALADO / "traduccion" / "es-419" / PAK.name
+    hechas, malas = volcado_desde_disco(Disco(DISCO, pak), VOLCADO, forzar, solo)
+    print(f"{hechas} texturas sacadas del disco (faltaban {len(solo)}, {malas} no coinciden)")
+
+
+def generar_remaster(forzar: bool):
+    # Solo las claves de la receta que faltan: el volcado puede tener otras texturas (de pruebas
+    # o quitadas a propósito) que no forman parte del pack.
+    pend, aviso = texturas_pendientes(forzar)
+    if not pend and not aviso:
+        print("ya está")
+        return
+    py = [sys.executable, "-u", "-X", "utf8"]
+    extra = ["--forzar"] if forzar else []
+    script = HERR / "remaster" / "remasterizar.py"
+    if pend:
+        print(f"faltan {len(pend)} texturas HD")
+        lista = RAIZ / "remaster" / "aviones.txt"  # pack de aviones retirado (25/11/2026)
+        de_modelos = set(lista.read_text().split()) if lista.exists() else set()
+        menus = [c for c in pend if c not in de_modelos]
+        modelos = [c for c in pend if c in de_modelos]
+        with tempfile.TemporaryDirectory() as tmp:
+            for claves, opcion in ((menus, "--solo-lista"), (modelos, "--modelos")):
+                if not claves:
+                    continue
+                lista = Path(tmp) / "claves.txt"
+                lista.write_text("\n".join(claves))
+                subprocess.run(py + [str(script), opcion, str(lista)] + extra, check=True, cwd=RAIZ)
+    if aviso:
+        subprocess.run(py + [str(HERR / "remaster" / "aviso_esrb.py")], check=True, cwd=RAIZ)
+
+
+# ------------------------------------------------------------------------------------- traducción
+
+def generar_traduccion(forzar: bool):
+    # Se rehace si cambia la traducción del usuario (localizacion/es-419) o sus herramientas.
+    motivo = traduccion_pendiente(forzar)
+    if not motivo:
+        print("ya está")
+        return
+    print(f"se construye ({motivo})")
+    tr = HERR / "traduccion" / "ac6_tr.py"
+    py = [sys.executable, "-X", "utf8", str(tr)]
+    if forzar or not TEXTOS_EN.exists():
+        # El texto inglés solo se exporta si falta: exportar de nuevo puede mover los ids.
+        subprocess.run(py + ["exportar", "--disco", str(DISCO)], check=True, cwd=HERR / "traduccion")
+    subprocess.run(py + ["construir", "--disco", str(DISCO)], check=True, cwd=HERR / "traduccion")
+    marcar_traduccion()
+
+
+# ------------------------------------------------------------------------------------------- pack
+
+def pack_desde_disco(disco, salida: Path):
+    receta = json.loads(RECETA_SH.read_text(encoding="utf-8"))
+    salida.mkdir(parents=True, exist_ok=True)
+    datos = bytearray(bytes.fromhex(receta["cabecera"]))
+    cache: dict[int, bytes] = {}
+    puestos = malos = 0
+    for h in receta["orden"]:
+        r = receta["shaders"].get(h)
+        if not r:
+            continue
+        if r["entrada"] not in cache:
+            cache[r["entrada"]] = disco.entry(r["entrada"])
+        code = cache[r["entrada"]][r["pos"]:r["pos"] + 4 * r["dwords"]]
+        if r.get("parches"):
+            w = list(struct.unpack(f"<{r['dwords']}I", code))
+            for i, v in r["parches"]:
+                w[i] = v
+            code = struct.pack(f"<{r['dwords']}I", *w)
+        if xxhash.xxh3_64_intdigest(code) != int(h, 16):
+            malos += 1
+            continue
+        datos += struct.pack("<QI", int(h, 16), r["dwords"] | (r["tipo"] << 31)) + code
+        puestos += 1
+    (salida / "4E4D07D1.xsh").write_bytes(bytes(datos))
+    shutil.copyfile(PIPELINES, salida / PIPELINES.name)
+    return puestos, malos, len(receta["sin_receta"])
+
+
+def generar_pack(forzar: bool):
+    if not pack_pendiente(forzar):
+        print("ya está")
+        return
+    from recetas import Disco
+    if (PACK / "4E4D07D1.xsh").exists() and not forzar:
+        # Ya hay pack (quizá con shaders grabados jugando): solo se completa con la receta.
+        tmp = PACK / "_receta"
+        pack_desde_disco(Disco(DISCO), tmp)
+        subprocess.run([sys.executable, str(HERR / "pack_pipelines.py"), str(PACK), str(PACK), str(tmp)],
+                       check=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+        print("pack completado con la receta")
+        return
+    puestos, malos, sin = pack_desde_disco(Disco(DISCO), PACK)
+    print(f"{puestos} shaders sacados del disco, {malos} no coinciden, {sin} sin receta "
+          f"(se compilarán al usarse por primera vez)")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--iso", help="imagen del disco de Ace Combat 6 (necesaria para el paso disco)")
+    ap.add_argument("--solo", nargs="*", choices=PASOS)
+    ap.add_argument("--forzar", action="store_true")
+    ap.add_argument("--instalado", help="carpeta del juego: lo que ya esté allí no se genera")
+    a = ap.parse_args()
+    if a.instalado:
+        global INSTALADO
+        INSTALADO = Path(a.instalado)
+    # El pack de shaders es del motor D3D12: sin su receta (motor Vulkan) no se genera.
+    pasos = a.solo or [p for p in PASOS if p != "pack" or RECETA_SH.exists()]
+    t0 = time.time()
+    if "disco" in pasos:
+        paso("Disco: xex y datos")
+        # Los datos (3 GB) solo hacen falta si alguno de los pasos pedidos va a generar algo.
+        con_datos = (a.solo == ["disco"] or
+                     ("traduccion" in pasos and traduccion_pendiente(a.forzar) is not None) or
+                     ("texturas" in pasos and bool(volcados_que_faltan(a.forzar))) or
+                     ("pack" in pasos and pack_pendiente(a.forzar)))
+        sacar_disco(a.iso, a.forzar, con_datos)
+    if "traduccion" in pasos:
+        paso("Traducción es-419")
+        generar_traduccion(a.forzar)
+    if "texturas" in pasos:
+        paso("Texturas del disco (receta)")
+        generar_texturas(a.forzar)
+    if "remaster" in pasos:
+        paso("Remasterización (Real-ESRGAN)")
+        generar_remaster(a.forzar)
+    if "pack" in pasos:
+        paso("Pack de shaders y pipelines")
+        generar_pack(a.forzar)
+    print(f"Contenido generado en {time.time() - t0:.0f} s")
+
+
+if __name__ == "__main__":
+    main()

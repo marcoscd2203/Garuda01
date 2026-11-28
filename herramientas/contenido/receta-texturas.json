@@ -1,0 +1,3187 @@
+{
+ "version": 1,
+ "texturas": {
+  "c00DAEC7F1A068DD3_512x512_m1_f20": {
+   "entrada": 751,
+   "pos": 774144,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c00DF823517626858_80x80_m1_f20": {
+   "entrada": 210,
+   "pos": 6615040,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c015282ADEF885B19_512x256_m1_f18": {
+   "entrada": 540,
+   "pos": 19406848,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c01606B339546E374_256x512_m1_f20": {
+   "entrada": 540,
+   "pos": 3809280,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c01DE1136B693CF9B_128x32_m1_f18": {
+   "entrada": 229,
+   "pos": 1568768,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c025C93980E1A924D_256x128_m1_f20": {
+   "entrada": 100003,
+   "pos": 684032,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c034E38706385ED8F_80x80_m1_f20": {
+   "entrada": 187,
+   "pos": 2494464,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0366890E4E87941A_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 13279232,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c03B25EC8A37890E7_256x128_m1_f20": {
+   "entrada": 2,
+   "pos": 1794048,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c03E7233A8FC273A5_32x32_m1_f20": {
+   "entrada": 210,
+   "pos": 6807552,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0460DA2E65B03AC2_280x360_m1_f20": {
+   "entrada": 177,
+   "pos": 4534272,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c050C50F4E1427941_32x160_m1_f20": {
+   "entrada": 1,
+   "pos": 11612160,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c05549F8F7EC7B6E9_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 5931008,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0821771C08DA0CD5_256x176_m1_f20": {
+   "entrada": 185,
+   "pos": 4509696,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0881604BE39E3D8C_144x208_m1_f20": {
+   "entrada": 185,
+   "pos": 2097152,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0890192DB58C6908_512x512_m1_f18": {
+   "entrada": 750,
+   "pos": 667648,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c08CB8CFF80517B6B_1024x128_m1_f18": {
+   "entrada": 540,
+   "pos": 17539072,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c08E5B53AF1D509DD_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 17211392,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c09D862448880143C_1280x720_m1_f20": {
+   "entrada": 210,
+   "pos": 1806336,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0A61C3F404319E69_128x64_m1_f20": {
+   "entrada": 210,
+   "pos": 5619712,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0A6DBCC684142553_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 15335424,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0AAB255AAAEE059E_48x48_m1_f20": {
+   "entrada": 1,
+   "pos": 15618048,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0DCA3D4159B539F3_256x256_m1_f18": {
+   "entrada": 745,
+   "pos": 393216,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0DE890D47544DCD6_360x208_m1_f20": {
+   "entrada": 210,
+   "pos": 6348800,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0E31AD1FC783BEC8_64x64_m1_f18": {
+   "entrada": 229,
+   "pos": 3067904,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0E8DB555D96994F6_256x256_m1_f20": {
+   "entrada": 346,
+   "pos": 7139328,
+   "tileada": true,
+   "mips_empaquetados": true,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0F156695C2CE4647_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 15179776,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0FE5F4C5B7FC9727_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 14032896,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0FF422FBE7B8EE8F_128x32_m1_f18": {
+   "entrada": 229,
+   "pos": 1576960,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c0FFC9A092E633C2B_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 13737984,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1033D12649D27045_64x64_m1_f20": {
+   "entrada": 206,
+   "pos": 2985984,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c10CE1D0D8068BC0C_32x32_m1_f20": {
+   "entrada": 187,
+   "pos": 2371584,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1228B506B0F6F179_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 12648448,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c12CA69EBBE111768_40x40_m1_f20": {
+   "entrada": 1,
+   "pos": 14917632,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c134AB2B1979FF9FC_512x512_m1_f20": {
+   "entrada": 745,
+   "pos": 2351104,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c14B7AB747F5E794E_128x64_m1_f20": {
+   "entrada": 100003,
+   "pos": 1142784,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1627366A023041CA_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 13246464,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c167307C564E42B92_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 16646144,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c17C7022576D4EAFA_64x32_m1_f20": {
+   "entrada": 210,
+   "pos": 1765376,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1800890D01308FFF_128x128_m1_f18": {
+   "entrada": 540,
+   "pos": 12894208,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1825C2B25EA08BC8_128x128_m1_f18": {
+   "entrada": 540,
+   "pos": 5693440,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c187EAB380E934BAC_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 12197888,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c18A6E3DDA9BB4AE5_120x720_m1_f20": {
+   "entrada": 210,
+   "pos": 4112384,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c193D2A6B52AE5CBA_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 16154624,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1A63F726485F1D75_32x32_m1_f18": {
+   "entrada": 540,
+   "pos": 17604608,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1A786C8195ACC410_512x512_m1_f20": {
+   "entrada": 540,
+   "pos": 4988928,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1B5F97783315AA8A_320x180_m1_f20": {
+   "entrada": 1,
+   "pos": 12218368,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1B866ADB9CBDAE96_1280x720_m1_f20": {
+   "entrada": 170,
+   "pos": 4440064,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1BFA5242405F321F_128x32_m1_f20": {
+   "entrada": 210,
+   "pos": 1683456,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1CA272E9FE2D0F98_32x32_m1_f20": {
+   "entrada": 2,
+   "pos": 3334144,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1CBA4001FCFDBF90_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 12091392,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1DA6934C23BE89AC_40x40_m1_f20": {
+   "entrada": 184,
+   "pos": 405504,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1FABB8261021B855_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 13549568,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c1FECD7E80E81E85F_128x160_m1_f20": {
+   "entrada": 227,
+   "pos": 1662976,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2040B83D9FE8E61F_128x256_m1_f20": {
+   "entrada": 540,
+   "pos": 4382720,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c20B04ED9CB9B8674_64x64_m1_f20": {
+   "entrada": 210,
+   "pos": 6635520,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c20C6C70A28C2F05A_256x256_m1_f18": {
+   "entrada": 744,
+   "pos": 1089536,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2283567F80F0F821_64x64_m1_f18": {
+   "entrada": 540,
+   "pos": 13729792,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c228624FEEC2FD800_128x128_m1_f20": {
+   "entrada": 616,
+   "pos": 4472832,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c22E75F1431A7D40D_256x128_m1_f18": {
+   "entrada": 540,
+   "pos": 16777216,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2335728436CE0AA0_320x208_m1_f20": {
+   "entrada": 210,
+   "pos": 6090752,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c23ACE194FAD9EB9B_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 16400384,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c240780094407EDC3_256x128_m1_f20": {
+   "entrada": 100003,
+   "pos": 1200128,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c245577832627694A_40x40_m1_f20": {
+   "entrada": 206,
+   "pos": 2281472,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c24AFB4B521E6A9C2_1280x720_m1_f20": {
+   "entrada": 170,
+   "pos": 2465792,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2500A6F98CCC957A_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 9822208,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c256044CDBBFA40B5_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 12902400,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2596BA82B7AEA310_64x32_m1_f20": {
+   "entrada": 210,
+   "pos": 1724416,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2672DC79B4BFC31B_256x176_m1_f20": {
+   "entrada": 185,
+   "pos": 3325952,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c26C8C4202579D5A1_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 16900096,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c26E872EEBED727BC_64x64_m1_f18": {
+   "entrada": 229,
+   "pos": 1601536,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2708ECE41A940911_1280x720_m1_f20": {
+   "entrada": 177,
+   "pos": 3547136,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c278C15BB768A6EDB_128x128_m1_f20": {
+   "entrada": 177,
+   "pos": 4685824,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2838C628D86859EE_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 10149888,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c288A3E0E188ED7C9_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 18636800,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c294BE6D633DC7238_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 12763136,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c298BC68AF95B236D_128x128_m1_f19": {
+   "entrada": 229,
+   "pos": 10498048,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c29D0BF7BF973A151_64x64_m1_f20": {
+   "entrada": 540,
+   "pos": 15310848,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2A2377F382942A59_960x264_m1_f20": {
+   "entrada": 1,
+   "pos": 12423168,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2A67565EC0587C1D_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 13680640,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2A86413300941B9C_256x64_m1_f20": {
+   "entrada": 100003,
+   "pos": 868352,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2AE2C7F3D70BF994_512x512_m1_f20": {
+   "entrada": 540,
+   "pos": 4415488,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2CA4F393AE855B19_640x720_m1_f20": {
+   "entrada": 177,
+   "pos": 4747264,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2D3C268C6A9D7435_128x128_m1_f20": {
+   "entrada": 227,
+   "pos": 3121152,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2D42AB7589D8E060_1024x1024_m1_f18": {
+   "entrada": 540,
+   "pos": 18112512,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2DA9D3AE1C74ECBD_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 7028736,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2E0182CFBA500AB7_128x128_m1_f18": {
+   "entrada": 229,
+   "pos": 3100672,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2E7ADA8BD08842D0_120x720_m1_f20": {
+   "entrada": 210,
+   "pos": 3702784,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2E8B32767B288A63_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 17080320,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2F4F514262BEEEE2_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 14917632,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2F842694EAD2F977_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 7061504,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2FAC00FCC263D0E0_256x32_m1_f20": {
+   "entrada": 229,
+   "pos": 2412544,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c2FC04C36993EAF4F_512x64_m1_f20": {
+   "entrada": 178,
+   "pos": 6328320,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c31F05014438966CD_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 6897664,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c32D0F2A5E5A6946C_64x64_m1_f20": {
+   "entrada": 227,
+   "pos": 1802240,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c333842E6844BA154_256x256_m1_f18": {
+   "entrada": 229,
+   "pos": 3166208,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c33A031ED8B75DF29_256x128_m1_f18": {
+   "entrada": 229,
+   "pos": 3076096,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c33BC8D32E14FD7FF_256x128_m1_f18": {
+   "entrada": 540,
+   "pos": 4202496,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c345E54461E7D7E1B_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 17612800,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c3467E3701A376D4A_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 10641408,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c34DB443F2FF868A3_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 20004864,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c352ED46FD643BE8C_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 19906560,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c359DBAAE981479F6_64x64_m1_f20": {
+   "entrada": 187,
+   "pos": 1757184,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c362FB617B24FE222_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 10510336,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c36BD9B1613E60EFE_32x32_m1_f20": {
+   "entrada": 227,
+   "pos": 1986560,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c371EE0A21E544E4F_256x256_m1_f20": {
+   "entrada": 100003,
+   "pos": 614400,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c38DFC38065B0F5B0_224x64_m1_f20": {
+   "entrada": 1,
+   "pos": 12857344,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c3A1562CBCF35E18D_256x176_m1_f20": {
+   "entrada": 185,
+   "pos": 1437696,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c3ADF1F7D0E56659D_128x128_m1_f18": {
+   "entrada": 229,
+   "pos": 2445312,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c3BE9C029B7D94069_256x128_m1_f20": {
+   "entrada": 210,
+   "pos": 6656000,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c3D4C6466633B5077_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 16625664,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c3E4F7B407999849E_128x128_m1_f18": {
+   "entrada": 1,
+   "pos": 11005952,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c3F6E00EFB07553D8_128x32_m1_f20": {
+   "entrada": 210,
+   "pos": 1662976,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c403FF2262C7C0F30_32x32_m1_f18": {
+   "entrada": 540,
+   "pos": 11853824,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c408E3C9514337F88_48x48_m1_f20": {
+   "entrada": 185,
+   "pos": 3088384,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c42584AD15DA94D24_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 13164544,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4385581F4D4D5092_208x64_m1_f20": {
+   "entrada": 210,
+   "pos": 4849664,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c441748BF053C51D4_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 19374080,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4421FF38DFFDEED5_64x64_m1_f18": {
+   "entrada": 229,
+   "pos": 3158016,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c449C941DD08362AB_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 15048704,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c45A20D249902D247_64x128_m1_f20": {
+   "entrada": 187,
+   "pos": 401408,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c45D5075980B26265_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 19341312,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c465037A5E2D6035E_144x512_m1_f20": {
+   "entrada": 185,
+   "pos": 2646016,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c47A3E3CC03FE7064_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 18939904,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c47BE5AB89E6476EB_256x256_m1_f20": {
+   "entrada": 210,
+   "pos": 1449984,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c495E2FF6B3F34CDB_128x128_m1_f20": {
+   "entrada": 177,
+   "pos": 5263360,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c49B346AE5E6904E1_256x256_m1_f18": {
+   "entrada": 745,
+   "pos": 245760,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4AECBA1A3E35A79B_128x128_m1_f20": {
+   "entrada": 177,
+   "pos": 4706304,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4BAAD4F4862B95CD_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 7389184,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4C210C972AEA6D3E_320x200_m1_f20": {
+   "entrada": 187,
+   "pos": 2514944,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4D870821ABBC4431_1280x720_m1_f20": {
+   "entrada": 171,
+   "pos": 3452928,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4E4E21BAE88FA4E3_144x208_m1_f20": {
+   "entrada": 185,
+   "pos": 4960256,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4E879F1F192CA5E5_64x32_m1_f18": {
+   "entrada": 229,
+   "pos": 3149824,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4EEA59B45A0D8719_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 10018816,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4F1CAD817B06FE69_512x1024_m1_f18": {
+   "entrada": 229,
+   "pos": 2453504,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4F3C4546707AE753_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 13033472,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4F52D19863DA063B_120x720_m1_f20": {
+   "entrada": 210,
+   "pos": 4521984,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4FA8A274F387C239_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 8011776,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c4FB08177EC21FF96_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 10117120,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c504A925E7DB618DD_32x32_m1_f20": {
+   "entrada": 227,
+   "pos": 1966080,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c50B5EF8AD6E33DDB_128x128_m1_f20": {
+   "entrada": 210,
+   "pos": 6787072,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c50F7D808637605E5_128x128_m1_f18": {
+   "entrada": 229,
+   "pos": 10514432,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c511FDD9ECA6C0B2F_512x512_m1_f20": {
+   "entrada": 750,
+   "pos": 405504,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c521A8B49FA0C0B42_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 12419072,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c5273B27174A9EB19_32x32_m1_f20": {
+   "entrada": 187,
+   "pos": 688128,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c52AD2791F7CE8B10_64x64_m1_f18": {
+   "entrada": 1,
+   "pos": 12201984,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c53A99197ED9D17B7_128x128_m1_f18": {
+   "entrada": 540,
+   "pos": 19283968,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c55932A988ACA23EB_256x256_m1_f18": {
+   "entrada": 744,
+   "pos": 1056768,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c55F3766AA7879778_128x128_m1_f20": {
+   "entrada": 210,
+   "pos": 3682304,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c55F3D6EA8A72B9AA_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 9854976,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c570A173179A7D4F3_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 8773632,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c575A8B614DF3A5B9_40x40_m1_f20": {
+   "entrada": 1,
+   "pos": 14303232,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c57DA336B43208E5E_256x256_m1_f18": {
+   "entrada": 745,
+   "pos": 425984,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c57E9E57C4C3FAA1F_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 7323648,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c58BF67ABF35A0FA9_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 14938112,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c592294FB865AED90_256x256_m1_f20": {
+   "entrada": 402,
+   "pos": 6529024,
+   "tileada": true,
+   "mips_empaquetados": true,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c597C3225323683F2_128x64_m1_f18": {
+   "entrada": 229,
+   "pos": 1617920,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c59E891F33C406CE1_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 20578304,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c5CE4C499FD6E5F3D_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 16134144,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c5DE017C9DCED7ADD_32x64_m1_f20": {
+   "entrada": 187,
+   "pos": 499712,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c5E62AD62DB3628BE_64x64_m1_f20": {
+   "entrada": 185,
+   "pos": 917504,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c5FA535DFD75796A8_512x512_m1_f20": {
+   "entrada": 210,
+   "pos": 5722112,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c60642FC75C0DBE63_1024x1024_m1_f20": {
+   "entrada": 402,
+   "pos": 2547712,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c61665508888E63C6_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 19939328,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c61AF74227F890991_64x64_m1_f18": {
+   "entrada": 229,
+   "pos": 3117056,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c62085FD2BED057EF_80x64_m1_f20": {
+   "entrada": 210,
+   "pos": 6864896,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c623663905BD9F37F_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 9297920,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c62FF1160F1127506_512x256_m1_f20": {
+   "entrada": 100003,
+   "pos": 1683456,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c644855EC38B194BD_128x128_m1_f18": {
+   "entrada": 229,
+   "pos": 6807552,
+   "tileada": true,
+   "mips_empaquetados": true,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c650E9D2488AA9EA1_32x32_m1_f20": {
+   "entrada": 206,
+   "pos": 540672,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c658BD25BBCFF6D01_512x256_m1_f20": {
+   "entrada": 229,
+   "pos": 3338240,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6643874E947E9043_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 11698176,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6679CB5D806BF185_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 6389760,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c67B0AB7FFCE77531_120x720_m1_f20": {
+   "entrada": 210,
+   "pos": 4317184,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c685111CAB648FA34_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 16175104,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c68847977A1BC893F_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 5464064,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c68B3F3697159BCDD_128x128_m1_f20": {
+   "entrada": 177,
+   "pos": 5242880,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6949CB205E7276ED_256x256_m1_f20": {
+   "entrada": 2,
+   "pos": 528384,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c69D78A856DE40C50_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 4071424,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c69E39B7A4943BF33_128x32_m1_f20": {
+   "entrada": 210,
+   "pos": 1642496,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6AB7EB7D533D232C_64x64_m1_f18": {
+   "entrada": 229,
+   "pos": 3035136,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6ACB2394F7F94145_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 14884864,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6B54CBE405981BE8_32x32_m1_f20": {
+   "entrada": 227,
+   "pos": 1945600,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6BB72B279D2A4D77_256x176_m1_f20": {
+   "entrada": 185,
+   "pos": 1957888,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6BC5D8D390363A46_64x64_m1_f20": {
+   "entrada": 185,
+   "pos": 1286144,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6BF2565781FFACCC_256x128_m1_f20": {
+   "entrada": 100003,
+   "pos": 991232,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6C189040020502F9_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 7356416,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6C3CBFA522652039_120x720_m1_f20": {
+   "entrada": 210,
+   "pos": 4624384,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6D4F8659D4B6ED1C_1024x1024_m1_f18": {
+   "entrada": 403,
+   "pos": 4218880,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6DDC5DB4ADA407C7_800x720_m1_f20": {
+   "entrada": 177,
+   "pos": 5615616,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6E41B4DE1108144B_320x200_m1_f20": {
+   "entrada": 187,
+   "pos": 2269184,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6E5236D673F2E12C_144x208_m1_f20": {
+   "entrada": 185,
+   "pos": 4370432,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6EEA95507451D1A7_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 9068544,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6F6014027977FF0C_144x208_m1_f20": {
+   "entrada": 185,
+   "pos": 4300800,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c6F916796768316FB_80x80_m1_f20": {
+   "entrada": 227,
+   "pos": 1925120,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c70674B5AD7CCD1C7_32x32_m1_f18": {
+   "entrada": 540,
+   "pos": 12681216,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c7078A9E980371352_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 16416768,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c711288D292524232_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 19308544,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c715496FF6486505B_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 3383296,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c71A8CA4F48822D8D_32x32_m1_f18": {
+   "entrada": 229,
+   "pos": 3043328,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c71FD8E57E572D924_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 8839168,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c722F1CD5759EED24_32x32_m1_f18": {
+   "entrada": 229,
+   "pos": 3026944,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c7259068D1F50D166_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 10313728,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c72A7CFD3FDA3E4CA_1024x1024_m1_f6": {
+   "entrada": 403,
+   "pos": 24576,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 2,
+   "mips_rel": null
+  },
+  "c7307A9600593A6C3_128x128_m1_f19": {
+   "entrada": 229,
+   "pos": 6742016,
+   "tileada": true,
+   "mips_empaquetados": true,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c73F1D8551285EF5C_256x176_m1_f20": {
+   "entrada": 210,
+   "pos": 3612672,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c74BF009DB75813E4_512x512_m1_f18": {
+   "entrada": 229,
+   "pos": 2854912,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c74DF4C3A9E730DBA_64x64_m1_f20": {
+   "entrada": 185,
+   "pos": 1245184,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c74E14DD7DFA1A849_64x64_m1_f20": {
+   "entrada": 185,
+   "pos": 3108864,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c75CEB1E629B74327_64x100_m1_f20": {
+   "entrada": 185,
+   "pos": 1224704,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c769FB76A4140F9F2_160x128_m1_f20": {
+   "entrada": 210,
+   "pos": 6692864,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c7730E9007D4839F2_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 10182656,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c77663FD3A7B277E9_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 11747328,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c788A2B78624F5C6A_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 13213696,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c7961E3B8501ADE6E_128x128_m1_f18": {
+   "entrada": 540,
+   "pos": 20611072,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c79783E113506592E_64x64_m1_f18": {
+   "entrada": 540,
+   "pos": 8437760,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c7A7F9BBB8FEE434A_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 19562496,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c7AA8CCB9F86DF23B_32x32_m1_f20": {
+   "entrada": 210,
+   "pos": 2883584,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c7B92B0E3B03EC6A8_160x128_m1_f20": {
+   "entrada": 210,
+   "pos": 6750208,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c7DC9B9BF980EAB3B_120x720_m1_f20": {
+   "entrada": 210,
+   "pos": 3805184,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c7EA45C25A6477860_256x256_m1_f20": {
+   "entrada": 100003,
+   "pos": 1818624,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c7EB824AAB850FEE6_880x160_m1_f20": {
+   "entrada": 1,
+   "pos": 13676544,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c7F2418676B306C5A_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 19693568,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c8029965DCB3A030C_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 3416064,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c80A3F0031F31997D_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 9691136,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c81D6C483279164B4_96x32_m1_f20": {
+   "entrada": 210,
+   "pos": 6594560,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c81E3A2241233A67B_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 9560064,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c8472D6F02CD851D0_32x128_m1_f20": {
+   "entrada": 1,
+   "pos": 12177408,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c8601AD4E3B5D62EF_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 6094848,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c871027754247091A_128x128_m1_f18": {
+   "entrada": 540,
+   "pos": 12689408,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c871498EF2FAF4DE7_256x32_m1_f20": {
+   "entrada": 185,
+   "pos": 3289088,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c8790A787C1A744CD_64x32_m1_f20": {
+   "entrada": 1,
+   "pos": 14958592,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c87E573EFCA5571D0_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 11862016,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c89204B748A49B747_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 12795904,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c8940172AF0905605_80x80_m1_f20": {
+   "entrada": 185,
+   "pos": 1327104,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c89562482E8DC098A_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 5734400,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c8C73FEABEF50B0F4_32x32_m1_f18": {
+   "entrada": 229,
+   "pos": 1609728,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c8D7D8C8260CE0FD3_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 16912384,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c8ED4E7D51B71979A_64x256_m1_f20": {
+   "entrada": 187,
+   "pos": 225280,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c9038C2187DACA117_64x32_m1_f18": {
+   "entrada": 229,
+   "pos": 2985984,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c904574F603D2D0FB_128x128_m1_f20": {
+   "entrada": 177,
+   "pos": 4726784,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c90F67EE0C5B8FCC1_128x128_m1_f18": {
+   "entrada": 540,
+   "pos": 19300352,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c91A4FE64CD52FFEC_128x128_m1_f19": {
+   "entrada": 229,
+   "pos": 6004736,
+   "tileada": true,
+   "mips_empaquetados": true,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c927484688D5E6F0A_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 7192576,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c9289618EC4F10C5E_32x32_m1_f20": {
+   "entrada": 210,
+   "pos": 5701632,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c92D0AA8F3C4FB550_128x32_m1_f20": {
+   "entrada": 210,
+   "pos": 1703936,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c93366ACD03260909_600x424_m1_f20": {
+   "entrada": 177,
+   "pos": 5283840,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c93C7DED570B96E0A_32x32_m1_f18": {
+   "entrada": 210,
+   "pos": 7110656,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c9432421B3957D843_32x32_m1_f18": {
+   "entrada": 229,
+   "pos": 3133440,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c94871571501FE1ED_256x256_m1_f20": {
+   "entrada": 100003,
+   "pos": 729088,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c955229A6A733F6B8_64x200_m1_f20": {
+   "entrada": 187,
+   "pos": 421888,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c956E311E841B44F6_880x64_m1_f20": {
+   "entrada": 1,
+   "pos": 14143488,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c96CB66469C00FC74_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 20267008,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c970518F58D698542_512x128_m1_f18": {
+   "entrada": 229,
+   "pos": 3502080,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c971171602587A8CD_144x64_m1_f20": {
+   "entrada": 185,
+   "pos": 5169152,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c9A09BA0A1350628D_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 9428992,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c9B86D5D3B5B765F7_128x128_m1_f20": {
+   "entrada": 227,
+   "pos": 3203072,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c9D417D8ECF9856ED_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 7520256,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "c9E3010F224964DBE_128x128_m1_f18": {
+   "entrada": 229,
+   "pos": 3125248,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA13246E1CB7EF2C3_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 11567104,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA34DE2A4A58B6502_512x512_m1_f18": {
+   "entrada": 229,
+   "pos": 2019328,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA358F509A0035201_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 7782400,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA3818E01F53739E0_120x720_m1_f20": {
+   "entrada": 210,
+   "pos": 3907584,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA3E5EA558CA1295A_80x80_m1_f20": {
+   "entrada": 210,
+   "pos": 6729728,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA4E92A8A44F49CC0_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 10379264,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA4EC9B690ABFA5B8_512x512_m1_f20": {
+   "entrada": 170,
+   "pos": 225280,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA54D175537E3A143_64x64_m1_f20": {
+   "entrada": 187,
+   "pos": 479232,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA57D20B8EA657967_64x160_m1_f20": {
+   "entrada": 187,
+   "pos": 262144,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA5B661AE31BF4C93_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 16850944,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA5ED1E10FE338788_128x128_m1_f18": {
+   "entrada": 229,
+   "pos": 3108864,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA62057814DF6E714_800x160_m1_f20": {
+   "entrada": 177,
+   "pos": 6668288,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA860B7FCC9A5A113_128x128_m1_f18": {
+   "entrada": 229,
+   "pos": 3051520,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cA9BE20BD959B05F2_880x160_m1_f20": {
+   "entrada": 1,
+   "pos": 13910016,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cAA138948F4CC02E1_256x128_m1_f18": {
+   "entrada": 540,
+   "pos": 19202048,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cAB0953E311937243_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 5701632,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cAB99A515C4ECAECA_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 16420864,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cAC205E256C1E5E43_40x40_m1_f20": {
+   "entrada": 206,
+   "pos": 3006464,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cAC63DACCA78085FA_256x256_m1_f6": {
+   "entrada": 540,
+   "pos": 4677632,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 2,
+   "mips_rel": null
+  },
+  "cAC8B05B08283FA01_64x64_m1_f20": {
+   "entrada": 185,
+   "pos": 937984,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cAD74772C5B27650B_100x100_m1_f20": {
+   "entrada": 185,
+   "pos": 1081344,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cADD59C42DBF7DEA8_1280x720_m1_f20": {
+   "entrada": 227,
+   "pos": 331776,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cADDF7394CC8623E4_128x128_m1_f19": {
+   "entrada": 1,
+   "pos": 10989568,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cAE0F9BA0B48EFA7A_256x128_m1_f20": {
+   "entrada": 2,
+   "pos": 598016,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cAE8219C0F69D7619_128x128_m1_f18": {
+   "entrada": 229,
+   "pos": 6070272,
+   "tileada": true,
+   "mips_empaquetados": true,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cAF86A8DD6C40AE78_100x100_m1_f20": {
+   "entrada": 187,
+   "pos": 299008,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cAFAFD8B5A87FEF3F_96x64_m1_f18": {
+   "entrada": 229,
+   "pos": 3059712,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB26E913382694C41_32x32_m1_f18": {
+   "entrada": 229,
+   "pos": 1593344,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB288365207F0C486_360x80_m1_f20": {
+   "entrada": 210,
+   "pos": 6451200,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB3A39DE18E522781_256x128_m1_f20": {
+   "entrada": 2,
+   "pos": 1867776,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB3BB445949827B74_128x128_m1_f18": {
+   "entrada": 229,
+   "pos": 3092480,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB5FF06F7A16F2562_64x64_m1_f18": {
+   "entrada": 540,
+   "pos": 8421376,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB5FFC20A722151A6_960x480_m1_f20": {
+   "entrada": 1,
+   "pos": 13148160,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB6107D9843AEF908_64x64_m1_f18": {
+   "entrada": 540,
+   "pos": 8429568,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB68739270CD9E7A5_64x720_m1_f20": {
+   "entrada": 1,
+   "pos": 12320768,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB69C0085781A70CC_1024x1024_m1_f18": {
+   "entrada": 745,
+   "pos": 1384448,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB70676FA73FEE027_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 19070976,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB8F7C8890DC2F9BF_440x440_m1_f20": {
+   "entrada": 268,
+   "pos": 1499136,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cB93BAE9E702F9C14_32x128_m1_f20": {
+   "entrada": 1,
+   "pos": 14262272,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBA78166C34B8457B_128x128_m1_f18": {
+   "entrada": 229,
+   "pos": 2846720,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBAD6E09DFDC7108E_1024x1024_m1_f18": {
+   "entrada": 540,
+   "pos": 15892480,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBB05534A6C9853CB_208x80_m1_f20": {
+   "entrada": 210,
+   "pos": 5582848,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBB3C222D6709F922_1280x720_m1_f20": {
+   "entrada": 170,
+   "pos": 491520,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBBDF76D967AF4CFC_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 6356992,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBBF49BCB364E49E9_1280x720_m1_f20": {
+   "entrada": 171,
+   "pos": 5427200,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBD31125D829C2862_216x720_m1_f20": {
+   "entrada": 227,
+   "pos": 1318912,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBD7CA4A72140BA44_512x512_m1_f19": {
+   "entrada": 540,
+   "pos": 13770752,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBDDB2A9C47C132B3_1080x440_m1_f20": {
+   "entrada": 192,
+   "pos": 450560,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBF766F41F39CDA7B_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 9986048,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBFC12E2D3A3A7820_100x100_m1_f20": {
+   "entrada": 187,
+   "pos": 319488,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cBFD27FD7D38E9B4F_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 6864896,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cC1B6336C9F02D0F9_320x64_m1_f20": {
+   "entrada": 210,
+   "pos": 6193152,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cC22DA46FB6E085A8_96x48_m1_f20": {
+   "entrada": 210,
+   "pos": 6574080,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cC2FC59E9DD4D1B12_256x128_m1_f20": {
+   "entrada": 2,
+   "pos": 2138112,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cC33728A7CE82D4D6_256x256_m1_f18": {
+   "entrada": 229,
+   "pos": 3469312,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cC509AC7E315C0CB2_256x64_m1_f20": {
+   "entrada": 2,
+   "pos": 1757184,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cC584A96A67D4C8A9_256x256_m1_f19": {
+   "entrada": 540,
+   "pos": 17244160,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cC7D6F83982AE910B_64x64_m1_f18": {
+   "entrada": 229,
+   "pos": 5656576,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cC7FE06E9BB7CD2FD_1280x720_m1_f20": {
+   "entrada": 170,
+   "pos": 1478656,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cC83CBB32CB7C9399_360x208_m1_f20": {
+   "entrada": 210,
+   "pos": 6246400,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cCA3C0B5EBF4C8AD6_512x512_m1_f18": {
+   "entrada": 229,
+   "pos": 3207168,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cCB5E69008FBD495E_128x128_m1_f18": {
+   "entrada": 540,
+   "pos": 11558912,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cCC9C70031CA16263_1280x720_m1_f20": {
+   "entrada": 187,
+   "pos": 708608,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cCD5E64ED11D4AF8A_256x128_m1_f20": {
+   "entrada": 2,
+   "pos": 1830912,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cCD7DF724AF928FFF_128x128_m1_f18": {
+   "entrada": 540,
+   "pos": 19292160,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cCED8B8973D922767_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 15466496,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cCF0F97EC0A756E4A_960x480_m1_f20": {
+   "entrada": 1,
+   "pos": 11649024,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cCF70571EDFB5BFB6_128x256_m1_f18": {
+   "entrada": 540,
+   "pos": 17031168,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD11206BC43A0012C_512x1024_m1_f18": {
+   "entrada": 229,
+   "pos": 2150400,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD1ECBD2B42AC6474_256x128_m1_f18": {
+   "entrada": 540,
+   "pos": 11730944,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD25EAFD4B8212259_256x176_m1_f20": {
+   "entrada": 185,
+   "pos": 4440064,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD2A1127F8BB5282F_1024x1024_m1_f18": {
+   "entrada": 402,
+   "pos": 2023424,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD2E08B4EEC40FAC5_128x64_m1_f20": {
+   "entrada": 2,
+   "pos": 1961984,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD34859841296BB04_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 20135936,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD35B75DC58785F93_1024x512_m1_f20": {
+   "entrada": 540,
+   "pos": 2859008,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD4628CEEC7A02E27_80x64_m1_f20": {
+   "entrada": 210,
+   "pos": 3522560,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD4AED69ACD07D289_256x176_m1_f20": {
+   "entrada": 185,
+   "pos": 1368064,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD60905DDE188252A_512x256_m1_f20": {
+   "entrada": 3,
+   "pos": 1617920,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD7B50C63E680CD53_512x512_m1_f20": {
+   "entrada": 540,
+   "pos": 3547136,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD7B580EECF611BD8_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 19218432,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD7C7119F808896DB_64x64_m1_f20": {
+   "entrada": 229,
+   "pos": 5668864,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD7F2D9CCDD16690F_64x64_m1_f20": {
+   "entrada": 187,
+   "pos": 380928,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cD97DE45DDCCEC0C6_256x256_m1_f20": {
+   "entrada": 100003,
+   "pos": 798720,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cDC6250FF5B4C6E3D_32x64_m1_f18": {
+   "entrada": 229,
+   "pos": 3198976,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cDD1056EA5D323581_128x128_m1_f18": {
+   "entrada": 540,
+   "pos": 8413184,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cDD4E0501FAE86D30_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 7651328,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cDD6C018B88135282_256x256_m1_f18": {
+   "entrada": 229,
+   "pos": 2994176,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cDD6D21A013959F22_1024x1024_m1_f18": {
+   "entrada": 540,
+   "pos": 10772480,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cDEE556DDDA462433_208x48_m1_f20": {
+   "entrada": 1,
+   "pos": 12820480,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cDF36A55346AE9598_120x720_m1_f20": {
+   "entrada": 210,
+   "pos": 4214784,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cDFD77210209A59B3_64x64_m1_f18": {
+   "entrada": 229,
+   "pos": 3141632,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE022ED8B78A90E0D_128x64_m1_f20": {
+   "entrada": 2,
+   "pos": 1982464,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE036A7702430A80D_32x32_m1_f18": {
+   "entrada": 540,
+   "pos": 17645568,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE0ED26FCA6C5FE8D_128x128_m1_f20": {
+   "entrada": 227,
+   "pos": 3489792,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE15ECD4B71A2BED4_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 6225920,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE32B248BFC4B4A51_80x80_m1_f20": {
+   "entrada": 1,
+   "pos": 14282752,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE37211A39B1FCD99_208x208_m1_f20": {
+   "entrada": 210,
+   "pos": 6504448,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE3A7A795E593FE83_32x32_m1_f18": {
+   "entrada": 229,
+   "pos": 1585152,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE3E3B8684C4B5C3F_256x240_m1_f20": {
+   "entrada": 185,
+   "pos": 3604480,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE3E47A532182CEF5_512x512_m1_f20": {
+   "entrada": 540,
+   "pos": 17653760,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE478B018C50B0659_256x256_m1_f20": {
+   "entrada": 3,
+   "pos": 1753088,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE6119CA7E7AB1C25_512x512_m1_f18": {
+   "entrada": 745,
+   "pos": 696320,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE68BB609B31179A3_80x80_m1_f20": {
+   "entrada": 210,
+   "pos": 5681152,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE775D9736814B8A4_32x32_m1_f20": {
+   "entrada": 540,
+   "pos": 13197312,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE94FD88C5952EB3C_128x128_m1_f18": {
+   "entrada": 540,
+   "pos": 20570112,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cE9D6CBDC733672F6_256x256_m1_f20": {
+   "entrada": 2,
+   "pos": 1687552,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cEA907E2C579ECF54_32x32_m1_f20": {
+   "entrada": 187,
+   "pos": 458752,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cEA99B0C572A034C2_168x200_m1_f20": {
+   "entrada": 210,
+   "pos": 3543040,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cEAC94B3F9C1D5592_256x256_m1_f18": {
+   "entrada": 745,
+   "pos": 458752,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cEC070DD0B63E2D3C_64x64_m1_f18": {
+   "entrada": 229,
+   "pos": 3534848,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cEC17164D01270EB1_512x512_m1_f18": {
+   "entrada": 229,
+   "pos": 2715648,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cECD8263C3D4FA02A_120x720_m1_f20": {
+   "entrada": 210,
+   "pos": 4419584,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cEE335D1F350089E4_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 16113664,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cEE7DAAFD2903C7CE_512x512_m1_f20": {
+   "entrada": 229,
+   "pos": 1626112,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cEECC027533F0F462_32x32_m1_f20": {
+   "entrada": 227,
+   "pos": 1642496,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF0228F5C1F16270C_100x64_m1_f20": {
+   "entrada": 187,
+   "pos": 339968,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF02CA2F9641D59E7_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 13418496,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF206FC8184CCBA87_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 12288000,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF25A3789AAA04895_128x200_m1_f20": {
+   "entrada": 210,
+   "pos": 6828032,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF272F65900A399C3_128x64_m1_f20": {
+   "entrada": 100003,
+   "pos": 1122304,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF43B6F52CB804396_128x32_m1_f20": {
+   "entrada": 229,
+   "pos": 1544192,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF536A52A9C983395_64x32_m1_f20": {
+   "entrada": 210,
+   "pos": 1744896,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF5B375B458F96126_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 11821056,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF5C292F184BF5DA6_64x64_m1_f20": {
+   "entrada": 1,
+   "pos": 16216064,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF5D74DB5DF507636_96x64_m1_f20": {
+   "entrada": 1,
+   "pos": 16932864,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF614998CE327676F_40x40_m1_f20": {
+   "entrada": 1,
+   "pos": 13127680,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF74D0A8DCF6E4B34_144x208_m1_f20": {
+   "entrada": 185,
+   "pos": 3952640,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF84A4FBB5B430037_568x168_m1_f20": {
+   "entrada": 187,
+   "pos": 520192,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF86B6CF49C4CD236_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 19251200,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF8EC2230D1C06B45_256x256_m1_f18": {
+   "entrada": 744,
+   "pos": 1155072,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cF999D6BB49218939_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 10346496,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cFBA46BA9E36227ED_256x256_m1_f18": {
+   "entrada": 540,
+   "pos": 6062080,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cFC60A667F332C48F_512x512_m1_f18": {
+   "entrada": 540,
+   "pos": 8642560,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cFCE8A4EA9A4147F9_128x128_m1_f20": {
+   "entrada": 187,
+   "pos": 360448,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cFD1826DE1D49504A_120x720_m1_f20": {
+   "entrada": 210,
+   "pos": 4009984,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cFD3667EE7EE03624_1024x1024_m1_f18": {
+   "entrada": 540,
+   "pos": 14163968,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cFD4C439BB5EC4D8F_1024x200_m1_f20": {
+   "entrada": 187,
+   "pos": 2002944,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
+  "cFF3CCE245485BF25_320x168_m1_f20": {
+   "entrada": 210,
+   "pos": 5988352,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  }
+ },
+ "sin_receta": [
+  "c0690EBB655E65994_256x128_m1_f20",
+  "c0B84416C1238C0C6_256x256_m1_f18",
+  "c359BA7FA0F595322_64x64_m1_f6",
+  "cEBF55B1DF1649399_64x64_m1_f6"
+ ]
+}

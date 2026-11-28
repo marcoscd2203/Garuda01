@@ -1,0 +1,22 @@
+# Rutas para probar.ps1 -Ruta <nombre>. Formato: nombre = guion de ac6_pad_script
+# (sintaxis en Source\src\ac6_autotest.cpp). '?' = solo fuera del vuelo, '!' = solo en vuelo.
+#
+# arranque: no toca nada (logos y pantalla de título).
+arranque =
+# menu: pasa logos y título y entra al menú principal.
+menu = ?6s-40s/2s:START; ?10s-40s/2.5s:A
+# mision1: partida nueva hasta la primera misión. Fuera del vuelo pulsa A y START (logos,
+# título, menús, avisos, cinemáticas; IZQUIERDA antes de A para elegir SÍ, p. ej. al crear la partida). En vuelo mantiene LB + RB: el autopiloto del juego.
+mision1 = ?6s-600s/1.2s:A; ?5.5s-600s/1.2s:LEFT*0.2s; ?6s-600s/4s:START; !0s-3600s:LB+RB
+# mision1_manual: como mision1, pero en vuelo acelera y gira (sin autopiloto).
+mision1_manual = ?6s-400s/1.2s:A; ?6s-400s/4s:START; !0s-900s/1s:RT=100*0.8s; !0s-900s/6s:LX=60*1.5s
+# municion_hard: desde una partida vacía. Deja pausas para seleccionar HARD,
+# y en vuelo dispara misiles, cambia a XMAA y mantiene el cañón pulsado.
+municion_hard = ?6s-46.8s/1.2s:A; ?5.5s-48s/1.2s:LEFT*0.2s; ?6s-48s/4s:START; ?60s:A; ?64s:A; ?68s:DOWN*0.2s; ?72s-600s/1.2s:A; ?76s-600s/4s:START; !0s-3600s:LB+RB; !109s-145s:A; !109s:B*0.3s; !111s:BACK*0.3s; !113s-145s/5s:B*0.3s
+# hangar: partida nueva; se queda ~45 s en el hangar (selección de avión) moviendo el cursor y luego vuela con autopiloto.
+hangar = ?6s-77s/1.2s:A; ?5.5s-74s/1.2s:LEFT*0.2s; ?6s-76s/4s:START; ?105s-110s/1.2s:A; ?105s-113s/4s:START; 124s:RIGHT*0.15s; 132s:LEFT*0.15s; 142s:RIGHT*0.15s; 152s:LEFT*0.15s; ?162s-185s/1.2s:A; !0s-3600s:LB+RB
+# hangar-mision1: con salto de intro activado, entra en el selector de armas de la misión 1
+# desde una partida vacía, cambia de arma a los 65 y 72 s, y se queda en el hangar.
+hangar-mision1 = ?6s-42s/1.2s:A; ?5.5s-42s/1.2s:LEFT*0.2s; ?6s-40s/4s:START; 65s:RIGHT*0.15s; 72s:LEFT*0.15s
+# Misión concreta (1-15, dificultad EASY..ACE): no es una ruta fija, usa probar.ps1 -Mision N
+# [-Dificultad HARD]. Entra por FREE MISSION con la partida de pruebas 'misiones'.
