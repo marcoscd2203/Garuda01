@@ -44,6 +44,12 @@ if ($SinInternet) {
     }
     $fuera = '^llvm\\bin\\(clang\+\+|llvm-lib|llvm-ranlib)\.exe$|\\__pycache__\\'
 }
+# Con llvm-mingw en el kit (mingw\) se compila sin las bibliotecas de Microsoft ni internet: el clang de MSVC
+# (llvm\) no hace falta en el paquete.
+if (-not $SinInternet -and (Test-Path (Join-Path $Kit 'mingw\bin\x86_64-w64-mingw32-clang++.exe'))) {
+    $fuera = '^(microsoft|llvm)\\|\\__pycache__\\'
+    Write-Host 'Kit libre: llvm-mingw (sin bibliotecas de Microsoft, compila sin internet)'
+}
 $sufijo = if ($SinInternet) { 'sin-internet-uso-personal' } else { 'sin-datos' }
 $z = [IO.Compression.ZipFile]::Open($kitZip, 'Create')
 $n = 0

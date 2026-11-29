@@ -37,10 +37,11 @@ static class Builder
     public const int RecipeVersion = 3;
     public const string BuildDirName = "garuda-pc";
 #if AC6_VULKAN
-    public const string Flags = "-march=native -mtune=native -w -gline-tables-only -gcodeview";
+    const string FlagsMsvc = "-march=native -mtune=native -w -gline-tables-only -gcodeview";
 #else
-    public const string Flags = "-march=native -mtune=native -w";
+    const string FlagsMsvc = "-march=native -mtune=native -w";
 #endif
+    public static string Flags { get { return UseMingw ? "-march=native -mtune=native -w" : FlagsMsvc; } }
 
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     class MemStatus
@@ -164,12 +165,29 @@ static class Builder
             foreach (string d in new[] { Path.Combine(app, "herramientas-compilador"),
                                          Path.Combine(Path.GetDirectoryName(Root) ?? Root, "herramientas-compilador"),
                                          Path.Combine(Root, "herramientas-compilador") })
-                if (File.Exists(Path.Combine(d, "llvm", "bin", "clang.exe")) && File.Exists(Path.Combine(d, "cmake", "bin", "cmake.exe")))
+                if ((File.Exists(Path.Combine(d, "llvm", "bin", "clang.exe")) || File.Exists(Path.Combine(d, "mingw", "bin", MingwCxx))) &&
+                    File.Exists(Path.Combine(d, "cmake", "bin", "cmake.exe")))
                     return d;
             return null;
         }
     }
     public static string MsDir { get { return KitDir == null ? null : Path.Combine(KitDir, "microsoft"); } }
+
+    // llvm-mingw (clang + libc++ + mingw-w64, todo libre) en «mingw» dentro del kit: con él se compila sin
+    // las bibliotecas de Microsoft, así que no hace falta internet. Si está, se usa siempre.
+    const string MingwCxx = "x86_64-w64-mingw32-clang++.exe";
+    public static string MingwDir
+    {
+        get
+        {
+            string k = KitDir;
+            if (k == null) return null;
+            string d = Path.Combine(k, "mingw");
+            return File.Exists(Path.Combine(d, "bin", MingwCxx)) &&
+                   File.Exists(Path.Combine(d, @"x86_64-w64-mingw32\lib\libkernel32.a")) ? d : null;
+        }
+    }
+    public static bool UseMingw { get { return MingwDir != null; } }
     public static bool MsReady
     {
         get
@@ -213,10 +231,20 @@ static class Builder
         string k = KitDir;
         EnsureKitAliases(k);
         var list = new List<Tool>();
+        string mg = MingwDir;
+        if (mg != null)
+        {
+            list.Add(new Tool { Name = L.T("Bibliotecas de C++ y de Windows libres (mingw-w64, incluidas)"),
+                                Path = Path.Combine(mg, @"x86_64-w64-mingw32\lib\libkernel32.a") });
+            list.Add(new Tool { Name = L.T("LLVM (clang, incluido)"), Path = Path.Combine(mg, "bin", MingwCxx) });
+        }
+        else
+        {
         list.Add(new Tool { Name = L.T("Bibliotecas de C++ y Windows SDK de Microsoft"), WingetId = MsDownload,
                             Path = MsReady ? Path.Combine(MsDir, @"msvc\include\vector") : null,
                             Note = L.T("se bajan de Microsoft al compilar (unos 250 MB), sin instalar nada") });
         list.Add(new Tool { Name = L.T("LLVM (clang, incluido)"), Path = Path.Combine(k, @"llvm\bin\clang++.exe") });
+        }
         list.Add(new Tool { Name = L.T("CMake (incluido)"), Path = Path.Combine(k, @"cmake\bin\cmake.exe") });
         list.Add(new Tool { Name = L.T("Ninja (incluido)"), Path = FirstExisting(Path.Combine(k, @"ninja\ninja.exe")) });
         list.Add(new Tool { Name = "Python 3 (incluido)", Path = FirstExisting(Path.Combine(k, @"python\python.exe")) });
@@ -538,6 +566,7 @@ static class Builder
     // Un valor null quita la variable.
     static Dictionary<string, string> KitEnvironment()
     {
+        if (UseMingw) return MingwEnvironment();
         if (!MsReady) return null;
         string k = KitDir, m = MsDir;
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -555,10 +584,37 @@ static class Builder
         return env;
     }
 
+    // Entorno con llvm-mingw: sin INCLUDE/LIB (clang de mingw ya sabe dónde están sus cabeceras y bibliotecas).
+    static Dictionary<string, string> MingwEnvironment()
+    {
+        string k = KitDir, mg = MingwDir;
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string v in new[] { "VCINSTALLDIR", "VCToolsInstallDir", "VSINSTALLDIR", "WindowsSdkDir", "WindowsSDKVersion",
+                                     "UniversalCRTSdkDir", "UCRTVersion", "LIBPATH", "EXTERNAL_INCLUDE", "PYTHONHOME", "PYTHONPATH",
+                                     "VULKAN_SDK", "INCLUDE", "LIB", "LIBRARY_PATH", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH" })
+            env[v] = null;
+        env["PYTHONNOUSERSITE"] = "1";
+        string sys = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        env["PATH"] = string.Join(";", new[] { Path.Combine(mg, "bin"), Path.Combine(k, "python"), Path.Combine(k, @"cmake\bin"),
+                                               Path.Combine(k, "ninja"), Path.Combine(sys, "System32"), sys,
+                                               Path.Combine(sys, @"System32\WindowsPowerShell\v1.0") });
+        return env;
+    }
+
     // Opciones de CMake para las herramientas incluidas (vacío con las instaladas).
     public static string KitCMakeArgs()
     {
         if (!UseKit) return "";
+        if (UseMingw)
+        {
+            string mb = Path.Combine(MingwDir, "bin").Replace('\\', '/');
+            string mpy = Path.Combine(KitDir, @"python\python.exe").Replace('\\', '/');
+            // Sin información de depuración (con mingw serían ~190 MB de DWARF en el exe).
+            return " -DCMAKE_AR=\"" + mb + "/llvm-ar.exe\" -DCMAKE_RANLIB=\"" + mb + "/llvm-ranlib.exe\"" +
+                   " -DCMAKE_RC_COMPILER=\"" + mb + "/x86_64-w64-mingw32-windres.exe\"" +
+                   " \"-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O2 -DNDEBUG\" \"-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O2 -DNDEBUG\"" +
+                   " -DPython3_EXECUTABLE=\"" + mpy + "\"";
+        }
         string b = Path.Combine(KitDir, @"llvm\bin").Replace('\\', '/');
         string py = Path.Combine(KitDir, @"python\python.exe").Replace('\\', '/');
         return " -DCMAKE_AR=\"" + b + "/llvm-ar.exe\" -DCMAKE_RC_COMPILER=\"" + b + "/llvm-rc.exe\"" +
@@ -569,7 +625,7 @@ static class Builder
     // Versión de MSVC de las bibliotecas incluidas para clang (sin Visual Studio no la puede averiguar).
     public static string KitFlags()
     {
-        if (!UseKit) return "";
+        if (!UseKit || UseMingw) return "";
         try
         {
             string inc = Path.Combine(MsDir, "versiones.txt");
@@ -814,7 +870,9 @@ class BuildJob
             if (Builder.UseKit)
             {
                 Log(L.T("Herramientas incluidas: ") + Builder.KitDir);
-                if (!Builder.MsReady)
+                if (Builder.UseMingw)
+                    Log(L.T("Compilador libre llvm-mingw: no hace falta descargar nada."));
+                else if (!Builder.MsReady)
                 {
                     msDownloaded = true;
                     MsKit.Download(Builder.MsDir, Log, (f, s) => Report(0.01 + 0.009 * f, s), () => Cancel);
@@ -825,7 +883,8 @@ class BuildJob
                                                                 : L.T("No se pudo cargar el entorno de Visual Studio (vcvars64.bat)."));
             var tools = Builder.Tools();
             string cmake = tools[2].Path, ninja = tools[3].Path;
-            string clang = Path.Combine(Path.GetDirectoryName(tools[1].Path), "clang.exe");
+            string clang = Path.Combine(Path.GetDirectoryName(tools[1].Path),
+                                        Builder.UseMingw ? "x86_64-w64-mingw32-clang.exe" : "clang.exe");
             string clangxx = tools[1].Path;
             string sdk = Path.Combine(Builder.Src, "thirdparty", "rexglue-sdk");
             string dir = Builder.BuildDir;
