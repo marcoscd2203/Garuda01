@@ -18,6 +18,17 @@ if(MINGW)
     include_directories(AFTER "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/src/core"
                               "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mingw/include")
     add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000000)
+    # Bibliotecas precompiladas con MSVC (DLSS, FidelityFX) nombran msvcprt y OLDNAMES: se les dan vacías
+    # (lo que usan de ellas está en src/mingw/ac6_msvc_runtime.cpp, que se enlaza en rexglue y en Garuda).
+    set(_ac6_stub "${CMAKE_CURRENT_BINARY_DIR}/mingw-stub")
+    foreach(_n msvcprt OLDNAMES)
+        if(NOT EXISTS "${_ac6_stub}/lib${_n}.a")
+            file(MAKE_DIRECTORY "${_ac6_stub}")
+            execute_process(COMMAND "${CMAKE_AR}" rc "${_ac6_stub}/lib${_n}.a")
+        endif()
+    endforeach()
+    link_directories("${_ac6_stub}")
+    add_library(ac6_msvc_runtime STATIC src/mingw/ac6_msvc_runtime.cpp)
 endif()
 
 include(CheckIPOSupported)
@@ -53,6 +64,9 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/rexglue.cmake")
     include(generated/rexglue.cmake)
 else()
     include(cmake/rexglue_bootstrap.cmake)
+endif()
+if(MINGW AND TARGET rexglue)
+    target_link_libraries(rexglue PRIVATE ac6_msvc_runtime)
 endif()
 
 # Sources
@@ -177,19 +191,10 @@ if(AC6_UPSCALER_SDK_DIR AND EXISTS "${AC6_UPSCALER_SDK_DIR}/DLSS/lib/Windows_x86
     target_compile_definitions(ac6recomp PRIVATE AC6_VK_DLSS=1)
 endif()
 if(MINGW)
-    # Runtime de MSVC que pide nvsdk_ngx_d.lib y GUID de DXC (src/mingw/ac6_mingw_runtime.cpp). La biblioteca
-    # de DLSS además nombra msvcprt y OLDNAMES: se le dan vacías (lo que usa de ellas está en ese archivo).
+    # GUID de DXC (src/mingw/ac6_mingw_runtime.cpp).
     target_sources(ac6recomp PRIVATE src/mingw/ac6_mingw_runtime.cpp)
     target_include_directories(ac6recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/thirdparty/dxc/include")
-    set(_ac6_stub "${CMAKE_CURRENT_BINARY_DIR}/mingw-stub")
-    foreach(_n msvcprt OLDNAMES)
-        if(NOT EXISTS "${_ac6_stub}/lib${_n}.a")
-            file(MAKE_DIRECTORY "${_ac6_stub}")
-            execute_process(COMMAND "${CMAKE_AR}" rc "${_ac6_stub}/lib${_n}.a")
-        endif()
-    endforeach()
-    target_link_directories(ac6recomp PRIVATE "${_ac6_stub}")
-    target_link_libraries(ac6recomp PRIVATE ksuser)
+    target_link_libraries(ac6recomp PRIVATE ksuser ac6_msvc_runtime)
     # -static: libc++ y libunwind dentro del exe (sin DLL extra junto a Garuda.exe); el CRT sigue siendo el UCRT de Windows.
     target_link_options(ac6recomp PRIVATE -municode -static)
 endif()
