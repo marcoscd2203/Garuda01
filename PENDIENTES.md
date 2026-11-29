@@ -61,7 +61,10 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   `--compilar` código 0 en 1.460 s (compilación + contenido) y el Garuda.exe arranca. El setup falla con rutas de más de 260 caracteres (.NET 4).
 - **Release en GitHub:** `v2026.11.29` (la última: compila sin internet con llvm-mingw; commit 5be898ac; verificado descargando: idénticos) y las
   anteriores `v2026.11.28.2` y `v2026.11.28` (https://github.com/marcoscd2203/Garuda01/releases). Notas en español e
-  inglés; para el siguiente, `crear-setup.ps1 -Zip` y subir los dos archivos.
+  inglés, con los pasos de instalación; para el siguiente, `crear-setup.ps1 -Zip` y subir los dos archivos.
+- **Guía de instalación (29/11):** `Source/INSTALACION.md` (español e inglés: requisitos, setup, zip, primera
+  compilación, jugar, actualizar/desinstalar, problemas). El README la enlaza y ya no habla de D3D12. `.gitignore`
+  ignora `*.md`: cada .md nuevo necesita su excepción (`!/INSTALACION.md`).
 - **Compilar sin internet (29/11):** el kit lleva llvm-mingw (clang 23 + libc++ + mingw-w64, libre) en
   `herramientas-compilador\mingw` (`herramientas\preparar-mingw.ps1` lo recorta y lo prueba; incluye los `.cfg` de
   clang: sin ellos busca «ld» y libstdc++). Con esa carpeta el launcher compila con mingw (sin MsKit ni INCLUDE/LIB,
