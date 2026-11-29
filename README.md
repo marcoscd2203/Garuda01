@@ -7,7 +7,7 @@
 > [!CAUTION]
 > This project is still work in progress. It can boot and run in-game, but bugs, crashes, and missing functionality should be expected.
 
-A native PC port of **Ace Combat 6: Fires of Liberation** built on top of the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). The Xbox 360 PowerPC game code is statically recompiled to x86-64, while visible rendering currently remains authoritative in the vendored RexGlue/Xenia graphics backend.
+A native PC port of **Ace Combat 6: Fires of Liberation** built on top of the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). The Xbox 360 PowerPC game code is statically recompiled to x86-64, and the game is drawn by its own Vulkan engine (no D3D12).
 
 ---
 
@@ -38,39 +38,36 @@ See [Important console variables](#important-console-variables).
 
 *Most of the known issues with the recomp have been fixed. Please report if you have found more issues.*
 
-*Performance is a known issue with the recomp! Due to native renderer not yet implemented, a powerful GPU is recommended to be able to run the game at 60 FPS at high resolution!*
 
 ---
 
-## Quick Start Guide
+## Instalación / Installation
+
+**Guía paso a paso: [INSTALACION.md](INSTALACION.md)** (español e inglés / Spanish and English).
+
+1. Descarga el setup o el zip de [Releases](https://github.com/marcoscd2203/Garuda01/releases/latest). ·
+   *Download the setup or the zip from Releases.*
+2. Instala (elige idioma e ISO) o descomprime el zip y abre `AC6 Vulkan.exe`. ·
+   *Install it (pick language and ISO) or unzip it and run `AC6 Vulkan.exe`.*
+3. La primera vez el launcher compila el juego desde tu ISO (~20 min, **sin internet**). Después, **JUGAR**. ·
+   *The first time the launcher builds the game from your ISO (~20 min, **offline**). Then **PLAY**.*
 
 ### Requirements
 
 | | |
 |---|---|
 | **OS** | Windows 10 or 11, 64-bit |
-| **CPU** | **Must support AVX2** — Intel 4th-gen Core (2013) or newer, AMD Zen (2017) or newer. |
-| **GPU** | Direct3D 12 capable |
-| **Game data** | Your own legally obtained copy of Ace Combat 6 (US region only! Europe and Japan is not supported) |
+| **CPU** | **Must support AVX2**: Intel 4th-gen Core (2013) or newer, AMD Zen (2017) or newer |
+| **GPU** | Vulkan 1.2 capable |
+| **Disk** | ~9 GB free for the first build, ~1.5 GB afterwards |
+| **Game data** | Your own legally obtained copy of Ace Combat 6 (US region only; Europe and Japan are not supported) |
+| **Internet** | Not needed: the free compiler ([llvm-mingw](https://github.com/mstorsjo/llvm-mingw)) is bundled |
 
-*Note that the system requirement does not guarantees that the recomp will perform well on your system!*
+### In-game keys
 
-### Steps
-
-1. **Get a build.** Either download from release, or build from source (see [How to build](#how-to-build)).
-
-2. **Provide the game data.** Put *one* of the following next to `Garuda.exe`:
-   - the game's `.iso` disc image **or**
-   - an `assets/` folder containing the extracted game files.
-
-4. **(Optional) Add DLC.** Extracted DLC packages can be placed next to the executable, inside a folder named `dlc/`.
-
-5. **Run `Garuda.exe`.** On first run it creates `ac6recomp.toml` beside the executable, which contains the game settings.
-
-6. **In-game keys:**
-   - `F3` - toggle FPS overlay
-   - `F4` - settings overlay (browse and change most options live)
-   - `F11` - toggle fullscreen
+- `F3`: FPS overlay
+- `F4`: settings overlay (browse and change most options live)
+- `F11`: toggle fullscreen
 
 ---
 
