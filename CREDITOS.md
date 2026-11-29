@@ -37,7 +37,10 @@ licencia no lo permite.
 - SDL3, FFmpeg, Dear ImGui, fmt, spdlog, toml++, CLI11, inja, xxHash, snappy, libmspack, picosha2, tiny-AES-c,
   utfcpp, SIMDe, o1heap, disruptorplus, Catch2 y RenderDoc (API), cada una bajo su licencia
   (ver `thirdparty/`).
-- LLVM/Clang, CMake, Ninja y Python (con numpy y Pillow) para compilar el juego en la PC del jugador.
+- **llvm-mingw** — [mstorsjo/llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (Martin Storsjö; LLVM/Clang,
+  libc++ y compiler-rt bajo Apache 2.0 con excepción LLVM, mingw-w64 bajo sus licencias libres): el compilador
+  incluido, con el que el juego se compila sin internet ni bibliotecas de Microsoft.
+- CMake, Ninja y Python (con numpy y Pillow) para compilar el juego en la PC del jugador.
 
 ## Aviso
 
