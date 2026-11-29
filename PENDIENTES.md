@@ -63,7 +63,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   anteriores `v2026.11.28.2` y `v2026.11.28` (https://github.com/marcoscd2203/Garuda01/releases). Notas en español e
   inglés, con los pasos de instalación; para el siguiente, `crear-setup.ps1 -Zip` y subir los dos archivos.
 - **Guía de instalación (29/11):** `Source/INSTALACION.md` (español e inglés: requisitos, setup, zip, primera
-  compilación, jugar, actualizar/desinstalar, problemas). El README la enlaza y ya no habla de D3D12. `.gitignore`
+  compilación, jugar, actualizar/desinstalar, problemas). El README la lleva entera al principio (portada de GitHub, con enlace a la última
+  descarga) y ya no habla de D3D12; al cambiar una, cambiar la otra. `.gitignore`
   ignora `*.md`: cada .md nuevo necesita su excepción (`!/INSTALACION.md`).
 - **Compilar sin internet (29/11):** el kit lleva llvm-mingw (clang 23 + libc++ + mingw-w64, libre) en
   `herramientas-compilador\mingw` (`herramientas\preparar-mingw.ps1` lo recorta y lo prueba; incluye los `.cfg` de
