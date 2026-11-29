@@ -43,7 +43,7 @@ X_STATUS XSocket::Initialize(AddressFamily af, Type type, Protocol proto) {
 
   if (proto == Protocol::IPPROTO_VDP) {
     // VDP is a layer on top of UDP.
-    proto = Protocol::IPPROTO_UDP;
+    proto = static_cast<Protocol>(17);  // IPPROTO_UDP (en mingw-w64 es una macro y choca con el enum)
   }
 
   native_handle_ = socket(af, type, proto);

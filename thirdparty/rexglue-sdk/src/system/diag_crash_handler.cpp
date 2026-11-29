@@ -550,12 +550,17 @@ void HandleFatalEvent(const char* kind, EXCEPTION_POINTERS* pointers, const char
   if (s.in_handler.exchange(true, std::memory_order_acq_rel)) {
     TerminateProcess(GetCurrentProcess(), 0xC0DEDEAD);
   }
+#if defined(__MINGW32__)
+  // Sin __try en mingw: un fallo dentro vuelve a entrar aquí y in_handler cierra el proceso.
+  WriteCrashReport(kind, pointers, extra);
+#else
   __try {
     WriteCrashReport(kind, pointers, extra);
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     // The handler itself died; the incremental flushes preserved whatever
     // was written before this point.
   }
+#endif
   s.in_handler.store(false, std::memory_order_release);
 }
 

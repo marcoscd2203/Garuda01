@@ -9,6 +9,17 @@ project(ac6recomp LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Compilación libre con llvm-mingw (clang + libc++ + mingw-w64, sin bibliotecas de Microsoft). Solo se activa
+# con MINGW: la compilación normal (clang con las bibliotecas de MSVC) no cambia.
+if(MINGW)
+    set(_ac6_compat "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/include/rex/mingw_compat.h")
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${_ac6_compat}\">")
+    # clang-cl busca los #include "..." también junto a los archivos que incluyen; en modo GNU, no.
+    include_directories(AFTER "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/src/core"
+                              "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mingw/include")
+    add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000000)
+endif()
+
 include(CheckIPOSupported)
 check_ipo_supported(RESULT AC6RECOMP_IPO_SUPPORTED OUTPUT AC6RECOMP_IPO_ERROR)
 
@@ -94,6 +105,7 @@ set(AC6RECOMP_SOURCES
     src/ac6_backend_fixes/ac6_disc_language.cpp
     src/ac6_backend_fixes/ac6_storage_submit_order_fix.cpp
     src/ac6_backend_fixes/ac6_widescreen.cpp
+    src/ac6_backend_fixes/ac6_safe_access_mingw.cpp
 )
 
 if(WIN32)
@@ -163,6 +175,23 @@ if(AC6_UPSCALER_SDK_DIR AND EXISTS "${AC6_UPSCALER_SDK_DIR}/DLSS/lib/Windows_x86
     target_include_directories(ac6recomp PRIVATE "${AC6_UPSCALER_SDK_DIR}/DLSS/include")
     target_link_libraries(ac6recomp PRIVATE "${AC6_UPSCALER_SDK_DIR}/DLSS/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
     target_compile_definitions(ac6recomp PRIVATE AC6_VK_DLSS=1)
+endif()
+if(MINGW)
+    # Runtime de MSVC que pide nvsdk_ngx_d.lib y GUID de DXC (src/mingw/ac6_mingw_runtime.cpp). La biblioteca
+    # de DLSS además nombra msvcprt y OLDNAMES: se le dan vacías (lo que usa de ellas está en ese archivo).
+    target_sources(ac6recomp PRIVATE src/mingw/ac6_mingw_runtime.cpp)
+    target_include_directories(ac6recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/thirdparty/dxc/include")
+    set(_ac6_stub "${CMAKE_CURRENT_BINARY_DIR}/mingw-stub")
+    foreach(_n msvcprt OLDNAMES)
+        if(NOT EXISTS "${_ac6_stub}/lib${_n}.a")
+            file(MAKE_DIRECTORY "${_ac6_stub}")
+            execute_process(COMMAND "${CMAKE_AR}" rc "${_ac6_stub}/lib${_n}.a")
+        endif()
+    endforeach()
+    target_link_directories(ac6recomp PRIVATE "${_ac6_stub}")
+    target_link_libraries(ac6recomp PRIVATE ksuser)
+    # -static: libc++ y libunwind dentro del exe (sin DLL extra junto a Garuda.exe); el CRT sigue siendo el UCRT de Windows.
+    target_link_options(ac6recomp PRIVATE -municode -static)
 endif()
 if(AC6_UPSCALER_SDK_DIR AND EXISTS "${AC6_UPSCALER_SDK_DIR}/XeSS/inc/xess/xess_vk.h")
     target_include_directories(ac6recomp PRIVATE "${AC6_UPSCALER_SDK_DIR}/XeSS/inc")

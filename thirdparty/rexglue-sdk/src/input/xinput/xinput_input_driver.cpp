@@ -57,14 +57,14 @@ X_STATUS XinputInputDriver::Setup() {
   auto const XInputGetStateEx = (LPCSTR)100;
 
   // Required.
-  auto xigc = GetProcAddress(module, "XInputGetCapabilities");
-  auto xigs = GetProcAddress(module, "XInputGetState");
-  auto xigsEx = GetProcAddress(module, XInputGetStateEx);
-  auto xigk = GetProcAddress(module, "XInputGetKeystroke");
-  auto xiss = GetProcAddress(module, "XInputSetState");
+  auto xigc = (void*)GetProcAddress(module, "XInputGetCapabilities");
+  auto xigs = (void*)GetProcAddress(module, "XInputGetState");
+  auto xigsEx = (void*)GetProcAddress(module, XInputGetStateEx);
+  auto xigk = (void*)GetProcAddress(module, "XInputGetKeystroke");
+  auto xiss = (void*)GetProcAddress(module, "XInputSetState");
 
   // Not required.
-  auto xie = GetProcAddress(module, "XInputEnable");
+  auto xie = (void*)GetProcAddress(module, "XInputEnable");
 
   // Only fail when we don't have the bare essentials;
   if (!xigc || !xigs || !xigk || !xiss) {

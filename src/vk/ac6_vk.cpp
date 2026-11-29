@@ -1860,8 +1860,23 @@ void ParallelBands(uint32_t count, uint32_t band, uint64_t bytes, F&& fn) {
   }
   std::vector<uint32_t> starts;
   for (uint32_t i = 0; i < count; i += band) starts.push_back(i);
+#if defined(_LIBCPP_VERSION)
+  // libc++ (llvm-mingw) no tiene std::execution::par: mismos tramos repartidos entre hilos.
+  const uint32_t workers = std::max(1u, std::min<uint32_t>(uint32_t(starts.size()),
+                                                           std::thread::hardware_concurrency()));
+  std::atomic<size_t> next{0};
+  auto work = [&] {
+    for (size_t k; (k = next.fetch_add(1)) < starts.size();)
+      fn(starts[k], std::min(starts[k] + band, count));
+  };
+  std::vector<std::thread> threads;
+  for (uint32_t w = 1; w < workers; ++w) threads.emplace_back(work);
+  work();
+  for (auto& t : threads) t.join();
+#else
   std::for_each(std::execution::par, starts.begin(), starts.end(),
                 [&](uint32_t i) { fn(i, std::min(i + band, count)); });
+#endif
 }
 // Tamaños de una textura del juego y de sus niveles.
 struct TextureShape {

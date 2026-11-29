@@ -35,6 +35,9 @@
 #include <rex/ppc.h>
 
 #include "ac6_fullres_effects.h"
+#if defined(__MINGW32__)
+#include "ac6_safe_access_mingw.h"
+#endif
 
 REXCVAR_DEFINE_BOOL(ac6_fullres_effects, false, "AC6/Enhancements",
                     "Draw the clouds, smoke and explosions at the scene resolution "
@@ -287,6 +290,13 @@ namespace {
 std::atomic<uint32_t> g_downscaler_resolve_pending{0};
 std::atomic<uint32_t> g_mask_base{0};
 
+#if defined(__MINGW32__)
+bool SafeCopyU32Array(const uint32_t* host, uint32_t* out, uint32_t count) noexcept {
+    for (uint32_t i = 0; i < count; ++i)
+        if (!ac6::safe::ReadU32(host + i, out + i)) return false;
+    return true;
+}
+#else
 bool SafeCopyU32Array(const uint32_t* host, uint32_t* out, uint32_t count) noexcept {
     __try {
         for (uint32_t i = 0; i < count; ++i) {
@@ -297,6 +307,7 @@ bool SafeCopyU32Array(const uint32_t* host, uint32_t* out, uint32_t count) noexc
         return false;
     }
 }
+#endif
 }  // namespace
 
 bool FxFixDownscalerDraw(uint64_t ps_ucode_hash, uint32_t* surface_info,

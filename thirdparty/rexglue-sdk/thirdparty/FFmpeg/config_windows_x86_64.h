@@ -269,7 +269,11 @@
 #define HAVE_TRUNC 1
 #define HAVE_TRUNCF 1
 #define HAVE_DOS_PATHS 1
+#ifdef __MINGW32__
+#define HAVE_LIBC_MSVCRT 0  /* llvm-mingw: CRT de mingw-w64 (UCRT), sin crtversion.h */
+#else
 #define HAVE_LIBC_MSVCRT 1
+#endif
 #define HAVE_MMAL_PARAMETER_VIDEO_MAX_NUM_CALLBACKS 0
 #define HAVE_SECTION_DATA_REL_RO 0
 #define HAVE_THREADS 1

@@ -49,6 +49,9 @@
 
 #include "../render_hooks.h"
 #include "ac6_widescreen.h"
+#if defined(__MINGW32__)
+#include "ac6_safe_access_mingw.h"
+#endif
 
 REXCVAR_DEFINE_DOUBLE(ac6_widescreen_test_aspect, 0.0, "AC6/Enhancements",
                       "Pruebas: proporción forzada de la panorámica (0 = la de la ventana)");
@@ -209,6 +212,10 @@ uint32_t HostBitsOf(float value) {
 // GPU-write-watched physical page is still recovered transparently (like any
 // guest write); only genuinely unrecoverable access violations land here and
 // are reported as failure instead of crashing the process.
+#if defined(__MINGW32__)
+bool SafeReadU32(const uint32_t* p, uint32_t* out) noexcept { return ac6::safe::ReadU32(p, out); }
+bool SafeWriteU32(uint32_t* p, uint32_t value) noexcept { return ac6::safe::WriteU32(p, value); }
+#else
 bool SafeReadU32(const uint32_t* p, uint32_t* out) noexcept {
   __try {
     *out = *p;
@@ -226,6 +233,7 @@ bool SafeWriteU32(uint32_t* p, uint32_t value) noexcept {
     return false;
   }
 }
+#endif
 
 // Big-endian guest dword read through the translated view, SEH-safe.
 bool SafeReadGuestU32(rex::memory::Memory* memory, uint32_t guest_ea, uint32_t* out) {
@@ -264,6 +272,26 @@ size_t WideScanRegionRaw(const uint32_t* words, size_t count, uint32_t aspect_pa
                          uint32_t prev_pattern, uint32_t* out_indices,
                          size_t max_out) noexcept {
   size_t n = 0;
+#if defined(__MINGW32__)
+  // Sin __try: cada palabra se lee protegida (el bucle sigue la misma lógica que la versión de MSVC).
+  for (size_t i = 1; i + 2 < count; ++i) {
+    uint32_t cur, a, b, c;
+    if (!ac6::safe::ReadU32(words + i, &cur)) return n;
+    if (cur != aspect_pattern && (!prev_pattern || cur != prev_pattern)) continue;
+    if (!ac6::safe::ReadU32(words + i - 1, &a) || !ac6::safe::ReadU32(words + i + 1, &b) ||
+        !ac6::safe::ReadU32(words + i + 2, &c))
+      return n;
+    float fov, near_plane, far_plane;
+    a = _byteswap_ulong(a); b = _byteswap_ulong(b); c = _byteswap_ulong(c);
+    std::memcpy(&fov, &a, 4); std::memcpy(&near_plane, &b, 4); std::memcpy(&far_plane, &c, 4);
+    if (fov > 0.05f && fov < 2.0f && near_plane > 0.005f && near_plane < 10.0f && far_plane > 1000.0f &&
+        far_plane < 200000.0f) {
+      if (n < max_out) out_indices[n] = uint32_t(i);
+      ++n;
+    }
+  }
+  return n;
+#else
   __try {
     for (size_t i = 1; i + 2 < count; ++i) {
       if (words[i] != aspect_pattern && (!prev_pattern || words[i] != prev_pattern)) {
@@ -288,6 +316,7 @@ size_t WideScanRegionRaw(const uint32_t* words, size_t count, uint32_t aspect_pa
   } __except (EXCEPTION_EXECUTE_HANDLER) {
   }
   return n;
+#endif
 }
 
 // The previously applied target's big-endian pattern (0 = none) - lets the
