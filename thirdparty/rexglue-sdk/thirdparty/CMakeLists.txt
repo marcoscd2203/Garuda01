@@ -271,7 +271,8 @@ add_subdirectory(sdl3)
 #=============================================================================
 # DXC API headers (vendored from DirectXShaderCompiler, runtime-loaded)
 #=============================================================================
-if(REXGLUE_USE_D3D12)
+# AC6Recomp: dxcapi.h (DXC traduce los shaders del juego a SPIR-V).
+if(WIN32)
     add_library(dxc-headers INTERFACE)
     target_include_directories(dxc-headers INTERFACE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/dxc/include>

@@ -1,11 +1,18 @@
 # Garuda01 (AC6Recomp con motor Vulkan)
 
-> Rama `vulkan-propio`: renderer Vulkan propio, launcher `AC6 Vulkan.exe` y setup sin datos del juego.
+> Rama `vulkan-propio`: renderer Vulkan propio, launcher `Garuda01.exe` y setup sin datos del juego.
 > Créditos completos en [CREDITOS.md](CREDITOS.md). Basado en [AC6Recomp](https://github.com/sal063/AC6_recomp)
 > y el [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk).
 
 > [!CAUTION]
 > This project is still work in progress. It can boot and run in-game, but bugs, crashes, and missing functionality should be expected.
+
+**Garuda01** es un port nativo para PC de **Ace Combat 6: Fires of Liberation** (Xbox 360), hecho sobre el
+[ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). El código PowerPC del juego se recompila de forma estática a
+x86-64, así que no es un emulador: el juego corre como un programa de Windows y se dibuja con su propio motor Vulkan.
+Añade resolución interna mayor, pantalla panorámica, texturas HD generadas desde tu disco, reescalado con FSR 3.1,
+DLSS, XeSS o NIS, generación de cuadros, 60 FPS, controles de teclado y ratón, traducción al español neutro y un
+launcher para configurarlo todo. No incluye nada del juego: necesitas tu propia ISO.
 
 A native PC port of **Ace Combat 6: Fires of Liberation** built on top of the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). The Xbox 360 PowerPC game code is statically recompiled to x86-64, and the game is drawn by its own Vulkan engine (no D3D12).
 
@@ -36,8 +43,8 @@ el compilador libre y todas las herramientas vienen en la descarga.
 
 En [Releases](https://github.com/marcoscd2203/Garuda01/releases/latest) hay dos opciones con lo mismo dentro:
 
-- **`Garuda-Vulkan-Setup-<fecha>-sin-datos.exe`**: instalador (recomendado).
-- **`Garuda-Vulkan-<fecha>-portable-sin-datos.zip`**: versión portátil, sin instalar.
+- **`Garuda01-Setup-<fecha>-sin-datos.exe`**: instalador (recomendado).
+- **`Garuda01-<fecha>-portable-sin-datos.zip`**: versión portátil, sin instalar.
 
 Los dos se pueden copiar a un pendrive o a un disco externo e instalar en una PC sin conexión.
 
@@ -53,7 +60,7 @@ Los dos se pueden copiar a un pendrive o a un disco externo e instalar en una PC
 3. **ISO.** El instalador busca la ISO en Descargas, el Escritorio, Documentos y la raíz de cada disco. Si no la
    encuentra, pulsa **«Elegir…»**. Comprueba que sea una ISO de Ace Combat 6. **La ISO no se copia ni se
    modifica**: el juego la lee desde donde está, así que no la borres ni la muevas.
-4. **Carpeta.** Por defecto `<disco con más espacio>:\Juegos\Ace Combat 6 Vulkan`. Usa una **ruta corta**, en una
+4. **Carpeta.** Por defecto `<disco con más espacio>:\Juegos\Garuda01`. Usa una **ruta corta**, en una
    carpeta vacía (por ejemplo `D:\Juegos\AC6`). Si eliges una carpeta donde ya está instalado, se actualiza el
    launcher y se conservan el juego y la configuración.
 5. **Opciones.** Puedes crear un acceso directo en el escritorio y otro en el menú Inicio (con el icono HD), y abrir
@@ -64,8 +71,8 @@ Los dos se pueden copiar a un pendrive o a un disco externo e instalar en una PC
 ### 3b. Con el zip (portátil)
 
 1. **Descomprime** el zip donde quieras, en una ruta corta (por ejemplo `D:\Garuda01`). Queda una carpeta
-   `Garuda01` con `AC6 Vulkan.exe`, `herramientas-compilador` y `LEEME.txt`.
-2. **Abre `AC6 Vulkan.exe`.** La primera vez busca tu ISO y, si no la encuentra, te pide elegirla.
+   `Garuda01` con `Garuda01.exe`, `herramientas-compilador` y `LEEME.txt`.
+2. **Abre `Garuda01.exe`.** La primera vez busca tu ISO y, si no la encuentra, te pide elegirla.
 3. **Idioma.** Al principio es el de Windows. En la versión zip, en español se usa el texto en español de España
    que trae la ISO. Se cambia en el launcher (**Juego > Idioma del juego**) o en el menú **F4**.
 
@@ -138,8 +145,8 @@ the free compiler and every tool come in the download.
 
 [Releases](https://github.com/marcoscd2203/Garuda01/releases/latest) has two options with the same contents:
 
-- **`Garuda-Vulkan-Setup-<date>-sin-datos.exe`**: installer (recommended).
-- **`Garuda-Vulkan-<date>-portable-sin-datos.zip`**: portable version, no installation.
+- **`Garuda01-Setup-<date>-sin-datos.exe`**: installer (recommended).
+- **`Garuda01-<date>-portable-sin-datos.zip`**: portable version, no installation.
 
 Both can be copied to a USB stick or external drive and installed on an offline PC.
 
@@ -154,7 +161,7 @@ Both can be copied to a USB stick or external drive and installed on an offline 
 3. **ISO.** The installer searches Downloads, the Desktop, Documents and each drive's root. If it doesn't find it,
    click **"Choose…"**. It checks that the file is an Ace Combat 6 ISO. **The ISO is never copied or modified**: the
    game reads it where it is, so don't delete or move it.
-4. **Folder.** Default: `<drive with most space>:\Games\Ace Combat 6 Vulkan`. Use a **short path** to an empty
+4. **Folder.** Default: `<drive with most space>:\Games\Garuda01`. Use a **short path** to an empty
    folder (e.g. `D:\Games\AC6`). If you pick a folder where it's already installed, the launcher is updated and the
    game and settings are kept.
 5. **Options.** You can add a desktop shortcut and a Start menu shortcut (with the HD icon), and open the launcher
@@ -163,9 +170,9 @@ Both can be copied to a USB stick or external drive and installed on an offline 
 
 ### 3b. Using the zip (portable)
 
-1. **Unzip** it anywhere, on a short path (e.g. `D:\Garuda01`). You get a `Garuda01` folder with `AC6 Vulkan.exe`,
+1. **Unzip** it anywhere, on a short path (e.g. `D:\Garuda01`). You get a `Garuda01` folder with `Garuda01.exe`,
    `herramientas-compilador` and `LEEME.txt`.
-2. **Run `AC6 Vulkan.exe`.** The first time it looks for your ISO and asks you to pick it if it can't find it.
+2. **Run `Garuda01.exe`.** The first time it looks for your ISO and asks you to pick it if it can't find it.
 3. **Language.** At first it follows Windows. Change it in the launcher (**Game > Game language**) or in the
    **F4** menu.
 

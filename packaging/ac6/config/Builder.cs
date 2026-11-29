@@ -1,4 +1,4 @@
-﻿// Compilador por PC de AC6Recomp (basado en el de AC5Recomp / Blaze).
+﻿﻿// Compilador por PC de AC6Recomp (basado en el de AC5Recomp / Blaze).
 //
 // "Compilar para esta PC" (pestaña Compilación de Configurar AC6) compila Garuda.exe para el
 // procesador de este equipo (-march=native) desde el código del port, en una carpeta de
@@ -36,11 +36,7 @@ static class Builder
     // Subir cuando cambie la receta: cada PC recompila una vez.
     public const int RecipeVersion = 3;
     public const string BuildDirName = "garuda-pc";
-#if AC6_VULKAN
     const string FlagsMsvc = "-march=native -mtune=native -w -gline-tables-only -gcodeview";
-#else
-    const string FlagsMsvc = "-march=native -mtune=native -w";
-#endif
     public static string Flags { get { return UseMingw ? "-march=native -mtune=native -w" : FlagsMsvc; } }
 
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
@@ -71,23 +67,16 @@ static class Builder
     {
         Root = root.TrimEnd('\\');
         Src = null;
-#if AC6_VULKAN
         if (Payload.Id != null)
         {
             Src = Path.Combine(Payload.Dir(Root), "Source");
             return;
         }
-#endif
         foreach (string cand in new[] {
                      Path.Combine(Root, "source"),
-#if AC6_VULKAN
                      Path.Combine(Path.GetDirectoryName(Root) ?? Root, "Source"),                      // AC6Recomp-vulkan\juego
                      Path.Combine(Path.GetDirectoryName(Root) ?? Root, "AC6Recomp-vulkan", "Source") })
             if (Directory.Exists(Path.Combine(cand, "src", "vk")) && File.Exists(Path.Combine(cand, "CMakeLists.txt"))
-#else
-                     Path.Combine(Path.GetDirectoryName(Root) ?? Root, "AC6Recomp-desarrollo", "Source") })
-            if (File.Exists(Path.Combine(cand, "CMakeLists.txt"))
-#endif
                 && File.Exists(Path.Combine(cand, "ac6recomp_config.toml")))
             {
                 Src = cand;
@@ -196,7 +185,7 @@ static class Builder
             return m != null && File.Exists(Path.Combine(m, @"msvc\include\vector")) && File.Exists(Path.Combine(m, @"msvc\lib\x64\msvcrt.lib")) &&
                    File.Exists(Path.Combine(m, @"sdk\include\ucrt\stdio.h")) && File.Exists(Path.Combine(m, @"sdk\lib\um\x64\kernel32.lib")) &&
                    File.Exists(Path.Combine(m, @"sdk\lib\ucrt\x64\ucrt.lib")) && File.Exists(Path.Combine(m, @"sdk\include\shared\winapifamily.h")) &&
-                   File.Exists(Path.Combine(m, @"sdk\include\um\d3d12.h"));
+                   File.Exists(Path.Combine(m, @"sdk\include\um\windows.h"));
         }
     }
     public const string MsDownload = "descarga de Microsoft";
@@ -248,9 +237,7 @@ static class Builder
         list.Add(new Tool { Name = L.T("CMake (incluido)"), Path = Path.Combine(k, @"cmake\bin\cmake.exe") });
         list.Add(new Tool { Name = L.T("Ninja (incluido)"), Path = FirstExisting(Path.Combine(k, @"ninja\ninja.exe")) });
         list.Add(new Tool { Name = "Python 3 (incluido)", Path = FirstExisting(Path.Combine(k, @"python\python.exe")) });
-#if AC6_VULKAN
         list.Add(new Tool { Name = L.T("Traductor de shaders (dxcompiler, incluido)"), WingetId = "KhronosGroup.VulkanSDK", Path = DxcPath() });
-#endif
         return list;
     }
 
@@ -391,9 +378,7 @@ static class Builder
                                      Path.Combine("generated", "sources.cmake") })
             if (File.Exists(Path.Combine(Src, f))) files.Add(Path.Combine(Src, f));
         foreach (string d in new[] { "src", Path.Combine("thirdparty", "rexglue-sdk", "src"),
-#if AC6_VULKAN
                                      Path.Combine("thirdparty", "plume"), Path.Combine("thirdparty", "xenosrecomp"),
-#endif
                                      Path.Combine("thirdparty", "rexglue-sdk", "include") })
         {
             string full = Path.Combine(Src, d);
@@ -499,9 +484,7 @@ static class Builder
     public static string RebuildReason()
     {
         if (!SourceAvailable) return null;
-#if AC6_VULKAN
         if (SpanishMissing()) return L.T("Elegiste «Español (neutro)» y falta su traducción: compila para crearla.");
-#endif
         var old = ReadStamp();
         if (old.Count == 0) return L.T("Garuda.exe es la versión genérica: compilarlo para este procesador puede darle algo más de rendimiento.");
         var now = Fingerprint();
@@ -839,7 +822,6 @@ class BuildJob
             Log(L.T("Código: ") + Builder.Src);
             foreach (var kv in Builder.Fingerprint()) Log("  " + kv.Key + ": " + kv.Value);
 
-#if AC6_VULKAN
             if (Payload.Id != null)
             {
                 Report(0.001, L.T("Extrayendo el código incluido"));
@@ -849,7 +831,6 @@ class BuildJob
                 string md = Path.Combine(Path.GetDirectoryName(Builder.Src), "traduccion", "es-419");
                 if (File.Exists(m)) { Directory.CreateDirectory(md); CopyIfNew(m, Path.Combine(md, "ac6_es419.fuentes")); }
             }
-#endif
             if (OnlyContent)
             {
                 // Primera vez con Garuda.exe ya instalado: solo el contenido desde la ISO (sin compilar ni bajar nada).
@@ -894,13 +875,11 @@ class BuildJob
                          " -DCMAKE_C_COMPILER=" + Q(Fwd(clang)) + " -DCMAKE_CXX_COMPILER=" + Q(Fwd(clangxx)) +
                          " \"-DCMAKE_C_FLAGS=" + Builder.Flags + Builder.KitFlags() + "\" \"-DCMAKE_CXX_FLAGS=" + Builder.Flags + Builder.KitFlags() + "\"" +
                          " -DPYTHON_EXECUTABLE=" + Q(Fwd(tools[4].Path)) + " -DREXSDK_DIR=" + Q(Fwd(sdk)) + Builder.KitCMakeArgs()
-#if AC6_VULKAN
                          + " -DREXGLUE_USE_VULKAN=ON"
                          // Solo tablas de líneas en el pdb (sirven para los informes de fallo). Sin caché de ThinLTO:
                          // la carpeta de compilación se borra al terminar (no la aprovecharía) y su ruta en las
                          // opciones del enlazador se partía si la carpeta del juego tiene espacios.
                          + " -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT="
-#endif
                          ;
 
             // Contenido del juego que el repositorio no lleva (xex, datos del disco, texturas HD,
@@ -954,11 +933,9 @@ class BuildJob
             // Sin pdb: no hace falta para jugar (150 MB).
             try { File.Delete(Path.Combine(Builder.Root, "Garuda.pdb")); } catch { }
             InstallContent();
-#if AC6_VULKAN
             InstallVulkan(Path.GetDirectoryName(built));
             TidyPayload();
             Builder.WriteContentStamp();
-#endif
             Builder.WriteStamp();
             Log("Instalado: " + Builder.GameExe);
             Report(0.98, L.T("Precargando shaders y pipelines"));
@@ -1020,15 +997,11 @@ class BuildJob
             Must(Exec(python, "-m pip install --user numpy pillow xxhash", null), L.T("La instalación de los módulos de Python"));
         string args = "-u -X utf8 " + Q(gen) + (string.IsNullOrEmpty(iso) ? "" : " --iso " + Q(iso)) +
                       " --instalado " + Q(Builder.Root)
-#if AC6_VULKAN
-                      // sin shaders ni pipelines de D3D12; la traducción, solo con «Español (neutro)»
+                      // sin el pack de shaders; la traducción, solo con «Español (neutro)»
                       + (Builder.WantsSpanish() ? " --solo disco traduccion texturas remaster" : " --solo disco texturas remaster")
-#endif
                       ;
-#if AC6_VULKAN
         Log(Builder.WantsSpanish() ? L.T("Idioma: español neutro, se prepara la traducción.")
                                    : L.T("Idioma distinto de «Español (neutro)»: no se crea la traducción."));
-#endif
         string[] pasos = { "Disco", "Traducción", "Texturas", "Remasterización", "Pack" };
         string fase = "";
         double en = contentBase;
@@ -1111,25 +1084,12 @@ class BuildJob
             Directory.CreateDirectory(d);
             CopyIfNew(pak, Path.Combine(d, "ac6_es419.pak"));
         }
-#if AC6_VULKAN
         string fuentes = Path.Combine(dev, "traduccion", "es-419", "ac6_es419.fuentes");
         if (File.Exists(fuentes) && Directory.Exists(Path.Combine(Builder.Root, "traduccion", "es-419")))
             CopyIfNew(fuentes, Path.Combine(Builder.Root, "traduccion", "es-419", "ac6_es419.fuentes"));
         Log(L.T("Contenido instalado (texturas HD y traducción)."));
-#else
-        string pack = Path.Combine(dev, "pack-pipelines");
-        string[] seed = { "4E4D07D1.xsh", "4E4D07D1.rtv.d3d12.xpso" };
-        if (seed.All(n => File.Exists(Path.Combine(pack, n))))
-        {
-            string d = Path.Combine(Builder.Root, "cache-seed");
-            Directory.CreateDirectory(d);
-            foreach (string n in seed) CopyIfNew(Path.Combine(pack, n), Path.Combine(d, n));
-        }
-        Log(L.T("Contenido instalado (texturas HD, traducción y pack de shaders)."));
-#endif
     }
 
-#if AC6_VULKAN
     // Lo que el motor Vulkan necesita junto al exe: traductor DXC, FSR y la semilla de pipelines.
     void InstallVulkan(string buildDir)
     {
@@ -1137,8 +1097,12 @@ class BuildJob
         if (dxc == null) throw new Exception(L.T("No se encontró dxcompiler.dll (Vulkan SDK)."));
         if (!string.Equals(dxc, dst, StringComparison.OrdinalIgnoreCase)) CopyIfNew(dxc, dst);
         // Las DLL que la compilación deja junto al exe: FSR 3.1 y su generación de cuadros (Vulkan), DLSS y XeSS.
+        // Las del motor D3D12 (quitado el 29/11/2026) ya no se usan: se borran las que dejó una versión anterior.
         foreach (string f in Directory.GetFiles(buildDir, "*.dll"))
-            CopyIfNew(f, Path.Combine(Builder.Root, Path.GetFileName(f)));
+            if (!Path.GetFileName(f).EndsWith("_dx12.dll", StringComparison.OrdinalIgnoreCase))
+                CopyIfNew(f, Path.Combine(Builder.Root, Path.GetFileName(f)));
+        foreach (string f in Directory.GetFiles(Builder.Root, "amd_fidelityfx*_dx12.dll"))
+            try { File.Delete(f); } catch { }
         string sdk = Path.Combine(Path.GetDirectoryName(Builder.Src), "sdk"), lic = Path.Combine(Builder.Root, "licencias");
         foreach (string n in new[] { "DLSS", "XeSS" })
         {
@@ -1172,7 +1136,6 @@ class BuildJob
         }
         else Log(L.T("Motor Vulkan instalado (DXC, FSR y semilla de pipelines)."));
     }
-#endif
 
     // Arranca el juego recién instalado en modo precarga (oculto y sin sonido): crea todos los
     // shaders y pipelines de la semilla y la caché, y así el controlador de la GPU los deja en su
@@ -1182,20 +1145,16 @@ class BuildJob
         string args = "--ac6_precache_only=true --hidden=true --audio_mute=true";
         int plazo = 180000;
         bool conPackLog = false;
-#if AC6_VULKAN
         // Con el pack de shaders traducidos no hace falta llevar el juego a la pantalla de título: el
         // exe crea todos los pipelines del pack (caché del controlador) y se cierra en unos segundos.
         bool conPack = File.Exists(Path.Combine(Builder.Root, "cache-seed", "vk-shaders.pak"));
         if (conPack) args = "--ac6_vk_pipelines_only=true --hidden=true --audio_mute=true";
         conPackLog = conPack;
-#endif
-#if AC6_VULKAN
         // El juego llega a la pantalla de título: con una carpeta de partidas temporal y vacía.
         string partidas = Path.Combine(Path.GetTempPath(), "ac6-precarga-" + Process.GetCurrentProcess().Id);
         Directory.CreateDirectory(partidas);
-        args += " --ac6_vk_renderer=todo --ac6_graphics_backend=d3d12 --user_data_root=" + Q(Fwd(partidas));
+        args += " --ac6_vk_renderer=todo --ac6_graphics_backend=vulkan --user_data_root=" + Q(Fwd(partidas));
         plazo = conPack ? 600000 : 1500000;   // sin pack, la primera vez traduce todos los shaders
-#endif
         Log("> " + Builder.GameExe + " " + args);
         try
         {
@@ -1214,9 +1173,7 @@ class BuildJob
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception e) { Log(L.T("Aviso: no se pudo precargar: ") + e.Message); }
-#if AC6_VULKAN
         finally { try { Directory.Delete(partidas, true); } catch { } }
-#endif
     }
 
     void Report(double f, string phase) { if (Progress != null) Progress(f, phase); }

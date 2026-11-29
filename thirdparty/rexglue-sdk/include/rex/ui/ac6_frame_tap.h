@@ -20,7 +20,7 @@ inline std::atomic<bool> enabled{false};
 
 // Siguiente cuadro, ya terminado por la GPU. Devuelve false si no llega ninguno a tiempo.
 bool Next(Frame& out, uint32_t timeout_ms);
-// E5: productor sin D3D12 (composición Vulkan): el cuadro ya está en memoria de la CPU y se copia. time_us: cuando
+// Productor (composición Vulkan): el cuadro ya está en memoria de la CPU y se copia. time_us: cuando
 // se pintó. Sin hueco libre, se descarta.
 void Push(const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t pitch, bool rgba8, int64_t time_us);
 // Lectura en 10 bits (R en los bits bajos) de un píxel de una fila, sea cual sea el formato del cuadro.

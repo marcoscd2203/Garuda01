@@ -1,5 +1,5 @@
 #pragma once
-// AC6 Vulkan: texturas remasterizadas (mismo paquete y claves que el motor D3D12).
+// AC6 Vulkan: texturas remasterizadas.
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,11 +21,11 @@ struct Image {
 };
 
 bool Active();
-// Imagen para el contenido (huella de la base y de los mips, como en el motor D3D12), o vacío.
+// Imagen para el contenido (huella de la base y de los mips), o vacío.
 std::shared_ptr<const Image> Find(uint64_t content_hash, uint32_t width, uint32_t height, uint32_t mips,
                                   uint32_t guest_format);
 
-// Mods de texturas (ac6_texture_swaps_*): mismas claves, carpetas y archivos DDS que el motor D3D12.
+// Mods de texturas (ac6_texture_swaps_*): claves, carpetas y archivos DDS de siempre.
 // Aquí el reemplazo puede ser además un múltiplo entero del tamaño original.
 bool ReplaceActive();
 bool DumpActive();

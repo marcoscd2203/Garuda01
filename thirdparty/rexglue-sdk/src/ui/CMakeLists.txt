@@ -41,20 +41,6 @@ set(REXUI_VULKAN_SOURCES
     vulkan/vulkan_util.cpp
 )
 
-# D3D12 UI backend
-if(REXGLUE_USE_D3D12)
-    set(REXUI_D3D12_SOURCES
-        d3d12/d3d12_cpu_descriptor_pool.cpp
-        d3d12/d3d12_descriptor_heap_pool.cpp
-        d3d12/d3d12_immediate_drawer.cpp
-        d3d12/d3d12_presenter.cpp
-        d3d12/d3d12_provider.cpp
-        d3d12/d3d12_submission_tracker.cpp
-        d3d12/d3d12_upload_buffer_pool.cpp
-        d3d12/d3d12_util.cpp
-    )
-endif()
-
 # Platform-specific sources
 if(WIN32)
     set(REXUI_PLATFORM_SOURCES
@@ -79,10 +65,6 @@ set(REXUI_SOURCES
 
 if(REXGLUE_USE_VULKAN)
     list(APPEND REXUI_SOURCES ${REXUI_VULKAN_SOURCES})
-endif()
-
-if(REXGLUE_USE_D3D12)
-    list(APPEND REXUI_SOURCES ${REXUI_D3D12_SOURCES})
 endif()
 
 add_library(rexui STATIC ${REXUI_SOURCES})
@@ -113,10 +95,6 @@ endif()
 set(REXUI_HAS_FIDELITYFX_RUNTIME OFF)
 if(TARGET amd_fidelityfx_vk)
     target_link_libraries(rexui PRIVATE amd_fidelityfx_vk)
-    set(REXUI_HAS_FIDELITYFX_RUNTIME ON)
-endif()
-if(TARGET amd_fidelityfx_dx12)
-    target_link_libraries(rexui PRIVATE amd_fidelityfx_dx12)
     set(REXUI_HAS_FIDELITYFX_RUNTIME ON)
 endif()
 if(REXUI_HAS_FIDELITYFX_RUNTIME)
@@ -152,12 +130,5 @@ else()
     )
 endif()
 
-# D3D12 backend dependencies
-if(REXGLUE_USE_D3D12)
-    target_link_libraries(rexui PUBLIC
-        dxgi
-        dxc-headers
-    )
-endif()
 
 

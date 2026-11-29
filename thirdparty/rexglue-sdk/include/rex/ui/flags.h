@@ -31,12 +31,7 @@ REXCVAR_DECLARE(int32_t, window_height);
 REXCVAR_DECLARE(bool, fullscreen);
 REXCVAR_DECLARE(int32_t, monitor);
 
-// D3D12
-REXCVAR_DECLARE(bool, d3d12_debug);
-REXCVAR_DECLARE(bool, d3d12_break_on_error);
-REXCVAR_DECLARE(bool, d3d12_break_on_warning);
-REXCVAR_DECLARE(int32_t, d3d12_adapter);
-REXCVAR_DECLARE(int32_t, d3d12_queue_priority);
+// Presentación (ac6_vk_presenter.cpp)
 REXCVAR_DECLARE(bool, d3d12_allow_variable_refresh_rate_and_tearing);
 
 // Vulkan

@@ -1,16 +1,12 @@
 #pragma once
-// AC6Recomp, E1: composición de la imagen final en el renderer Vulkan propio (plume), sin trabajo de GPU en
-// D3D12. El presentador D3D12 calcula como siempre el flujo de efectos (bilineal, CAS, FSR 1), sus constantes y
-// el recuadro, y graba la interfaz (ImGui) en una lista; la aplicación (src/vk/ac6_vk_compose.cpp) lo pinta en
-// el búfer trasero compartido y señala una barrera D3D12 compartida. La cola D3D12 solo espera a esa barrera
-// antes de entregar el búfer a Ac6VkSwapchain. Código propio.
+// AC6Recomp, E1: composición de la imagen final en el renderer Vulkan propio (plume). El presentador calcula el
+// flujo de efectos (bilineal, CAS, FSR 1), sus constantes y el recuadro, y graba la interfaz (ImGui) en una lista;
+// la aplicación (src/vk/ac6_vk_compose.cpp) lo pinta en el búfer de Ac6VkSwapchain y señala una barrera de línea
+// de tiempo, que espera el swapchain antes de presentar. Código propio.
 
 #include <cstdint>
 #include <memory>
 #include <vector>
-
-struct ID3D12Resource;
-struct ID3D12Fence;
 
 namespace rex::ui {
 class ImmediateDrawer;
@@ -61,10 +57,9 @@ struct UiDraw {
 };
 
 struct Frame {
-  ID3D12Resource* back_buffer = nullptr;  // B8G8R8A8, compartido
-  uint64_t vk_back_buffer = 0;             // E5 (sin D3D12): VkImage B8G8R8A8 del dispositivo de plume
+  uint64_t vk_back_buffer = 0;  // VkImage B8G8R8A8 del dispositivo de plume (búfer de Ac6VkSwapchain)
   uint32_t width = 0, height = 0;
-  uint64_t token = 0;  // cuadro del renderer (present::Acquire); 0 = sin imagen del juego (E5: negro + interfaz)
+  uint64_t token = 0;  // cuadro del renderer (present::AcquireNative); 0 = sin imagen del juego (negro + interfaz)
   uint32_t effect_count = 0;
   Effect effects[kMaxEffects];
   uint32_t clear_count = 0;
@@ -73,7 +68,7 @@ struct Frame {
   std::vector<UiDraw> draws;
 };
 
-// E2: reescalado en Vulkan. Lo calcula el CP en cada intercambio (ac6_fsr.cpp, la misma lógica que en D3D12) y la
+// E2: reescalado en Vulkan. Lo calcula el CP en cada intercambio (ac6_upscale_plan.cpp) y la
 // composición lo aplica al cuadro `token`: vectores de movimiento, reescalador e interfaz + gamma encima.
 enum TemporalMode : uint32_t { kNone = 0, kFsr3 = 1, kDlss = 2, kXess = 3, kNis = 4 };
 struct TemporalPlan {
@@ -113,11 +108,11 @@ bool Capture(uint64_t token, uint32_t& width, uint32_t& height, std::vector<uint
 // Ver cuántos cuadros se compusieron y por qué falló el último (registro y pruebas).
 uint64_t ComposedFrames();
 void Shutdown();
-// Pinta el cuadro; fence/value: lo que debe esperar la cola D3D12 antes de presentar (E5 sin D3D12: fence nulo). E5: semaphore (VkSemaphore del
-// dispositivo de plume, la misma barrera con su valor `value`): lo que espera el swapchain si va en ese dispositivo.
-bool Paint(const Frame& frame, ID3D12Fence** fence, uint64_t* value, uint64_t* semaphore = nullptr);
+// Pinta el cuadro; semaphore/value: la barrera (VkSemaphore de línea de tiempo del dispositivo de plume) y el valor
+// que espera el swapchain antes de presentar.
+bool Paint(const Frame& frame, uint64_t* value, uint64_t* semaphore = nullptr);
 
-// E5: el swapchain en el dispositivo del juego (sin dispositivo Vulkan aparte). Objetos Vulkan como enteros; la cola
+// El swapchain en el dispositivo del juego. Objetos Vulkan como enteros; la cola
 // es propia (de la familia de gráficos de plume) y se usa con `queue_mutex` tomado.
 struct PresentVulkan {
   uint64_t instance = 0, physical = 0, device = 0, queue = 0;
@@ -132,7 +127,7 @@ void SetBeforeDeviceDestroyed(void (*fn)());
 uint64_t CreateUiTexture(uint32_t width, uint32_t height, const uint8_t* rgba);
 void DestroyUiTexture(uint64_t id);
 
-// Envoltorio del ImmediateDrawer de la aplicación (SDK, d3d12/ac6_dual_immediate_drawer.cpp): cada textura se
+// Envoltorio del ImmediateDrawer de la aplicación (SDK, ac6_dual_immediate_drawer.cpp): cada textura se
 // crea también para plume y, con un contexto de grabación, los draws se guardan en Frame en vez de pintarse.
 std::unique_ptr<rex::ui::ImmediateDrawer> WrapImmediateDrawer(std::unique_ptr<rex::ui::ImmediateDrawer> inner);
 

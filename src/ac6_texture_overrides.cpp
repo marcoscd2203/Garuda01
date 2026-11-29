@@ -524,13 +524,13 @@ std::string HexU64(uint64_t value) {
 }
 
 const char* DimensionTag(uint32_t dimension) {
-  if (dimension == 0 || dimension == uint32_t(D3D12_RESOURCE_DIMENSION_TEXTURE1D)) {
+  if (dimension == 0 || dimension == uint32_t(DdsDimension::kTexture1D)) {
     return "1d";
   }
-  if (dimension == 1 || dimension == uint32_t(D3D12_RESOURCE_DIMENSION_TEXTURE2D)) {
+  if (dimension == 1 || dimension == uint32_t(DdsDimension::kTexture2D)) {
     return "2d";
   }
-  if (dimension == 2 || dimension == uint32_t(D3D12_RESOURCE_DIMENSION_TEXTURE3D)) {
+  if (dimension == 2 || dimension == uint32_t(DdsDimension::kTexture3D)) {
     return "3d";
   }
   if (dimension == 3) {
@@ -650,22 +650,22 @@ bool GetDxgiLayoutInfo(DXGI_FORMAT format, DxgiLayoutInfo& out) {
   }
 }
 
-uint32_t ComputeSubresourceCount(D3D12_RESOURCE_DIMENSION dimension, uint32_t depth_or_array_size,
+uint32_t ComputeSubresourceCount(DdsDimension dimension, uint32_t depth_or_array_size,
                                  uint32_t mip_count) {
-  return dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? mip_count
+  return dimension == DdsDimension::kTexture3D ? mip_count
                                                          : depth_or_array_size * mip_count;
 }
 
-bool MapDdsDimension(uint32_t dds_dimension, D3D12_RESOURCE_DIMENSION& out) {
+bool MapDdsDimension(uint32_t dds_dimension, DdsDimension& out) {
   switch (dds_dimension) {
     case kDdsResourceDimensionTexture1D:
-      out = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
+      out = DdsDimension::kTexture1D;
       return true;
     case kDdsResourceDimensionTexture2D:
-      out = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+      out = DdsDimension::kTexture2D;
       return true;
     case kDdsResourceDimensionTexture3D:
-      out = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+      out = DdsDimension::kTexture3D;
       return true;
     default:
       return false;
@@ -688,13 +688,13 @@ bool MapLegacyDdsFourCc(uint32_t four_cc, DXGI_FORMAT& out) {
   }
 }
 
-uint32_t ToDdsDimension(D3D12_RESOURCE_DIMENSION dimension) {
+uint32_t ToDdsDimension(DdsDimension dimension) {
   switch (dimension) {
-    case D3D12_RESOURCE_DIMENSION_TEXTURE1D:
+    case DdsDimension::kTexture1D:
       return kDdsResourceDimensionTexture1D;
-    case D3D12_RESOURCE_DIMENSION_TEXTURE3D:
+    case DdsDimension::kTexture3D:
       return kDdsResourceDimensionTexture3D;
-    case D3D12_RESOURCE_DIMENSION_TEXTURE2D:
+    case DdsDimension::kTexture2D:
     default:
       return kDdsResourceDimensionTexture2D;
   }
@@ -1079,7 +1079,7 @@ bool LoadDdsFromFile(const std::filesystem::path& path, DdsImageData& out, std::
   }
 
   DXGI_FORMAT dxgi_format = DXGI_FORMAT_UNKNOWN;
-  D3D12_RESOURCE_DIMENSION dimension = D3D12_RESOURCE_DIMENSION_UNKNOWN;
+  DdsDimension dimension = DdsDimension::kUnknown;
   uint32_t depth_or_array_size = 1;
   size_t payload_offset = sizeof(uint32_t) + sizeof(DdsHeader);
 
@@ -1114,7 +1114,7 @@ bool LoadDdsFromFile(const std::filesystem::path& path, DdsImageData& out, std::
       }
       dxgi_format = DXGI_FORMAT(header_dx10.dxgi_format);
       depth_or_array_size =
-          dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? std::max(header.depth, 1u)
+          dimension == DdsDimension::kTexture3D ? std::max(header.depth, 1u)
                                                           : std::max(header_dx10.array_size, 1u);
     } else {
       if (!MapLegacyDdsFourCc(header.pixel_format.four_cc, dxgi_format)) {
@@ -1129,7 +1129,7 @@ bool LoadDdsFromFile(const std::filesystem::path& path, DdsImageData& out, std::
         }
         return false;
       }
-      dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+      dimension = DdsDimension::kTexture2D;
       depth_or_array_size = 1;
     }
   } else {
@@ -1172,12 +1172,12 @@ bool LoadDdsFromFile(const std::filesystem::path& path, DdsImageData& out, std::
   const uint32_t subresource_count = ComputeSubresourceCount(dimension, depth_or_array_size, mip_count);
   for (uint32_t subresource_index = 0; subresource_index < subresource_count; ++subresource_index) {
     const uint32_t mip_index =
-        dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? subresource_index
+        dimension == DdsDimension::kTexture3D ? subresource_index
                                                         : (subresource_index % mip_count);
     DdsSubresource subresource;
     subresource.width = std::max(width >> mip_index, 1u);
     subresource.height = std::max(height >> mip_index, 1u);
-    subresource.depth = dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
+    subresource.depth = dimension == DdsDimension::kTexture3D
                             ? std::max(depth_or_array_size >> mip_index, 1u)
                             : 1u;
     TextureSubresourceLayout tight_layout = {};
@@ -1243,7 +1243,7 @@ bool WriteDdsToFile(const std::filesystem::path& path, const DdsImageData& data,
   header.height = std::max(data.height, 1u);
   header.width = std::max(data.width, 1u);
   header.pitch_or_linear_size = base_layout.row_pitch;
-  header.depth = data.dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? data.depth_or_array_size : 0;
+  header.depth = data.dimension == DdsDimension::kTexture3D ? data.depth_or_array_size : 0;
   header.mip_map_count = std::max(data.mip_count, 1u);
   header.pixel_format = {sizeof(DdsPixelFormat), kDdsPixelFormatFlagsFourCc, kDdsFourCcDx10, 0, 0, 0, 0, 0};
   header.caps = kDdsCapsTexture;
@@ -1252,7 +1252,7 @@ bool WriteDdsToFile(const std::filesystem::path& path, const DdsImageData& data,
     header.flags |= kDdsHeaderFlagsMipmap;
     header.caps |= kDdsCapsComplex | kDdsCapsMipmap;
   }
-  if (data.dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D) {
+  if (data.dimension == DdsDimension::kTexture3D) {
     header.flags |= kDdsHeaderFlagsDepth;
     header.caps |= kDdsCapsComplex;
     header.caps2 |= kDdsCaps2Volume;
@@ -1273,7 +1273,7 @@ bool WriteDdsToFile(const std::filesystem::path& path, const DdsImageData& data,
   header_dx10.dxgi_format = uint32_t(data.format);
   header_dx10.resource_dimension = ToDdsDimension(data.dimension);
   header_dx10.array_size =
-      data.dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1u : std::max(data.depth_or_array_size, 1u);
+      data.dimension == DdsDimension::kTexture3D ? 1u : std::max(data.depth_or_array_size, 1u);
 
   std::ofstream file(path, std::ios::binary | std::ios::trunc);
   if (!file) {

@@ -25,9 +25,6 @@
 #if REX_HAS_VULKAN
 #include <rex/graphics/vulkan/graphics_system.h>
 #endif
-#if REX_HAS_D3D12
-#include <rex/graphics/d3d12/graphics_system.h>
-#endif
 #include <native/audio/audio_system.h>
 #include <rex/input/input_system.h>
 #include <rex/kernel/init.h>
@@ -39,7 +36,7 @@
 
 #include <rex/filesystem/devices/disc_image_device.h>
 #include <rex/system/util/xex2_info.h>
-#if REX_HAS_D3D12
+#if defined(_WIN32)
 #include <native/ui/ac6_vk_compose.h>
 #endif
 
@@ -581,9 +578,7 @@ bool ReXApp::OnInitialize() {
 
   // Build runtime config with default platform backends
   rex::RuntimeConfig config;
-#if REX_HAS_D3D12
-  config.graphics = REX_GRAPHICS_BACKEND(rex::graphics::d3d12::D3D12GraphicsSystem);
-#elif REX_HAS_VULKAN
+#if REX_HAS_VULKAN
   config.graphics = REX_GRAPHICS_BACKEND(rex::graphics::vulkan::VulkanGraphicsSystem);
 #endif
   config.audio_factory = REX_AUDIO_BACKEND(rex::audio::AudioSystem);
@@ -688,7 +683,7 @@ bool ReXApp::OnInitialize() {
     auto* provider = graphics_system->provider();
     if (provider) {
       immediate_drawer_ = provider->CreateImmediateDrawer();  // E5.4: nulo en el sistema sin D3D12
-#if REX_HAS_D3D12
+#if defined(_WIN32)
       // AC6Recomp, E1.3: las texturas de la interfaz también para la composición Vulkan.
       immediate_drawer_ = ac6::vk::compose::WrapImmediateDrawer(std::move(immediate_drawer_));
 #endif
@@ -735,71 +730,8 @@ bool ReXApp::OnInitialize() {
       return;
     }
 
-    // Wire up the GPU pipeline disk cache. The backend has the whole shader
-    // storage system (record + pre-create), but nothing triggers it otherwise,
-    // so every run compiles pipelines on demand during gameplay - the
-    // first-encounter stutter (mission start). Init here, now that the title is
-    // loaded (title_id known) and the GPU is set up: blocking, so previously
-    // recorded pipelines are pre-created during the initial load rather than
-    // mid-play, and new ones are recorded for next time.
-    // AC6 Vulkan: con el renderer propio no se usan los pipelines de D3D12.
-    const bool own_renderer =
-        REXCVAR_GET(ac6_vk_renderer) == "todo";
-    if (REXCVAR_GET(use_shader_disk_cache) && !own_renderer && runtime_->graphics_system() &&
-        runtime_->kernel_state()) {
-      uint32_t shader_cache_title_id = runtime_->kernel_state()->title_id();
-      if (shader_cache_title_id != 0) {
-        // AC6Recomp: junto al exe (o shader_cache_root), no en la carpeta de
-        // trabajo: lanzar el juego desde un acceso directo o un lanzador con otra
-        // carpeta de inicio dejaba la caché vacía y volvían los tirones.
-        std::filesystem::path cache_root =
-            REXCVAR_GET(shader_cache_root).empty()
-                ? rex::filesystem::GetExecutableFolder() / "cache"
-                : rex::to_path(REXCVAR_GET(shader_cache_root));
-        if (shader_cache_title_id == 0x4E4D07D1) {
-          const auto seed = rex::filesystem::GetExecutableFolder() / "cache-seed";
-          const auto shaders = seed / "4E4D07D1.xsh";
-          const auto pipelines = seed / "4E4D07D1.rtv.d3d12.xpso";
-          const auto destination = cache_root / "shaders" / "shareable";
-          std::error_code error;
-          if (std::filesystem::is_regular_file(shaders, error) &&
-              std::filesystem::is_regular_file(pipelines, error)) {
-            std::filesystem::create_directories(destination, error);
-            if (!error) {
-              for (const auto& file : {shaders, pipelines}) {
-                // AC6Recomp: pack de pipelines. Se añaden a la caché los registros del pack que
-                // no tiene (nada de lo que grabó el jugador se pierde); si la caché no existe o
-                // es de otra versión del formato, se copia el pack entero.
-                const auto target = destination / file.filename();
-                const bool is_shaders = file == shaders;
-                const int added = MergeShaderCacheFile(file, target, is_shaders ? 8 : 12, is_shaders);
-                if (added >= 0) {
-                  REXLOG_INFO("Shader disk cache: pack {}: {} registros añadidos",
-                              rex::path_to_utf8(file.filename()), added);
-                } else {
-                  REXLOG_WARN("Shader disk cache: no se pudo aplicar el pack {}",
-                              rex::path_to_utf8(file.filename()));
-                }
-              }
-            } else {
-              REXLOG_WARN("Shader disk cache: could not create seed destination: {}",
-                          error.message());
-            }
-          }
-        }
-        REXLOG_INFO("Shader disk cache: initializing for title {:08X} at {}",
-                    shader_cache_title_id, rex::path_to_utf8(cache_root));
-        // graphics_system() returns the IGraphicsSystem interface; InitializeShaderStorage
-        // lives on the concrete GraphicsSystem (always a rex::graphics::GraphicsSystem here).
-        static_cast<rex::graphics::GraphicsSystem*>(runtime_->graphics_system())
-            ->InitializeShaderStorage(cache_root, shader_cache_title_id, true);
-        if (REXCVAR_GET(ac6_precache_only)) {
-          REXLOG_WARN("AC6 precarga: shaders y pipelines creados; se cierra el juego");
-        }
-      } else {
-        REXLOG_WARN("Shader disk cache: title_id unavailable, skipping");
-      }
-    }
+    // AC6Recomp: el renderer Vulkan propio lleva su caché de shaders y pipelines (src/vk): la del backend de GPU
+    // del SDK no se usa.
 
     module_thread_ = std::thread([this, main_thread = std::move(main_thread)]() mutable {
       main_thread->Wait(0, 0, 0, nullptr);
@@ -808,14 +740,7 @@ bool ReXApp::OnInitialize() {
         app_context().CallInUIThread([this]() { app_context().QuitFromUIThread(); });
       }
     });
-    // Con Vulkan la cierra su renderer, cuando el juego ha creado sus shaders.
-    if (REXCVAR_GET(ac6_precache_only) && !own_renderer) {
-      // La precarga no escribe nada; cerrar el título recién arrancado corrompe el heap
-      // (0xC0000374), así que se termina el proceso tras vaciar el registro.
-      rex::diag::crash::NotifyOrderlyShutdown();
-      spdlog::shutdown();
-      TerminateProcess(GetCurrentProcess(), 0);
-    }
+    // La precarga (ac6_precache_only) la cierra el renderer Vulkan, cuando el juego ha creado sus shaders.
   });
 
   return true;

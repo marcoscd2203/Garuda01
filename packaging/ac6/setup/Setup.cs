@@ -1,7 +1,7 @@
-// Instalador de Garuda Vulkan (Ace Combat 6) sin datos del juego, como el de Blaze (port de AC5).
+// Instalador de Garuda01 (Ace Combat 6) sin datos del juego, como el de Blaze (port de AC5).
 //
 // Lleva dentro (crear-setup.ps1):
-//   AC6.Launcher     AC6 Vulkan.exe, con todo el código del port (sin nada del juego).
+//   AC6.Launcher     Garuda01.exe (el AC6 Vulkan.exe de build-config.ps1 -Vulkan), con todo el código del port (sin nada del juego).
 //   AC6.Kit          zip con las herramientas para compilar (clang, CMake, ninja, Python con numpy/Pillow
 //                    y DXC) y llvm-mingw (clang con libc++ y mingw-w64, libre): se compila sin internet ni
 //                    bibliotecas de Microsoft.
@@ -26,15 +26,26 @@ using Microsoft.Win32;
 
 static class Product
 {
-    public const string Name = "Garuda Vulkan - Ace Combat 6";
-    public const string LinkName = "Ace Combat 6 Vulkan";
-    public const string Launcher = "AC6 Vulkan.exe";
+    public const string Name = "Garuda01 - Ace Combat 6";
+    public const string LinkName = "Ace Combat 6 - Garuda01";
+    public const string Launcher = "Garuda01.exe";
+    // Nombres de las versiones de antes (hasta v2026.11.29): una actualización o la desinstalación los quita.
+    public const string OldLinkName = "Ace Combat 6 Vulkan";
+    public const string OldLauncher = "AC6 Vulkan.exe";
     public const string Uninstaller = "Desinstalar.exe";
     public const string Kit = "herramientas-compilador";
     public const string RegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\GarudaVulkanAC6";
     public const long NeedBytes = 9L << 30;   // kit, compilación (2 GB), datos del disco (3 GB) y juego
 
     public static string Desktop { get { return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); } }
+    public static string OldStartMenu
+    {
+        get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), OldLinkName); }
+    }
+    public static bool Ours(string dir)
+    {
+        return File.Exists(Path.Combine(dir, Launcher)) || File.Exists(Path.Combine(dir, OldLauncher));
+    }
     public static string StartMenu
     {
         get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), LinkName); }
@@ -195,6 +206,7 @@ static class Installer
         progress(0.02, L.T("Copiando el launcher (lleva el código del port)"));
         string launcher = Path.Combine(dest, Product.Launcher);
         Save("AC6.Launcher", launcher);
+        RemoveOldNames(dest);
         Save("AC6.Desinstalar", Path.Combine(dest, Product.Uninstaller));
         // Icono en HD (16 a 256 px, con el arte del juego) para los accesos directos.
         string icon = Path.Combine(dest, Product.LinkName + ".ico");
@@ -244,7 +256,7 @@ static class Installer
             k.SetValue("DisplayName", Product.Name);
             k.SetValue("DisplayIcon", launcher + ",0");
             k.SetValue("DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString());
-            k.SetValue("Publisher", L.T("Garuda Vulkan (port no oficial)"));
+            k.SetValue("Publisher", L.T("Garuda01 (port no oficial)"));
             k.SetValue("InstallLocation", dest);
             k.SetValue("UninstallString", "\"" + Path.Combine(dest, Product.Uninstaller) + "\"");
             k.SetValue("NoModify", 1, RegistryValueKind.DWord);
@@ -257,13 +269,23 @@ static class Installer
 
     // Borra la instalación (el juego compilado, lo generado desde la ISO y las herramientas), los accesos y la
     // entrada de Programas. Las partidas (Documentos\ac6recomp) y la ISO no se tocan.
+    // Lo que dejaba una versión anterior con los nombres de antes (launcher, icono y accesos directos).
+    static void RemoveOldNames(string dest)
+    {
+        foreach (string f in new[] { Path.Combine(dest, Product.OldLauncher), Path.Combine(dest, Product.OldLinkName + ".ico"),
+                                     Path.Combine(Product.Desktop, Product.OldLinkName + ".lnk") })
+            try { if (File.Exists(f)) File.Delete(f); } catch { }
+        try { if (Directory.Exists(Product.OldStartMenu)) Directory.Delete(Product.OldStartMenu, true); } catch { }
+    }
+
     public static void Uninstall(string dest)
     {
         foreach (string lnk in new[] { Path.Combine(Product.Desktop, Product.LinkName + ".lnk") })
             try { File.Delete(lnk); } catch { }
         try { if (Directory.Exists(Product.StartMenu)) Directory.Delete(Product.StartMenu, true); } catch { }
         try { Registry.CurrentUser.DeleteSubKeyTree(Product.RegKey, false); } catch { }
-        if (!File.Exists(Path.Combine(dest, Product.Launcher))) return;   // solo una carpeta que sea nuestra
+        if (!Product.Ours(dest)) return;   // solo una carpeta que sea nuestra
+        RemoveOldNames(dest);
         foreach (string e in Directory.GetFileSystemEntries(dest))
         {
             if (string.Equals(Path.GetFileName(e), Product.Uninstaller, StringComparison.OrdinalIgnoreCase)) continue;
@@ -352,7 +374,7 @@ class SetupForm : Form
         bDir.Click += delegate
         {
             using (var d = new FolderBrowserDialog { Description = L.T("Carpeta donde instalar el juego") })
-                if (d.ShowDialog(this) == DialogResult.OK) { tbDir.Text = Path.Combine(d.SelectedPath, L.T("Ace Combat 6 Vulkan")); CheckDir(); }
+                if (d.ShowDialog(this) == DialogResult.OK) { tbDir.Text = Path.Combine(d.SelectedPath, "Garuda01"); CheckDir(); }
         };
         tbDir.TextChanged += delegate { if (page == 2) CheckDir(); };
         bBack.Click += delegate { if (page > 0 && !busy) Show(page - 1); };
@@ -365,7 +387,7 @@ class SetupForm : Form
         };
         string drive = DriveInfo.GetDrives().Where(d => { try { return d.DriveType == DriveType.Fixed && d.IsReady; } catch { return false; } })
                                 .OrderByDescending(d => d.AvailableFreeSpace).Select(d => d.RootDirectory.FullName).FirstOrDefault() ?? @"C:\";
-        tbDir.Text = Path.Combine(drive, L.T("Juegos"), L.T("Ace Combat 6 Vulkan"));
+        tbDir.Text = Path.Combine(drive, L.T("Juegos"), "Garuda01");
         Shown += delegate
         {
             Show(0);
@@ -409,7 +431,7 @@ class SetupForm : Form
         try
         {
             d = Path.GetFullPath(d);
-            bool ours = File.Exists(Path.Combine(d, Product.Launcher));
+            bool ours = Product.Ours(d);
             bool empty = !Directory.Exists(d) || !Directory.EnumerateFileSystemEntries(d).Any();
             long free = new DriveInfo(Path.GetPathRoot(d)).AvailableFreeSpace;
             if (d.Length > 80) status.Text = L.T("Elige una ruta más corta (la compilación necesita rutas cortas).");
@@ -450,8 +472,8 @@ class SetupForm : Form
                 rbEn.Visible = rbEs.Visible = true;
                 break;
             case 1:
-                title.Text = L.T("Ace Combat 6 · Vulkan");
-                text.Text = L.T("Port para PC de Ace Combat 6 con motor Vulkan. Este instalador no lleva nada del juego: ") +
+                title.Text = "Ace Combat 6 · Garuda01";
+                text.Text = L.T("Port para PC de Ace Combat 6. Este instalador no lleva nada del juego: ") +
                             L.T("hace falta tu propia ISO (Xbox 360, EE. UU.).\n\nLa primera vez que abras el launcher se compila el juego ") +
                             L.T("para tu procesador y se generan desde la ISO las texturas HD, la traducción y los shaders. ") +
                             L.T("Al terminar se borra todo lo que no hace falta para jugar.");
@@ -480,7 +502,7 @@ class SetupForm : Form
                 break;
             case 5:
                 title.Text = L.T("Instalado");
-                text.Text = L.T("Garuda Vulkan está en ") + tbDir.Text + L.T(".\n\nAbre «") + Product.LinkName + L.T("»: la primera vez propone ") +
+                text.Text = L.T("Garuda01 está en ") + tbDir.Text + L.T(".\n\nAbre «") + Product.LinkName + L.T("»: la primera vez propone ") +
                             L.T("compilar el juego desde tu ISO (tarda un rato) y luego ya puedes pulsar JUGAR.\n\nPara quitarlo: ") +
                             L.T("Configuración de Windows > Aplicaciones, o Desinstalar.exe en la carpeta.");
                 bNext.Text = L.T("Cerrar");
@@ -575,7 +597,8 @@ static class Program
         if (MessageBox.Show(L.T("¿Desinstalar ") + Product.Name + " de\n" + dest + L.T("?\n\nSe borra el juego compilado y lo generado desde tu ISO. ") +
                             L.T("Tus partidas (Documentos\\ac6recomp) y la ISO no se tocan."), L.T("Desinstalar"),
                             MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 1;
-        if (Process.GetProcessesByName("Garuda").Length > 0 || Process.GetProcessesByName("AC6 Vulkan").Length > 0)
+        if (Process.GetProcessesByName("Garuda").Length > 0 || Process.GetProcessesByName("Garuda01").Length > 0 ||
+            Process.GetProcessesByName("AC6 Vulkan").Length > 0)
         {
             MessageBox.Show(L.T("Cierra el juego y el launcher antes de desinstalar."), L.T("Desinstalar"));
             return 1;

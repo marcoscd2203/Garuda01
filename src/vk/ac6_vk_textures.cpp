@@ -1,0 +1,563 @@
+// Renderer Vulkan propio: texturas del juego (formatos, destilado de mipmaps, muestreadores, caché por huella) y su
+// preparación para cada draw. Tipos y estado compartido en ac6_vk_internal.h. Código propio.
+#include "ac6_vk_internal.h"
+
+namespace ac6::vk::detail {
+
+// Paso 13: formato de Vulkan de una textura de Xenos (tras intercambiar bytes; los componentes
+// de Xenos van de X en los bits bajos, como en R8G8B8A8). nullopt: sin soportar todavía.
+std::optional<plume::RenderFormat> TextureFormatOf(uint32_t format) {
+  using F = plume::RenderFormat;
+  switch (format) {
+    case 2: case 8: case 9: return F::R8_UNORM;                // k_8, k_8_A, k_8_B
+    case 10: return F::R8G8_UNORM;                             // k_8_8
+    case 6: case 14: return F::R8G8B8A8_UNORM;                 // k_8_8_8_8(_A)
+    case 7: return F::R10G10B10A2_UNORM;                       // k_2_10_10_10
+    case 18: return F::BC1_UNORM;                              // k_DXT1
+    case 19: return F::BC2_UNORM;                              // k_DXT2_3
+    case 20: return F::BC3_UNORM;                              // k_DXT4_5
+    case 49: return F::BC5_UNORM;                              // k_DXN
+    case 59: return F::BC4_UNORM;                              // k_DXT5A
+    case 24: return F::R16_UNORM;
+    case 25: return F::R16G16_UNORM;
+    case 26: return F::R16G16B16A16_UNORM;
+    case 30: return F::R16_FLOAT;
+    case 31: return F::R16G16_FLOAT;
+    case 32: return F::R16G16B16A16_FLOAT;
+    case 22: case 23: return F::R32_FLOAT;                     // k_24_8, k_24_8_FLOAT: profundidad a float al subir
+    case 36: return F::R32_FLOAT;
+    case 37: return F::R32G32_FLOAT;
+    case 38: return F::R32G32B32A32_FLOAT;
+    default: return std::nullopt;
+  }
+}
+
+plume::RenderSwizzle SwizzleOf(uint32_t s) {
+  using S = plume::RenderSwizzle;
+  switch (s & 7) {
+    case 0: return S::R;
+    case 1: return S::G;
+    case 2: return S::B;
+    case 3: return S::A;
+    case 4: return S::ZERO;
+    default: return S::ONE;
+  }
+}
+
+// Sampler de la constante de fetch (filtros y modos de borde), cacheado por su clave.
+uint32_t GetSampler(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetch_t& f) {
+  using rex::graphics::xenos::ClampMode;
+  using rex::graphics::xenos::TextureFilter;
+  const uint64_t key = (uint64_t(f.dword_0 >> 10) & 0x1FF) | (uint64_t((f.dword_3 >> 19) & 0x1FF) << 9) |
+                       (uint64_t(f.dword_5 & 3) << 18) | (uint64_t((f.dword_4 >> 2) & 0xFF) << 20) |
+                       (uint64_t((f.dword_4 >> 12) & 0x3FF) << 28);
+  if (const auto it = r.sampler_index.find(key); it != r.sampler_index.end()) return it->second;
+  if (r.samplers.size() >= kSamplerDescriptors) return 0;
+  auto address = [](ClampMode m) {
+    switch (m) {
+      case ClampMode::kRepeat: return plume::RenderTextureAddressMode::WRAP;
+      case ClampMode::kMirroredRepeat: return plume::RenderTextureAddressMode::MIRROR;
+      case ClampMode::kClampToBorder: return plume::RenderTextureAddressMode::BORDER;
+      case ClampMode::kMirrorClampToEdge:
+      case ClampMode::kMirrorClampToHalfway:
+      case ClampMode::kMirrorClampToBorder: return plume::RenderTextureAddressMode::MIRROR_ONCE;
+      default: return plume::RenderTextureAddressMode::CLAMP;
+    }
+  };
+  auto filter = [](TextureFilter t) {
+    return t == TextureFilter::kPoint ? plume::RenderFilter::NEAREST : plume::RenderFilter::LINEAR;
+  };
+  plume::RenderSamplerDesc d;
+  d.addressU = address(f.clamp_x);
+  d.addressV = address(f.clamp_y);
+  d.addressW = address(f.clamp_z);
+  d.magFilter = filter(f.mag_filter);
+  d.minFilter = filter(f.min_filter);
+  d.mipmapMode = f.mip_filter == TextureFilter::kPoint ? plume::RenderMipmapMode::NEAREST
+                                                       : plume::RenderMipmapMode::LINEAR;
+  uint32_t aniso = uint32_t(f.aniso_filter);
+  // Anisotropía de los ajustes: solo texturas con mips y filtro lineal.
+  const int32_t forced = REXCVAR_GET(anisotropic_override);
+  if (forced > -1 && forced < 6 && f.mip_max_level > f.mip_min_level && f.mip_filter != TextureFilter::kBaseMap &&
+      f.mag_filter == TextureFilter::kLinear && f.min_filter == TextureFilter::kLinear)
+    aniso = uint32_t(forced);
+  d.anisotropyEnabled = aniso >= 2 && aniso <= 5;
+  d.maxAnisotropy = d.anisotropyEnabled ? (1u << (aniso - 1)) : 1;
+  d.borderColor = (f.dword_5 & 3) == 0 ? plume::RenderBorderColor::TRANSPARENT_BLACK
+                                       : plume::RenderBorderColor::OPAQUE_WHITE;
+  d.mipLODBias = float(f.lod_bias) / 32.0f;
+  d.minLOD = float(f.mip_min_level);
+  d.maxLOD = f.mip_filter == TextureFilter::kBaseMap ? d.minLOD : float(std::max<uint32_t>(f.mip_max_level, f.mip_min_level));
+  auto sampler = r.device->createSampler(d);
+  if (!sampler) return 0;
+  const uint32_t index = uint32_t(r.samplers.size());
+  r.sets[kTexDims]->setSampler(index, sampler.get());
+  r.samplers.push_back(std::move(sampler));
+  r.sampler_index[key] = index;
+  return index;
+}
+TextureShape ShapeOf(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t dim) {
+  using namespace rex::graphics;
+  TextureShape t{};
+  uint32_t w, h, d, base_page, mip_page, min_level, max_level;
+  texture_util::GetSubresourcesFromFetchConstant(f, &w, &h, &d, &base_page, &mip_page, &min_level, &max_level);
+  t.width = w + 1;
+  t.height = h + 1;
+  t.depth = dim == 1 ? (f.dimension == xenos::DataDimension::k3D ? d + 1 : 1) : 1;
+  t.layers = dim == 2 ? 6 : 1;
+  // GetSubresources anula la base si el nivel mínimo no es 0: aquí se sube siempre que exista.
+  t.base_address = (uint32_t(f.base_address) & 0x1FFFF) << 12;
+  t.mip_address = max_level ? mip_page << 12 : 0;
+  t.levels = t.mip_address ? max_level + 1 : 1;
+  t.layout = texture_util::GetGuestTextureLayout(f.dimension, f.pitch, t.width, t.height,
+                                                 dim == 1 ? t.depth : t.layers, f.tiled != 0, f.format,
+                                                 f.packed_mips != 0, t.base_address != 0, max_level);
+  return t;
+}
+
+// Copia un nivel (todas sus caras o capas) de la memoria del juego, sin tiling y con los bytes ya
+// intercambiados. Devuelve falso si se sale de la memoria.
+bool UntileLevel(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, const TextureShape& t, uint32_t dim,
+                 uint32_t level, const rex::graphics::FormatInfo& info, uint8_t* out) {
+  using namespace rex::graphics;
+  const uint32_t lw = std::max(t.width >> level, 1u), lh = std::max(t.height >> level, 1u),
+                 ld = std::max(t.depth >> level, 1u);
+  const uint32_t bw = (lw + info.block_width - 1) / info.block_width;
+  const uint32_t bh = (lh + info.block_height - 1) / info.block_height;
+  const uint32_t bpb = info.bytes_per_block();
+  const uint32_t bpb_log2 = uint32_t(std::countr_zero(bpb));
+  const uint32_t row_bytes = bw * bpb;
+  const uint32_t stored = level ? std::min(level, t.layout.packed_level) : 0;
+  const auto& lay = level ? t.layout.mips[stored] : t.layout.base;
+  const uint64_t address = level ? uint64_t(t.mip_address) + t.layout.mip_offsets_bytes[stored] : t.base_address;
+  if (address + lay.level_data_extent_bytes > kPhysicalMemorySize) return false;
+  uint32_t px = 0, py = 0, pz = 0;
+  if (f.packed_mips && level >= t.layout.packed_level)
+    texture_util::GetPackedMipOffset(t.width, t.height, t.depth, f.format, level, px, py, pz);
+  const uint8_t* base = g_memory->physical_membase() + address;
+  const uint32_t pitch_blocks = lay.row_pitch_bytes / bpb;
+  const uint32_t slices = dim == 1 ? ld : t.layers;
+  const uint32_t endian = uint32_t(f.endianness);
+  for (uint32_t layer = 0; layer < slices; ++layer) {
+    const uint8_t* src = dim == 1 ? base : base + size_t(layer) * lay.array_slice_stride_bytes;
+    uint8_t* dst = out + size_t(layer) * row_bytes * bh;
+    ParallelBands(bh, 16, uint64_t(row_bytes) * bh, [&](uint32_t y0, uint32_t y1) {
+    // Con tiling, cada fila se arma en un búfer local (en caché) y se copia entera: el destino puede ser
+    // la memoria de subida, que no se debe leer (el cambio de orden de bytes de 8 y 16 bytes relee la fila).
+    thread_local std::vector<uint8_t> tl_row;
+    for (uint32_t y = y0; y < y1; ++y) {
+      uint8_t* const out_row = dst + size_t(y) * row_bytes;
+      uint8_t* row = out_row;
+      if (f.tiled) {
+        if (tl_row.size() < row_bytes) tl_row.resize(row_bytes);
+        row = tl_row.data();
+        // En el tiling 2D de Xenos, con la x alineada, cada tramo de 16 bytes de una fila es contiguo
+        // (8 bloques como mucho): una dirección por tramo en vez de una por bloque. 3D: bloque a bloque.
+        const uint32_t run = dim == 1 || bpb_log2 > 4 ? 1u : std::min(8u, 16u >> bpb_log2);
+        for (uint32_t x = 0; x < bw;) {
+          const uint32_t n = run > 1 && ((x + px) & (run - 1)) == 0 ? std::min(run, bw - x) : 1u;
+          const int32_t off =
+              dim == 1 ? texture_util::GetTiledOffset3D(int32_t(x + px), int32_t(y + py), int32_t(layer + pz), pitch_blocks,
+                                                        lay.z_slice_stride_block_rows, bpb_log2)
+                       : texture_util::GetTiledOffset2D(int32_t(x + px), int32_t(y + py), pitch_blocks, bpb_log2);
+          if (bpb == 16 || bpb == 8) {
+            std::memcpy(row + size_t(x) * bpb, src + off, size_t(n) * bpb);
+          } else {
+            CopySwapped(row + size_t(x) * bpb, src + off, size_t(n) * bpb, endian);
+          }
+          x += n;
+        }
+        if (bpb == 16 || bpb == 8) {
+          if (endian == 1) {
+            auto* q = reinterpret_cast<uint64_t*>(row);
+            for (uint32_t i = 0; i < row_bytes / 8; ++i)
+              q[i] = ((q[i] & 0x00FF00FF00FF00FFull) << 8) | ((q[i] >> 8) & 0x00FF00FF00FF00FFull);
+          } else if (endian) {
+            r_scratch.assign(row, row + row_bytes);
+            CopySwapped(row, r_scratch.data(), row_bytes, endian);
+          }
+        }
+        std::memcpy(out_row, row, row_bytes);
+      } else {
+        const uint8_t* from = src + (dim == 1 ? size_t(layer) * lay.z_slice_stride_block_rows * lay.row_pitch_bytes : 0);
+        CopySwapped(row, from + size_t(y + py) * lay.row_pitch_bytes + size_t(px) * bpb, row_bytes, endian);
+      }
+    }
+    });
+  }
+  return true;
+}
+
+// Depuración: detalle de un draw de rectángulos en la traza (estado y texturas que lee el PS).
+void TraceRect(Renderer& r, bool done) {
+  std::string t = fmt::format(
+      "rect {}: VS 0x{:08X} PS 0x{:08X}, depth 0x{:08X}, máscara 0x{:X}, blend 0x{:08X}, color 0x{:X}, "
+      "VTE 0x{:X}, recorte 0x{:X}, viewport z {} + {}", done ? "dibujado" : "SIN HACER", r.state[kStateVertexShader],
+      r.state[kStatePixelShader], Reg(r, 0x2200), Reg(r, 0x2104), Reg(r, 0x2201), Reg(r, 0x2202), Reg(r, 0x2206),
+      Reg(r, 0x2204), std::bit_cast<float>(Reg(r, 0x2114)), std::bit_cast<float>(Reg(r, 0x2113)));
+  auto cf = [&](uint32_t word) { return std::bit_cast<float>(r.consts[word]); };
+  t += fmt::format("; VS c0 ({:.3g},{:.3g},{:.3g},{:.3g}) c1 ({:.3g},{:.3g},{:.3g},{:.3g}) PS c0 ({:.3g},{:.3g},{:.3g},{:.3g})"
+                   " constantes {}", cf(0), cf(1), cf(2), cf(3), cf(4), cf(5), cf(6), cf(7), cf(1024), cf(1025),
+                   cf(1026), cf(1027), r.have_consts ? "sí" : "NO");
+  t += fmt::format("; VS c101 ({:.5g},{:.5g},{:.5g},{:.5g}) c102 ({:.5g},{:.5g})", cf(404), cf(405), cf(406), cf(407), cf(408), cf(409));
+  t += fmt::format("; vp x {}*{} y {}*{}, scissor 0x{:08X}-0x{:08X}, ventana 0x{:08X}", RegF(r, 0x2110), RegF(r, 0x210F),
+                   RegF(r, 0x2112), RegF(r, 0x2111), Reg(r, 0x2081), Reg(r, 0x2082), Reg(r, 0x2080));
+  for (const VertexAttribute& a : r.draw_attributes) {
+    t += fmt::format("; in loc {} uso {} enlace {} +{} fmt {} dir 0x{:08X}", a.location, a.usage, a.binding, a.offset,
+                     uint32_t(a.format), a.binding < r.draw_bindings.size() ? r.draw_bindings[a.binding].guest : 0);
+    if (a.binding < r.draw_bindings.size() && r.draw_bindings[a.binding].guest && g_memory) {
+      const VertexBinding& b = r.draw_bindings[a.binding];
+      for (uint32_t k = 0; k < 3; ++k) {
+        uint8_t tmp[16];
+        CopySwapped(tmp, g_memory->physical_membase() + b.guest + uint64_t(k) * b.stride + a.offset, 16, b.endian);
+        float v[2];
+        std::memcpy(v, tmp, 8);
+        t += fmt::format(" ({:.3g},{:.3g})", v[0], v[1]);
+      }
+    }
+  }
+  if (const auto* ps = FindShader(r, r.state[kStatePixelShader])) {
+    t += fmt::format(", PS {:016X}", ps->hash);
+    for (const shaders::TextureUse& u : ps->textures) {
+      if (u.slot >= 32) continue;
+      rex::graphics::xenos::xe_gpu_texture_fetch_t f;
+      std::memcpy(&f, &r.state[kStateFetch + 6 * u.slot], sizeof(f));
+      const uint32_t base = (uint32_t(f.base_address) << 12) & 0x1FFFFFFFu;
+      const auto res = r.resolved.find(base);
+      t += fmt::format("; t{} dim {} 0x{:08X} {}x{} fmt {}{}", u.slot, u.dimension, base, f.size_2d.width + 1,
+                       f.size_2d.height + 1, uint32_t(f.format),
+                       res != r.resolved.end() ? fmt::format(" (resolve {}x{})", res->second.width, res->second.height)
+                                               : std::string(" (memoria)"));
+    }
+  }
+  TraceEvent(r, t);
+}
+
+uint32_t DxgiOf(plume::RenderFormat f) {
+  using F = plume::RenderFormat;
+  switch (f) {
+    case F::R8_UNORM: return 61;
+    case F::R8G8_UNORM: return 49;
+    case F::R8G8B8A8_UNORM: return 28;
+    case F::B8G8R8A8_UNORM: return 87;
+    case F::BC1_UNORM: return 71;
+    case F::BC2_UNORM: return 74;
+    case F::BC3_UNORM: return 77;
+    case F::BC4_UNORM: return 80;
+    case F::BC5_UNORM: return 83;
+    default: return 0;
+  }
+}
+
+// Sitio de `bytes` en un trozo de subida vigente este cuadro; puntero válido solo hasta la próxima llamada.
+std::pair<StagingChunk*, uint64_t> AllocStaging(Renderer& r, uint64_t bytes) {
+  constexpr uint64_t kChunk = 16ull << 20;
+  StagingChunk* best = nullptr;
+  for (StagingChunk& c : r.staging) {
+    if (c.frame != r.frame_number) {
+      if (c.frame + kFrameSlots > r.frame_number || c.size < bytes) continue;
+      if (!best || (best->frame != r.frame_number && c.size < best->size)) best = &c;
+    } else if (((c.used + 255) & ~255ull) + bytes <= c.size) {
+      best = &c;
+      break;
+    }
+  }
+  if (!best) {
+    StagingChunk c;
+    c.size = std::max(kChunk, bytes);
+    c.buffer = r.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(c.size));
+    c.map = c.buffer ? static_cast<uint8_t*>(c.buffer->map()) : nullptr;
+    if (!c.map) return {nullptr, 0};
+    r.staging.push_back(std::move(c));
+    best = &r.staging.back();
+  } else if (best->frame != r.frame_number) {
+    best->used = 0;
+  }
+  best->frame = r.frame_number;
+  const uint64_t at = (best->used + 255) & ~255ull;
+  best->used = at + bytes;
+  return {best, at};
+}
+
+// Paso 13: textura de una constante de fetch (cacheada por su descripción y comprobada con XXH3
+// una vez por cuadro). Devuelve el índice de descriptor (0: textura negra).
+uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t dim) {
+  using namespace rex::graphics;
+  if (f.type != xenos::FetchConstantType::kTexture) {
+    ++r.tex_bad;
+    return 0;
+  }
+  bool break_resolve = false;
+  r.tex_scaled = false;
+  if (dim == 0) {
+    const auto res = r.resolved.find((uint32_t(f.base_address) << 12) & 0x1FFFFFFFu);
+    if (res != r.resolved.end() && res->second.texture) {
+      auto& d = res->second;
+      bool valid = true;
+      if (d.guest_bytes && d.checked_frame != r.frame_number) {
+        d.checked_frame = r.frame_number;
+        valid = SampleHash(g_memory->physical_membase() + d.guest_base, d.guest_bytes) == d.sample;
+      }
+      if (!valid) {  // la CPU escribió otra imagen ahí (vídeo, carga): manda la memoria
+        RetireResolved(r, d);
+        r.resolved.erase(res);
+        if (++r.resolve_overwritten <= 20)
+          REXLOG_WARN("AC6 VK resolve: la CPU reescribió 0x{:08X}; se usa la memoria",
+                      (uint32_t(f.base_address) << 12) & 0x1FFFFFFFu);
+        break_resolve = true;
+      }
+      if (!break_resolve) {
+      res->second.used_frame = r.frame_number;
+      ++r.tex_from_resolve;
+      ++res->second.reads;
+      r.tex_scaled = true;
+      return ResolvedView(r, res->second, (f.dword_3 >> 1) & 0xFFF);
+      }
+    }
+  }
+  auto vk_format = TextureFormatOf(uint32_t(f.format));
+  if (vk_format && (f.dword_0 & 0xC) == 0x4) {  // X con signo: formato con signo del anfitrión
+    using F = plume::RenderFormat;
+    switch (*vk_format) {
+      case F::R8_UNORM: vk_format = F::R8_SNORM; break;
+      case F::R8G8_UNORM: vk_format = F::R8G8_SNORM; break;
+      case F::R8G8B8A8_UNORM: vk_format = F::R8G8B8A8_SNORM; break;
+      case F::R16_UNORM: vk_format = F::R16_SNORM; break;
+      case F::R16G16_UNORM: vk_format = F::R16G16_SNORM; break;
+      case F::R16G16B16A16_UNORM: vk_format = F::R16G16B16A16_SNORM; break;
+      case F::BC4_UNORM: vk_format = F::BC4_SNORM; break;
+      case F::BC5_UNORM: vk_format = F::BC5_SNORM; break;
+      default: break;
+    }
+  }
+  const FormatInfo* info = FormatInfo::Get(uint32_t(f.format));
+  if (!vk_format || !info ) {
+    static std::unordered_set<uint32_t> s_logged;
+    if (s_logged.size() < 32 && s_logged.insert(uint32_t(f.format) | (dim << 8)).second)
+      REXLOG_WARN("AC6 VK texturas: formato {} ({}) sin soportar en dimensión {}", uint32_t(f.format),
+                  info ? info->name : "?", dim);
+    ++r.tex_unsupported;
+    return 0;
+  }
+  const bool cube = dim == 2;
+  if (!f.base_address && !f.mip_address) {
+    ++r.tex_bad;
+    return 0;
+  }
+  // Clave: dirección, formato, tamaño, pitch/tiling, swizzle y dimensión (no el sampler).
+  const uint32_t key_words[5] = {f.dword_0 & 0xFFC003FCu, f.dword_1, f.dword_2, (f.dword_3 >> 1) & 0xFFF,
+                                 (f.dword_5 & 0xFFFFFE00u) | dim | (uint32_t(f.mip_max_level) << 2)};
+  const uint64_t key = XXH3_64bits(key_words, sizeof(key_words));
+  GuestTexture& t = r.textures[key];
+  t.used_frame = r.frame_number;
+  if (t.texture && t.checked_frame == r.frame_number) return t.descriptor;
+  t.checked_frame = r.frame_number;
+  const TextureShape shape = ShapeOf(f, dim);
+  const uint32_t width = shape.width, height = shape.height, layers = shape.layers;
+  const uint32_t base_size = shape.base_address ? shape.layout.base.level_data_extent_bytes : 0;
+  const uint32_t mip_size = shape.mip_address ? shape.layout.mips_total_extent_bytes : 0;
+  const uint32_t base_address = shape.base_address;
+  if (base_size > (64u << 20) || uint64_t(base_address) + base_size > kPhysicalMemorySize ||
+      uint64_t(shape.mip_address) + mip_size > kPhysicalMemorySize || (!base_size && !mip_size)) {
+    ++r.tex_bad;
+    return 0;
+  }
+  const uint8_t* guest = g_memory->physical_membase() + base_address;
+  const uint8_t* guest_mips = g_memory->physical_membase() + shape.mip_address;
+  // Las texturas estables (sin cambios en 60 cuadros) solo se comprueban enteras uno de cada 8
+  // cuadros, escalonadas por su clave; en los demás, una muestra de 3 trozos de 1 KB (principio,
+  // centro y final). Si la muestra cambia, se comprueba entera en el acto.
+  uint64_t sample = base_size ? SampleHash(guest, base_size) : 0;
+  if (mip_size) sample ^= SampleHash(guest_mips, mip_size) * 0x9E3779B97F4A7C15ull;
+  const bool stable = t.texture && r.frame_number - t.changed_frame > 60;
+  if (stable && sample == t.sample && !t.recheck) {
+    if (((key ^ r.frame_number) & (r.frame_number - t.changed_frame > 600 ? 15 : 7)) == 0)
+      r.checker.Push({key, guest, guest_mips, base_size, mip_size, t.hash, false});
+    ++r.tex_sampled;
+    return t.descriptor;
+  }
+  // La misma huella que usa la remasterización: así no se recorre dos veces una textura nueva.
+  using TexClock = std::chrono::steady_clock;
+  auto tex_lap = [&r, at = TexClock::now()](int i) mutable {
+    const auto now = TexClock::now();
+    r.tex_us[i] += std::chrono::duration_cast<std::chrono::microseconds>(now - at).count();
+    at = now;
+  };
+  uint64_t hash = base_size ? XXH3_64bits(guest, base_size) : 0;
+  if (mip_size) hash = XXH3_64bits_withSeed(guest_mips, mip_size, hash);
+  r.tex_hashed_bytes += base_size + mip_size;
+  t.recheck = false;
+  t.sample = sample;
+  tex_lap(0);
+  if (t.texture && t.hash == hash) return t.descriptor;
+  t.changed_frame = r.frame_number;
+  if (t.texture) {
+    r.retired_textures.push_back({std::move(t.texture), std::move(t.view), t.descriptor, t.dim, r.frame_number});
+    t.descriptor = 0;
+  }
+  if (r.free_descriptors[dim].empty()) {
+    ++r.tex_bad;
+    return 0;
+  }
+  // Datos a un búfer de subida temporal (se retira con el cuadro): todos los niveles seguidos.
+  const uint32_t bpb = info->bytes_per_block();
+  // Remasterización: el mismo contenido en alta resolución, con el formato del anfitrión.
+  std::shared_ptr<const remaster::Image> hd;
+  uint64_t content = 0;
+  if (dim == 0 && layers == 1 && (remaster::Active() || remaster::ReplaceActive() || remaster::DumpActive())) {
+    content = hash;
+    if (remaster::Active()) hd = remaster::Find(content, width, height, uint32_t(f.mip_max_level) + 1, uint32_t(f.format));
+    if (hd && (DxgiOf(*vk_format) != hd->dxgi_format || hd->mips.size() != shape.levels)) {
+      static std::unordered_set<uint64_t> s_bad;
+      if (s_bad.size() < 16 && s_bad.insert(content).second)
+        REXLOG_WARN("AC6 VK remaster: {:016X} no cuadra (DXGI {} y {}; {} y {} niveles)", content, hd->dxgi_format,
+                    DxgiOf(*vk_format), hd->mips.size(), shape.levels);
+      hd.reset();
+    }
+  }
+  const bool signed_format = (f.dword_0 & 0xC) == 0x4;
+  if (dim == 0 && layers == 1 && remaster::ReplaceActive()) {  // un mod manda sobre la remasterización
+    if (auto mod = remaster::FindReplacement(f, signed_format, DxgiOf(*vk_format), width, height, shape.levels, content))
+      hd = std::move(mod);
+  }
+  const uint32_t out_width = hd ? hd->width : width, out_height = hd ? hd->height : height;
+  tex_lap(1);
+  uint64_t bytes = 0;
+  std::array<uint64_t, 16> offsets{};
+  for (uint32_t l = 0; l < shape.levels; ++l) {
+    offsets[l] = bytes;
+    const uint32_t lw = std::max(out_width >> l, 1u), lh = std::max(out_height >> l, 1u);
+    const uint64_t slice = uint64_t((lw + info->block_width - 1) / info->block_width) *
+                           ((lh + info->block_height - 1) / info->block_height) * bpb;
+    bytes += slice * layers * std::max(shape.depth >> l, 1u);
+    bytes = (bytes + 15) & ~15ull;
+  }
+  const auto [staging, staging_at] = AllocStaging(r, bytes);
+  tex_lap(2);
+  uint8_t* map = staging ? staging->map + staging_at : nullptr;
+  if (!map) {
+    ++r.tex_bad;
+    return 0;
+  }
+  // Directo a la memoria de subida, salvo si hay que releer los datos (conversión de profundidad o volcado).
+  const bool depth_texture = uint32_t(f.format) == 22 || uint32_t(f.format) == 23;
+  const bool via_scratch = depth_texture || (!hd && dim == 0 && layers == 1 && base_size && remaster::DumpActive());
+  if (via_scratch && r.untile_scratch.size() < bytes) r.untile_scratch.resize(size_t(bytes));
+  uint8_t* const fill = via_scratch ? r.untile_scratch.data() : map;
+  for (uint32_t l = 0; hd && l < shape.levels; ++l) {
+    const uint32_t row = (std::max(out_width >> l, 1u) + info->block_width - 1) / info->block_width * bpb;
+    const uint32_t rows = (std::max(out_height >> l, 1u) + info->block_height - 1) / info->block_height;
+    const remaster::Mip& m = hd->mips[l];
+    for (uint32_t y = 0; y < rows && size_t(y) * m.row_pitch + std::min(row, m.row_pitch) <= m.size; ++y)
+      std::memcpy(fill + offsets[l] + size_t(y) * row, m.data + size_t(y) * m.row_pitch,
+                  std::min(row, m.row_pitch));
+  }
+  for (uint32_t l = 0; !hd && l < shape.levels; ++l)
+    if (l || base_size) UntileLevel(f, shape, dim, l, *info, fill + offsets[l]);
+  // Profundidad del juego leída de memoria (k_24_8 / k_24_8_FLOAT): la Z va en los 24 bits altos y el stencil
+  // en los 8 bajos. Se pasa a R32_FLOAT, el mismo valor que deja el resolve de profundidad propio.
+  if (!hd && depth_texture) {
+    uint8_t* p = r.untile_scratch.data();
+    const bool is_float = uint32_t(f.format) == 23;
+    for (uint64_t i = 0; i + 4 <= bytes; i += 4) {
+      uint32_t w;
+      std::memcpy(&w, p + i, 4);
+      const float z = is_float ? rex::graphics::xenos::Float20e4To32(w >> 8) : rex::graphics::xenos::UNorm24To32(w >> 8);
+      std::memcpy(p + i, &z, 4);
+    }
+  }
+  if (!hd && dim == 0 && layers == 1 && base_size && remaster::DumpActive()) {
+    std::vector<remaster::Mip> mips;
+    for (uint32_t l = 0; l < shape.levels; ++l) {
+      const uint32_t row = (std::max(width >> l, 1u) + info->block_width - 1) / info->block_width * bpb;
+      const uint32_t rows = (std::max(height >> l, 1u) + info->block_height - 1) / info->block_height;
+      mips.push_back({r.untile_scratch.data() + offsets[l], size_t(row) * rows, row});
+    }
+    remaster::Dump(f, signed_format, DxgiOf(*vk_format), width, height, content, mips, r.frame_number);
+  }
+  tex_lap(3);
+  if (via_scratch) ParallelBands(uint32_t((bytes + 0xFFFFF) >> 20), 1, bytes > (4u << 20) ? bytes : 0, [&](uint32_t a, uint32_t b) {
+    const size_t from = size_t(a) << 20, to = std::min(size_t(b) << 20, size_t(bytes));
+    std::memcpy(map + from, r.untile_scratch.data() + from, to - from);
+  });
+  tex_lap(4);
+  auto desc = dim == 1 ? plume::RenderTextureDesc::Texture3D(width, height, shape.depth, shape.levels, *vk_format)
+                       : plume::RenderTextureDesc::Texture2D(out_width, out_height, shape.levels, *vk_format);
+  desc.arraySize = layers;
+  if (cube) desc.flags = plume::RenderTextureFlag::CUBE;
+  t.texture = r.device->createTexture(desc);
+  if (!t.texture) {
+    ++r.tex_bad;
+    return 0;
+  }
+  plume::RenderTextureViewDesc vd = cube ? plume::RenderTextureViewDesc::TextureCube(*vk_format)
+                                    : dim == 1 ? plume::RenderTextureViewDesc::Texture3D(*vk_format)
+                                         : plume::RenderTextureViewDesc::Texture2D(*vk_format);
+  const uint32_t sw = (f.dword_3 >> 1) & 0xFFF;
+  vd.componentMapping = plume::RenderComponentMapping(SwizzleOf(sw), SwizzleOf(sw >> 3), SwizzleOf(sw >> 6),
+                                                      SwizzleOf(sw >> 9));
+  t.view = t.texture->createTextureView(vd);
+  plume::RenderCommandList& list = r.List();
+  list.barriers(plume::RenderBarrierStage::COPY,
+                plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::COPY_DEST));
+  for (uint32_t l = 0; l < shape.levels; ++l) {
+    const uint32_t lw = std::max(out_width >> l, 1u), lh = std::max(out_height >> l, 1u), ld = std::max(shape.depth >> l, 1u);
+    const uint32_t bw = (lw + info->block_width - 1) / info->block_width;
+    const uint32_t bh = (lh + info->block_height - 1) / info->block_height;
+    for (uint32_t layer = 0; layer < layers; ++layer)
+      list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(t.texture.get(), l, layer),
+                             plume::RenderTextureCopyLocation::PlacedFootprint(
+                                 staging->buffer.get(), *vk_format, lw, lh, ld, bw * info->block_width,
+                                 staging_at + offsets[l] + uint64_t(layer) * bw * bh * bpb));
+  }
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+  t.dim = dim;
+  t.descriptor = r.free_descriptors[dim].back();
+  r.free_descriptors[dim].pop_back();
+  r.sets[dim]->setTexture(t.descriptor, t.texture.get(), plume::RenderTextureLayout::SHADER_READ, t.view.get());
+  t.hash = hash;
+  t.base_address = base_address;
+  t.base_bytes = base_size;
+  r.tex_uploaded_bytes += bytes;
+  ++r.tex_created;
+  tex_lap(5);
+  return t.descriptor;
+}
+
+// Paso 13: índices de textura y sampler de las ranuras que usan el VS y el PS del draw.
+void PrepareTextures(Renderer& r) {
+  r.draw_tex.fill(0);
+  if (!r.sets[0]) return;
+  for (const uint32_t object : {r.state[kStateVertexShader], r.state[kStatePixelShader]}) {
+    const auto* sh = FindShader(r, object);
+    if (!sh || !sh->ok) continue;
+    for (const shaders::TextureUse& u : sh->textures) {
+      if (u.slot >= 32 || u.dimension == 0) continue;  // 1D: no aparece en AC6
+      const uint32_t dim = u.dimension - 1;  // 2D 0, 3D 1, cubo 2
+      rex::graphics::xenos::xe_gpu_texture_fetch_t f;
+      std::memcpy(&f, &r.state[kStateFetch + 6 * u.slot], sizeof(f));
+      r.draw_tex[dim * 32 + u.slot] = GetTexture(r, f, dim);
+      const bool scaled = r.tex_scaled && Scale() > 1.0;
+      r.draw_tex[3 * 32 + u.slot] = GetSampler(r, f);
+      {
+        // Signos (0 sin signo, 1 con signo, 2 desplazado, 3 gamma) tras el swizzle, y exponente.
+        const uint32_t sw = (f.dword_3 >> 1) & 0xFFF, signs = (f.dword_0 >> 2) & 0xFF;
+        uint32_t info = ((f.dword_3 >> 13) & 63) << 8;
+        if (scaled) info |= 0x4000;
+        for (uint32_t k = 0; k < 4; ++k) {
+          const uint32_t comp = (sw >> (3 * k)) & 7;
+          if (comp < 4) info |= ((signs >> (2 * comp)) & 3) << (2 * k);
+        }
+        if (r.texture_info[u.slot] != info) {
+          r.texture_info[u.slot] = info;
+          r.shared_dirty = true;
+        }
+      }
+      ++r.tex_binds;
+    }
+  }
+  if (r.draw_tex != r.last_tex) r.shared_dirty = true;
+}
+
+}  // namespace ac6::vk::detail

@@ -1,32 +1,10 @@
 # rexglue_fidelityfx.cmake — Optional AMD FidelityFX integration via FetchContent
 #
 # Expects REXGLUE_ENABLE_FIDELITYFX to be set before inclusion.
-# On success, creates amd_fidelityfx_vk and/or amd_fidelityfx_dx12 targets
+# On success, creates the amd_fidelityfx_vk target
 # and sets REXGLUE_FIDELITYFX_SOURCE_DIR to the fetched SDK root.
 
 if(NOT REXGLUE_ENABLE_FIDELITYFX)
-    return()
-endif()
-
-# AC6Recomp: SDK de AMD ya descargado (cabeceras ffx-api y DLL firmada de PrebuiltSignedDLL),
-# sin compilar FidelityFX ni requerir el SDK de Vulkan. Solo D3D12.
-set(REXGLUE_FIDELITYFX_PREBUILT_DIR "" CACHE PATH
-    "AC6Recomp: carpeta del FidelityFX SDK con ffx-api/include y PrebuiltSignedDLL")
-if(REXGLUE_FIDELITYFX_PREBUILT_DIR)
-    set(_ffx "${REXGLUE_FIDELITYFX_PREBUILT_DIR}")
-    if(NOT EXISTS "${_ffx}/ffx-api/include/ffx_api/ffx_upscale.h" OR
-       NOT EXISTS "${_ffx}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
-        message(FATAL_ERROR "FidelityFX precompilado incompleto en ${_ffx}")
-    endif()
-    add_library(amd_fidelityfx_dx12 SHARED IMPORTED GLOBAL)
-    set_target_properties(amd_fidelityfx_dx12 PROPERTIES
-        IMPORTED_LOCATION "${_ffx}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll"
-        IMPORTED_IMPLIB "${_ffx}/PrebuiltSignedDLL/amd_fidelityfx_dx12.lib")
-    # Los CMakeLists de ui buscan <raíz>/sdk/include y <raíz>/ffx-api/include.
-    file(MAKE_DIRECTORY "${_ffx}/sdk/include")
-    set(REXGLUE_FIDELITYFX_SOURCE_DIR "${_ffx}" CACHE INTERNAL
-        "Root of the FidelityFX SDK source tree")
-    message(STATUS "FidelityFX: precompilado firmado de ${_ffx}")
     return()
 endif()
 
@@ -84,46 +62,8 @@ set(REXGLUE_FIDELITYFX_SOURCE_DIR "${fidelityfx_SOURCE_DIR}" CACHE INTERNAL
     "Root of the fetched FidelityFX SDK source tree")
 
 # ── Backend selection ────────────────────────────────────────────────────
-set(REXGLUE_FIDELITYFX_BACKEND "auto" CACHE STRING
-    "FidelityFX backend to build (auto, vk, dx12)")
-set_property(CACHE REXGLUE_FIDELITYFX_BACKEND PROPERTY STRINGS auto vk dx12)
-set(_rexglue_fidelityfx_backend "${REXGLUE_FIDELITYFX_BACKEND}")
-string(TOLOWER "${_rexglue_fidelityfx_backend}" _rexglue_fidelityfx_backend)
-
-if(_rexglue_fidelityfx_backend STREQUAL "auto")
-    if(WIN32 AND REXGLUE_USE_D3D12)
-        set(_rexglue_fidelityfx_backend "dx12")
-    elseif(REXGLUE_USE_VULKAN)
-        set(_rexglue_fidelityfx_backend "vk")
-    elseif(REXGLUE_USE_D3D12)
-        set(_rexglue_fidelityfx_backend "dx12")
-    endif()
-endif()
-
-if(_rexglue_fidelityfx_backend STREQUAL "vk")
-    if(NOT REXGLUE_USE_VULKAN)
-        message(FATAL_ERROR
-            "REXGLUE_FIDELITYFX_BACKEND=vk requires REXGLUE_USE_VULKAN=ON")
-    endif()
-    set(FFX_API_BACKEND VK_X64 CACHE STRING "" FORCE)
-elseif(_rexglue_fidelityfx_backend STREQUAL "dx12")
-    if(NOT REXGLUE_USE_D3D12)
-        message(FATAL_ERROR
-            "REXGLUE_FIDELITYFX_BACKEND=dx12 requires REXGLUE_USE_D3D12=ON")
-    endif()
-    set(FFX_API_BACKEND DX12_X64 CACHE STRING "" FORCE)
-elseif(_rexglue_fidelityfx_backend STREQUAL "")
-    message(FATAL_ERROR "FidelityFX requires a supported graphics backend")
-else()
-    message(FATAL_ERROR
-        "Invalid REXGLUE_FIDELITYFX_BACKEND='${REXGLUE_FIDELITYFX_BACKEND}' "
-        "(expected auto, vk, or dx12)")
-endif()
-
-if(REXGLUE_USE_VULKAN AND REXGLUE_USE_D3D12)
-    message(STATUS
-        "FidelityFX backend selected for this build: ${_rexglue_fidelityfx_backend}")
-endif()
+# AC6Recomp: solo Vulkan (el backend D3D12 se quitó el 29/11/2026).
+set(FFX_API_BACKEND VK_X64 CACHE STRING "" FORCE)
 
 # ── Build FidelityFX ─────────────────────────────────────────────────────
 set(FFX_API_ENABLE_FRAMEGEN_PROVIDER OFF CACHE BOOL "" FORCE)
@@ -140,11 +80,6 @@ add_subdirectory("${fidelityfx_SOURCE_DIR}/ffx-api" "${fidelityfx_BINARY_DIR}/ff
 # needed on the exported interface.
 if(TARGET amd_fidelityfx_vk)
     set_target_properties(amd_fidelityfx_vk PROPERTIES
-        INTERFACE_INCLUDE_DIRECTORIES ""
-    )
-endif()
-if(TARGET amd_fidelityfx_dx12)
-    set_target_properties(amd_fidelityfx_dx12 PROPERTIES
         INTERFACE_INCLUDE_DIRECTORIES ""
     )
 endif()

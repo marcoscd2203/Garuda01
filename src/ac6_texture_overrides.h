@@ -11,10 +11,13 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <d3d12.h>
+#include <windows.h>
 #include <dxgiformat.h>
 
 namespace ac6::textures {
+
+// Dimensión de un DDS (cabecera DX10: los mismos valores que D3D10_RESOURCE_DIMENSION).
+enum class DdsDimension : uint32_t { kUnknown = 0, kBuffer = 1, kTexture1D = 2, kTexture2D = 3, kTexture3D = 4 };
 
 struct TextureSubresourceLayout {
   uint32_t row_pitch = 0;
@@ -33,7 +36,7 @@ struct DdsSubresource {
 
 struct DdsImageData {
   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-  D3D12_RESOURCE_DIMENSION dimension = D3D12_RESOURCE_DIMENSION_UNKNOWN;
+  DdsDimension dimension = DdsDimension::kUnknown;
   uint32_t width = 0;
   uint32_t height = 0;
   uint32_t depth_or_array_size = 1;

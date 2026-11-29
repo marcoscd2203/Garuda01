@@ -160,7 +160,7 @@ struct ScaleOption {
   double scale;
   Tr label;
 };
-// Las fraccionarias son del motor Vulkan; en D3D12 equivalen al entero inferior.
+// Escalas de la resolución interna (también fraccionarias).
 const ScaleOption kScales[] = {
     {1.0, {"1x · 1280x720 (consola)", "1x · 1280x720 (console)"}},
     {1.25, {"1.25x · 1600x900 (Vulkan)", "1.25x · 1600x900 (Vulkan)"}},

@@ -16,15 +16,9 @@ option(REXGLUE_ENABLE_SANITIZERS "Enable UndefinedBehaviorSanitizer" OFF)
 option(REXGLUE_ENABLE_FIDELITYFX "Enable optional AMD FidelityFX integration (experimental)" OFF)
 
 # Graphics backend selection
-# D3D12: Windows only, ON by default.
-# Vulkan: Cross-platform, ON by default on Linux, OFF by default on Windows.
-if(WIN32)
-    option(REXGLUE_USE_D3D12  "Enable D3D12 graphics backend" ON)
-    option(REXGLUE_USE_VULKAN "Enable Vulkan graphics backend" OFF)
-else()
-    set(REXGLUE_USE_D3D12 OFF)
-    option(REXGLUE_USE_VULKAN "Enable Vulkan graphics backend" ON)
-endif()
+# AC6Recomp: solo Vulkan (el backend D3D12 se quitó el 29/11/2026). REXGLUE_USE_VULKAN trae volk, VMA y las cabeceras
+# de Vulkan que usa el renderer propio del juego.
+option(REXGLUE_USE_VULKAN "Enable Vulkan graphics backend" ON)
 
 # AC6Recomp: el backend de GPU Vulkan de Xenia (src/graphics/vulkan, src/ui/vulkan y el traductor a SPIR-V) es lo
 # único que necesita glslang, SPIRV-Tools y Python para compilar. El renderer propio del juego (plume) solo usa volk,
@@ -35,12 +29,12 @@ if(REXGLUE_USE_VULKAN AND REXGLUE_XENIA_VULKAN)
     set(REXGLUE_XENIA_VULKAN_ACTIVE ON)
 endif()
 
-if(NOT REXGLUE_USE_D3D12 AND NOT REXGLUE_USE_VULKAN)
-    message(FATAL_ERROR "At least one graphics backend must be enabled (REXGLUE_USE_D3D12 or REXGLUE_USE_VULKAN)")
+if(NOT REXGLUE_USE_VULKAN)
+    message(FATAL_ERROR "REXGLUE_USE_VULKAN must be enabled")
 endif()
 
 if (REXGLUE_ENABLE_FIDELITYFX AND
-    NOT (REXGLUE_USE_VULKAN OR REXGLUE_USE_D3D12))
+    NOT REXGLUE_USE_VULKAN)
     message(FATAL_ERROR
         "REXGLUE_ENABLE_FIDELITYFX requires at least one graphics backend")
 endif()
@@ -215,7 +209,7 @@ message(STATUS "  Compiler: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSIO
 message(STATUS "  Configurations: ${CMAKE_CONFIGURATION_TYPES}")
 message(STATUS "  Output Dir: ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 message(STATUS "  C++ Standard: C++${CMAKE_CXX_STANDARD}")
-message(STATUS "  Graphics: D3D12=${REXGLUE_USE_D3D12} Vulkan=${REXGLUE_USE_VULKAN}")
+message(STATUS "  Graphics: Vulkan=${REXGLUE_USE_VULKAN}")
 message(STATUS "  FidelityFX: ${REXGLUE_ENABLE_FIDELITYFX}")
 message(STATUS "===========================================")
 

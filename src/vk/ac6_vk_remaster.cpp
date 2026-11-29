@@ -126,7 +126,7 @@ void Dump(const rex::graphics::xenos::xe_gpu_texture_fetch_t& fetch, bool is_sig
   }
   textures::DdsImageData dds;
   dds.format = format;
-  dds.dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  dds.dimension = ::ac6::textures::DdsDimension::kTexture2D;
   dds.width = width;
   dds.height = height;
   dds.mip_count = uint32_t(mips.size());

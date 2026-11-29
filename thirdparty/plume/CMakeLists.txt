@@ -19,8 +19,7 @@ string(COMPARE EQUAL ${CMAKE_SYSTEM_NAME} "Linux" IS_LINUX)
 include(CMakeDependentOption)
 cmake_dependent_option(PLUME_SDL2_VULKAN_ENABLED "Enable SDL2 Vulkan integration" OFF IS_LINUX OFF)
 cmake_dependent_option(PLUME_SDL3_VULKAN_ENABLED "Enable SDL3 Vulkan integration" OFF IS_LINUX OFF)
-cmake_dependent_option(PLUME_D3D12_AGILITY_SDK_ENABLED "Enable D3D12 Agility SDK" OFF WIN32 OFF)
-cmake_dependent_option(PLUME_APPLE_RETINA_ENABLED "Enable Apple Retina display support" ON APPLE ON)
+cmake_dependent_cmake_dependent_option(PLUME_APPLE_RETINA_ENABLED "Enable Apple Retina display support" ON APPLE ON)
 option(PLUME_BUILD_EXAMPLES "Build example applications" OFF)
 
 # Windows-specific definitions
@@ -47,17 +46,10 @@ elseif(PLUME_SDL3_VULKAN_ENABLED)
     endif()
 endif()
 
-# Enable D3D12 Agility SDK support
-if(PLUME_D3D12_AGILITY_SDK_ENABLED)
-    find_package(directx-headers CONFIG REQUIRED)
-    find_package(directx12-agility CONFIG REQUIRED)
-endif()
-
 # Print status messages
-message(STATUS "Plume - Building with backends: Vulkan=1 Metal=${APPLE} D3D12=${WIN32}")
+message(STATUS "Plume - Building with backends: Vulkan=1 Metal=${APPLE}")
 message(STATUS "Plume - SDL2 Vulkan integration: ${PLUME_SDL2_VULKAN_ENABLED}")
 message(STATUS "Plume - SDL3 Vulkan integration: ${PLUME_SDL3_VULKAN_ENABLED}")
-message(STATUS "Plume - D3D12 Agility SDK: ${PLUME_D3D12_AGILITY_SDK_ENABLED}")
 message(STATUS "Plume - Building examples: ${PLUME_BUILD_EXAMPLES}")
 
 # Basic source files that are always included
@@ -74,12 +66,6 @@ if(APPLE)
         plume_apple.mm
         plume_apple.h
     )
-elseif(WIN32)
-    list(APPEND PLUME_SOURCES
-        plume_d3d12.cpp
-        plume_d3d12.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/contrib/D3D12MemoryAllocator/src/D3D12MemAlloc.cpp
-    )
 endif()
 
 # Create target
@@ -93,24 +79,12 @@ target_include_directories(plume PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/contrib/VulkanMemoryAllocator/include
 )
 
-if(WIN32)
-    target_include_directories(plume PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}/contrib/D3D12MemoryAllocator/include
-    )
-endif()
-
 if(PLUME_SDL2_VULKAN_ENABLED)
     target_compile_definitions(plume PUBLIC PLUME_SDL2_VULKAN_ENABLED)
     target_include_directories(plume PUBLIC ${SDL2_INCLUDE_DIRS})
 elseif(PLUME_SDL3_VULKAN_ENABLED)
     target_compile_definitions(plume PUBLIC PLUME_SDL3_VULKAN_ENABLED)
     target_link_libraries(plume PUBLIC PUBLIC SDL3::Headers)
-endif()
-
-if(PLUME_D3D12_AGILITY_SDK_ENABLED)
-    target_compile_definitions(plume PUBLIC PLUME_D3D12_AGILITY_SDK_ENABLED)
-    target_compile_definitions(plume PRIVATE D3D12MA_USING_DIRECTX_HEADERS)
-    target_link_libraries(plume PRIVATE Microsoft::DirectX-Headers Microsoft::DirectX-Guids Microsoft::DirectX12-Agility)
 endif()
 
 # Platform-specific includes and shader compilation

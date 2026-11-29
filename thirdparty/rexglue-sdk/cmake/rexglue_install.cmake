@@ -31,7 +31,7 @@ if(REXGLUE_XENIA_VULKAN_ACTIVE)
     )
 endif()
 
-if(REXGLUE_USE_D3D12)
+if(WIN32)
     list(APPEND REXGLUE_INSTALL_TARGETS dxc-headers)
 endif()
 
@@ -40,9 +40,6 @@ if(TARGET amd_fidelityfx_vk)
     list(APPEND REXGLUE_INSTALL_FIDELITYFX_TARGETS amd_fidelityfx_vk)
 endif()
 
-if(TARGET amd_fidelityfx_dx12)
-    list(APPEND REXGLUE_INSTALL_FIDELITYFX_TARGETS amd_fidelityfx_dx12)
-endif()
 
 install(TARGETS ${REXGLUE_INSTALL_TARGETS}
     EXPORT rexglueTargets
@@ -122,10 +119,9 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_DATADIR}/rexglue
 )
 
-# Install DXC API headers (vendored, for D3D12 backend)
-if(REXGLUE_USE_D3D12)
+# Install DXC API headers (vendored; DXC traduce los shaders a SPIR-V)
+if(WIN32)
     install(FILES
-        thirdparty/dxc/include/DxbcConverter.h
         thirdparty/dxc/include/dxcapi.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dxc
     )

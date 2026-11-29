@@ -53,11 +53,14 @@ foreach(dir "${CMAKE_CURRENT_SOURCE_DIR}/../sdk" "${CMAKE_CURRENT_SOURCE_DIR}/..
     endif()
 endforeach()
 
-# AC6Recomp: AMD FidelityFX (CAS, FSR 1 y FSR 3.1) con la DLL firmada de AMD (v1.1.4).
-if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/fidelityfx-sdk/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
-    set(REXGLUE_ENABLE_FIDELITYFX ON CACHE BOOL "" FORCE)
-    set(REXGLUE_FIDELITYFX_PREBUILT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/fidelityfx-sdk"
-        CACHE PATH "" FORCE)
+# Un solo motor: el renderer Vulkan propio (el motor D3D12 se quitó del port el 29/11/2026). La composición Vulkan carga
+# las DLL de FidelityFX (amd_fidelityfx_*_vk.dll) al usarlas: el FidelityFX del SDK no se compila.
+set(REXGLUE_USE_VULKAN ON CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_FIDELITYFX OFF CACHE BOOL "" FORCE)
+# Cabeceras del SDK de AMD para el presentador (REX_HAS_FIDELITYFX_SDK en rexui).
+if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/fidelityfx-sdk/ffx-api/include")
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/fidelityfx-sdk/sdk/include")
+    set(REXGLUE_FIDELITYFX_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/fidelityfx-sdk" CACHE INTERNAL "")
 endif()
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/rexglue.cmake")
@@ -94,6 +97,10 @@ set(AC6RECOMP_SOURCES
     src/ac6_native_state.cpp
     src/ac6_native_surfaces.cpp
     src/vk/ac6_vk.cpp
+    src/vk/ac6_vk_surfaces.cpp
+    src/vk/ac6_vk_textures.cpp
+    src/vk/ac6_vk_pipelines.cpp
+    src/vk/ac6_vk_draw.cpp
     src/vk/ac6_vk_base.cpp
     src/vk/ac6_vk_compose.cpp
     src/vk/ac6_vk_dlss_xess.cpp
@@ -165,15 +172,6 @@ target_include_directories(ac6recomp PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/ac6_vk_
 set_source_files_properties(src/vk/ac6_vk_shaders.cpp PROPERTIES COMPILE_OPTIONS
                             "-fms-extensions;-Wno-switch;-Wno-unused-function")
 
-if(TARGET amd_fidelityfx_dx12)
-    # La DLL se carga al primer uso: sin ella el juego arranca y solo falta FSR 3.1.
-    target_link_options(ac6recomp PRIVATE "LINKER:/DELAYLOAD:amd_fidelityfx_dx12.dll")
-    target_link_libraries(ac6recomp PRIVATE delayimp)
-    add_custom_command(TARGET ac6recomp POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "$<TARGET_FILE:amd_fidelityfx_dx12>" "$<TARGET_FILE_DIR:ac6recomp>")
-endif()
-
 # E2/E3: FSR 3.1 y su generación de cuadros con backend Vulkan en la composición propia. Cabeceras del SDK 2.4 de
 # AMD (cargador amd_fidelityfx_loader_vk.dll, FSR 3.1.6); la DLL 3.1.4 queda de reserva. Se cargan al usarlas.
 target_include_directories(ac6recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ffx-sdk-2.4/Kits/FidelityFX")
@@ -204,7 +202,6 @@ if(AC6_UPSCALER_SDK_DIR AND EXISTS "${AC6_UPSCALER_SDK_DIR}/XeSS/inc/xess/xess_v
 endif()
 
 foreach(dll "DLSS/lib/Windows_x86_64/rel/nvngx_dlss.dll" "XeSS/bin/libxess.dll"
-        "FSR/amd_fidelityfx_loader_dx12.dll" "FSR/amd_fidelityfx_upscaler_dx12.dll"
         "FSR/amd_fidelityfx_loader_vk.dll" "FSR/amd_fidelityfx_upscaler_vk.dll"
         "FSR/amd_fidelityfx_framegeneration_vk.dll")
     if(AC6_UPSCALER_SDK_DIR AND EXISTS "${AC6_UPSCALER_SDK_DIR}/${dll}")

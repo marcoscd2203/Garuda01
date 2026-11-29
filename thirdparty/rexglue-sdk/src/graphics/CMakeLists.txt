@@ -60,39 +60,6 @@ set(REXGRAPHICS_VULKAN_SOURCES
     vulkan/texture_cache.cpp
 )
 
-# D3D12 backend
-if(REXGLUE_USE_D3D12)
-    # DXBC third-party dependency
-    set(REXGRAPHICS_DXBC_THIRDPARTY_SOURCES
-        ${REXGLUE_ROOT}/thirdparty/dxbc/DXBCChecksum.cpp
-    )
-
-    # DXBC shader translation (required for D3D12)
-    set(REXGRAPHICS_DXBC_SOURCES
-        pipeline/shader/dxbc.cpp
-        pipeline/shader/dxbc_translator.cpp
-        pipeline/shader/dxbc_translator_alu.cpp
-        pipeline/shader/dxbc_translator_fetch.cpp
-        pipeline/shader/dxbc_translator_memexport.cpp
-        pipeline/shader/dxbc_translator_om.cpp
-    )
-
-    # D3D12 GPU backend
-    set(REXGRAPHICS_D3D12_SOURCES
-        d3d12/graphics_system.cpp
-        d3d12/ac6_vk_graphics.cpp
-        d3d12/command_processor.cpp
-        d3d12/primitive_processor.cpp
-        d3d12/render_target_cache.cpp
-        d3d12/shader.cpp
-        d3d12/shared_memory.cpp
-        d3d12/texture_cache.cpp
-        d3d12/deferred_command_list.cpp
-        d3d12/pipeline_cache.cpp
-        d3d12/ac6_fsr.cpp
-    )
-endif()
-
 # Combine sources
 set(REXGRAPHICS_SOURCES
     ${REXGRAPHICS_CORE_SOURCES}
@@ -103,29 +70,13 @@ if(REXGLUE_XENIA_VULKAN_ACTIVE)
     list(APPEND REXGRAPHICS_SOURCES ${REXGRAPHICS_SPIRV_SOURCES} ${REXGRAPHICS_VULKAN_SOURCES})
 endif()
 
-if(REXGLUE_USE_D3D12)
-    list(APPEND REXGRAPHICS_SOURCES ${REXGRAPHICS_DXBC_THIRDPARTY_SOURCES} ${REXGRAPHICS_DXBC_SOURCES} ${REXGRAPHICS_D3D12_SOURCES})
+if(WIN32)
+    # AC6Recomp: sistema gráfico del renderer Vulkan propio y plan del reescalado temporal.
+    list(APPEND REXGRAPHICS_SOURCES ac6_vk_graphics.cpp ac6_upscale_plan.cpp)
 endif()
 
 add_library(rexgraphics STATIC ${REXGRAPHICS_SOURCES})
 add_library(rex::graphics ALIAS rexgraphics)
-
-# AC6Recomp: FSR 3.1 temporal en el procesador de comandos D3D12.
-if(REXGLUE_USE_D3D12 AND TARGET amd_fidelityfx_dx12 AND REXGLUE_FIDELITYFX_SOURCE_DIR)
-    target_include_directories(rexgraphics PRIVATE "${REXGLUE_FIDELITYFX_SOURCE_DIR}/ffx-api/include")
-    target_link_libraries(rexgraphics PRIVATE amd_fidelityfx_dx12)
-    target_compile_definitions(rexgraphics PRIVATE REX_AC6_FSR3=1)
-    # DLSS y XeSS: si están sus SDK (AC6_UPSCALER_SDK_DIR; no van en el repositorio).
-    if(EXISTS "${AC6_UPSCALER_SDK_DIR}/DLSS/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
-        target_include_directories(rexgraphics PRIVATE "${AC6_UPSCALER_SDK_DIR}/DLSS/include")
-        target_link_libraries(rexgraphics PRIVATE "${AC6_UPSCALER_SDK_DIR}/DLSS/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
-        target_compile_definitions(rexgraphics PRIVATE REX_AC6_DLSS=1)
-    endif()
-    if(EXISTS "${AC6_UPSCALER_SDK_DIR}/XeSS/inc/xess/xess_d3d12.h")
-        target_include_directories(rexgraphics PRIVATE "${AC6_UPSCALER_SDK_DIR}/XeSS/inc")
-        target_compile_definitions(rexgraphics PRIVATE REX_AC6_XESS=1)
-    endif()
-endif()
 
 target_include_directories(rexgraphics PUBLIC
     $<BUILD_INTERFACE:${REXGLUE_ROOT}/include>
@@ -133,7 +84,6 @@ target_include_directories(rexgraphics PUBLIC
 )
 target_include_directories(rexgraphics PRIVATE
     ${REXGLUE_ROOT}/thirdparty/renderdoc
-    ${REXGLUE_ROOT}  # For thirdparty/dxbc/DXBCChecksum.h include
 )
 
 target_link_libraries(rexgraphics PUBLIC
@@ -162,13 +112,7 @@ if(REXGLUE_XENIA_VULKAN_ACTIVE)
     target_compile_definitions(rexgraphics PUBLIC REX_HAS_VULKAN=1)
 endif()
 
-if(REXGLUE_USE_D3D12)
-    target_link_libraries(rexgraphics PUBLIC
-        d3d12
-        dxgi
-        dxguid
-        Synchronization
-    )
-    target_compile_definitions(rexgraphics PUBLIC REX_HAS_D3D12=1)
+if(WIN32)
+    # WaitOnAddress / WakeByAddressAll.
+    target_link_libraries(rexgraphics PUBLIC Synchronization)
 endif()
-

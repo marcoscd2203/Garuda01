@@ -236,7 +236,7 @@ TextureCache::~TextureCache() {
 }
 
 bool TextureCache::GetConfigDrawResolutionScale(uint32_t& x_out, uint32_t& y_out) {
-  // AC6 Vulkan: el renderer propio lleva su escala; D3D12 solo presenta, sin recursos ampliados.
+  // AC6 Vulkan: el renderer propio lleva su escala.
   if (REXCVAR_GET(ac6_vk_renderer) == "todo") {
     x_out = y_out = 1;
     return true;

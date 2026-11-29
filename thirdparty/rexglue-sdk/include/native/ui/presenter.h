@@ -187,7 +187,7 @@ class Presenter {
   static void FatalErrorHostGpuLossCallback(bool is_responsible, bool statically_from_ui_thread);
 
   // AC6Recomp, E1: dentro del refresher de RefreshGuestOutput, marca el cuadro como compuesto en Vulkan (la
-  // imagen D3D12 del buzón no se escribe).
+  // imagen del buzón no se escribe).
   static void Ac6SetRefreshVulkanToken(uint64_t token);
   // Token puesto en el refresco en curso (0: la imagen del buzón se escribió como siempre).
   static uint64_t Ac6RefreshVulkanToken();
@@ -411,7 +411,7 @@ class Presenter {
     uint32_t display_aspect_ratio_x;
     uint32_t display_aspect_ratio_y;
     bool is_8bpc;
-    // AC6Recomp, E1: cuadro del renderer Vulkan que se compone en plume (0 = imagen D3D12 de siempre).
+    // AC6Recomp, E1: cuadro del renderer Vulkan que se compone en plume (0 = sin imagen del juego).
     uint64_t ac6_vk_token = 0;
 
     GuestOutputProperties() { SetToInactive(); }

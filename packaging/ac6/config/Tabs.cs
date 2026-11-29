@@ -202,7 +202,8 @@ partial class ConfigForm
         RefreshBuild();
     }
 
-    const string ShortcutName = "Ace Combat 6 Vulkan";
+    const string ShortcutName = "Ace Combat 6 - Garuda01";   // el mismo que el instalador (Product.LinkName)
+    const string OldShortcutName = "Ace Combat 6 Vulkan";    // hasta v2026.11.29
 
     // Acceso directo al launcher (este exe) en el escritorio o en el menú Inicio, con WScript.Shell (como el
     // instalador). Se pisa el que hubiera con el mismo nombre.
@@ -233,6 +234,15 @@ partial class ConfigForm
         string dir = startMenu ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutName)
                                : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         string lnk = Path.Combine(dir, ShortcutName + ".lnk");
+        // El acceso con el nombre de antes (y su carpeta del menú Inicio) se sustituye por este.
+        try
+        {
+            string old = startMenu ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), OldShortcutName)
+                                   : Path.Combine(dir, OldShortcutName + ".lnk");
+            if (startMenu && Directory.Exists(old)) Directory.Delete(old, true);
+            else if (!startMenu && File.Exists(old)) File.Delete(old);
+        }
+        catch { }
         object shell = null, link = null;
         try
         {
@@ -244,7 +254,7 @@ partial class ConfigForm
             set("TargetPath", exe);
             set("WorkingDirectory", Path.GetDirectoryName(exe));
             set("IconLocation", HdIcon(Path.GetDirectoryName(exe)) + ",0");
-            set("Description", L.T("Ace Combat 6 · Vulkan"));
+            set("Description", "Ace Combat 6 · Garuda01");
             lt.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
             SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);   // SHCNE_ASSOCCHANGED: Windows recarga los iconos
             MessageBox.Show(this, L.T("Acceso directo creado:\n") + lnk, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);

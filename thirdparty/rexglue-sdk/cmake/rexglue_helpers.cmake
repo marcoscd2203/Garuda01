@@ -72,12 +72,5 @@ function(rexglue_configure_target target_name)
                     $<TARGET_FILE_DIR:${target_name}>
             )
         endif()
-        if(TARGET amd_fidelityfx_dx12)
-            add_custom_command(TARGET ${target_name} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    $<TARGET_FILE:amd_fidelityfx_dx12>
-                    $<TARGET_FILE_DIR:${target_name}>
-            )
-        endif()
     endif()
 endfunction()

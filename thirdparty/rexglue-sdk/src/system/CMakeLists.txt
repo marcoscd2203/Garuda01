@@ -78,9 +78,6 @@ elseif(UNIX)
 endif()
 
 # Propagate graphics backend selection
-if(REXGLUE_USE_D3D12)
-    target_compile_definitions(rexsystem PUBLIC REX_HAS_D3D12=1)
-endif()
 if(REXGLUE_XENIA_VULKAN_ACTIVE)
     target_compile_definitions(rexsystem PUBLIC REX_HAS_VULKAN=1)
 endif()

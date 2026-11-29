@@ -1,7 +1,7 @@
 // AC6 Vulkan, E1: composición de la imagen final en plume (ver native/ui/ac6_vk_compose.h). Pinta en el búfer
-// trasero compartido de Ac6VkSwapchain la imagen del juego (ya con gamma, E1.1), los efectos espaciales del
-// presentador (bilineal, CAS, FSR 1, con los SPIR-V del SDK), el recuadro y la interfaz grabada (ImGui), y señala
-// una barrera D3D12 compartida. Hilo del presentador. Código propio.
+// de Ac6VkSwapchain la imagen del juego (ya con gamma, E1.1), los efectos espaciales del presentador (bilineal,
+// CAS, FSR 1, con los SPIR-V del SDK), el recuadro y la interfaz grabada (ImGui), y señala una barrera de línea de
+// tiempo. Hilo del presentador. Código propio.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -10,9 +10,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-
-#include <d3d12.h>
-#include <wrl/client.h>
 
 #include <native/ui/ac6_vk_compose.h>
 #include <rex/ui/ac6_frame_tap.h>
@@ -30,7 +27,7 @@
 #include <api/include/vk/ffx_api_vk.h>
 #include <framegeneration/include/ffx_framegeneration.h>
 #include <upscalers/include/ffx_upscale.h>
-#include <rex/graphics/d3d12/nis_config.h>
+#include <rex/graphics/nis_config.h>
 
 #include "ac6_vk_dlss_xess.h"
 #include "shaders/ac6_nis_vk_cs.h"
@@ -48,12 +45,12 @@
 #include <vector>
 
 REXCVAR_DEFINE_BOOL(ac6_vk_compose, true, "AC6/Vulkan",
-                    "E1: compone la imagen final (bilineal, CAS, FSR 1, barras e interfaz) en el renderer Vulkan "
-                    "y la presenta sin trabajo de GPU en D3D12. Sin efecto con FSR 3.1, DLSS, XeSS o NIS");
+                    "E1: compone la imagen final (bilineal, CAS, FSR 1, barras e interfaz) en el renderer Vulkan. "
+                    "Sin efecto con FSR 3.1, DLSS, XeSS o NIS");
 
 REXCVAR_DEFINE_BOOL(ac6_vk_upscale, true, "AC6/Vulkan",
-                    "E2-E4: FSR 3.1 (y su generación de cuadros), DLSS, XeSS y NIS se hacen en la composición Vulkan "
-                    "(sin D3D12). false: por D3D12 como antes");
+                    "E2-E4: FSR 3.1 (y su generación de cuadros), DLSS, XeSS y NIS en la composición Vulkan. "
+                    "false: sin reescalar");
 REXCVAR_DEFINE_BOOL(ac6_vk_compose_test, false, "AC6/Testing",
                     "E1 (diagnóstico): el último pase lee la imagen con un shader propio (Load, sin muestreador)");
 
@@ -77,10 +74,9 @@ namespace spv {
 #include "../../thirdparty/rexglue-sdk/src/ui/shaders/vulkan_spirv/guest_output_triangle_strip_rect_vs.h"
 }  // namespace spv
 
-using Microsoft::WRL::ComPtr;
 constexpr uint32_t kSlots = 3, kUiTextures = 1024;
 constexpr plume::RenderFormat kBackFormat = plume::RenderFormat::B8G8R8A8_UNORM;
-constexpr plume::RenderFormat kIntermediateFormat = plume::RenderFormat::R10G10B10A2_UNORM;  // como D3D12
+constexpr plume::RenderFormat kIntermediateFormat = plume::RenderFormat::R10G10B10A2_UNORM;
 
 struct Spirv {
   const uint32_t* code;
@@ -132,7 +128,7 @@ struct Retired {
 };
 
 struct BackBuffer {
-  uint64_t key = 0;  // ID3D12Resource* o, sin D3D12, la VkImage
+  uint64_t key = 0;  // la VkImage
   bool owned = true;  // E5: la imagen de Ac6VkSwapchain no es nuestra
   bool initialized = false;
   uint32_t w = 0, h = 0;
@@ -183,8 +179,6 @@ struct State {
   std::atomic<bool> init_failed{false};
   plume::RenderDevice* device = nullptr;
   std::unique_ptr<plume::RenderCommandQueue> queue;
-  ComPtr<ID3D12Device> d3d;
-  ComPtr<ID3D12Fence> fence;
   VkSemaphore semaphore = VK_NULL_HANDLE;
   uint64_t value = 0;
   // Efectos.
@@ -265,26 +259,6 @@ void WaitAll() {
   FreeRetired(true);
 }
 
-bool CreateSharedFence(plume::VulkanDevice* dev) {
-  if (FAILED(g.d3d->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&g.fence)))) return false;
-  HANDLE handle = nullptr;
-  if (FAILED(g.d3d->CreateSharedHandle(g.fence.Get(), nullptr, GENERIC_ALL, nullptr, &handle))) return false;
-  VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-  bool ok = vkCreateSemaphore(dev->vk, &info, nullptr, &g.semaphore) == VK_SUCCESS;
-  auto import = PFN_vkImportSemaphoreWin32HandleKHR(vkGetDeviceProcAddr(dev->vk, "vkImportSemaphoreWin32HandleKHR"));
-  if (ok && import) {
-    VkImportSemaphoreWin32HandleInfoKHR i{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR};
-    i.semaphore = g.semaphore;
-    i.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE_BIT;
-    i.handle = handle;
-    ok = import(dev->vk, &i) == VK_SUCCESS;
-  } else {
-    ok = false;
-  }
-  CloseHandle(handle);
-  return ok;
-}
-
 std::unique_ptr<plume::RenderShader> Hlsl(const char* src, bool pixel) {
   std::vector<uint32_t> spirv;
   std::string errors;
@@ -318,10 +292,10 @@ const char* kUiPs =
     "  return t * c;\n"
     "}\n";
 
-bool InitImpl(ID3D12Resource* back_buffer);
-bool Init(ID3D12Resource* back_buffer) {
+bool InitImpl();
+bool Init() {
   if (g.tried) return g.ok;
-  if (InitImpl(back_buffer)) return true;
+  if (InitImpl()) return true;
   if (g.tried) g.init_failed.store(true, std::memory_order_relaxed);
   return false;
 }
@@ -333,18 +307,15 @@ bool CreateNativeSemaphore(plume::VulkanDevice* dev) {
   return vkCreateSemaphore(dev->vk, &info, nullptr, &g.semaphore) == VK_SUCCESS;
 }
 
-bool InitImpl(ID3D12Resource* back_buffer) {
+bool InitImpl() {
   g.device = PlumeDevice();
   if (!g.device) return false;  // aún no: se reintenta
   g.tried = true;
   auto* dev = static_cast<plume::VulkanDevice*>(g.device);
   g.queue = g.device->createCommandQueue(plume::RenderCommandListType::DIRECT);
-  // E5: sin D3D12, la barrera es un semáforo de línea de tiempo propio.
-  const bool sync = present::Native() ? CreateNativeSemaphore(dev)
-                                      : back_buffer && SUCCEEDED(back_buffer->GetDevice(IID_PPV_ARGS(&g.d3d))) &&
-                                            CreateSharedFence(dev);
-  if (!g.queue || !sync) {
-    Fail("no se pudo crear la cola o la barrera compartida");
+  // La barrera es un semáforo de línea de tiempo propio.
+  if (!g.queue || !CreateNativeSemaphore(dev)) {
+    Fail("no se pudo crear la cola o la barrera");
     return false;
   }
   for (Slot& s : g.slots) {
@@ -468,7 +439,7 @@ bool InitImpl(ID3D12Resource* back_buffer) {
     d.renderTargetCount = 1;
     d.renderTargetFormat[0] = kBackFormat;
     plume::RenderBlendDesc b = plume::RenderBlendDesc::AlphaBlend();
-    b.dstBlendAlpha = plume::RenderBlend::ONE;  // como el ImmediateDrawer de D3D12
+    b.dstBlendAlpha = plume::RenderBlend::ONE;
     d.renderTargetBlend[0] = b;
     g.ui_pipeline[i] = g.device->createGraphicsPipeline(d);
     if (!g.ui_pipeline[i]) return false;
@@ -478,75 +449,7 @@ bool InitImpl(ID3D12Resource* back_buffer) {
   return true;
 }
 
-// Importa en plume un búfer trasero D3D12 compartido (B8G8R8A8).
-BackBuffer* WrapBackBuffer(VkImage image, uint32_t w, uint32_t h);
-BackBuffer* ImportBackBuffer(ID3D12Resource* resource, uint32_t w, uint32_t h) {
-  for (BackBuffer& b : g.back_buffers)
-    if (b.key == uint64_t(resource) && b.w == w && b.h == h) return &b;
-  auto* dev = static_cast<plume::VulkanDevice*>(g.device);
-  HANDLE handle = nullptr;
-  if (FAILED(g.d3d->CreateSharedHandle(resource, nullptr, GENERIC_ALL, nullptr, &handle))) return nullptr;
-  BackBuffer b;
-  b.key = uint64_t(resource);
-  b.w = w;
-  b.h = h;
-  VkExternalMemoryImageCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
-  external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT;
-  VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-  info.pNext = &external;
-  info.imageType = VK_IMAGE_TYPE_2D;
-  info.format = VK_FORMAT_B8G8R8A8_UNORM;
-  info.extent = {w, h, 1};
-  info.mipLevels = 1;
-  info.arrayLayers = 1;
-  info.samples = VK_SAMPLE_COUNT_1_BIT;
-  info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-  bool ok = vkCreateImage(dev->vk, &info, nullptr, &b.image) == VK_SUCCESS;
-  auto properties =
-      PFN_vkGetMemoryWin32HandlePropertiesKHR(vkGetDeviceProcAddr(dev->vk, "vkGetMemoryWin32HandlePropertiesKHR"));
-  VkMemoryWin32HandlePropertiesKHR props{VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR};
-  ok = ok && properties &&
-       properties(dev->vk, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT, handle, &props) == VK_SUCCESS;
-  if (ok) {
-    VkMemoryRequirements req;
-    vkGetImageMemoryRequirements(dev->vk, b.image, &req);
-    const uint32_t both = props.memoryTypeBits & req.memoryTypeBits;
-    const uint32_t bits = both ? both : props.memoryTypeBits;
-    VkImportMemoryWin32HandleInfoKHR import{VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
-    import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT;
-    import.handle = handle;
-    VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
-    dedicated.pNext = &import;
-    dedicated.image = b.image;
-    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    alloc.pNext = &dedicated;
-    alloc.allocationSize = req.size;
-    alloc.memoryTypeIndex = uint32_t(std::countr_zero(bits));
-    ok = bits && vkAllocateMemory(dev->vk, &alloc, nullptr, &b.memory) == VK_SUCCESS &&
-         vkBindImageMemory(dev->vk, b.image, b.memory, 0) == VK_SUCCESS;
-  }
-  CloseHandle(handle);
-  if (ok) {
-    b.texture = std::make_unique<plume::VulkanTexture>(dev, b.image);
-    b.texture->desc = plume::RenderTextureDesc::ColorTarget(w, h, kBackFormat);
-    b.texture->imageFormat = VK_FORMAT_B8G8R8A8_UNORM;
-    b.texture->fillSubresourceRange(); b.texture->createImageView(VK_FORMAT_B8G8R8A8_UNORM);  // plume no la crea para imágenes ajenas
-    const plume::RenderTexture* t = b.texture.get();
-    b.fb = g.device->createFramebuffer(plume::RenderFramebufferDesc(&t, 1));
-    ok = b.fb != nullptr;
-  }
-  if (!ok) {
-    b.fb.reset();
-    b.texture.reset();
-    if (b.image) vkDestroyImage(dev->vk, b.image, nullptr);
-    if (b.memory) vkFreeMemory(dev->vk, b.memory, nullptr);
-    return nullptr;
-  }
-  g.back_buffers.push_back(std::move(b));
-  return &g.back_buffers.back();
-}
-
-// E5 (sin D3D12): búfer trasero de Ac6VkSwapchain en el mismo dispositivo; la imagen es suya.
+// Búfer de Ac6VkSwapchain en el mismo dispositivo; la imagen es suya.
 BackBuffer* WrapBackBuffer(VkImage image, uint32_t w, uint32_t h) {
   for (BackBuffer& b : g.back_buffers)
     if (b.key == uint64_t(image) && b.w == w && b.h == h) return &b;
@@ -674,12 +577,7 @@ bool Submit(Slot& s, const present::Source& src) {
   const uint64_t signal = g.value + 1;
   const uint64_t wait = src.value;
   VkSemaphore wait_semaphore = VkSemaphore(src.semaphore);
-  const uint32_t waits = wait_semaphore ? 1 : 0;  // E5: sin imagen del juego no se espera a nada
-  VkD3D12FenceSubmitInfoKHR values{VK_STRUCTURE_TYPE_D3D12_FENCE_SUBMIT_INFO_KHR};
-  values.waitSemaphoreValuesCount = waits;
-  values.pWaitSemaphoreValues = &wait;
-  values.signalSemaphoreValuesCount = 1;
-  values.pSignalSemaphoreValues = &signal;
+  const uint32_t waits = wait_semaphore ? 1 : 0;  // sin imagen del juego no se espera a nada
   VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
   timeline.waitSemaphoreValueCount = waits;
   timeline.pWaitSemaphoreValues = &wait;
@@ -687,7 +585,7 @@ bool Submit(Slot& s, const present::Source& src) {
   timeline.pSignalSemaphoreValues = &signal;
   const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-  submit.pNext = present::Native() ? static_cast<const void*>(&timeline) : &values;
+  submit.pNext = &timeline;
   submit.waitSemaphoreCount = waits;
   submit.pWaitSemaphores = &wait_semaphore;
   submit.pWaitDstStageMask = &stage;
@@ -731,7 +629,7 @@ bool TakePlan(uint64_t token, TemporalPlan& out) {
 }
 
 // AMD FidelityFX con backend Vulkan, cargado al usarlo: el cargador del SDK 2.4 (amd_fidelityfx_loader_vk.dll, con
-// FSR 3.1.6 y su generación de cuadros; la misma versión que D3D12) o, si falta, la DLL 3.1.4 (amd_fidelityfx_vk.dll).
+// FSR 3.1.6 y su generación de cuadros) o, si falta, la DLL 3.1.4 (amd_fidelityfx_vk.dll).
 struct FsrVk {
   bool tried = false, ok = false;
   std::atomic<bool> loaded{false};  // LoadFsrVk terminó (ok dice cómo)
@@ -816,7 +714,7 @@ bool LoadFsrVk() {
   g_fsr.dispatch = reinterpret_cast<PfnFfxDispatch>(GetProcAddress(g_fsr.dll, "ffxDispatch"));
   g_fsr.ok = g_fsr.create && g_fsr.destroy && g_fsr.configure && g_fsr.query && g_fsr.dispatch;
   if (g_fsr.ok && g_fsr.loader) {
-    // Como en D3D12: la 3.1.x más reciente (FSR 4 exige otra tarjeta y otros datos).
+    // La 3.1.x más reciente (FSR 4 exige otra tarjeta y otros datos).
     VkDeviceContext device = FfxDeviceContext();
     ffxQueryDescGetVersions q = {};
     q.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
@@ -968,7 +866,7 @@ Ctx EnsureFsrContext(const TemporalPlan& p) {
   return r;
 }
 
-// E3: contexto de generación de cuadros (genera a una textura, sin swapchain de FidelityFX), como en D3D12.
+// E3: contexto de generación de cuadros (genera a una textura, sin swapchain de FidelityFX).
 constexpr plume::RenderFormat kUpscaledFormat = plume::RenderFormat::R16G16B16A16_FLOAT;
 ffxContext CreateFrameGeneration(uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
   ffxCreateContextDescFrameGeneration create = {};
@@ -1325,7 +1223,7 @@ UpResult RunUpscale(plume::RenderCommandList& list, Slot& s, const present::Sour
     result.real = composed;
     return result;
   }
-  // Escena: sin interfaz (vuelo, con la interfaz aparte) o la imagen del cuadro (menús, como en D3D12, con la
+  // Escena: sin interfaz (vuelo, con la interfaz aparte) o la imagen del cuadro (menús, con la
   // máscara de lo que cambia respecto a la escena previa a la interfaz si la hay).
   auto fits = [&](plume::RenderTexture* t, uint32_t w, uint32_t h) { return t && w == p.rw && h == p.rh; };
   const bool split = fits(src.prehud, src.fsr_width, src.fsr_height) && src.hud;
@@ -1475,7 +1373,7 @@ UpResult RunUpscale(plume::RenderCommandList& list, Slot& s, const present::Sour
   Overlay(list, g_up.overlay_set.get(), composed, p, slot, split);
   result.real = composed;
 
-  // E3: cuadro intermedio (entre el anterior y este), con la interfaz de este cuadro, como en D3D12.
+  // E3: cuadro intermedio (entre el anterior y este), con la interfaz de este cuadro.
   if (p.generate && have_depth && EnsureFrameGeneration(p)) {
     Intermediate* generated = EnsureTarget(g_up.generated, p.ow, p.oh, kUpscaledFormat, true);
     Intermediate* presented = EnsureTarget(g_up.presented, p.ow, p.oh, kIntermediateFormat);
@@ -1604,19 +1502,18 @@ bool GetPresentVulkan(PresentVulkan& out) {
   return true;
 }
 
-bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value, uint64_t* out_semaphore) {
+bool Paint(const Frame& frame, uint64_t* out_value, uint64_t* out_semaphore) {
   std::lock_guard lock(g.mutex);
-  if (g.stopped || (!frame.back_buffer && !frame.vk_back_buffer) || !Init(frame.back_buffer)) return false;
+  if (g.stopped || !frame.vk_back_buffer || !Init()) return false;
   Slot& s = g.slots[g.slot];
   g.slot = (g.slot + 1) % kSlots;
   WaitSlot(s);
   CollectDeadUiTextures();
   FreeRetired(false);
 
-  BackBuffer* bb = frame.vk_back_buffer ? WrapBackBuffer(VkImage(frame.vk_back_buffer), frame.width, frame.height)
-                                        : ImportBackBuffer(frame.back_buffer, frame.width, frame.height);
+  BackBuffer* bb = WrapBackBuffer(VkImage(frame.vk_back_buffer), frame.width, frame.height);
   if (!bb) {
-    Fail("no se pudo importar el búfer trasero");
+    Fail("no se pudo preparar el búfer del swapchain");
     return false;
   }
   // E3: el bit alto pide el cuadro intermedio (generado) de ese cuadro en vez del real.
@@ -1701,7 +1598,7 @@ bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value, uin
     if (frame.draws[i].texture) ui_descriptors[i] = UiDescriptor(frame.draws[i].texture, list, s);
 
   // El búfer trasero compartido no se descarta (UNDEFINED) en cada cuadro: con el dispositivo del swapchain
-  // leyéndolo, eso dejaba la imagen en negro hasta que D3D12 la usaba una vez. Solo la primera vez.
+  // leyéndolo, eso dejaba la imagen en negro. Solo la primera vez.
   if (!bb->initialized) {
     bb->texture->textureLayout = plume::RenderTextureLayout::UNKNOWN;
     list.barriers(plume::RenderBarrierStage::GRAPHICS,
@@ -1813,18 +1710,16 @@ bool Paint(const Frame& frame, ID3D12Fence** out_fence, uint64_t* out_value, uin
     return false;
   }
   images_lock.unlock();
-  if (out_fence) *out_fence = g.fence.Get();
   *out_value = g.value;
   if (out_semaphore) *out_semaphore = uint64_t(g.semaphore);
   {
-    // Diagnóstico cada 2 s: si la cola D3D12 se queda esperando, aquí se ve.
+    // Diagnóstico cada 2 s: si la presentación se queda esperando, aquí se ve.
     static auto last = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
-    if (REXCVAR_GET(ac6_vk_compose_test) && g.fence && token && now - last >= std::chrono::seconds(2)) {
+    if (REXCVAR_GET(ac6_vk_compose_test) && token && now - last >= std::chrono::seconds(2)) {
       last = now;
-      REXLOG_WARN("AC6 VK composición: {} cuadros; señal {} (D3D12 ve {}); fuente cuadro {} espera {} (completado {})",
-                  g.composed.load() + 1, g.value, g.fence->GetCompletedValue(), frame.token, src.value,
-                  present::CompletedValue());
+      REXLOG_WARN("AC6 VK composición: {} cuadros; señal {}; fuente cuadro {} espera {} (completado {})",
+                  g.composed.load() + 1, g.value, frame.token, src.value, present::CompletedValue());
       if (g.input.texture) {
         // Diagnóstico: lee la copia de la imagen y la del anillo, y registra su brillo medio.
         WaitSlot(s);
@@ -1938,15 +1833,12 @@ bool Capture(uint64_t token, uint32_t& width, uint32_t& height, std::vector<uint
   auto* vl = static_cast<plume::VulkanCommandList*>(list.get());
   const uint64_t wait = src.value;
   VkSemaphore wait_semaphore = VkSemaphore(src.semaphore);
-  VkD3D12FenceSubmitInfoKHR values{VK_STRUCTURE_TYPE_D3D12_FENCE_SUBMIT_INFO_KHR};
-  values.waitSemaphoreValuesCount = 1;
-  values.pWaitSemaphoreValues = &wait;
   VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
   timeline.waitSemaphoreValueCount = 1;
   timeline.pWaitSemaphoreValues = &wait;
   const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-  submit.pNext = present::Native() ? static_cast<const void*>(&timeline) : &values;
+  submit.pNext = &timeline;
   submit.waitSemaphoreCount = 1;
   submit.pWaitSemaphores = &wait_semaphore;
   submit.pWaitDstStageMask = &stage;
@@ -2064,8 +1956,6 @@ void Shutdown() {
   g.queue.reset();
   if (g.semaphore) vkDestroySemaphore(dev->vk, g.semaphore, nullptr);
   g.semaphore = VK_NULL_HANDLE;
-  g.fence.Reset();
-  g.d3d.Reset();
   g.ok = false;
 }
 

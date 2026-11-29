@@ -25,11 +25,7 @@ if(WIN32)
         target_link_options(rexglue PRIVATE
             "LINKER:/DELAYLOAD:$<TARGET_FILE_NAME:amd_fidelityfx_vk>")
     endif()
-    if(TARGET amd_fidelityfx_dx12)
-        target_link_options(rexglue PRIVATE
-            "LINKER:/DELAYLOAD:$<TARGET_FILE_NAME:amd_fidelityfx_dx12>")
-    endif()
-    if(TARGET amd_fidelityfx_vk OR TARGET amd_fidelityfx_dx12)
+    if(TARGET amd_fidelityfx_vk)
         target_link_libraries(rexglue PRIVATE delayimp)
     endif()
 endif()

@@ -23,7 +23,7 @@
 #include <rex/graphics/flags.h>
 #include <rex/graphics/pipeline/render_target/cache.h>
 #include <rex/graphics/rt_trace.h>
-#include <rex/graphics/d3d12/ac6_fsr.h>
+#include <rex/graphics/ac6_upscale.h>
 #include <rex/graphics/register_file.h>
 #include <rex/graphics/registers.h>
 #include <rex/graphics/util/draw.h>

@@ -52,7 +52,6 @@ REXCVAR_DECLARE(bool, depth_float24_round);
 REXCVAR_DECLARE(bool, depth_float24_convert_in_pixel_shader);
 REXCVAR_DECLARE(bool, depth_transfer_not_equal_test);
 REXCVAR_DECLARE(bool, native_stencil_value_output);
-REXCVAR_DECLARE(bool, native_stencil_value_output_d3d12_intel);
 REXCVAR_DECLARE(bool, gamma_render_target_as_unorm16);
 REXCVAR_DECLARE(bool, native_2x_msaa);
 REXCVAR_DECLARE(bool, snorm16_render_target_full_range);
@@ -87,8 +86,6 @@ REXCVAR_DECLARE(bool, use_fuzzy_alpha_epsilon);
 
 // GPU Shader Translation / Tracing
 REXCVAR_DECLARE(std::string, dump_shaders);
-REXCVAR_DECLARE(bool, dxbc_switch);
-REXCVAR_DECLARE(bool, dxbc_source_map);
 REXCVAR_DECLARE(bool, vfetch_index_rounding_bias);
 REXCVAR_DECLARE(bool, ac6_terrain_hd);
 
@@ -112,19 +109,7 @@ REXCVAR_DECLARE(std::string, render_target_path_vulkan);
 REXCVAR_DECLARE(bool, vulkan_readback_resolve);
 REXCVAR_DECLARE(bool, vulkan_readback_memexport);
 
-// D3D12
-REXCVAR_DECLARE(bool, d3d12_bindless);
-REXCVAR_DECLARE(bool, d3d12_submit_on_primary_buffer_end);
-REXCVAR_DECLARE(bool, d3d12_dxbc_disasm);
-REXCVAR_DECLARE(bool, d3d12_dxbc_disasm_dxilconv);
-REXCVAR_DECLARE(int32_t, d3d12_pipeline_creation_threads);
-REXCVAR_DECLARE(bool, d3d12_tessellation_wireframe);
-REXCVAR_DECLARE(bool, d3d12_tiled_shared_memory);
-REXCVAR_DECLARE(bool, d3d12_expand_point_sprites_in_vs);
-REXCVAR_DECLARE(std::string, render_target_path_d3d12);
 // Legacy backend compatibility aliases for shared readback controls.
-REXCVAR_DECLARE(bool, d3d12_readback_memexport);
-REXCVAR_DECLARE(bool, d3d12_readback_resolve);
 
 // AC6 game-specific fixes
 REXCVAR_DECLARE(bool, ac6_fix_trails);

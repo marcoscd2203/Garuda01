@@ -333,7 +333,7 @@ void DumpFailure(const Job& job, const std::string& hlsl, const std::string& err
   }
 }
 
-// Arreglos del juego por shader (los mismos que ac6_fix_* en el motor D3D12). Los arreglados llevan otro
+// Arreglos del juego por shader (ac6_fix_*). Los arreglados llevan otro
 // nombre en la caché, para poder apagarlos.
 struct ShaderFix {
   const char* defines = "";

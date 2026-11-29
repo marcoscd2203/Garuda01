@@ -222,7 +222,7 @@ static class Display
         t.SetString("present_effect", s.Height > 720 * scale ? "fsr" : "bilinear");
         t.SetBool("vsync", true);
         t.SetString("ac6_vk_renderer", Edition.Engine);
-        t.SetString("ac6_graphics_backend", "d3d12");
+        t.SetString("ac6_graphics_backend", "vulkan");
         string iso = Launcher.FindIso(root);
         if (iso != null) t.SetString("game_iso", iso);
         SetLanguage(t);
@@ -520,22 +520,15 @@ static class Launcher
                               string.Format("{0:yyyy-MM-dd HH:mm:ss} {1}\r\n", DateTime.Now, exe));
         }
         catch { }
-#if AC6_VULKAN
         Firewall.Ensure(root, exe);
-#endif
         if (Lossless.Wanted(root)) Lossless.StartIfNeeded();
-#if AC6_VULKAN
         // Esta edición es la del motor Vulkan: lo que diga el toml no lo cambia.
-        var psi = new ProcessStartInfo(exe, "--ac6_vk_renderer=todo --ac6_graphics_backend=d3d12") {
-#else
-        var psi = new ProcessStartInfo(exe) {
-#endif
+        var psi = new ProcessStartInfo(exe, "--ac6_vk_renderer=todo --ac6_graphics_backend=vulkan") {
              WorkingDirectory = root, UseShellExecute = false };
         Process.Start(psi);
     }
 }
 
-#if AC6_VULKAN
 // ---------------------------------------------------------------- firewall
 // Permiso de entrada solo para Garuda.exe y solo desde la red local: sin regla, Windows pregunta al
 // abrir el juego desde cada carpeta nueva. Se pide una vez (aviso de administrador); si se rechaza,
@@ -591,7 +584,6 @@ static class Firewall
         catch { }
     }
 }
-#endif
 
 // ---------------------------------------------------------------- Lossless Scaling
 // Programa externo (Steam, app 993090). El configurador solo lo detecta y lo abre
@@ -734,7 +726,7 @@ partial class ConfigForm : Form
     // gráficos
     ComboBox cbReflex;
     CheckBox ckFrameGen;
-    ComboBox cbRes, cbEffect, cbQuality, cbEngine, cbAniso, cbSync, cbLod;
+    ComboBox cbRes, cbEffect, cbQuality, cbAniso, cbSync, cbLod;
     static readonly string[] SyncModes = { "inmediato", "mailbox", "fifo", "adaptativo" };
     NumericUpDown nuScaleX, nuScaleY;
     TrackBar tbSharp;
@@ -765,11 +757,7 @@ partial class ConfigForm : Form
     public ConfigForm(string root)
     {
         this.root = root;
-#if AC6_VULKAN
         Text = L.T("Ace Combat 6 - Vulkan");
-#else
-        Text = L.T("AC6Recomp - Configuración (Ace Combat 6)");
-#endif
         Font = Theme.Body;
         FormBorderStyle = FormBorderStyle.None;
         BackColor = Theme.Base;
@@ -837,14 +825,11 @@ partial class ConfigForm : Form
         LoadAll();
         ActiveControl = navBar;   // sin esto, la ruta de la ISO aparece seleccionada
         tbIso.SelectionStart = 0;
-#if AC6_VULKAN
         Shown += delegate { if (!previewOnly) BeginInvoke((Action)FirstRunSetup); };
-#endif
     }
 
     bool previewOnly;   // vistas previas (--config-preview, --scroll-preview): sin avisos
 
-#if AC6_VULKAN
     // Primera vez en una PC (o tras borrar algo): todo lo que el port usa sale de la ISO del usuario. Sin Garuda.exe
     // se compila (con el contenido); con él, solo se genera el contenido que falte. Lo que ya existe se omite.
     void FirstRunSetup()
@@ -872,7 +857,6 @@ partial class ConfigForm : Form
             f.ShowDialog(this);
         RefreshBuild();
     }
-#endif
 
     // ------------------------------------------------------------ marco de la ventana
     const int HeaderH = 88;
@@ -1670,10 +1654,6 @@ partial class ConfigForm : Form
             if (!applyingProfile && cbProfile.SelectedIndex >= 0 && cbProfile.SelectedIndex < Profiles.Length) ApplyProfile(Profiles[cbProfile.SelectedIndex]);
         };
         Header(t, L.T("Resolución y escalado"));
-        cbEngine = Combo(L.T("Vulkan - motor propio, más ligero"), L.T("D3D12 - motor anterior"));
-#if !AC6_VULKAN
-        Row(t, L.T("Motor gráfico"), cbEngine, L.T("Las resoluciones fraccionarias y la calidad de FSR son del motor Vulkan."));
-#endif
         cbEffect = Combo("Bilineal - suave", L.T("AMD CAS - realce de nitidez"), L.T("AMD FSR 1.0 - espacial, bordes nítidos"), L.T("AMD FSR 3.1.6 - temporal"), L.T("Lanczos - nítido al ampliar o reducir"),
                          L.T("NVIDIA DLSS - temporal (GeForce RTX)"), L.T("Intel XeSS - temporal"), L.T("NVIDIA NIS - espacial con nitidez"));
         Row(t, L.T("Escalado"), cbEffect, L.T("Cómo se lleva la imagen a tu pantalla. Los temporales (FSR 3.1.6, DLSS, XeSS) combinan varios cuadros: suavizan mejor los bordes y dejan la interfaz nítida. Los espaciales son más ligeros. Si tu tarjeta no admite DLSS o XeSS, se usa FSR 3.1.6."));
@@ -1925,10 +1905,6 @@ partial class ConfigForm : Form
         double cur = vk > 0 ? vk : sx == sy ? sx : -1;
         customScale = vk > 0 && Array.IndexOf(Scales, vk) < 0 ? vk : 0;   // otro valor puesto a mano: se conserva
         cbRes.SelectedIndex = Array.IndexOf(Scales, cur) >= 0 ? Array.IndexOf(Scales, cur) : Scales.Length;
-        cbEngine.SelectedIndex = cfg.GetString("ac6_vk_renderer", Edition.Engine) == "todo" ? 0 : 1;
-#if AC6_VULKAN
-        cbEngine.SelectedIndex = 0;
-#endif
         cbQuality.SelectedIndex = Math.Max(0, Array.IndexOf(Qualities, cfg.GetString("ac6_upscale_quality", "manual")));
         SyncScaleBoxes();
         string eff = cfg.GetString("present_effect", "bilinear");
@@ -2019,8 +1995,8 @@ partial class ConfigForm : Form
             double vkScale = cbRes.SelectedIndex < Scales.Length ? Scales[cbRes.SelectedIndex] : customScale;
             if (vkScale != Math.Floor(vkScale) || (customScale > 0 && cbRes.SelectedIndex == Scales.Length)) cfg.SetDouble("ac6_vk_scale", vkScale);
             else cfg.Remove("ac6_vk_scale");
-            cfg.SetString("ac6_vk_renderer", cbEngine.SelectedIndex == 0 ? "todo" : "off");
-            cfg.SetString("ac6_graphics_backend", "d3d12");   // la ventana siempre es D3D12
+            cfg.SetString("ac6_vk_renderer", "todo");
+            cfg.SetString("ac6_graphics_backend", "vulkan");
             if (cbQuality.SelectedIndex > 0) cfg.SetString("ac6_upscale_quality", Qualities[cbQuality.SelectedIndex]);
             else cfg.Remove("ac6_upscale_quality");
             cfg.Remove("resolution_scale");   // X e Y mandan; evita valores contradictorios
@@ -2113,12 +2089,10 @@ static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
-#if AC6_VULKAN
         // El launcher está en la carpeta principal y el juego en «juego».
         if (!File.Exists(Launcher.Exe(root)))
             root = Path.Combine(root, "juego");
         Directory.CreateDirectory(root);
-#endif
         // Idioma de los textos: el del juego; sin configuración, el de Windows (o el que eligió el setup).
         int idioma = Array.IndexOf(args, "--idioma");
         string forzado = idioma >= 0 && idioma + 1 < args.Length ? args[idioma + 1].ToLowerInvariant() : null;
@@ -2140,9 +2114,7 @@ static class Program
         {
             using (var f = new ConfigForm(args.Length > 1 ? args[1] : root)) return f.RoundTrip() ? 0 : 1;
         }
-#if AC6_VULKAN
         if (args.Length > 1 && args[0] == "--firewall-regla") return Firewall.HasRule(args[1]) ? 0 : 1;   // solo consulta
-#endif
         if (args.Length > 1 && args[0] == "--bajar-microsoft")   // pruebas: baja las bibliotecas de Microsoft a esa carpeta
         {
             string rep = args[1].TrimEnd(Path.DirectorySeparatorChar) + ".log";
@@ -2189,9 +2161,5 @@ static class Program
 
 static class Edition
 {
-#if AC6_VULKAN
     public const string Title = "Ace Combat 6 · Vulkan", Play = "JUGAR", Dev = "AC6Recomp-vulkan", Engine = "todo";
-#else
-    public const string Title = "Configuración", Play = "Guardar y jugar", Dev = "AC6Recomp-desarrollo", Engine = "off";
-#endif
 }

@@ -1,6 +1,6 @@
-// AC6Recomp, E4: DLSS (NGX con su API Vulkan) y XeSS (API Vulkan de libxess.dll) en la composición Vulkan, sin
-// D3D12. Las mismas entradas que FSR 3.1 (escena, profundidad, vectores y máscara de ac6_vk_compose.cpp) y los mismos
-// ajustes que d3d12/ac6_fsr.cpp (calidad por proporción, jitter, banderas). Ambos piden extensiones (y XeSS además
+// AC6Recomp, E4: DLSS (NGX con su API Vulkan) y XeSS (API Vulkan de libxess.dll) en la composición Vulkan. Las
+// mismas entradas que FSR 3.1 (escena, profundidad, vectores y máscara de ac6_vk_compose.cpp) y el mismo plan
+// (ac6_upscale_plan.cpp: calidad por proporción, jitter, banderas). Ambos piden extensiones (y XeSS además
 // características) al crear la instancia y el dispositivo de plume: Prepare* se llama antes. Código propio.
 
 #ifndef NOMINMAX

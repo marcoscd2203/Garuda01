@@ -13,6 +13,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <atomic>
 #include <windows.h>
 #endif
 #include <bit>
@@ -112,8 +113,8 @@ REXCVAR_DEFINE_BOOL(readback_memexport_fast, true, "GPU",
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 REXCVAR_DEFINE_INT32(query_occlusion_fake_sample_count, 1000, "GPU",
-                     "Fake sample count for occlusion queries")
-    .range(1, 100000)
+                     "Fake sample count for occlusion queries (AC6Recomp: 0 = todo tapado, para pruebas)")
+    .range(0, 100000)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 REXCVAR_DEFINE_BOOL(async_shader_compilation, true, "GPU",
@@ -1548,6 +1549,11 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* re
     if (is_end_via_z_pass || is_end_via_z_fail) {
       pSampleCounts->ZPass_A = fake_sample_count;
       pSampleCounts->Total_A = fake_sample_count;
+      // AC6Recomp: cuántas consultas de oclusión termina el juego (para saber si las usa y para qué).
+      static std::atomic<uint64_t> finished{0};
+      const uint64_t n = ++finished;
+      if (n == 1 || n == 100 || n == 1000 || n == 10000 || n % 100000 == 0)
+        REXLOG_ERROR("AC6 consultas de oclusión: {} terminadas (se responden con {} muestras)", n, fake_sample_count);
     }
   }
 

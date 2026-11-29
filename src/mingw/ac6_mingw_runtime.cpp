@@ -1,13 +1,12 @@
 // AC6Recomp - piezas para enlazar con llvm-mingw (todo libre, sin bibliotecas de Microsoft). Trabajo propio.
 //
-// Los GUID de las interfaces de DXC/DxbcConverter: sus cabeceras usan __declspec(uuid), que en modo GNU
+// Los GUID de las interfaces de DXC: sus cabeceras usan __declspec(uuid), que en modo GNU
 //    no cuenta; mingw-w64 los necesita con __CRT_UUID_DECL.
 #if defined(__MINGW32__)
 #include <windows.h>
 #include <unknwn.h>
 
 #include <dxcapi.h>
-#include "DxbcConverter.h"
 
 // Especializaciones (no inline) de __mingw_uuidof<T>(), que es lo que buscan los demás archivos.
 #define AC6_UUID(T, ...) \
@@ -21,6 +20,5 @@ AC6_UUID(IDxcCompiler, 0x8c210bf3, 0x011f, 0x4422, {0x8d, 0x70, 0x6f, 0x9a, 0xcb
 AC6_UUID(IDxcCompiler3, 0x228B4687, 0x5A6A, 0x4730, {0x90, 0x0C, 0x97, 0x02, 0xB2, 0x20, 0x3F, 0x54})
 AC6_UUID(IDxcResult, 0x58346CDA, 0xDDE7, 0x4497, {0x94, 0x61, 0x6F, 0x87, 0xAF, 0x5E, 0x06, 0x59})
 AC6_UUID(IDxcUtils, 0x4605C4CB, 0x2019, 0x492A, {0xAD, 0xA4, 0x65, 0xF2, 0x0B, 0xB7, 0xD6, 0x7F})
-AC6_UUID(IDxbcConverter, 0x5F956ED5, 0x78D1, 0x4B15, {0x82, 0x47, 0xF7, 0x18, 0x76, 0x14, 0xA0, 0x41})
 #undef AC6_UUID
 #endif

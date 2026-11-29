@@ -6,9 +6,9 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/rex_app.h>
-#if REX_HAS_D3D12
-#include <rex/graphics/d3d12/graphics_system.h>
-#include <rex/graphics/d3d12/ac6_vk_graphics.h>
+#if defined(_WIN32)
+#include <rex/graphics/ac6_vk_graphics.h>
+#include <windows.h>
 #endif
 #if REX_HAS_VULKAN
 #include <rex/graphics/vulkan/graphics_system.h>
@@ -35,7 +35,6 @@ void ApplyAc6ConfigPresets();
 void LogAc6ConfigPresetSummary();
 
 REXCVAR_DECLARE(std::string, ac6_vk_renderer);
-REXCVAR_DECLARE(bool, ac6_sin_d3d12);
 namespace rex::ui {
 extern std::string ac6_engine_label;
 extern bool ac6_engine_fallback;
@@ -72,33 +71,33 @@ class Ac6recompApp : public rex::ReXApp {
     LogAc6ConfigPresetSummary();
 
     std::string requested_backend = REXCVAR_GET(ac6_graphics_backend);
-#if REX_HAS_D3D12
-    // E5: el renderer propio sin D3D12 (procesador de órdenes y presentador Vulkan). Solo si hay una tarjeta con
-    // Vulkan 1.2: si no, el motor D3D12 (con él, el renderer propio puede fallar y se sigue con D3D12).
-    if (REXCVAR_GET(ac6_vk_renderer) == "todo" && REXCVAR_GET(ac6_sin_d3d12)) {
-      if (::ac6::vk::VulkanUsable()) {
-        config.graphics = REX_GRAPHICS_BACKEND(rex::graphics::d3d12::Ac6VkGraphicsSystem);
-        REXLOG_ERROR("AC6 motor: Vulkan sin D3D12");
-        return;
-      }
-      REXLOG_ERROR("AC6 motor: no hay una tarjeta con Vulkan 1.2; se usa el motor D3D12");
+#if defined(_WIN32)
+    // Único motor: el renderer Vulkan propio (procesador de órdenes y presentador Vulkan). Sin Vulkan 1.2 se avisa
+    // y se sale.
+    if (REXCVAR_GET(ac6_vk_renderer) != "todo") {
+      REXLOG_ERROR("AC6 motor: ac6_vk_renderer = {} ya no existe; se usa todo",
+                   REXCVAR_GET(ac6_vk_renderer));
+      REXCVAR_SET(ac6_vk_renderer, std::string("todo"));
     }
+    if (!::ac6::vk::VulkanUsable()) {
+      REXLOG_ERROR("AC6 motor: no hay una tarjeta con Vulkan 1.2: no se puede jugar");
+      MessageBoxW(nullptr,
+                  L"Esta tarjeta gráfica (o su controlador) no admite Vulkan 1.2, que hace falta para jugar. "
+                  L"Actualiza el controlador de la tarjeta gráfica.\n\n"
+                  L"This graphics card (or its driver) does not support Vulkan 1.2, which is required to play. "
+                  L"Update the graphics driver.",
+                  L"Ace Combat 6", MB_OK | MB_ICONERROR);
+      ExitProcess(3);
+    }
+    config.graphics = REX_GRAPHICS_BACKEND(rex::graphics::Ac6VkGraphicsSystem);
+    REXLOG_ERROR("AC6 motor: Vulkan");
+    return;
 #endif
-    // El renderer Vulkan propio presenta a través del backend D3D12 del SDK (con el otro, negro).
-    if (REXCVAR_GET(ac6_vk_renderer) != "off") requested_backend = "d3d12";
 #if REX_HAS_VULKAN
     if (requested_backend == "vulkan" || requested_backend == "auto") {
       config.graphics =
           REX_GRAPHICS_BACKEND(rex::graphics::vulkan::VulkanGraphicsSystem);
       REXLOG_INFO("Ac6recompApp: selected Vulkan graphics backend");
-      return;
-    }
-#endif
-#if REX_HAS_D3D12
-    if (requested_backend == "d3d12" || requested_backend == "auto") {
-      config.graphics =
-          REX_GRAPHICS_BACKEND(rex::graphics::d3d12::D3D12GraphicsSystem);
-      REXLOG_INFO("Ac6recompApp: selected D3D12 graphics backend");
       return;
     }
 #endif
@@ -121,13 +120,9 @@ class Ac6recompApp : public rex::ReXApp {
                              runtime()->memory());
         {
             const bool vulkan = ::ac6::vk::Replaces();
-            rex::ui::ac6_engine_fallback = !vulkan && REXCVAR_GET(ac6_vk_renderer) == "todo";
-            if (!vulkan && dynamic_cast<rex::graphics::d3d12::Ac6VkGraphicsSystem*>(graphics_sys))
-              REXLOG_ERROR("AC6 motor: el renderer Vulkan no pudo iniciarse y no hay D3D12 debajo: sin imagen. "
-                           "Pon ac6_sin_d3d12 = false en la configuración");
-            rex::ui::ac6_engine_label = vulkan ? "Motor: Vulkan"
-                                        : rex::ui::ac6_engine_fallback ? "Motor: D3D12 (Vulkan no pudo iniciarse)"
-                                                                       : "Motor: D3D12";
+            rex::ui::ac6_engine_fallback = !vulkan;
+            if (!vulkan) REXLOG_ERROR("AC6 motor: el renderer Vulkan no pudo iniciarse: sin imagen");
+            rex::ui::ac6_engine_label = vulkan ? "Motor: Vulkan" : "Motor: Vulkan (no pudo iniciarse)";
             // Nivel error: es el único que se escribe en modo rendimiento.
             REXLOG_ERROR("AC6 motor gráfico activo: {}", rex::ui::ac6_engine_label);
         }

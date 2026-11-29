@@ -1,7 +1,7 @@
 <#
   Crea el instalador sin datos del juego (como Blaze-Setup-...-sin-datos.exe del port de AC5):
     crear-setup.ps1 [-Salida <carpeta>] [-Kit <herramientas-compilador>] [-Zip] [-SinInternet]
-  Lleva AC6 Vulkan.exe (con el código, build-config.ps1 -Vulkan), las herramientas para compilar (con
+  Lleva el launcher (AC6 Vulkan.exe de build-config.ps1 -Vulkan, instalado como Garuda01.exe) con el código, las herramientas para compilar (con
   herramientas-compilador\mingw, llvm-mingw libre: sin bibliotecas de Microsoft ni internet; preparar-mingw.ps1)
   y Desinstalar.exe. Nada del juego: el launcher
   compila y genera el contenido desde la ISO del jugador.
@@ -40,7 +40,7 @@ $fuera = '^(microsoft\\|llvm\\bin\\(clang\+\+|llvm-lib|llvm-ranlib)\.exe$)|\\__p
 if ($SinInternet) {
     $ms = Join-Path $Kit 'microsoft'
     foreach ($f in 'msvc\include\vector', 'msvc\lib\x64\msvcrt.lib', 'sdk\include\ucrt\stdio.h', 'sdk\lib\um\x64\kernel32.lib',
-                   'sdk\lib\ucrt\x64\ucrt.lib', 'sdk\include\shared\winapifamily.h', 'sdk\include\um\d3d12.h') {
+                   'sdk\lib\ucrt\x64\ucrt.lib', 'sdk\include\shared\winapifamily.h', 'sdk\include\um\windows.h') {
         if (-not (Test-Path (Join-Path $ms $f))) { throw "Faltan las bibliotecas de Microsoft en $ms ($f)" }
     }
     $fuera = '^llvm\\bin\\(clang\+\+|llvm-lib|llvm-ranlib)\.exe$|\\__pycache__\\'
@@ -70,7 +70,7 @@ $src = @((Join-Path $PSScriptRoot 'Setup.cs'), (Join-Path $cfg 'Theme.cs'), (Joi
 $comun += "/resource:$cfg\ingles.json,AC6.Ingles.json"
 & $csc @comun /define:DESINSTALADOR "/out:$tmp\Desinstalar.exe" @src
 if ($LASTEXITCODE) { throw 'No se pudo compilar Desinstalar.exe' }
-$out = Join-Path $Salida "Garuda-Vulkan-Setup-$fecha-$sufijo.exe"
+$out = Join-Path $Salida "Garuda01-Setup-$fecha-$sufijo.exe"
 & $csc @comun "/resource:$launcher,AC6.Launcher" "/resource:$kitZip,AC6.Kit" "/resource:$tmp\Desinstalar.exe,AC6.Desinstalar" `
     "/resource:$cfg\fondo-config.png,AC6.Background.png" "/resource:$ico,AC6.Icono" "/out:$out" @src
 if ($LASTEXITCODE) { throw 'No se pudo compilar el instalador' }
@@ -79,34 +79,36 @@ if ($LASTEXITCODE) { throw 'No se pudo compilar el instalador' }
 # 4. Versión portátil en zip: el launcher y las herramientas en herramientas-compilador (donde las deja el
 #    instalador). Sin accesos, entrada en Programas ni desinstalador: se borra la carpeta y listo.
 if ($Zip) {
-    $zipOut = Join-Path $Salida "Garuda-Vulkan-$fecha-portable-$sufijo.zip"
+    $zipOut = Join-Path $Salida "Garuda01-$fecha-portable-$sufijo.zip"
     if (Test-Path $zipOut) { Remove-Item $zipOut -Force }
     $leeme = @"
-Garuda01 (Ace Combat 6 con motor Vulkan) - versión portátil, sin datos del juego
+Garuda01 (Ace Combat 6 para PC) - versión portátil, sin datos del juego
 https://github.com/marcoscd2203/Garuda01
 
 1. Descomprime esta carpeta donde quieras (hacen falta unos 9 GB libres).
-2. Abre "AC6 Vulkan.exe". La primera vez pide tu ISO de Ace Combat 6 (EE. UU.), compila el juego para tu
+2. Abre "Garuda01.exe". La primera vez pide tu ISO de Ace Combat 6 (EE. UU.), compila el juego para tu
    procesador (unos 10 minutos) y genera desde el disco las texturas HD y la traducción.
 3. JUGAR. F4 abre los ajustes dentro del juego.
 
 Idioma: el de Windows la primera vez (español = el texto en español de la ISO; inglés = el de la ISO). Se cambia
 en el launcher (Juego > Idioma del juego) o en el menú F4; el launcher y el menú F4 se ven en ese idioma.
-Requisitos: Windows 10/11 de 64 bits, procesador con AVX2, tarjeta con Vulkan 1.2 y tu propia copia del juego.
+Requisitos: Windows 10/11 de 64 bits, procesador con AVX2, tarjeta gráfica NVIDIA GTX 600, AMD
+           Radeon HD 7000, Intel HD 500 o posteriores (con los controladores al día) y tu propia copia del juego.
 No hace falta internet ni Visual Studio: el compilador libre (llvm-mingw) y todo lo necesario vienen en la carpeta.
 Las partidas se guardan en Documentos\ac6recomp. Para quitarlo, borra la carpeta.
 
 ----------------------------------------------------------------------------------------------------------
-Garuda01 (Ace Combat 6 with a Vulkan engine) - portable version, no game data
+Garuda01 (Ace Combat 6 for PC) - portable version, no game data
 
 1. Unzip this folder anywhere (about 9 GB of free space is needed).
-2. Open "AC6 Vulkan.exe". The first time it asks for your Ace Combat 6 ISO (USA), builds the game for your
+2. Open "Garuda01.exe". The first time it asks for your Ace Combat 6 ISO (USA), builds the game for your
    processor (about 10 minutes) and generates the HD textures from the disc.
 3. PLAY. F4 opens the settings in game.
 
 Language: Windows' language the first time (English = the ISO's English; Spanish = the ISO's Spanish text).
 Change it in the launcher (Game > Game language) or in the F4 menu; the launcher and the F4 menu follow it.
-Requirements: 64-bit Windows 10/11, a CPU with AVX2, a Vulkan 1.2 graphics card and your own copy of the game.
+Requirements: 64-bit Windows 10/11, a CPU with AVX2, an NVIDIA GTX 600, AMD Radeon HD 7000,
+              Intel HD 500 or newer graphics card (with up-to-date drivers) and your own copy of the game.
 No internet or Visual Studio needed: the free compiler (llvm-mingw) and everything else come in this folder.
 Saves go to Documents\ac6recomp. To remove it, delete the folder.
 "@
@@ -115,7 +117,7 @@ Saves go to Documents\ac6recomp. To remove it, delete the folder.
         $e = $z.CreateEntry('Garuda01/LEEME.txt')
         $w = New-Object IO.StreamWriter($e.Open(), (New-Object Text.UTF8Encoding($true)))
         $w.Write($leeme.Replace("`r`n", "`n").Replace("`n", "`r`n")); $w.Dispose()
-        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $launcher, 'Garuda01/AC6 Vulkan.exe', 'Optimal')
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $launcher, 'Garuda01/Garuda01.exe', 'Optimal')
         foreach ($f in Get-ChildItem $Kit -Recurse -File) {
             $rel = $f.FullName.Substring($Kit.Length + 1)
             if ($rel -match $fuera) { continue }

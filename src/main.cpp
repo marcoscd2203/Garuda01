@@ -31,17 +31,11 @@ REXCVAR_DECLARE(bool, ac6_backend_log_signatures);
 REXCVAR_DECLARE(bool, ac6_backend_signature_diagnostics);
 REXCVAR_DECLARE(bool, ac6_texture_swaps_dump_enabled);
 
-#if REX_HAS_VULKAN
 #define AC6_DEFAULT_GRAPHICS_BACKEND "vulkan"
-#elif REX_HAS_D3D12
-#define AC6_DEFAULT_GRAPHICS_BACKEND "d3d12"
-#else
-#define AC6_DEFAULT_GRAPHICS_BACKEND "auto"
-#endif
 
 REXCVAR_DEFINE_STRING(ac6_graphics_backend, AC6_DEFAULT_GRAPHICS_BACKEND,
                       "AC6/NativeGraphics",
-                      "Host graphics backend: vulkan, d3d12, or auto")
+                      "Motor gráfico: siempre Vulkan (d3d12 y auto se aceptan por las configuraciones antiguas)")
     .allowed({"vulkan", "d3d12", "auto"})
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
@@ -111,11 +105,9 @@ void ApplyAc6DefaultSettings() {
     rex::cvar::SetSessionDefault("vsync", "true");
     rex::cvar::SetSessionDefault("guest_vblank_sync_to_refresh", "true");
     rex::cvar::SetSessionDefault("host_present_from_non_ui_thread", "true");
-#if REX_HAS_D3D12
+    // Presentación (ac6_vk_presenter.cpp).
     rex::cvar::SetSessionDefault("d3d12_allow_variable_refresh_rate_and_tearing", "true");
-    rex::cvar::SetSessionDefault("d3d12_low_latency_swap_chain", "true");
     rex::cvar::SetSessionDefault("d3d12_max_frame_latency", "1");
-#endif
     rex::cvar::SetSessionDefault("vfetch_index_rounding_bias", "true");
     // AC6Recomp: estima en la CPU la altura de los draws sin recorte (pantalla
     // completa, limpiezas). Sin esto se suponía la EDRAM entera y se copiaban

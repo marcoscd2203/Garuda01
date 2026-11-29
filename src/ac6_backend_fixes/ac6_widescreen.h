@@ -12,7 +12,7 @@ namespace ac6 {
 bool IsCampaignMissionMode(rex::memory::Memory* memory);
 
 // AC6 enhancement: arbitrary aspect ratio (ultrawide), in-mission only.
-// Called once from the D3D12 command processor's SetupContext; applies the
+// Called once at start-up; applies the
 // one-switch config preset (this runs after the toml is loaded, unlike app
 // create) and spawns a background thread that, while the ac6_widescreen cvar
 // is enabled, polls the game's mode-task state machine and aims the cameras
@@ -28,8 +28,8 @@ bool IsCampaignMissionMode(rex::memory::Memory* memory);
 void WidescreenInit(rex::memory::Memory* memory);
 void WidescreenShutdown();
 
-// The 2D/UI half of the ultrawide feature. Called per draw from the D3D12
-// command processor's IssueDraw with the vertex-shader float constant block
+// The 2D/UI half of the ultrawide feature. Called per draw with the
+// vertex-shader float constant block
 // (256 vec4s, host-endian, mutable) and the vertex shader's guest ucode hash
 // (the game-placed target-marker shader is left full-width so markers stay
 // on target). Detects screen-space 2D transforms among the constants and
@@ -46,8 +46,7 @@ void WidescreenShutdown();
 bool WidescreenPatchUiOrtho(uint32_t* vs_float_constants, uint64_t vs_ucode_hash,
                             bool sub_viewport);
 
-// Called by the D3D12 texture cache whenever the frontbuffer texture is
-// requested for a swap. gpu_composed = the frontbuffer range holds GPU-written
+// Called whenever the frontbuffer is requested for a swap. gpu_composed = the frontbuffer range holds GPU-written
 // pages (shared-memory tracking); classification_valid = the caller actually
 // computed it. Drives the mode-classified presentation: in-mission GPU frames
 // fill the window, everything else - the whole front end, and CPU-written

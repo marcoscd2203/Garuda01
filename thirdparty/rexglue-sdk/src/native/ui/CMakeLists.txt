@@ -38,23 +38,6 @@ set(REXUI_VULKAN_SOURCES
     ${REXGLUE_ROOT}/src/ui/vulkan/vulkan_util.cpp
 )
 
-if(REXGLUE_USE_D3D12)
-    set(REXUI_D3D12_SOURCES
-        d3d12/ac6_dual_immediate_drawer.cpp
-        d3d12/ac6_frame_tap.cpp
-        d3d12/ac6_vk_swapchain.cpp
-        d3d12/ac6_vk_presenter.cpp
-        d3d12/d3d12_cpu_descriptor_pool.cpp
-        d3d12/d3d12_descriptor_heap_pool.cpp
-        d3d12/d3d12_immediate_drawer.cpp
-        d3d12/d3d12_presenter.cpp
-        d3d12/d3d12_provider.cpp
-        d3d12/d3d12_submission_tracker.cpp
-        d3d12/d3d12_upload_buffer_pool.cpp
-        d3d12/d3d12_util.cpp
-    )
-endif()
-
 if(WIN32)
     set(REXUI_PLATFORM_SOURCES
         surface_win.cpp
@@ -79,8 +62,14 @@ if(REXGLUE_XENIA_VULKAN_ACTIVE)
     list(APPEND REXUI_SOURCES ${REXUI_VULKAN_SOURCES})
 endif()
 
-if(REXGLUE_USE_D3D12)
-    list(APPEND REXUI_SOURCES ${REXUI_D3D12_SOURCES})
+if(WIN32)
+    # AC6Recomp: presentador y swapchain Vulkan del renderer propio.
+    list(APPEND REXUI_SOURCES
+        ac6_dual_immediate_drawer.cpp
+        ac6_vk_swapchain.cpp
+        ac6_vk_presenter.cpp
+        ac6_frame_tap_cpu.cpp
+    )
 endif()
 
 add_library(rexui STATIC ${REXUI_SOURCES})
@@ -111,10 +100,6 @@ endif()
 set(REXUI_HAS_FIDELITYFX_RUNTIME OFF)
 if(TARGET amd_fidelityfx_vk)
     target_link_libraries(rexui PRIVATE amd_fidelityfx_vk)
-    set(REXUI_HAS_FIDELITYFX_RUNTIME ON)
-endif()
-if(TARGET amd_fidelityfx_dx12)
-    target_link_libraries(rexui PRIVATE amd_fidelityfx_dx12)
     set(REXUI_HAS_FIDELITYFX_RUNTIME ON)
 endif()
 if(REXUI_HAS_FIDELITYFX_RUNTIME)
@@ -152,9 +137,7 @@ else()
     )
 endif()
 
-if(REXGLUE_USE_D3D12)
-    target_link_libraries(rexui PUBLIC
-        dxgi
-        dxc-headers
-    )
+if(WIN32)
+    # presenter.cpp usa DXGI para el ritmo de la interfaz; dxcapi.h para traducir shaders con DXC.
+    target_link_libraries(rexui PUBLIC dxgi dxc-headers)
 endif()
