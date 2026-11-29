@@ -37,6 +37,7 @@ autoresearch/
 *.tmp
 *.md
 !/CREDITOS.md
+!/INSTALACION.md
 tmp_*.py
 build_*.txt
 *.log
