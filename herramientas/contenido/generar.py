@@ -178,6 +178,11 @@ def volcado_desde_disco(disco, salida: Path, forzar: bool = True, solo=None):
         por_entrada.setdefault(r["entrada"], []).append((clave, r))
     hechas = malas = 0
     for ent in sorted(por_entrada):
+        # Las fuentes que amplía la traducción propia (entradas del pak) solo existen con «Español (neutro)»:
+        # sin el pak se omiten (con inglés el launcher no genera la traducción y esto hacía fallar el primer
+        # arranque en una PC nueva). Se sacan cuando se genere el pak (volcados_que_faltan las sigue pidiendo).
+        if ent >= disco.PAK_BASE and ent - disco.PAK_BASE not in disco.pak:
+            continue
         d = disco.entry(ent)
         for clave, r in por_entrada[ent]:
             content, w, h, m, f = clave_partes(clave)

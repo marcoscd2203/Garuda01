@@ -4,13 +4,14 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado (28/11/2026, 12:30)
+## Estado (28/11/2026, 22:00)
 
 - **Motor:** renderer Vulkan propio sobre plume, sin D3D12 (`ac6_sin_d3d12`, activo; si la tarjeta no tiene Vulkan
   1.2 arranca el motor D3D12 de reserva, que sigue compilado). Composición final, FSR 3.1.6, generación de cuadros,
   DLSS, XeSS y NIS en Vulkan. Misión 3: 59 FPS en vuelo; hilo de grabación ~5,5 ms por cuadro (constantes ALU por
   bloques de 64 bytes cambiados).
-- **Instalado:** `Garuda-Vulkan\juego` (Garuda.exe 8BF950CDFD49, commit 0790c360) y `Garuda-Vulkan\AC6 Vulkan.exe`.
+- **Instalado:** `Garuda-Vulkan\juego` (Garuda.exe A43DC95F67B5) y `Garuda-Vulkan\AC6 Vulkan.exe`; junto al launcher,
+  `herramientas-compilador` es un enlace (junction) a las del proyecto, que crea `instalar.ps1`.
 - **Revisión de la disposición del launcher:** `AC6 Vulkan.exe --revisar <carpeta> [ancho x alto]` abre cada página
   con las opciones avanzadas desplegadas, la guarda entera como PNG y escribe `solapes.txt` (controles que se pisan o
   se salen de su contenedor). 0 problemas a 900x560, 1060x720, 1400x900 y 1920x1040 (28/11). Arreglado: los
@@ -18,17 +19,35 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   Windows los reordenaba en la tabla; ahora cada control tiene su celda fija, `PinCells`); «Ver en Steam» se salía
   por la derecha con la ventana estrecha; «Cambiar… / Por defecto» de la carpeta de partidas salían sueltos en «En
   partida» (ahora en la fila de la carpeta). Ejecutarla tras tocar el launcher.
+- **Idioma (28/11):** launcher, setup, menú F4 y avisos del juego en español o inglés. Textos en español en el código
+  pasan por `L.T()` (`config/Idioma.cs`); el inglés está en `config/ingles.json` (fuente única: las traducciones
+  nuevas se añaden ahí). Regla: «Español (neutro)» o el texto español del disco = español; el resto, inglés. El setup
+  pregunta el idioma en su primera página (por defecto el de Windows) y lo pasa con `--fijar-iso <iso> --idioma es|en`:
+  español = traducción propia neutra. La versión zip (sin `Desinstalar.exe` al lado) usa en español el texto de
+  España de la ISO. Cambiar el idioma en el launcher lo reabre en el nuevo. Valores de primera vez: mods y munición
+  apagados/originales (+0 %, créditos 0), texturas HD activadas.
+- **Créditos (28/11):** Mods > Créditos de la campaña (`ac6_credits`, `src/ac6_credits.cpp`). 0 = los del juego. Con
+  otro valor, la cuenta [ACCOUNT] del hangar pasa a tenerlo al cargar la partida o empezar campaña (comprar/vender
+  la siguen cambiando). Dos copias: bloque de la partida (`*(0x8265F548) - 0x60`, créditos +0x61B0) y la del juego
+  (`*(0x82765B08)`: bloque +0x27B84, créditos +0x2DD34); firma 6, 1. La carga vuelve a copiar los datos: si una
+  copia vuelve al valor sustituido, se aplica otra vez. Probado: 16.702.730 -> 1.234.567 en el hangar.
+  `herramientas/re_creditos.ps1` busca los créditos en memoria (el escáner lee memoria física: virtual = física + 0xA0000000).
 - **Launcher (`AC6 Vulkan.exe`):** 5 páginas (Juego, Gráficos, Pantalla, Controles, Mods; Munición dentro de Mods).
   Juego > Accesos directos: «En el escritorio» y «En el menú Inicio» crean «Ace Combat 6 Vulkan.lnk» al launcher
-  (mismo nombre y carpeta que el instalador, así que lo actualizan en vez de duplicarlo).
+  (mismo nombre y carpeta que el instalador, así que lo actualizan en vez de duplicarlo). Los accesos apuntan a
+  `Ace Combat 6 Vulkan.ico` (16-256 px, con el arte) junto al launcher y se refresca la caché de iconos.
   **Sin cheats** (retirados: al guardar se quitan `ac6_cheats_file`, `cheats.txt` y `cheats-activos.txt`). Lleva
   dentro todo el código y las herramientas de contenido (nada del juego). Primer arranque: sin `Garuda.exe` propone
   compilar; con él, genera desde la ISO el contenido que falte (texturas HD, traducción). Lo que existe se omite.
-- **Compilar desde el launcher:** al terminar (bien, mal o cancelada) **no deja nada que no haga falta para jugar**:
+- **Compilar desde el launcher:** solo con las herramientas incluidas (`herramientas-compilador`): **nunca pide Visual
+  Studio** ni instala nada con winget; sin el kit avisa de reinstalar. Las bibliotecas de Microsoft se bajan solas
+  (sin preguntar). Sin caché de ThinLTO en el launcher: su ruta se partía con espacios en la carpeta (fallo en otra PC,
+  «D:\Ace Combat 6»). Al terminar (bien, mal o cancelada) **no deja nada que no haga falta para jugar**:
   borra `comp` (código, compilación y datos del disco), no instala el pdb, borra el registro si salió bien y las
   bibliotecas de Microsoft si las bajó esa compilación. Por eso cada compilación empieza de cero (~10 min en un
   Ryzen 5 5600X; recompilar con la carpeta conservada era 40 s, pero el usuario prefiere no dejar basura).
-  Caché de ThinLTO y `-gline-tables-only` siguen (compilación limpia 244 -> 223 s). Procesos según la memoria libre.
+  `-gline-tables-only` sigue. Procesos según la memoria libre. El paquete de código excluye lo que no se compila
+  (binutils de PowerPC, pruebas, docs, partes de FFmpeg/SDL3): setup 482 -> 413 MB, zip 475 -> 408 MB.
   En la PC de desarrollo (`compilar.ps1`) la carpeta se conserva y el enlace incremental tarda ~10 s.
 - **Instalador sin datos:** `Source\packaging\ac6\setup` (`crear-setup.ps1` -> `E:\AC6\instaladores\
   Garuda-Vulkan-Setup-<fecha>-sin-datos.exe`, ~480 MB), como el de Blaze (AC5): elige la ISO (la busca y comprueba
@@ -36,6 +55,14 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   ninja, Python con numpy/Pillow, DXC; sin las bibliotecas de Microsoft, que se bajan al compilar), guarda la ISO
   (`AC6 Vulkan.exe --fijar-iso`), accesos en escritorio e Inicio, entrada en Programas y `Desinstalar.exe` (borra la
   instalación, no las partidas ni la ISO). `--prueba <carpeta> <iso>`: instala sin ventana ni registro.
+  `-Zip` crea además la versión portátil (`Garuda-Vulkan-<fecha>-portable-sin-datos.zip`, ~408 MB: carpeta
+  `Garuda01` con el launcher, `herramientas-compilador` y LEEME.txt). Ambos probados el 28/11 (setup con
+  `--prueba`, zip descomprimido + `--fijar-iso`). Zip probado desde cero en «E:\AC6\prueba con espacios»:
+  `--compilar` código 0 en 1.460 s (compilación + contenido) y el Garuda.exe arranca. El setup falla con rutas de más de 260 caracteres (.NET 4).
+- **Release en GitHub:** `v2026.11.28.2` (la última: idiomas, créditos, sin Visual Studio, arreglo de rutas con
+  espacios; commit e2b76003) y la anterior `v2026.11.28`, con el setup y el zip
+  (https://github.com/marcoscd2203/Garuda01/releases). Notas en español e inglés; para el siguiente,
+  `crear-setup.ps1 -Zip` y subir los dos archivos.
 - **GitHub:** público en https://github.com/marcoscd2203/Garuda01 (antes `shana2203/GarudaRecomp`, que redirige),
   rama principal `vulkan-propio` (código, subida con los créditos). Créditos en `CREDITOS.md` (en `Source` y en el
   proyecto): AC6Recomp de sal063 y colaboradores, ReXGlue/Xenia, plume, XenosRecomp, FidelityFX, DLSS/NIS, XeSS,
@@ -44,6 +71,17 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Falta
 
+- **Compilar sin internet (en curso):** el usuario quiere que la versión pública compile sin conexión. Las bibliotecas
+  de Microsoft no se pueden redistribuir; se usa llvm-mingw (libre: clang 23 + libc++ + mingw-w64,
+  `herramientas-mingw`, 20261117 ucrt). Trabajo en la rama `mingw-libre`, worktree `AC6Recomp-vulkan\Source-mingw`
+  (no toca `vulkan-propio`), compilación en `Source-mingw\out\mingw` (log `compilacion.log`). Primera pasada: 353
+  archivos fallaban por: libc++ sin `std::move_only_function` ni `clock_cast` (-> `include/rex/mingw_compat.h`,
+  incluido con -include solo con MINGW), `crtversion.h` de FFmpeg (HAVE_LIBC_MSVCRT 0 con mingw), `__try` de MSVC
+  (clang mingw lo acepta con -fms-extensions pero no atrapa: `src/ac6_backend_fixes/ac6_safe_access_mingw.cpp`,
+  accesos protegidos con un manejador de excepciones, probado), `DXProgrammableCapture.h` (sustituto en
+  `cmake/mingw/include`), include de `platform_win.h` (ruta añadida), FARPROC -> void*. Siguiente: ver qué queda,
+  enlazar (DLSS `nvsdk_ngx_d.lib` de MSVC: probar o quitar DLSS en mingw; FidelityFX salió OFF), probar el juego,
+  y meter llvm-mingw en el kit. `crear-setup.ps1 -SinInternet` mete las de Microsoft del PC (solo uso personal).
 - **GitHub:** los remotos locales aún apuntan a `shana2203/GarudaRecomp` (GitHub redirige); usar
   `https://github.com/marcoscd2203/Garuda01.git` al subir.
 - **Instalador:** probarlo en otra PC sin Visual Studio ni Python (descarga real de MsKit con el recorte; compilación

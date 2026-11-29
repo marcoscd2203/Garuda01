@@ -28,6 +28,14 @@ if (-not $Iso) {
 }
 
 New-Item -ItemType Directory -Force $Destino | Out-Null
+# El launcher compila solo con las herramientas incluidas (sin Visual Studio): junto a él, un enlace a las del
+# proyecto (como las que instala el setup), sin copiarlas.
+$kitLanzador = Join-Path (Split-Path ([IO.Path]::GetFullPath($Destino)) -Parent) 'herramientas-compilador'
+$kitProyecto = Join-Path $raiz 'herramientas-compilador'
+if (-not (Test-Path $kitLanzador) -and (Test-Path (Join-Path $kitProyecto 'llvm\bin\clang.exe'))) {
+    New-Item -ItemType Junction -Path $kitLanzador -Target $kitProyecto | Out-Null
+    "Herramientas para el launcher: $kitLanzador -> $kitProyecto"
+}
 # Respaldo del exe instalado antes de reemplazarlo.
 $viejo = Join-Path $Destino 'Garuda.exe'
 if (Test-Path $viejo) {
