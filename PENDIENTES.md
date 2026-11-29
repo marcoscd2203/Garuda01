@@ -4,7 +4,7 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado (28/11/2026, 22:00)
+## Estado (28/11/2026, 22:45)
 
 - **Motor:** renderer Vulkan propio sobre plume, sin D3D12 (`ac6_sin_d3d12`, activo; si la tarjeta no tiene Vulkan
   1.2 arranca el motor D3D12 de reserva, que sigue compilado). Composición final, FSR 3.1.6, generación de cuadros,
@@ -71,17 +71,24 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Falta
 
-- **Compilar sin internet (en curso):** el usuario quiere que la versión pública compile sin conexión. Las bibliotecas
-  de Microsoft no se pueden redistribuir; se usa llvm-mingw (libre: clang 23 + libc++ + mingw-w64,
-  `herramientas-mingw`, 20261117 ucrt). Trabajo en la rama `mingw-libre`, worktree `AC6Recomp-vulkan\Source-mingw`
-  (no toca `vulkan-propio`), compilación en `Source-mingw\out\mingw` (log `compilacion.log`). Primera pasada: 353
-  archivos fallaban por: libc++ sin `std::move_only_function` ni `clock_cast` (-> `include/rex/mingw_compat.h`,
-  incluido con -include solo con MINGW), `crtversion.h` de FFmpeg (HAVE_LIBC_MSVCRT 0 con mingw), `__try` de MSVC
-  (clang mingw lo acepta con -fms-extensions pero no atrapa: `src/ac6_backend_fixes/ac6_safe_access_mingw.cpp`,
-  accesos protegidos con un manejador de excepciones, probado), `DXProgrammableCapture.h` (sustituto en
-  `cmake/mingw/include`), include de `platform_win.h` (ruta añadida), FARPROC -> void*. Siguiente: ver qué queda,
-  enlazar (DLSS `nvsdk_ngx_d.lib` de MSVC: probar o quitar DLSS en mingw; FidelityFX salió OFF), probar el juego,
-  y meter llvm-mingw en el kit. `crear-setup.ps1 -SinInternet` mete las de Microsoft del PC (solo uso personal).
+- **Compilar sin internet (hecho en la rama, falta publicarlo):** rama `mingw-libre` (worktree
+  `AC6Recomp-vulkan\Source-mingw`, commits 9bac4fe9..19d31c48, sin subir) compila con llvm-mingw (clang 23 + libc++ +
+  mingw-w64, todo libre) sin bibliotecas de Microsoft. `herramientas\preparar-mingw.ps1` deja la copia recortada en
+  `herramientas-compilador\mingw` (343 MB, 154 MB comprimido con el resto del kit; incluye los `.cfg` de clang: sin
+  ellos busca «ld» y libstdc++). Con esa carpeta el launcher usa mingw (sin MsKit, sin INCLUDE/LIB, sin depuración) y
+  `crear-setup.ps1` deja fuera `microsoft\` y `llvm\`: setup 423 MB, zip 418 MB (`E:\AC6\instaladores\libre`).
+  Probado: zip descomprimido en «E:\AC6\prueba libre», `--compilar` desde cero en 1.188 s sin descargar nada
+  (con MSVC: 1.460 s) y vuela la misión 1 a 58,2 FPS; FSR 3.1 y DLSS igual que la versión normal. La rama compilada
+  con el compilador normal también va (58,7 FPS): los cambios solo actúan con MINGW/libc++.
+  Cambios: `include/rex/mingw_compat.h` (move_only_function, clock_cast), FFmpeg HAVE_LIBC_MSVCRT 0, `__try` ->
+  `ac6_safe_access_mingw.cpp` (manejador de excepciones; clang mingw acepta `__try` pero no atrapa), runtime de MSVC
+  para `nvsdk_ngx_d.lib`/FidelityFX en `src/mingw/ac6_msvc_runtime.cpp` (+ `libmsvcprt.a`/`libOLDNAMES.a` vacías),
+  GUID de DXC, `-municode -static`, y arreglos menores. Siguiente: con el visto bueno del usuario, fusionar
+  `mingw-libre` en `vulkan-propio`, subirla y publicar el release libre. Ojo: mientras no se fusione, un
+  `crear-setup.ps1` de `Source` metería también `mingw\` en el kit (no se usaría). Worktree: tiene copias de
+  `generated`, `assets` y licencias ignoradas, y un enlace a `thirdparty\fidelityfx-sdk`.
+- **Aviso visto en las pruebas (también en la versión normal):** `DeliverAPCs: normal_routine FEFEFEFE not found` al
+  entrar en la misión; no impide jugar.
 - **GitHub:** los remotos locales aún apuntan a `shana2203/GarudaRecomp` (GitHub redirige); usar
   `https://github.com/marcoscd2203/Garuda01.git` al subir.
 - **Instalador:** probarlo en otra PC sin Visual Studio ni Python (descarga real de MsKit con el recorte; compilación

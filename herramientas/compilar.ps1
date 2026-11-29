@@ -8,11 +8,12 @@
 param(
     [switch]$Limpio,
     [switch]$Codegen,  # regenera el código recompilado (tras cambiar ac6recomp_config.toml)
-    [string]$Preset = 'win-amd64-relwithdebinfo'
+    [string]$Preset = 'win-amd64-relwithdebinfo',
+    [string]$Fuente = ''   # otra carpeta de código (p. ej. el worktree Source-mingw); por defecto Source
 )
 $ErrorActionPreference = 'Stop'
 $raiz   = Split-Path $PSScriptRoot -Parent
-$source = Join-Path $raiz 'Source'
+$source = if ($Fuente) { (Resolve-Path $Fuente).Path } else { Join-Path $raiz 'Source' }
 $log    = Join-Path $raiz ("registros\compilar-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
 
 # Entorno x64 de Visual Studio (enlazador, Windows SDK) + LLVM + ninja. Sin Visual Studio (o con
