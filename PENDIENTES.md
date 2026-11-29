@@ -4,7 +4,7 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado (28/11/2026, 22:45)
+## Estado (29/11/2026, 00:30)
 
 - **Motor:** renderer Vulkan propio sobre plume, sin D3D12 (`ac6_sin_d3d12`, activo; si la tarjeta no tiene Vulkan
   1.2 arranca el motor D3D12 de reserva, que sigue compilado). Composición final, FSR 3.1.6, generación de cuadros,
@@ -59,10 +59,21 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   `Garuda01` con el launcher, `herramientas-compilador` y LEEME.txt). Ambos probados el 28/11 (setup con
   `--prueba`, zip descomprimido + `--fijar-iso`). Zip probado desde cero en «E:\AC6\prueba con espacios»:
   `--compilar` código 0 en 1.460 s (compilación + contenido) y el Garuda.exe arranca. El setup falla con rutas de más de 260 caracteres (.NET 4).
-- **Release en GitHub:** `v2026.11.28.2` (la última: idiomas, créditos, sin Visual Studio, arreglo de rutas con
-  espacios; commit e2b76003) y la anterior `v2026.11.28`, con el setup y el zip
-  (https://github.com/marcoscd2203/Garuda01/releases). Notas en español e inglés; para el siguiente,
-  `crear-setup.ps1 -Zip` y subir los dos archivos.
+- **Release en GitHub:** `v2026.11.29` (la última: compila sin internet con llvm-mingw; commit 5be898ac; verificado descargando: idénticos) y las
+  anteriores `v2026.11.28.2` y `v2026.11.28` (https://github.com/marcoscd2203/Garuda01/releases). Notas en español e
+  inglés; para el siguiente, `crear-setup.ps1 -Zip` y subir los dos archivos.
+- **Compilar sin internet (29/11):** el kit lleva llvm-mingw (clang 23 + libc++ + mingw-w64, libre) en
+  `herramientas-compilador\mingw` (`herramientas\preparar-mingw.ps1` lo recorta y lo prueba; incluye los `.cfg` de
+  clang: sin ellos busca «ld» y libstdc++). Con esa carpeta el launcher compila con mingw (sin MsKit ni INCLUDE/LIB,
+  sin depuración) y `crear-setup.ps1` deja fuera `microsoft\` y `llvm\`: setup 423 MB, zip 418 MB. Probado desde
+  cero (zip en «E:\AC6\prueba libre»): 1.188 s sin descargar nada (con MSVC eran 1.460 s), vuela la misión 1 a
+  58,2 FPS, FSR 3.1 y DLSS como antes. El clang de MSVC (`llvm\` + `microsoft\`) sigue para `compilar.ps1` en este PC;
+  los cambios para mingw solo actúan con MINGW/libc++ (compilado también con MSVC: 58,7 FPS).
+  Piezas: `include/rex/mingw_compat.h` (move_only_function, clock_cast), FFmpeg HAVE_LIBC_MSVCRT 0, `__try` ->
+  `ac6_safe_access_mingw.cpp` (clang mingw acepta `__try` pero no atrapa), `src/mingw/ac6_msvc_runtime.cpp` (runtime
+  de MSVC para `nvsdk_ngx_d.lib`/FidelityFX, con `libmsvcprt.a`/`libOLDNAMES.a` vacías), `ac6_mingw_runtime.cpp`
+  (GUID de DXC), `-municode -static`, `cmake/mingw/include/DXProgrammableCapture.h`. Pendiente: probarlo en otra PC
+  de verdad sin conexión.
 - **GitHub:** público en https://github.com/marcoscd2203/Garuda01 (antes `shana2203/GarudaRecomp`, que redirige),
   rama principal `vulkan-propio` (código, subida con los créditos). Créditos en `CREDITOS.md` (en `Source` y en el
   proyecto): AC6Recomp de sal063 y colaboradores, ReXGlue/Xenia, plume, XenosRecomp, FidelityFX, DLSS/NIS, XeSS,
@@ -71,22 +82,6 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Falta
 
-- **Compilar sin internet (hecho en la rama, falta publicarlo):** rama `mingw-libre` (worktree
-  `AC6Recomp-vulkan\Source-mingw`, commits 9bac4fe9..19d31c48, sin subir) compila con llvm-mingw (clang 23 + libc++ +
-  mingw-w64, todo libre) sin bibliotecas de Microsoft. `herramientas\preparar-mingw.ps1` deja la copia recortada en
-  `herramientas-compilador\mingw` (343 MB, 154 MB comprimido con el resto del kit; incluye los `.cfg` de clang: sin
-  ellos busca «ld» y libstdc++). Con esa carpeta el launcher usa mingw (sin MsKit, sin INCLUDE/LIB, sin depuración) y
-  `crear-setup.ps1` deja fuera `microsoft\` y `llvm\`: setup 423 MB, zip 418 MB (`E:\AC6\instaladores\libre`).
-  Probado: zip descomprimido en «E:\AC6\prueba libre», `--compilar` desde cero en 1.188 s sin descargar nada
-  (con MSVC: 1.460 s) y vuela la misión 1 a 58,2 FPS; FSR 3.1 y DLSS igual que la versión normal. La rama compilada
-  con el compilador normal también va (58,7 FPS): los cambios solo actúan con MINGW/libc++.
-  Cambios: `include/rex/mingw_compat.h` (move_only_function, clock_cast), FFmpeg HAVE_LIBC_MSVCRT 0, `__try` ->
-  `ac6_safe_access_mingw.cpp` (manejador de excepciones; clang mingw acepta `__try` pero no atrapa), runtime de MSVC
-  para `nvsdk_ngx_d.lib`/FidelityFX en `src/mingw/ac6_msvc_runtime.cpp` (+ `libmsvcprt.a`/`libOLDNAMES.a` vacías),
-  GUID de DXC, `-municode -static`, y arreglos menores. Siguiente: con el visto bueno del usuario, fusionar
-  `mingw-libre` en `vulkan-propio`, subirla y publicar el release libre. Ojo: mientras no se fusione, un
-  `crear-setup.ps1` de `Source` metería también `mingw\` en el kit (no se usaría). Worktree: tiene copias de
-  `generated`, `assets` y licencias ignoradas, y un enlace a `thirdparty\fidelityfx-sdk`.
 - **Aviso visto en las pruebas (también en la versión normal):** `DeliverAPCs: normal_routine FEFEFEFE not found` al
   entrar en la misión; no impide jugar.
 - **GitHub:** los remotos locales aún apuntan a `shana2203/GarudaRecomp` (GitHub redirige); usar
