@@ -1,8 +1,9 @@
 <#
   Crea el instalador sin datos del juego (como Blaze-Setup-...-sin-datos.exe del port de AC5):
     crear-setup.ps1 [-Salida <carpeta>] [-Kit <herramientas-compilador>] [-Zip] [-SinInternet]
-  Lleva AC6 Vulkan.exe (con el código, build-config.ps1 -Vulkan), las herramientas para compilar sin las
-  bibliotecas de Microsoft (el launcher las baja al compilar) y Desinstalar.exe. Nada del juego: el launcher
+  Lleva AC6 Vulkan.exe (con el código, build-config.ps1 -Vulkan), las herramientas para compilar (con
+  herramientas-compilador\mingw, llvm-mingw libre: sin bibliotecas de Microsoft ni internet; preparar-mingw.ps1)
+  y Desinstalar.exe. Nada del juego: el launcher
   compila y genera el contenido desde la ISO del jugador.
   -Zip: también la versión portátil en zip.
   -SinInternet: incluye las bibliotecas de C++ y del Windows SDK de Microsoft de este PC (herramientas-compilador\
@@ -92,6 +93,7 @@ https://github.com/marcoscd2203/Garuda01
 Idioma: el de Windows la primera vez (español = el texto en español de la ISO; inglés = el de la ISO). Se cambia
 en el launcher (Juego > Idioma del juego) o en el menú F4; el launcher y el menú F4 se ven en ese idioma.
 Requisitos: Windows 10/11 de 64 bits, procesador con AVX2, tarjeta con Vulkan 1.2 y tu propia copia del juego.
+No hace falta internet ni Visual Studio: el compilador libre (llvm-mingw) y todo lo necesario vienen en la carpeta.
 Las partidas se guardan en Documentos\ac6recomp. Para quitarlo, borra la carpeta.
 
 ----------------------------------------------------------------------------------------------------------
@@ -105,6 +107,7 @@ Garuda01 (Ace Combat 6 with a Vulkan engine) - portable version, no game data
 Language: Windows' language the first time (English = the ISO's English; Spanish = the ISO's Spanish text).
 Change it in the launcher (Game > Game language) or in the F4 menu; the launcher and the F4 menu follow it.
 Requirements: 64-bit Windows 10/11, a CPU with AVX2, a Vulkan 1.2 graphics card and your own copy of the game.
+No internet or Visual Studio needed: the free compiler (llvm-mingw) and everything else come in this folder.
 Saves go to Documents\ac6recomp. To remove it, delete the folder.
 "@
     $z = [IO.Compression.ZipFile]::Open($zipOut, 'Create')

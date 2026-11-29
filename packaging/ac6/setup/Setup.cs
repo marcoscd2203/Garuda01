@@ -3,8 +3,8 @@
 // Lleva dentro (crear-setup.ps1):
 //   AC6.Launcher     AC6 Vulkan.exe, con todo el código del port (sin nada del juego).
 //   AC6.Kit          zip con las herramientas para compilar (clang, CMake, ninja, Python con numpy/Pillow
-//                    y DXC). Las bibliotecas de C++ y del Windows SDK las baja el launcher de Microsoft al
-//                    compilar, y las borra al terminar.
+//                    y DXC) y llvm-mingw (clang con libc++ y mingw-w64, libre): se compila sin internet ni
+//                    bibliotecas de Microsoft.
 //   AC6.Desinstalar  Desinstalar.exe (este mismo código con /define:DESINSTALADOR).
 // No instala nada del juego: el launcher compila Garuda.exe y genera las texturas HD, la traducción y los
 // shaders desde la ISO del jugador la primera vez. La ISO no se copia ni se modifica.
