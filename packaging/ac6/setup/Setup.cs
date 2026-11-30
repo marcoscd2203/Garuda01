@@ -280,7 +280,9 @@ static class Installer
 
     public static void Uninstall(string dest)
     {
-        foreach (string lnk in new[] { Path.Combine(Product.Desktop, Product.LinkName + ".lnk") })
+        foreach (string lnk in new[] { Path.Combine(Product.Desktop, Product.LinkName + ".lnk"),
+                                       Path.Combine(Product.Desktop, Product.LinkName + " (Jugar).lnk"),   // acceso directo al juego del launcher
+                                       Path.Combine(Product.Desktop, Product.LinkName + " (Play).lnk") })
             try { File.Delete(lnk); } catch { }
         try { if (Directory.Exists(Product.StartMenu)) Directory.Delete(Product.StartMenu, true); } catch { }
         try { Registry.CurrentUser.DeleteSubKeyTree(Product.RegKey, false); } catch { }

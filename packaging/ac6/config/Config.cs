@@ -526,6 +526,46 @@ static class Launcher
         var psi = new ProcessStartInfo(exe, "--ac6_vk_renderer=todo --ac6_graphics_backend=vulkan") {
              WorkingDirectory = root, UseShellExecute = false };
         Process.Start(psi);
+        Splash.Show(3000);
+    }
+}
+
+// ---------------------------------------------------------------- imagen de carga
+// Arte a pantalla (encima de todo) durante 3 s mientras el juego abre su ventana. Un clic la cierra antes.
+static class Splash
+{
+    public static void Show(int ms)
+    {
+        Image img = null;
+        try
+        {
+            using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("AC6.Config.Carga.jpg"))
+                if (s != null) using (var tmp = Image.FromStream(s)) img = new Bitmap(tmp);
+        }
+        catch { }
+        if (img == null) return;
+        var area = Screen.PrimaryScreen.Bounds;
+        // Toda la anchura (o altura) de la pantalla sin deformar el arte; el resto, en negro.
+        double k = Math.Min(area.Width / (double)img.Width, area.Height / (double)img.Height);
+        var r = new Rectangle(0, 0, (int)(img.Width * k), (int)(img.Height * k));
+        r.X = (area.Width - r.Width) / 2; r.Y = (area.Height - r.Height) / 2;
+        using (var f = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual,
+                                  Bounds = area, TopMost = true, BackColor = Color.Black, Text = Edition.Title,
+                                  ShowIcon = false, Cursor = Cursors.AppStarting })
+        using (var timer = new Timer { Interval = ms })
+        {
+            f.GetType().GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(f, true, null);
+            f.Paint += (o, e) =>
+            {
+                e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                e.Graphics.DrawImage(img, r);
+            };
+            f.Click += delegate { f.Close(); };
+            timer.Tick += delegate { f.Close(); };
+            f.Shown += delegate { timer.Start(); };
+            f.ShowDialog();
+        }
+        img.Dispose();
     }
 }
 
@@ -1843,8 +1883,8 @@ partial class ConfigForm : Form
 
     void PlayAndClose()
     {
-        try { Launcher.Play(root, this); Close(); }
-        catch (Exception e) { MessageBox.Show(this, L.T("No se pudo iniciar el juego:\n\n") + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        try { Hide(); Launcher.Play(root, this); Close(); }
+        catch (Exception e) { Show(); MessageBox.Show(this, L.T("No se pudo iniciar el juego:\n\n") + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     // Valores recomendados (gráficos y pantalla); el resto no cambia.
@@ -2153,6 +2193,19 @@ static class Program
         {
             using (var f = new ConfigForm(args.Length > 2 ? args[2] : root)) f.Preview(args[1]);
             return 0;
+        }
+        // "--jugar" (acceso directo al juego): abre Garuda.exe sin pasar por el launcher. Si falta algo (primera
+        // vez, contenido sin generar o sin configuración), se abre el launcher para prepararlo.
+        if (args.Contains("--jugar"))
+        {
+            Builder.Init(root);
+            bool listo = File.Exists(Launcher.Exe(root)) && File.Exists(Launcher.TomlPath(root)) &&
+                         (!Builder.SourceAvailable || Builder.MissingContent().Count == 0);
+            if (listo)
+            {
+                try { Launcher.Play(root, null); return 0; }
+                catch (Exception e) { MessageBox.Show(L.T("No se pudo iniciar el juego:\n\n") + e.Message, Edition.Title, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            }
         }
         Application.Run(new ConfigForm(root));
         return 0;

@@ -17,6 +17,8 @@ $icono = Join-Path $PSScriptRoot $(if ($Vulkan) { '..\garuda.ico' } else { 'conf
 
 $nombre = if ($Vulkan) { 'AC6 Vulkan.exe' } else { 'Configurar AC6.exe' }
 $fondo = Join-Path $PSScriptRoot 'fondo-config-4k.png'
+$carga = Join-Path $PSScriptRoot 'carga.jpg'          # imagen de carga (3 s al abrir el juego)
+$ingles = Join-Path $PSScriptRoot 'ingles.json'
 # El launcher de Vulkan lleva dentro todo lo necesario para compilar (empaquetar.ps1).
 $dentro = @()
 if ($Vulkan) {
@@ -24,7 +26,7 @@ if ($Vulkan) {
     & (Join-Path $PSScriptRoot 'empaquetar.ps1') -Salida $zip
     $dentro = "/resource:$zip,AC6.Fuente", "/resource:$zip.id,AC6.Fuente.id"
 }
-& $csc @comun @refs "/win32icon:$icono" "/resource:$icono,AC6.Config.Icon.ico" "/resource:$fondo,AC6.Config.Background.png" "/resource:$(Join-Path $PSScriptRoot 'ingles.json'),AC6.Ingles.json" @dentro "/out:$Destino\$nombre" @src
+& $csc @comun @refs "/win32icon:$icono" "/resource:$icono,AC6.Config.Icon.ico" "/resource:$fondo,AC6.Config.Background.png" "/resource:$carga,AC6.Config.Carga.jpg" "/resource:$ingles,AC6.Ingles.json" @dentro "/out:$Destino\$nombre" @src
 $codigo = $LASTEXITCODE
 if ($Vulkan) { Remove-Item -LiteralPath $zip, "$zip.id" }
 if ($codigo) { throw 'No se pudo compilar el launcher' }

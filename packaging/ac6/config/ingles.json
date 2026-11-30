@@ -1,4 +1,7 @@
 {
+ "Acceso directo al juego": "Game shortcut",
+ "Abre el juego directamente, sin pasar por el launcher, con la configuración guardada. Si falta preparar algo, se abre el launcher.": "Opens the game directly, skipping the launcher, with the saved settings. If something still needs to be prepared, the launcher opens.",
+ "Ace Combat 6 · Garuda01 (abre el juego directamente)": "Ace Combat 6 · Garuda01 (opens the game directly)",
  "\n\nLa carpeta anterior no se modifica.": "\n\nThe previous folder is not changed.",
  "\n\nSe genera ahora (lo que ya existe se omite). ¿Empezar?": "\n\nIt will be generated now (anything that already exists is skipped). Start?",
  "\n\n¿Compilar igualmente con ella?": "\n\nBuild with it anyway?",

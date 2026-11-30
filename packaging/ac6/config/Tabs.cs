@@ -174,9 +174,13 @@ partial class ConfigForm
 
         Header(t, L.T("Accesos directos"));
         var sc = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), Tag = "stretch" };
-        sc.Controls.Add(SmallButton(L.T("En el escritorio"), delegate { MakeShortcut(false); }));
-        sc.Controls.Add(SmallButton(L.T("En el menú Inicio"), delegate { MakeShortcut(true); }));
+        sc.Controls.Add(SmallButton(L.T("En el escritorio"), delegate { MakeShortcut(false, false); }));
+        sc.Controls.Add(SmallButton(L.T("En el menú Inicio"), delegate { MakeShortcut(true, false); }));
         Row(t, L.T("Crear acceso directo"), sc, L.T("Abre este launcher, con su icono. Si ya existe, se actualiza."));
+        var sp = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), Tag = "stretch" };
+        sp.Controls.Add(SmallButton(L.T("En el escritorio"), delegate { MakeShortcut(false, true); }));
+        sp.Controls.Add(SmallButton(L.T("En el menú Inicio"), delegate { MakeShortcut(true, true); }));
+        Row(t, L.T("Acceso directo al juego"), sp, L.T("Abre el juego directamente, sin pasar por el launcher, con la configuración guardada. Si falta preparar algo, se abre el launcher."));
 
         Header(t, L.T("Versión"));
         lbVersion = new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted };
@@ -228,12 +232,15 @@ partial class ConfigForm
         catch { return Application.ExecutablePath; }
     }
 
-    void MakeShortcut(bool startMenu)
+    // Acceso que abre el juego sin el launcher («--jugar»). El desinstalador borra los dos nombres (español e inglés).
+    static string PlayShortcutName { get { return ShortcutName + (L.En ? " (Play)" : " (Jugar)"); } }
+
+    void MakeShortcut(bool startMenu, bool play)
     {
         string exe = Application.ExecutablePath;
         string dir = startMenu ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutName)
                                : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        string lnk = Path.Combine(dir, ShortcutName + ".lnk");
+        string lnk = Path.Combine(dir, (play ? PlayShortcutName : ShortcutName) + ".lnk");
         // El acceso con el nombre de antes (y su carpeta del menú Inicio) se sustituye por este.
         try
         {
@@ -252,9 +259,10 @@ partial class ConfigForm
             var lt = link.GetType();
             Action<string, object> set = (n, v) => lt.InvokeMember(n, System.Reflection.BindingFlags.SetProperty, null, link, new[] { v });
             set("TargetPath", exe);
+            if (play) set("Arguments", "--jugar");
             set("WorkingDirectory", Path.GetDirectoryName(exe));
             set("IconLocation", HdIcon(Path.GetDirectoryName(exe)) + ",0");
-            set("Description", "Ace Combat 6 · Garuda01");
+            set("Description", play ? L.T("Ace Combat 6 · Garuda01 (abre el juego directamente)") : "Ace Combat 6 · Garuda01");
             lt.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
             SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);   // SHCNE_ASSOCCHANGED: Windows recarga los iconos
             MessageBox.Show(this, L.T("Acceso directo creado:\n") + lnk, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
