@@ -4,14 +4,38 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado (29/11/2026, 00:30)
+## Estado (30/11/2026)
 
-- **Motor:** renderer Vulkan propio sobre plume, sin D3D12 (`ac6_sin_d3d12`, activo; si la tarjeta no tiene Vulkan
-  1.2 arranca el motor D3D12 de reserva, que sigue compilado). Composición final, FSR 3.1.6, generación de cuadros,
-  DLSS, XeSS y NIS en Vulkan. Misión 3: 59 FPS en vuelo; hilo de grabación ~5,5 ms por cuadro (constantes ALU por
-  bloques de 64 bytes cambiados).
-- **Instalado:** `Garuda-Vulkan\juego` (Garuda.exe A43DC95F67B5) y `Garuda-Vulkan\AC6 Vulkan.exe`; junto al launcher,
-  `herramientas-compilador` es un enlace (junction) a las del proyecto, que crea `instalar.ps1`.
+- **Motor:** solo el renderer Vulkan propio sobre plume. **El motor D3D12 está quitado del todo (29/11):** borrados
+  el backend D3D12 del SDK (`graphics/d3d12`, `native/ui/d3d12`, `rex/ui/d3d12`), el traductor DXBC y sus shaders
+  compilados, `ac6_fsr.cpp`, `thirdparty/dxbc`, `plume_d3d12` y la opción `REXGLUE_USE_D3D12` (y `REX_HAS_D3D12`);
+  el presentador, el swapchain, la composición y `present` ya no tienen la interoperación con D3D12 (texturas y
+  barreras compartidas) y plume no pide las extensiones `external_*_win32`. Piezas Vulkan movidas fuera de las
+  carpetas `d3d12`: `graphics/ac6_vk_graphics.cpp`, `graphics/ac6_upscale_plan.cpp` (+ `rex/graphics/ac6_upscale.h`,
+  antes `ac6_fsr.h`), `native/ui/ac6_vk_presenter.cpp`, `ac6_vk_swapchain.cpp`, `ac6_dual_immediate_drawer.cpp`,
+  `ac6_frame_tap_cpu.cpp`. El cargador de DDS usa su propio `DdsDimension`. El launcher ya no tiene la edición D3D12
+  (`#if AC6_VULKAN` resueltos) ni el selector de motor, y escribe `ac6_graphics_backend = vulkan` (el juego acepta
+  `d3d12`/`auto` de configuraciones viejas y los ignora). Se conservan los nombres `d3d12_allow_variable_refresh_rate_
+  and_tearing` y `d3d12_max_frame_latency` (son opciones de la presentación Vulkan y están en las configuraciones).
+  Sin Vulkan 1.2 el juego avisa (español e inglés) y sale. Garuda.exe 34,2 -> 31,8 MB; sin `amd_fidelityfx*_dx12.dll`
+  (61 MB). Composición final, FSR 3.1.6, generación de cuadros, DLSS, XeSS y NIS en Vulkan.
+- **Prueba (29/11, sin ventana):** abre, motor Vulkan, llega a la misión 1 y vuela a 54,5 FPS sin errores ni cierre
+  inesperado. Solo 35 s de vuelo: sin ventana la misión tardó más en cargar (vuelo desde t=110 s) y los START/A del
+  guion de `probar.ps1 -Mision` cayeron en pleno vuelo y abrieron la pausa. El guion va por tiempos fijos: hay que
+  hacerlo esperar al vuelo (pendiente).
+- **Renderer partido (29/11):** `src/vk/ac6_vk.cpp` (6.261 líneas) en `ac6_vk.cpp` (cola, hilo de grabación, captura
+  y reproducción, ganchos), `ac6_vk_surfaces.cpp`, `ac6_vk_textures.cpp`, `ac6_vk_pipelines.cpp` y `ac6_vk_draw.cpp`;
+  tipos, estado compartido (variables `inline`) y declaraciones en `ac6_vk_internal.h` (espacio `ac6::vk::detail`).
+- **Cola de órdenes (29/11):** con la cola llena (200.000) `Push` ya no tira el draw (faltaba geometría sin aviso):
+  el hilo del juego espera a que el de grabación se la lleve (`g_space_cv`); solo si no avanza en 5 s se descarta, con
+  error en el registro. El informe cuenta «órdenes descartadas» y «esperas por cola llena».
+- **Consultas de oclusión (29/11):** el juego no termina ninguna (contador nuevo en `ExecutePacketType3_EVENT_WRITE_ZPD`,
+  que registra la 1.ª, 100.ª…): misión 1 entera con 1000 y con `query_occlusion_fake_sample_count=0` (ahora admite 0),
+  sin ninguna consulta y vuelo igual. Los destellos del sol no dependen de ellas (los decide el VS 9081DE69 con la
+  profundidad, `ac6_fix_flare_flicker`).
+- **Instalado:** `Garuda-Vulkan\juego` (Garuda.exe C07D74DBB617, sin D3D12) y `Garuda-Vulkan\AC6 Vulkan.exe`
+  (29/11); junto al launcher, `herramientas-compilador` es un enlace (junction) a las del proyecto, que crea
+  `instalar.ps1`.
 - **Revisión de la disposición del launcher:** `AC6 Vulkan.exe --revisar <carpeta> [ancho x alto]` abre cada página
   con las opciones avanzadas desplegadas, la guarda entera como PNG y escribe `solapes.txt` (controles que se pisan o
   se salen de su contenedor). 0 problemas a 900x560, 1060x720, 1400x900 y 1920x1040 (28/11). Arreglado: los
@@ -33,9 +57,17 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   copia vuelve al valor sustituido, se aplica otra vez. Probado: 16.702.730 -> 1.234.567 en el hangar.
   `herramientas/re_creditos.ps1` busca los créditos en memoria (el escáner lee memoria física: virtual = física + 0xA0000000).
 - **Launcher (`AC6 Vulkan.exe`):** 5 páginas (Juego, Gráficos, Pantalla, Controles, Mods; Munición dentro de Mods).
-  Juego > Accesos directos: «En el escritorio» y «En el menú Inicio» crean «Ace Combat 6 Vulkan.lnk» al launcher
-  (mismo nombre y carpeta que el instalador, así que lo actualizan en vez de duplicarlo). Los accesos apuntan a
-  `Ace Combat 6 Vulkan.ico` (16-256 px, con el arte) junto al launcher y se refresca la caché de iconos.
+  Juego > Accesos directos: «En el escritorio» y «En el menú Inicio» crean «Ace Combat 6 - Garuda01.lnk» al launcher
+  (mismo nombre y carpeta que el instalador, así que lo actualizan en vez de duplicarlo; el de antes, «Ace Combat 6
+  Vulkan», se borra). Los accesos apuntan a `Ace Combat 6 - Garuda01.ico` (16-256 px, con el arte) junto al launcher
+  y se refresca la caché de iconos. **Acceso directo al juego (30/11):** misma sección, fila «Acceso directo al
+  juego» (escritorio o Inicio): «Ace Combat 6 - Garuda01 (Jugar)» / «(Play)», que abre el launcher con `--jugar`
+  (mismo icono con el arte, comprobado): lanza Garuda.exe con la configuración guardada sin mostrar el launcher; si
+  falta Garuda.exe, `ac6recomp.toml` o contenido de la ISO, abre el launcher. El desinstalador borra los dos nombres.
+  **Imagen de carga (30/11):** al jugar (JUGAR o `--jugar`) se ve `config/carga.jpg` (recurso `AC6.Config.Carga.jpg`)
+  a pantalla completa, encima de todo, 3 s mientras el juego abre la ventana; un clic la cierra. Probado con un
+  Garuda.exe falso (se ve y se cierra a los ~3,2 s). En la PC de desarrollo el launcher se sigue llamando `AC6 Vulkan.exe`
+  (`build-config.ps1 -Vulkan`); el instalador y el zip lo instalan como `Garuda01.exe`.
   **Sin cheats** (retirados: al guardar se quitan `ac6_cheats_file`, `cheats.txt` y `cheats-activos.txt`). Lleva
   dentro todo el código y las herramientas de contenido (nada del juego). Primer arranque: sin `Garuda.exe` propone
   compilar; con él, genera desde la ISO el contenido que falte (texturas HD, traducción). Lo que existe se omite.
@@ -50,18 +82,29 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   (binutils de PowerPC, pruebas, docs, partes de FFmpeg/SDL3): setup 482 -> 413 MB, zip 475 -> 408 MB.
   En la PC de desarrollo (`compilar.ps1`) la carpeta se conserva y el enlace incremental tarda ~10 s.
 - **Instalador sin datos:** `Source\packaging\ac6\setup` (`crear-setup.ps1` -> `E:\AC6\instaladores\
-  Garuda-Vulkan-Setup-<fecha>-sin-datos.exe`, ~480 MB), como el de Blaze (AC5): elige la ISO (la busca y comprueba
+  Garuda01-Setup-<fecha>-sin-datos.exe`, 388 MB el 29/11). **Sin la palabra Vulkan (29/11):** producto «Garuda01 -
+  Ace Combat 6», acceso «Ace Combat 6 - Garuda01», launcher `Garuda01.exe`, carpeta por defecto `Juegos\Garuda01`,
+  LEEME del zip con los requisitos como modelos de tarjeta. Al actualizar o desinstalar se quitan `AC6 Vulkan.exe`,
+  su icono y los accesos «Ace Combat 6 Vulkan» (probado con `--prueba` sobre una instalación con los nombres
+  viejos). La clave de Programas sigue siendo `GarudaVulkanAC6` (no se ve; así la actualización pisa la entrada
+  vieja). Como el de Blaze (AC5): elige la ISO (la busca y comprueba
   que es AC6) y la carpeta (avisa si faltan 9 GB), instala el launcher, las herramientas para compilar (clang, CMake,
   ninja, Python con numpy/Pillow, DXC; sin las bibliotecas de Microsoft, que se bajan al compilar), guarda la ISO
-  (`AC6 Vulkan.exe --fijar-iso`), accesos en escritorio e Inicio, entrada en Programas y `Desinstalar.exe` (borra la
+  (`Garuda01.exe --fijar-iso`), accesos en escritorio e Inicio, entrada en Programas y `Desinstalar.exe` (borra la
   instalación, no las partidas ni la ISO). `--prueba <carpeta> <iso>`: instala sin ventana ni registro.
-  `-Zip` crea además la versión portátil (`Garuda-Vulkan-<fecha>-portable-sin-datos.zip`, ~408 MB: carpeta
+  `-Zip` crea además la versión portátil (`Garuda01-<fecha>-portable-sin-datos.zip`, 383 MB el 29/11: carpeta
   `Garuda01` con el launcher, `herramientas-compilador` y LEEME.txt). Ambos probados el 28/11 (setup con
   `--prueba`, zip descomprimido + `--fijar-iso`). Zip probado desde cero en «E:\AC6\prueba con espacios»:
   `--compilar` código 0 en 1.460 s (compilación + contenido) y el Garuda.exe arranca. El setup falla con rutas de más de 260 caracteres (.NET 4).
-- **Release en GitHub:** `v2026.11.29` (la última: compila sin internet con llvm-mingw; commit 5be898ac; verificado descargando: idénticos) y las
-  anteriores `v2026.11.28.2` y `v2026.11.28` (https://github.com/marcoscd2203/Garuda01/releases). Notas en español e
-  inglés, con los pasos de instalación; para el siguiente, `crear-setup.ps1 -Zip` y subir los dos archivos.
+- **Release en GitHub:** `v2026.11.30` (la última, 30/11: imagen de carga y acceso directo al juego; setup
+  `Garuda01-Setup-20261130-sin-datos.exe` 387 MB y zip 382 MB; commit 660a7ab9; setup probado con `--prueba` en
+  ruta corta), `v2026.11.29.2` (solo motor Vulkan, commit b1a4aef3) y las anteriores `v2026.11.29`, `v2026.11.28.2` y `v2026.11.28`
+  (https://github.com/marcoscd2203/Garuda01/releases). Notas en español e inglés, con los pasos de instalación.
+  Para el siguiente: `crear-setup.ps1 -Zip` y subir los dos archivos por la API con la credencial del Git Credential
+  Manager (`gh` no está instalado y el `.git/config` de `Source` pone `gh` de ayudante: para `git push` usar
+  `-c credential.https://github.com.helper= -c credential.https://github.com.helper=manager`).
+- **README (29/11):** descripción del port en español al principio (además de la inglesa) y nombres del setup, del zip
+  y del launcher (`Garuda01.exe`) al día, también en `INSTALACION.md`. La descripción del repositorio ya está en español.
 - **Guía de instalación (29/11):** `Source/INSTALACION.md` (español e inglés: requisitos, setup, zip, primera
   compilación, jugar, actualizar/desinstalar, problemas). El README la lleva entera al principio (portada de GitHub, con enlace a la última
   descarga) y ya no habla de D3D12; al cambiar una, cambiar la otra. `.gitignore`
@@ -88,17 +131,20 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 - **Aviso visto en las pruebas (también en la versión normal):** `DeliverAPCs: normal_routine FEFEFEFE not found` al
   entrar en la misión; no impide jugar.
-- **GitHub:** los remotos locales aún apuntan a `shana2203/GarudaRecomp` (GitHub redirige); usar
-  `https://github.com/marcoscd2203/Garuda01.git` al subir.
+- **GitHub:** el remoto `github` de `Source` ya apunta a `marcoscd2203/Garuda01` (29/11); los de
+  `AC6Recomp-desarrollo` y `AC6Recomp-desarrollo/Source` siguen en `shana2203/GarudaRecomp` (GitHub redirige).
+- **mingw:** comprobar en cada cambio grande que el launcher compila desde el zip (llvm-mingw); el 29/11 se probó con
+  el motor D3D12 quitado y el renderer partido (ver abajo).
 - **Instalador:** probarlo en otra PC sin Visual Studio ni Python (descarga real de MsKit con el recorte; compilación
   completa desde cero). Sin firma de código: SmartScreen avisará.
 - **Shaders desde el disco:** el pack de shaders Vulkan sale de la caché del juego; en una PC nueva se traducen en la
   precarga y al usarse. Generarlo desde la ISO necesita una receta por hash de contenedor (microcódigo en los PAC).
+- **Imagen de carga con el juego real:** solo probada con un exe falso; ver con el juego que la ventana del juego no
+  quede tapada más de 3 s ni pierda el foco al cerrarse la imagen (pantalla completa exclusiva).
 - **Sin probar en el motor sin D3D12:** menú F4 abierto (compactado el 28/11, sin verlo), pantalla completa real,
   cambio de tamaño de la ventana, grabación de video desde el menú, otras tarjetas (AMD/Intel).
-- **Consultas de oclusión:** devuelven 1000 muestras fijas (CP base); mirar si afecta a los destellos del sol.
-- **Quitar el motor D3D12 de reserva** cuando no haga falta para tarjetas sin Vulkan 1.2 (exe y compilación más
-  pequeños, 64 MB menos de DLL `_dx12`).
+- **Guion de pruebas:** `probar.ps1 -Mision` pulsa START/A por tiempos fijos; si la carga tarda (sin ventana), caen en
+  pleno vuelo y abren la pausa. Que espere a `vuelo=1` antes de soltar el autopiloto.
 - **CPU:** el estado por draw (registros y constantes de fetch) aún se copia entero; podría ir por diferencias como
   las constantes.
 - **Validación antes de publicar:** misiones 1-15, cinemáticas y vídeos, sesiones largas, generación de cuadros en
