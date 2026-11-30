@@ -525,8 +525,8 @@ static class Launcher
         // Esta edición es la del motor Vulkan: lo que diga el toml no lo cambia.
         var psi = new ProcessStartInfo(exe, "--ac6_vk_renderer=todo --ac6_graphics_backend=vulkan") {
              WorkingDirectory = root, UseShellExecute = false };
-        Process.Start(psi);
-        Splash.Show(3000);
+        var game = Process.Start(psi);
+        Splash.Show(3000, game);
     }
 }
 
@@ -534,8 +534,13 @@ static class Launcher
 // Arte a pantalla (encima de todo) durante 3 s mientras el juego abre su ventana. Un clic la cierra antes.
 static class Splash
 {
-    public static void Show(int ms)
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    public static void Show(int ms, Process game)
     {
+        // El juego puede ponerse delante aunque la imagen tenga el foco; al cerrarla, el foco pasa a su ventana.
+        try { if (game != null) AllowSetForegroundWindow(game.Id); } catch { }
         Image img = null;
         try
         {
@@ -566,6 +571,15 @@ static class Splash
             f.ShowDialog();
         }
         img.Dispose();
+        try
+        {
+            if (game != null && !game.HasExited)
+            {
+                game.Refresh();
+                if (game.MainWindowHandle != IntPtr.Zero) SetForegroundWindow(game.MainWindowHandle);
+            }
+        }
+        catch { }
     }
 }
 
