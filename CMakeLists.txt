@@ -120,6 +120,7 @@ set(AC6RECOMP_SOURCES
     src/ac6_backend_fixes/ac6_kbm_input.cpp
     src/ac6_backend_fixes/ac6_skip_intro.cpp
     src/ac6_backend_fixes/ac6_crash_guards.cpp
+    src/ac6_backend_fixes/ac6_signal_wait_fix.cpp
     src/ac6_backend_fixes/ac6_frame_handoff.cpp
     src/ac6_backend_fixes/ac6_draw_distance.cpp
     src/ac6_backend_fixes/ac6_hangar.cpp

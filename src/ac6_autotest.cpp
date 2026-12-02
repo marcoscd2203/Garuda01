@@ -10,7 +10,11 @@
 //   (LT=100 RT=50). Varias acciones a la vez con '+': "RT=100+LY=-60".
 //   Sin duración, un botón se pulsa 6 cuadros. "10s-60s:LB+RB" mantiene todo el rango.
 //   Un paso que empieza por '?' solo se aplica fuera del vuelo (menús,
-//   cinemáticas), y por '!' solo en vuelo.
+//   cinemáticas), y por '!' solo en vuelo. Por '^', solo fuera del vuelo y antes
+//   del primer vuelo de verdad (3 s seguidos): luego deja de aplicarse para
+//   siempre (menús hasta la misión; así no abre la pausa cuando la misión
+//   detiene el vuelo). Al terminar la carga hay un falso vuelo de ~0,5 s y aún
+//   falta pulsar A para despegar: ese no cuenta.
 //   Ejemplo: "?8s-120s/1.5s:A; 45s:START; !0s-600s/1s:RT=100*0.5s"
 //
 // ac6_perf_log: escribe cada ac6_perf_log_seconds una línea
@@ -99,7 +103,7 @@ struct Step {
   Time start, end, every, duration;
   bool repeat = false;
   bool has_duration = false;
-  int when_flying = -1;  // -1 siempre, 0 solo fuera del vuelo, 1 solo en vuelo
+  int when_flying = -1;  // -1 siempre, 0 solo fuera del vuelo, 1 solo en vuelo, 2 antes del primer vuelo
   Action action;
 };
 
@@ -111,6 +115,7 @@ std::atomic<uint64_t> g_frames{0};
 std::atomic<int64_t> g_first_frame_us{0};
 std::atomic<int64_t> g_last_flight_ms{0};
 std::atomic<bool> g_flying{false};
+std::atomic<bool> g_has_flown{false};  // ya hubo 3 s seguidos de vuelo (pasos '^')
 
 int64_t NowUs() {
   return std::chrono::duration_cast<std::chrono::microseconds>(
@@ -197,8 +202,8 @@ void ParseScript() {
     ++index;
     if (item.empty()) continue;
     Step st;
-    if (item[0] == '?' || item[0] == '!') {
-      st.when_flying = item[0] == '!' ? 1 : 0;
+    if (item[0] == '?' || item[0] == '!' || item[0] == '^') {
+      st.when_flying = item[0] == '!' ? 1 : item[0] == '^' ? 2 : 0;
       item = Trim(item.substr(1));
     }
     size_t colon = item.find(':');
@@ -312,6 +317,15 @@ void OnFrameBoundary() {
   static bool s_flying = false;
   const int64_t last_flight = g_last_flight_ms.load(std::memory_order_relaxed);
   const bool flying = last_flight != 0 && now / 1000 - last_flight < 500;
+  static int64_t s_flight_since_us = 0;
+  if (!flying) {
+    s_flight_since_us = 0;
+  } else if (s_flight_since_us == 0) {
+    s_flight_since_us = now;
+  } else if (now - s_flight_since_us >= 3000000 && !g_has_flown.load(std::memory_order_relaxed)) {
+    g_has_flown.store(true, std::memory_order_relaxed);
+    REXLOG_ERROR("AC6 autotest: 3 s seguidos en vuelo: se acaban los pasos '^' del guion");
+  }
   if (flying != s_flying) {
     s_flying = flying;
     g_flying.store(flying, std::memory_order_relaxed);
@@ -404,7 +418,11 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
   bool axis_set[4] = {false, false, false, false};
   const int flying = g_flying.load(std::memory_order_relaxed) ? 1 : 0;
   for (const Step& st : g_steps) {
-    if (st.when_flying >= 0 && st.when_flying != flying) continue;
+    if (st.when_flying == 2) {
+      if (flying || g_has_flown.load(std::memory_order_relaxed)) continue;
+    } else if (st.when_flying >= 0 && st.when_flying != flying) {
+      continue;
+    }
     if (!StepHeld(st, frames, secs)) continue;
     buttons |= st.action.buttons;
     if (st.action.lt) lt = std::max(lt, int(st.action.lt));
