@@ -358,11 +358,20 @@ void AudioRuntime::Shutdown() {
   }
 
   if (worker_thread_) {
-    const auto result =
-        rex::thread::Wait(worker_thread_.get(), false, std::chrono::milliseconds(2000));
-    if (result == rex::thread::WaitResult::kTimeout) {
-      REXAPU_WARN("AudioRuntime: worker thread did not exit within 2s, terminating");
+    // Al cerrar, los hilos del juego ya han terminado: si el hilo de audio está dentro de la función de
+    // audio del juego, esperando a uno de ellos, no va a volver. Antes se esperaban siempre los 2 s enteros
+    // (en todos los cierres); ahora, si a los 100 ms sigue ahí, se termina ya.
+    auto result = rex::thread::Wait(worker_thread_.get(), false, std::chrono::milliseconds(100));
+    if (result == rex::thread::WaitResult::kTimeout &&
+        in_guest_callback_.load(std::memory_order_acquire)) {
+      REXAPU_INFO("AudioRuntime: worker thread blocked in the guest audio callback at shutdown, terminating");
       worker_thread_->Terminate(0);
+    } else if (result == rex::thread::WaitResult::kTimeout) {
+      result = rex::thread::Wait(worker_thread_.get(), false, std::chrono::milliseconds(1900));
+      if (result == rex::thread::WaitResult::kTimeout) {
+        REXAPU_WARN("AudioRuntime: worker thread did not exit within 2s, terminating");
+        worker_thread_->Terminate(0);
+      }
     }
     worker_thread_.reset();
   }
@@ -926,8 +935,10 @@ void AudioRuntime::WorkerThreadMain() {
 
         const auto callback_start_time = AudioClock::clock_type::now();
         uint64_t args[] = {client_callback_arg};
+        in_guest_callback_.store(true, std::memory_order_release);
         function_dispatcher_->Execute(worker_thread_context_->thread_state(), client_callback, args,
                                       rex::countof(args));
+        in_guest_callback_.store(false, std::memory_order_release);
         const auto callback_end_time = AudioClock::clock_type::now();
         const auto callback_duration_us_64 = std::chrono::duration_cast<std::chrono::microseconds>(
                                                  callback_end_time - callback_start_time)

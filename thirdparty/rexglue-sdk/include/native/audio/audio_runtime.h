@@ -117,6 +117,8 @@ class AudioRuntime {
   AudioTraceBuffer trace_buffer_;
   bool paused_{false};
   std::atomic<bool> worker_running_{false};
+  // El hilo de audio está dentro de la función de audio del juego (ver Shutdown).
+  std::atomic<bool> in_guest_callback_{false};
   std::unique_ptr<rex::thread::Thread> worker_thread_;
   system::object_ref<system::XThread> worker_thread_context_;
   std::unique_ptr<rex::thread::Event> worker_wake_event_;
