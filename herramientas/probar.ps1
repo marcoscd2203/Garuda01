@@ -112,6 +112,8 @@ if ($Mision -gt 0) {
     # la de pruebas 'misiones'). Carga el FILE 01 (IZQUIERDA = SÍ), CAMPAIGN, FREE MISSION (3 abajo),
     # dificultad (abajo desde EASY), misión (derecha desde la 01) y luego A/START hasta el vuelo
     # (briefing, hangar con el avión por defecto). En vuelo, autopiloto (LB + RB).
+    # Ojo: IZQUIERDA sigue hasta los 43,6 s (la carga de la partida a veces tarda más de 40 s) y en el hangar
+    # cambia el color del avión: según en qué pantalla caiga, sale una pintura u otra (no es un fallo, 01/12).
     if ($Mision -gt 15) { throw '-Mision va de 1 a 15' }
     if ($Ruta) { throw '-Mision no se combina con -Ruta' }
     $guionExtra = $Guion   # con -Mision, -Guion añade pasos (p. ej. '!120s-140s:A' para disparar el cañón)
@@ -119,14 +121,17 @@ if ($Mision -gt 0) {
     $niveles = @('EASY', 'NORMAL', 'HARD', 'EXPERT', 'ACE')
     $nivel = [array]::IndexOf($niveles, $Dificultad.ToUpper())
     if ($nivel -lt 0) { throw "-Dificultad: $($niveles -join ', ')" }
-    $pasos = @('?6s-36s/2s:START', '?10s-43.6s/1.5s:A', '?9.6s-43.6s/1.5s:LEFT*0.2s', '54s:A',
-               '58s:DOWN*0.15s', '59s:DOWN*0.15s', '60s:DOWN*0.15s', '62s:A')
+    # Los pasos de los menús van con '^' (solo antes de 3 s seguidos en vuelo): luego dejan de pulsarse para
+    # siempre, así no abren la pausa si la carga tarda o la misión detiene el vuelo (el falso vuelo de 0,5 s
+    # al acabar la carga no cuenta; 01/12).
+    $pasos = @('^6s-36s/2s:START', '^10s-43.6s/1.5s:A', '^9.6s-43.6s/1.5s:LEFT*0.2s', '^54s:A',
+               '^58s:DOWN*0.15s', '^59s:DOWN*0.15s', '^60s:DOWN*0.15s', '^62s:A')
     $inv = [Globalization.CultureInfo]::InvariantCulture   # decimales con punto en el guion
-    for ($i = 0; $i -lt $nivel; $i++) { $pasos += [string]::Format($inv, '{0}s:DOWN*0.15s', 64 + 0.5 * $i) }
-    $pasos += '67s:A'
-    for ($i = 0; $i -lt $Mision - 1; $i++) { $pasos += [string]::Format($inv, '{0}s:RIGHT*0.15s', 71 + 0.8 * $i) }
+    for ($i = 0; $i -lt $nivel; $i++) { $pasos += [string]::Format($inv, '^{0}s:DOWN*0.15s', 64 + 0.5 * $i) }
+    $pasos += '^67s:A'
+    for ($i = 0; $i -lt $Mision - 1; $i++) { $pasos += [string]::Format($inv, '^{0}s:RIGHT*0.15s', 71 + 0.8 * $i) }
     $a = [math]::Ceiling(71 + 0.8 * ($Mision - 1) + 3)
-    $pasos += "?${a}s-600s/1.2s:A", ("?{0}s-600s/4s:START" -f ($a + 2)), '!0s-3600s:LB+RB'
+    $pasos += "^${a}s-600s/1.2s:A", ("^{0}s-600s/4s:START" -f ($a + 2)), '!0s-3600s:LB+RB'
     if ($guionExtra) { $pasos += $guionExtra }
     $Guion = $pasos -join '; '
     Write-Host "Misión $Mision en $($niveles[$nivel]) (FREE MISSION): $Guion"
@@ -290,6 +295,8 @@ if (Test-Path "$tmp\capturas") {
             $img.Dispose()
         } catch { Copy-Item $_.FullName "$destDir\capturas" }
     }
+    # Volcados en crudo de diagnóstico (texturas .rgba, etc.)
+    Get-ChildItem "$tmp\capturas" -File | Where-Object Extension -ne '.bmp' | Copy-Item -Destination "$destDir\capturas"
 }
 $crash = @(Get-ChildItem $tmp, $bin -Filter 'crash-*.txt' -ErrorAction SilentlyContinue)
 foreach ($c in $crash) { Copy-Item $c.FullName $destDir }

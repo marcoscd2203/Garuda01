@@ -4,7 +4,7 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado (30/11/2026)
+## Estado (01/12/2026, 22:25)
 
 - **Motor:** solo el renderer Vulkan propio sobre plume. **El motor D3D12 está quitado del todo (29/11):** borrados
   el backend D3D12 del SDK (`graphics/d3d12`, `native/ui/d3d12`, `rex/ui/d3d12`), el traductor DXBC y sus shaders
@@ -19,10 +19,25 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   and_tearing` y `d3d12_max_frame_latency` (son opciones de la presentación Vulkan y están en las configuraciones).
   Sin Vulkan 1.2 el juego avisa (español e inglés) y sale. Garuda.exe 34,2 -> 31,8 MB; sin `amd_fidelityfx*_dx12.dll`
   (61 MB). Composición final, FSR 3.1.6, generación de cuadros, DLSS, XeSS y NIS en Vulkan.
-- **Prueba (29/11, sin ventana):** abre, motor Vulkan, llega a la misión 1 y vuela a 54,5 FPS sin errores ni cierre
-  inesperado. Solo 35 s de vuelo: sin ventana la misión tardó más en cargar (vuelo desde t=110 s) y los START/A del
-  guion de `probar.ps1 -Mision` cayeron en pleno vuelo y abrieron la pausa. El guion va por tiempos fijos: hay que
-  hacerlo esperar al vuelo (pendiente).
+- **Cuelgue intermitente en los menús (01/12, arreglado):** interbloqueo del juego, no del renderer. `rex_sub_82345CE0`
+  es una variable de condición (mutante +0, evento de reinicio automático +4, valor u64 +16) que esperan dos hilos
+  con valores distintos (principal: 8233A610 pone 1, 8233A620 espera 0; trabajador 8233A890 espera 1, trabaja,
+  pone 0). En la consola NtSignalAndWaitForSingleObjectEx es atómico; el SignalObjectAndWait de Windows no
+  (documentado): el principal podía llevarse su propio SetEvent y los dos esperaban para siempre. Arreglo:
+  `src/ac6_backend_fixes/ac6_signal_wait_fix.cpp` sustituye la función por la misma lógica con esperas de 4 ms
+  (al vencer vuelve a mirar el valor). Reproducido antes con `--vsync=false` (1 de 5, pilas en
+  `registros/prueba-20261201-214711`: principal y `XThread2118` en 82345CE0, render y GPU en reposo); con el
+  arreglo 0 de 12 arranques al título y misión 1 a 59,8 FPS. El vigilante (`--ac6_hang_dump_seconds=8`) y la tanda
+  de 75 s con `-Guion '?6s-36s/2s:START; ?10s-60s/1.5s:A'` sirven para repetirlo. Aparte (no bloquea): al cerrar,
+  el «Audio Worker» se queda en una espera del juego y el runtime lo termina a los 2 s.
+- **Guion de pruebas (01/12, arreglado):** paso nuevo `^` en `ac6_pad_script` (`ac6_autotest.cpp`): solo fuera del
+  vuelo y hasta llevar 3 s seguidos en vuelo; luego no se aplica nunca más (registro «3 s seguidos en vuelo»).
+  `probar.ps1 -Mision` (y `giro.ps1`) usan `^` para todos los pasos de menú: antes los A/START de `?` seguían cada
+  1,2/4 s cuando la misión detiene el vuelo (~35 s después de despegar) y abrían la pausa. Al acabar la carga hay un
+  falso vuelo de ~0,5 s (98,3-98,8 s) y aún falta pulsar A para despegar: por eso no basta con «el primer vuelo»
+  (con esa regla el juego se quedó 124 s parado). Comprobado (`registros/prueba-20261201-211403`): vuelo a 99,9 s,
+  59,8 FPS, tras el parón de 135 s no se pulsa nada. Los guiones de cinemáticas (`cine*.ps1`, `luz`, `dof`…) siguen
+  con `?` a propósito. El parón de los 35 s sigue sin volver a vuelo en 100 s: qué pide la misión ahí, sin mirar.
 - **Renderer partido (29/11):** `src/vk/ac6_vk.cpp` (6.261 líneas) en `ac6_vk.cpp` (cola, hilo de grabación, captura
   y reproducción, ganchos), `ac6_vk_surfaces.cpp`, `ac6_vk_textures.cpp`, `ac6_vk_pipelines.cpp` y `ac6_vk_draw.cpp`;
   tipos, estado compartido (variables `inline`) y declaraciones en `ac6_vk_internal.h` (espacio `ac6::vk::detail`).
@@ -33,9 +48,52 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   que registra la 1.ª, 100.ª…): misión 1 entera con 1000 y con `query_occlusion_fake_sample_count=0` (ahora admite 0),
   sin ninguna consulta y vuelo igual. Los destellos del sol no dependen de ellas (los decide el VS 9081DE69 con la
   profundidad, `ac6_fix_flare_flicker`).
-- **Instalado:** `Garuda-Vulkan\juego` (Garuda.exe C07D74DBB617, sin D3D12) y `Garuda-Vulkan\AC6 Vulkan.exe`
-  (29/11); junto al launcher, `herramientas-compilador` es un enlace (junction) a las del proyecto, que crea
-  `instalar.ps1`.
+- **DPI (30/11):** con la escala de Windows al 125 % el juego no declaraba DPI y veía un monitor de 1536x864: presentaba
+  a ese tamaño (FSR 720p -> 864p) y Windows estiraba la imagen a 1080p (borrosa siempre). Ahora `wWinMain`
+  (`windowed_app_main_win.cpp`) declara Per-Monitor V2 antes de crear ventanas (por puntero: vale con MSVC y mingw) y
+  `Window::Create` pasa `window_width/height` de píxeles a unidades lógicas (siguen siendo píxeles reales; en prueba
+  1280x720 sigue presentando a 1280x720).
+- **Fantasmas de FSR/DLSS/XeSS en cinemáticas y hangar (30/11):** la cámara se estima con los draws que escriben
+  profundidad y están lejos (`|w|` > `ac6_fsr3_static_distance` = 100); en las cinemáticas todos quedan a 4-44 y
+  no había cámara (referencias 0, objetos 0) ni reinicio: se acumulaba con movimiento nulo y todo lo que se mueve
+  dejaba estela. Ahora sin cámara en un cuadro con draws de escena no hay historial (`ac6_fsr_reset_without_camera`,
+  por defecto sí; sin historial tampoco hay jitter). Vuelo con FSR igual que antes (96 referencias, 0 reinicios).
+  Mejor arreglo pendiente: la cámara exacta de la escena (ver «Falta»). Cinemática con FSR (30/11,
+  `pruebas/cine-nueva-fsr.log`): 59,3 FPS de media, 1 reinicio por cuadro (sin historial, como se buscaba).
+- **Matriz de escaladores (30/11, `pruebas/matriz-escalas`, misión 1, escala interna x1/x2/x3):** en vuelo todos
+  a 57,9-59,8 FPS (bilinear, FSR 3, DLSS, XeSS, NIS), sin cierres. x3 con XeSS 53,6 FPS (mín 37, tirones de hasta
+  850 ms). x3-bilinear dio 41 FPS la primera vez y 58,7 al repetirlo (fue la caché de shaders/primera vez). x3 con NIS
+  no llegó al vuelo por el guion de tiempos fijos (no es fallo del juego). Fuera del vuelo, picos de 2-5 s al cargar
+  la misión en todos los casos (carga, no reescalado).
+- **Franja negra y dientes de sierra en el terreno (01/12, arreglado, traductor v23):** el índice de las vfetch se
+  trunca con un margen de 0,0005 (`ac6FetchRaw`, `shader_common.h`). La consola trunca (ninguna vfetch del juego
+  lleva `is_index_rounded`, comprobado en las instrucciones parcheadas). Los «dientes de sierra» eran la malla del
+  oleaje (VS `BE7977C0`, hash 0BDC8B2D…): columna = `frac((v + 1) * rcp(40)) * 40`, que en float32 queda bajo el
+  entero (41 -> 0,999999; hasta -2,4e-4 con 400 filas); sin margen o con el 0,00025 de Xenia salen cuñas oscuras.
+  La franja (VS `BE79F100`, instancias = `v / 564 + 0.001`) aguanta como mucho 0,00077: con 1/256 o 0,001 el último
+  vértice de cada instancia pasaba a la siguiente. Descartado el rcp truncado de Gracemeria (con él, la columna 0
+  sale 39: todo el mar con dientes) y el recorte del búfer de vértices (subirlo entero no cambia nada). Comprobado:
+  reproducción de `pruebas/capturas/franja2.ac6vk` (`-Vueltas 60`) sin franja y misión 1 en vivo con piloto
+  automático sin dientes (`registros/prueba-20261201-171919`). Se encontró partiendo en mitades en vivo con
+  `--ac6_vk_skip_ps` (53 VS con índice calculado -> 3: sin ellos el mar sale liso). La captura no reproduce los
+  dientes (en la reproducción el mar sale de otra forma); el vivo con piloto automático sí, desde ~63 s.
+  Herramientas: `--ac6_vk_trace_at=<s>` ahora espera a estar en vuelo, y el volcado crea su carpeta (con
+  `-Capturas 0` no había imágenes). `--ac6_vk_skip_ps` con valor vacío estropea los argumentos: no pasarlo vacío.
+  Otras herramientas inertes si no se activan (`ac6_vk_draw.cpp`): `--ac6_vk_skip_draws=<desde>-<hasta>` y
+  `--ac6_vk_dump_draw=<n>` (índices, vértices y constantes de un draw en la traza). Descartado también el «avión
+  oscuro» (~10 % de `probar.ps1 -Mision 1`): es otra pintura del F-15E que elige el guion (IZQUIERDA en el hangar).
+  Ojo: `-Mision 1` entra en la campaña (misión 02, en pista).
+- **Herramientas dentro del juego (30/11):** el setup instala `herramientas-compilador` en `juego\` (y borra la de
+  junto al launcher de versiones anteriores), el zip la lleva en `Garuda01/juego/herramientas-compilador/`, el
+  launcher la busca primero en `juego\` (sigue aceptando la de junto al launcher) e `instalar.ps1` pone el enlace en
+  `juego\` y quita el antiguo.
+- **Instalado (01/12, 22:25):** `Garuda-Vulkan\juego` Garuda.exe 3827762A3DDA (sin el interbloqueo de los menús;
+  antes 8F6372FD90E3, guion de pruebas con `^`; antes
+  BD9514DD7767, traductor v23: sin franja ni dientes de sierra, destinos alternos de resolve, mando propio en pruebas). Antes (30/11): 8BBECC7FAB4B (DPI, cinemáticas sin fantasmas) y
+  `Garuda-Vulkan\AC6 Vulkan.exe` (03:07, busca las herramientas en `juego\`); en `juego\`, `herramientas-compilador`
+  es un enlace (junction) a las del proyecto, que crea `instalar.ps1` (el enlace viejo junto al launcher, quitado).
+  Setup y zip rehechos (`Garuda01-Setup-20261130-sin-datos.exe` 387 MB, zip 382 MB; sustituyen a los del 30/11 de
+  la release `v2026.11.30`, que no se han vuelto a subir); setup probado con `--prueba`: kit en `juego\`.
 - **Revisión de la disposición del launcher:** `AC6 Vulkan.exe --revisar <carpeta> [ancho x alto]` abre cada página
   con las opciones avanzadas desplegadas, la guarda entera como PNG y escribe `solapes.txt` (controles que se pisan o
   se salen de su contenedor). 0 problemas a 900x560, 1060x720, 1400x900 y 1920x1040 (28/11). Arreglado: los
@@ -93,7 +151,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   (`Garuda01.exe --fijar-iso`), accesos en escritorio e Inicio, entrada en Programas y `Desinstalar.exe` (borra la
   instalación, no las partidas ni la ISO). `--prueba <carpeta> <iso>`: instala sin ventana ni registro.
   `-Zip` crea además la versión portátil (`Garuda01-<fecha>-portable-sin-datos.zip`, 383 MB el 29/11: carpeta
-  `Garuda01` con el launcher, `herramientas-compilador` y LEEME.txt). Ambos probados el 28/11 (setup con
+  `Garuda01` con el launcher, `juego\herramientas-compilador` y LEEME.txt). Ambos probados el 28/11 (setup con
   `--prueba`, zip descomprimido + `--fijar-iso`). Zip probado desde cero en «E:\AC6\prueba con espacios»:
   `--compilar` código 0 en 1.460 s (compilación + contenido) y el Garuda.exe arranca. El setup falla con rutas de más de 260 caracteres (.NET 4).
 - **Release en GitHub:** `v2026.11.30` (la última, 30/11: imagen de carga y acceso directo al juego; setup
@@ -129,6 +187,13 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Falta
 
+- **FPS por encima de 60 (01/12, launcher recompilado):** vuelo de la misión 1 a 119,9 FPS de media (`--ac6_fps_target=120 --ac6_max_sim_fps=120`, peor cuadro 21,6 ms), menús a 60. El «flight stopped» a los ~35 s es un evento de la misión: a 60 FPS el vuelo se para igual, 35,0 s después de empezar (`prueba-20261201-205409` contra `-204731`). Launcher (`AC6 Vulkan.exe`, 01/12 20:50) con 30/60/75/90/120/144 y automático (techo 240); `--revisar` sin solapes a 900x560 y 1920x1040. Falta: probarlo en un monitor de más de 60 Hz (el del usuario está a 60 Hz; admite 75).
+- **Pruebas con el mando propio (01/12):** con guion (`ac6_pad_script`) el juego solo ve el mando virtual: se
+  descarta el estado del mando físico, no se abre el menú F4 con LS+RS, no se aplican las opciones del mando, los
+  jugadores 2-4 salen desconectados y no entra el teclado (`ac6_autotest.cpp`, `ac6_kbm_input.cpp`). Compilado.
+- **Imagen borrosa del usuario:** usa `present_effect = fsr3` con `ac6_upscale_quality = native` (FSR como AA
+  temporal a 1080p, suaviza). Recomendar DLSS con escala manual x2 (supermuestreo 1440p -> 1080p) o subir la nitidez.
+
 - **Aviso visto en las pruebas (también en la versión normal):** `DeliverAPCs: normal_routine FEFEFEFE not found` al
   entrar en la misión; no impide jugar.
 - **GitHub:** el remoto `github` de `Source` ya apunta a `marcoscd2203/Garuda01` (29/11); los de
@@ -143,10 +208,17 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   quede tapada más de 3 s ni pierda el foco al cerrarse la imagen (pantalla completa exclusiva).
 - **Sin probar en el motor sin D3D12:** menú F4 abierto (compactado el 28/11, sin verlo), pantalla completa real,
   cambio de tamaño de la ventana, grabación de video desde el menú, otras tarjetas (AMD/Intel).
-- **Guion de pruebas:** `probar.ps1 -Mision` pulsa START/A por tiempos fijos; si la carga tarda (sin ventana), caen en
-  pleno vuelo y abren la pausa. Que espere a `vuelo=1` antes de soltar el autopiloto.
 - **CPU:** el estado por draw (registros y constantes de fetch) aún se copia entero; podría ir por diferencias como
-  las constantes.
+  las constantes. Medido el 30/11 (misión 1, 5600X): el proceso entero usa ~0,3 núcleos en vuelo; grabación ~1,5 ms
+  por cuadro; GPU 1-2,5 ms (3070 Ti). El renderer no es el cuello de botella.
+- **Cámara exacta para FSR/DLSS/XeSS (idea de GracemeriaRecomp, GPL-3.0: solo la idea, sin copiar código):** tomar
+  la view-projection de la escena de las constantes de VS que la mayoría de los draws de escena comparten (en su
+  port, c116-c119; aquí hay que comprobar el registro), en vez de estimarla con los draws lejanos; y reiniciar el
+  historial en cortes de cámara (más de 400 m o 40° entre cuadros). Con eso las cinemáticas tendrían reescalado
+  temporal sin fantasmas. También de ahí: máscara reactiva automática (escena opaca vs. cuadro final) para humo y
+  efectos, y con VSync el tope de FPS = refresco del monitor.
+- **Presentación por defecto:** `present_sync` es «inmediato» por defecto (tearing y ritmo irregular en monitores de
+  60 Hz sin G-Sync/FreeSync). Valorar «fifo» por defecto o el tope = refresco con VSync.
 - **Validación antes de publicar:** misiones 1-15, cinemáticas y vídeos, sesiones largas, generación de cuadros en
   monitor de 120 Hz o más, tirones de 200-350 ms en vuelo en las misiones 11 y 12 (DLSS/NIS), XeSS + generación a
   41 FPS, aviso «formato 23 (k_24_8_FLOAT) sin soportar».
@@ -155,8 +227,9 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Decisiones vigentes
 
-- Pruebas sin ventana, sin sonido y sin modo de eficiencia (`herramientas/probar.ps1`); para composición y
-  reescaladores, `-FueraDePantalla -ComoUsuario`; con varios `-Extra`, llamar con `&` y un array.
+- Pruebas sin ventana, sin sonido y sin modo de eficiencia (`herramientas/probar.ps1`, con `--hidden`); en vuelo,
+  piloto automático del juego (LB+RB); solo para composición y reescaladores, `-FueraDePantalla -ComoUsuario`; con
+  varios `-Extra`, llamar con `&` y un array.
 - Nunca escribir en `D:/Documentos/ac6recomp`. Nunca instalar en `E:/AC6/AC6Recomp`.
 - Nada del juego en git ni en el instalador: se genera desde la ISO del jugador.
 - Al terminar cada trabajo: actualizar este archivo (estado y lo que falta, quitando lo hecho) y el resumen de
