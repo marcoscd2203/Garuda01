@@ -213,8 +213,20 @@ static class Installer
         Save("AC6.Icono", icon);
 
         // Herramientas de compilación: se extraen a una carpeta aparte y se cambian de nombre al final (una
-        // instalación a medias no deja un kit incompleto que el launcher tome por bueno).
-        string kit = Path.Combine(dest, Product.Kit), tmp = kit + ".instalando";
+        // instalación a medias no deja un kit incompleto que el launcher tome por bueno). Van dentro de la carpeta
+        // del juego («juego\herramientas-compilador»); la de versiones anteriores, junto al launcher, se borra.
+        Directory.CreateDirectory(Path.Combine(dest, "juego"));
+        string viejoKit = Path.Combine(dest, Product.Kit);
+        try
+        {
+            if (Directory.Exists(viejoKit))
+            {
+                if ((File.GetAttributes(viejoKit) & FileAttributes.ReparsePoint) != 0) Directory.Delete(viejoKit, false);
+                else Directory.Delete(viejoKit, true);
+            }
+        }
+        catch { }
+        string kit = Path.Combine(dest, "juego", Product.Kit), tmp = kit + ".instalando";
         if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
         string top = Path.GetFullPath(tmp).TrimEnd('\\') + "\\";
         using (var s = Res("AC6.Kit"))
@@ -312,6 +324,21 @@ class SetupForm : Form
     readonly CheckBox ckDesktop = new DarkCheckBox { Checked = true, AutoSize = true };
     readonly CheckBox ckStart = new DarkCheckBox { Checked = true, AutoSize = true };
     readonly CheckBox ckOpen = new DarkCheckBox { Checked = true, AutoSize = true };
+    readonly CheckBox ckSteam = new DarkCheckBox { Checked = true, AutoSize = true };
+
+    // Steam instalado (con alguna cuenta): se ofrece añadir el juego a su biblioteca.
+    static bool SteamInstalled()
+    {
+        try
+        {
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam"))
+            {
+                string p = k == null ? null : k.GetValue("SteamPath") as string;
+                return !string.IsNullOrEmpty(p) && Directory.Exists(Path.Combine(p.Replace('/', '\\'), "userdata"));
+            }
+        }
+        catch { return false; }
+    }
     // Idioma del juego, del launcher y de este asistente (inglés, o español con la traducción propia).
     readonly RadioButton rbEn = new RadioButton { Text = "English", AutoSize = true };
     readonly RadioButton rbEs = new RadioButton { Text = "Español", AutoSize = true };
@@ -350,6 +377,7 @@ class SetupForm : Form
         ckDesktop.Location = new Point(34, 214);
         ckStart.Location = new Point(34, 244);
         ckOpen.Location = new Point(34, 274);
+        ckSteam.Location = new Point(34, 304);
         rbEn.Location = new Point(34, 214);
         rbEs.Location = new Point(34, 248);
         rbEn.Font = rbEs.Font = new Font(Theme.Body.FontFamily, 11f);
@@ -357,7 +385,7 @@ class SetupForm : Form
         bar.SetBounds(34, 214, 430, 20);
         bNext = Theme.MakeButton(L.T("Siguiente"), true, 130); bNext.SetBounds(334, 440, 130, 34);
         bBack = Theme.MakeButton(L.T("Atrás"), false, 100); bBack.SetBounds(224, 440, 100, 34);
-        body.Controls.AddRange(new Control[] { title, text, status, tbIso, tbDir, bIso, bDir, ckDesktop, ckStart, ckOpen, rbEn, rbEs, bar, bNext, bBack });
+        body.Controls.AddRange(new Control[] { title, text, status, tbIso, tbDir, bIso, bDir, ckDesktop, ckStart, ckOpen, ckSteam, rbEn, rbEs, bar, bNext, bBack });
         Theme.Style(body);
         rbEn.ForeColor = rbEs.ForeColor = Theme.Ink;
         rbEn.BackColor = rbEs.BackColor = Theme.Base;
@@ -454,14 +482,15 @@ class SetupForm : Form
     void Show(int p)
     {
         page = p;
-        foreach (Control c in new Control[] { tbIso, bIso, tbDir, bDir, ckDesktop, ckStart, ckOpen, rbEn, rbEs, bar }) c.Visible = false;
+        foreach (Control c in new Control[] { tbIso, bIso, tbDir, bDir, ckDesktop, ckStart, ckOpen, ckSteam, rbEn, rbEs, bar }) c.Visible = false;
         bBack.Visible = p >= 1 && p <= 3;
         bNext.Enabled = true;
         // Textos fijos, en el idioma elegido en la primera página.
         Text = L.T("Instalar ") + Product.Name;
         ckDesktop.Text = L.T("Acceso directo en el escritorio");
         ckStart.Text = L.T("Acceso en el menú Inicio");
-        ckOpen.Text = L.T("Abrir el launcher al terminar (compila el juego la primera vez)");
+        ckOpen.Text = L.T("Preparar el juego al terminar (compila para esta PC y pregunta si entrar)");
+        ckSteam.Text = L.T("Añadir el juego a la biblioteca de Steam, con su portada");
         bIso.Text = bDir.Text = L.T("Elegir…");
         bBack.Text = L.T("Atrás");
         bNext.Text = L.T("Siguiente");
@@ -494,6 +523,8 @@ class SetupForm : Form
                 title.Text = L.T("Listo para instalar");
                 text.Text = "ISO: " + tbIso.Text + L.T("\nCarpeta: ") + tbDir.Text;
                 ckDesktop.Visible = ckStart.Visible = ckOpen.Visible = true;
+                ckSteam.Visible = SteamInstalled();
+                if (!ckSteam.Visible) ckSteam.Checked = false;
                 bNext.Text = L.T("Instalar");
                 break;
             case 4:
@@ -522,8 +553,16 @@ class SetupForm : Form
         if (page == 4) { if (MessageBox.Show(this, L.T("¿Cancelar la instalación?"), Text, MessageBoxButtons.YesNo) == DialogResult.Yes) cancel = true; return; }
         if (page == 5)
         {
+            string launcher = Path.Combine(Path.GetFullPath(tbDir.Text), Product.Launcher);
+            if (ckSteam.Checked)
+                try
+                {
+                    using (var p = Process.Start(new ProcessStartInfo(launcher, "--steam") { WorkingDirectory = Path.GetFullPath(tbDir.Text) }))
+                        p.WaitForExit();
+                }
+                catch { }
             if (ckOpen.Checked)
-                try { Process.Start(new ProcessStartInfo(Path.Combine(Path.GetFullPath(tbDir.Text), Product.Launcher)) { WorkingDirectory = Path.GetFullPath(tbDir.Text) }); }
+                try { Process.Start(new ProcessStartInfo(Path.Combine(Path.GetFullPath(tbDir.Text), Product.Launcher), "--primera-vez") { WorkingDirectory = Path.GetFullPath(tbDir.Text) }); }
                 catch { }
             Close();
         }

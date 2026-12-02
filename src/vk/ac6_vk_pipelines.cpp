@@ -191,13 +191,26 @@ void RecordPipeline(uint64_t key, const uint64_t* kw) {
   std::fflush(g_pipes.file);
 }
 void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* layout) {
-  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+  // Precarga del compilador (ac6_vk_pipelines_only): no hay juego al que dejar CPU ni shaders que vayan a llegar
+  // después: prioridad normal, sin esperas de 2 s y las claves sin shader se descartan al acabar de leer el pack.
+  static const bool only = REXCVAR_GET(ac6_vk_pipelines_only);
+  SetThreadPriority(GetCurrentThread(), only ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_BELOW_NORMAL);
+  ++g_pipes.workers;
+  struct Alive {
+    ~Alive() { --g_pipes.workers; }
+  } alive;
   auto module = [&](const shaders::Translated& t) -> plume::RenderShader* {
+    {
+      std::lock_guard lock(g_pipes.mutex);
+      if (auto it = g_pipes.modules.find(t.hash); it != g_pipes.modules.end() && it->second) return it->second.get();
+    }
+    if (t.spirv.empty()) return nullptr;
+    // El módulo se crea fuera del cerrojo (los demás hilos siguen); si otro lo creó a la vez, se queda el primero.
+    auto m = device->createShader(t.spirv.data(), t.spirv.size() * 4, "main", plume::RenderShaderFormat::SPIRV);
     std::lock_guard lock(g_pipes.mutex);
-    auto& m = g_pipes.modules[t.hash];
-    if (!m && !t.spirv.empty())
-      m = device->createShader(t.spirv.data(), t.spirv.size() * 4, "main", plume::RenderShaderFormat::SPIRV);
-    return m.get();
+    auto& slot = g_pipes.modules[t.hash];
+    if (!slot) slot = std::move(m);
+    return slot.get();
   };
   uint32_t waited = 0;
   while (!g_pipes.stop) {
@@ -207,20 +220,31 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
     {
       std::lock_guard lock(g_pipes.mutex);
       if (g_pipes.pending.empty()) {
-        save = g_pipes.built.load() && !g_pipes.saved.exchange(true);
+        save = !only && g_pipes.built.load() && !g_pipes.saved.exchange(true);
         if (!save) return;
       }
-      for (size_t i = 0; i < g_pipes.pending.size(); ++i) {
+      const bool final_pass = only && !g_pipes.preloading;   // ya no llegará ningún shader más
+      for (size_t i = 0; i < g_pipes.pending.size();) {
         const auto& c = g_pipes.pending[i];
         vs = shaders::Find(c[0]);
         ps = c[1] ? shaders::Find(c[1]) : nullptr;
-        if (!vs || !vs->ok || (c[1] && (!ps || !ps->ok))) continue;
+        if (!vs || !vs->ok || (c[1] && (!ps || !ps->ok))) {
+          if (final_pass) {
+            g_pipes.pending[i] = g_pipes.pending.back();
+            g_pipes.pending.pop_back();
+            ++g_pipes.dropped;
+            continue;
+          }
+          ++i;
+          continue;
+        }
         kw = c;
         g_pipes.pending[i] = g_pipes.pending.back();
         g_pipes.pending.pop_back();
         found = true;
         break;
       }
+      if (!found && final_pass) return;
     }
     if (save) {
       SavePipelineCache(device, false);
@@ -228,6 +252,10 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
       return;
     }
     if (!found) {
+      if (only) {  // el pack aún se está leyendo
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        continue;
+      }
       // Shaders que el juego aún no ha creado: cada 2 s, durante 10 minutos.
       for (int i = 0; i < 20 && !g_pipes.stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
       if (++waited > 300) return;
@@ -377,19 +405,16 @@ void PrecacheAndExit() {
 // juego, guarda la caché del controlador y cierra.
 [[noreturn]] void PipelinesOnlyAndExit(Renderer& r) {
   const auto t0 = std::chrono::steady_clock::now();
-  uint32_t last = ~0u;
-  int still = 0;
-  while (still < 6 && std::chrono::steady_clock::now() - t0 < std::chrono::minutes(20)) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    const uint32_t built = g_pipes.built.load();
-    // Hecho: sin precarga en curso y sin pipelines nuevos en 3 s (los que faltan no tienen shader).
-    still = !g_pipes.preloading && built == last ? still + 1 : 0;
-    last = built;
-  }
+  // Hecho cuando el pack está leído y los hilos de pipelines han terminado (en este modo acaban solos al vaciar la
+  // lista: las claves sin shader se descartan). Antes se esperaban 3 s sin pipelines nuevos: 3 s de más siempre.
+  if (g_pipes.preload.joinable()) g_pipes.preload.join();
+  for (auto& t : g_pipes.threads)
+    if (t.joinable()) t.join();
+  g_pipes.threads.clear();
   size_t left = 0;
   {
     std::lock_guard lock(g_pipes.mutex);
-    left = g_pipes.pending.size();
+    left = g_pipes.pending.size() + g_pipes.dropped.load();
   }
   SavePipelineCache(r.device.get(), false);
   REXLOG_ERROR("AC6 precarga de pipelines: {} creados en {:.1f} s; {} shaders del pack, {} sin traducción; {} claves sin shader",

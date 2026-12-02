@@ -81,6 +81,7 @@ REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
 REXCVAR_DECLARE(int32_t, window_height);
 REXCVAR_DECLARE(bool, ac6_precache_only);
 REXCVAR_DECLARE(bool, ac6_vk_pipelines_only);
+REXCVAR_DECLARE(std::string, ac6_vk_shader_blobs);
 REXCVAR_DECLARE(bool, fullscreen);
 REXCVAR_DECLARE(std::string, present_effect);
 REXCVAR_DECLARE(std::string, ac6_fsr3_output);
@@ -90,7 +91,10 @@ REXCVAR_DECLARE(bool, ac6_vk_pass_times);
 REXCVAR_DECLARE(std::string, ac6_vk_capture);
 REXCVAR_DECLARE(double, ac6_vk_capture_start);
 REXCVAR_DECLARE(bool, ac6_vk_capture_flight);
+REXCVAR_DECLARE(bool, ac6_vk_dump_vs_constants);
 REXCVAR_DECLARE(std::string, ac6_vk_skip_ps);
+REXCVAR_DECLARE(std::string, ac6_vk_skip_draws);
+REXCVAR_DECLARE(int32_t, ac6_vk_dump_draw);
 REXCVAR_DECLARE(std::string, ac6_vk_replay_dump);
 REXCVAR_DECLARE(int32_t, ac6_vk_capture_frames);
 REXCVAR_DECLARE(bool, ac6_vk_capture_memory);
@@ -593,6 +597,8 @@ struct Renderer {
     std::vector<SwizzleView> views;
   };
   std::unordered_map<uint32_t, Resolved> resolved;
+  // Recurso inactivo cuando el juego alterna color y profundidad en la misma dirección.
+  std::unordered_map<uint32_t, Resolved> resolve_alternates;
   // Resolve de profundidad: pase propio que lee la muestra 0 y la escribe en R32_FLOAT.
   struct DepthPass {
     bool tried = false, ok = false;
@@ -623,6 +629,7 @@ struct Renderer {
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderShader>> transfer_shaders;
   std::vector<std::pair<std::unique_ptr<plume::RenderFramebuffer>, uint64_t>> retired_framebuffers;
   uint64_t resolve_depth = 0;
+  uint64_t resolve_targets_created = 0, resolve_targets_reused = 0;
   uint64_t resolve_overwritten = 0, resolve_copies = 0, resolve_skipped_depth = 0, resolve_bad_dest = 0, tex_from_resolve = 0;
   // Paso 17: volcado de la imagen presentada (lectura de vuelta tras salir su cuadro).
   struct Dump {
@@ -641,7 +648,10 @@ struct Renderer {
   float jitter_x = 0, jitter_y = 0;
   present::FsrFrame fsr;
   uint32_t fsr_depth = 0, fsr_color[2] = {};  // direcciones de los resolves
-  std::unordered_map<uint32_t, std::pair<uint64_t, bool>> fsr_matrix;  // VS -> si usa c218-c221
+  // Vista-proyección del draw en curso: solo cuenta si el draw va a la vista de la cámara (se sabe al grabarlo).
+  bool fsr_cam_pending = false;
+  std::array<float, 16> fsr_cam_vp{};
+  std::unordered_map<uint32_t, std::pair<uint64_t, uint8_t>> fsr_matrix;  // VS -> 1: usa c218-c221, 2: y c168-c170
   // Draw repetido en otro destino que se graba más tarde, en bloque (intercalados con los de la escena
   // cambiaban de destino dos veces cada uno).
   struct PendingDraw {
@@ -1039,6 +1049,8 @@ struct PipelineStore {
   std::atomic<bool> saved{false};
   std::atomic<bool> stop{false};
   std::atomic<uint32_t> built{0}, used{0}, busy{0};
+  std::atomic<int> workers{0};          // hilos de PipelineWorker aún vivos (la precarga del compilador espera a 0)
+  std::atomic<uint32_t> dropped{0};     // claves sin shader descartadas (solo precarga del compilador)
   FILE* file = nullptr;
 };
 inline PipelineStore g_pipes;

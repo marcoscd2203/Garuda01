@@ -115,7 +115,7 @@ void Ac6VkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
   }
   if (own && fsr_frame.valid)
     ac6fsr::SetExternalFrame(fsr_frame.depth, fsr_frame.jitter_x,
-                             fsr_frame.jitter_y, fsr_frame.draws, fsr_frame.objects);
+                             fsr_frame.jitter_y, fsr_frame.draws, fsr_frame.objects, fsr_frame.cameras);
 
   // Tamaño del cuadro: el de la imagen del renderer; sin ella, el del intercambio.
   uint32_t guest_width = frontbuffer_width, guest_height = frontbuffer_height;

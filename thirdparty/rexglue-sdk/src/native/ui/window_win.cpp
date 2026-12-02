@@ -95,8 +95,18 @@ namespace ui {
 std::unique_ptr<Window> Window::Create(WindowedAppContext& app_context,
                                        const std::string_view title, uint32_t desired_logical_width,
                                        uint32_t desired_logical_height) {
-  desired_logical_width = ResolveWindowWidth(desired_logical_width);
-  desired_logical_height = ResolveWindowHeight(desired_logical_height);
+  // AC6Recomp: window_width/height (y las resoluciones) son píxeles reales; la ventana trabaja
+  // en unidades lógicas (96 ppp), así que con escala de Windows se pasan a lógicas.
+  uint32_t dpi = USER_DEFAULT_SCREEN_DPI;
+  if (HDC screen = GetDC(nullptr)) {
+    dpi = uint32_t(std::max(GetDeviceCaps(screen, LOGPIXELSX), USER_DEFAULT_SCREEN_DPI / 4));
+    ReleaseDC(nullptr, screen);
+  }
+  const auto to_logical = [dpi](uint32_t px) {
+    return std::max<uint32_t>(1, uint32_t((uint64_t(px) * USER_DEFAULT_SCREEN_DPI + dpi / 2) / dpi));
+  };
+  desired_logical_width = to_logical(ResolveWindowWidth(desired_logical_width));
+  desired_logical_height = to_logical(ResolveWindowHeight(desired_logical_height));
   return std::make_unique<Win32Window>(app_context, title, desired_logical_width,
                                        desired_logical_height);
 }

@@ -93,6 +93,7 @@ set(AC6RECOMP_SOURCES
     src/ac6_texture_overrides.cpp
     src/ac6_translation.cpp
     src/ac6_menu.cpp
+    src/ac6_sysmon.cpp
     src/ac6_d3d_census.cpp
     src/ac6_native_state.cpp
     src/ac6_native_surfaces.cpp

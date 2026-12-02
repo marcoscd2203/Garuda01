@@ -35,12 +35,27 @@ std::vector<std::string> WideArgsToUtf8(int argc, wchar_t** wargv) {
   return args;
 }
 
+// AC6Recomp: sin esto, con la escala de Windows al 125 % el juego ve un monitor de 1536x864,
+// presenta a ese tamaño y Windows estira la imagen (borrosa). Se declara antes de crear ventanas;
+// por puntero para que sirva con MSVC y con mingw sin manifiesto.
+void EnableDpiAwareness() {
+  HMODULE user32 = GetModuleHandleW(L"user32.dll");
+  using SetContextFn = BOOL(WINAPI*)(HANDLE);
+  auto set_context = user32 ? reinterpret_cast<SetContextFn>(
+                                  reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDpiAwarenessContext")))
+                            : nullptr;
+  // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4.
+  if (set_context && set_context(reinterpret_cast<HANDLE>(intptr_t(-4)))) return;
+  SetProcessDPIAware();
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE hinstance, HINSTANCE hinstance_prev, LPWSTR command_line,
                     int show_cmd) {
   (void)hinstance_prev;
   (void)command_line;
+  EnableDpiAwareness();
 
   // Convert wide command line to UTF-8 argc/argv and parse CVARs
   int wargc = 0;

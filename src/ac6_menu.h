@@ -21,6 +21,8 @@ void OnPadPoll(uint8_t* xinput_state);
 
 // Idioma de los textos propios del port (ac6_menu_language).
 bool MenuInEnglish();
+// Guarda los ajustes como un cambio del menú (pruebas: paso "@guardar" de ac6_cvar_script).
+void SaveSettings();
 
 class SettingsMenu : public rex::ui::ImGuiDialog {
  public:

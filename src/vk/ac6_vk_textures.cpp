@@ -300,6 +300,10 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
       }
       if (!valid) {  // la CPU escribió otra imagen ahí (vídeo, carga): manda la memoria
         RetireResolved(r, d);
+        if (const auto alternate = r.resolve_alternates.find(res->first); alternate != r.resolve_alternates.end()) {
+          RetireResolved(r, alternate->second);
+          r.resolve_alternates.erase(alternate);
+        }
         r.resolved.erase(res);
         if (++r.resolve_overwritten <= 20)
           REXLOG_WARN("AC6 VK resolve: la CPU reescribió 0x{:08X}; se usa la memoria",

@@ -305,8 +305,13 @@ uint4 ac6FetchRaw(uint i, float index, uint info)
 {
     uint4 f = vk::RawBufferLoad<uint4>(g_PushConstants.SharedConstants + 800 + i * 16);
     uint64_t address = f.x | (uint64_t(f.y) << 32);
-    // Los índices calculados (módulos con rcp y frac) quedan a veces justo por debajo del entero.
-    int o = int(floor(index + 0.00390625)) * int(f.w >> 24) + (int(f.w << 8) >> 8);
+    // Índice truncado hacia abajo (la consola no redondea: ninguna vfetch del juego lleva is_index_rounded) con
+    // un margen de 0,0005. Los módulos calculados en float, p. ej. frac((v + 1) * rcp(40)) * 40 en la malla del
+    // oleaje, quedan por debajo del entero (41 -> 0,999999; hasta -2,4e-4 con 400 filas): sin margen, o con el
+    // 0,00025 de Xenia, salen dientes de sierra en el mar. Un margen de 0,00077 o más (antes 1/256) pasa el último
+    // vértice de cada instancia por número de vértice (v / 564 + 0.001 = 18,99923) a la siguiente: franja negra
+    // hasta el horizonte en la misión 1.
+    int o = int(floor(index + 0.0005)) * int(f.w >> 24) + (int(f.w << 8) >> 8);
     uint format = (info >> 12) & 63;
     uint n = 1;
     if (format == 26 || format == 32 || format == 34 || format == 37) n = 2;

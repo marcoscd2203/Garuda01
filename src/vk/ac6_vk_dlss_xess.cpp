@@ -489,9 +489,11 @@ Status Prepare(uint32_t mode, plume::RenderDevice* device, VkHandle cb_handle, u
                    XESS_INIT_FLAG_INVERTED_DEPTH | XESS_INIT_FLAG_LDR_INPUT_COLOR | XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK);
     }
     if (!g_xess.ready) return Status::kFailed;
-    if (g_xa.build_status && g_xa.build_status(g_xess.context) != XESS_RESULT_SUCCESS) return Status::kPending;
+    // Ya listo con este tamaño: no se vuelve a preguntar por los pipelines (los avisos del SDK, positivos, dejaban la
+    // composición en «pendiente» y sin generación de cuadros).
     if (g_xess.initialized && g_xess.rw == rw && g_xess.rh == rh && g_xess.ow == ow && g_xess.oh == oh)
       return Status::kReady;
+    if (g_xa.build_status && g_xa.build_status(g_xess.context) < XESS_RESULT_SUCCESS) return Status::kPending;
     if (g_xess.initialized) vkDeviceWaitIdle(dev->vk);
     xess_vk_init_params_t p{};
     p.outputResolution = {ow, oh};

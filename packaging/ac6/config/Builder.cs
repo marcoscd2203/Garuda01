@@ -21,6 +21,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -47,15 +48,23 @@ static class Builder
     }
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([System.Runtime.InteropServices.In, System.Runtime.InteropServices.Out] MemStatus m);
 
-    // Procesos de compilación a la vez: uno por hilo, pero sin pasar de uno por cada 1,5 GB libres (el código
-    // recompilado del juego pide mucha memoria por archivo y clang se quedaba sin ella).
+    public static double RamGB()
+    {
+        try { var m = new MemStatus(); if (GlobalMemoryStatusEx(m)) return m.ullTotalPhys / 1073741824.0; } catch { }
+        return 8;
+    }
+
+    // Procesos de compilación a la vez: uno por hilo, sin pasar de lo que cabe en la memoria libre. Con llvm-mingw
+    // (sin LTO) el archivo más pesado del código recompilado pide ~400 MB (medido el 02/12/2026): 640 MB por proceso
+    // deja margen. Con el enlazador de Microsoft y LTO se mantienen 1,5 GB (clang se quedaba sin memoria).
     public static int Jobs()
     {
         int n = Environment.ProcessorCount + 2;
         try
         {
             var m = new MemStatus();
-            if (GlobalMemoryStatusEx(m)) n = Math.Min(n, (int)(m.ullAvailPhys / (1536UL << 20)));
+            ulong porProceso = UseMingw ? (640UL << 20) : (1536UL << 20);
+            if (GlobalMemoryStatusEx(m)) n = Math.Min(n, (int)(m.ullAvailPhys / porProceso));
         }
         catch { }
         return Math.Max(2, n);
@@ -151,9 +160,12 @@ static class Builder
         get
         {
             string app = Path.GetDirectoryName(Application.ExecutablePath);
-            foreach (string d in new[] { Path.Combine(app, "herramientas-compilador"),
-                                         Path.Combine(Path.GetDirectoryName(Root) ?? Root, "herramientas-compilador"),
-                                         Path.Combine(Root, "herramientas-compilador") })
+            // Primero dentro de la carpeta del juego (donde las deja el instalador desde el 30/11/2026); junto al
+            // launcher, las de instalaciones anteriores.
+            foreach (string d in new[] { Path.Combine(Root, "herramientas-compilador"),
+                                         Path.Combine(app, "juego", "herramientas-compilador"),
+                                         Path.Combine(app, "herramientas-compilador"),
+                                         Path.Combine(Path.GetDirectoryName(Root) ?? Root, "herramientas-compilador") })
                 if ((File.Exists(Path.Combine(d, "llvm", "bin", "clang.exe")) || File.Exists(Path.Combine(d, "mingw", "bin", MingwCxx))) &&
                     File.Exists(Path.Combine(d, "cmake", "bin", "cmake.exe")))
                     return d;
@@ -742,7 +754,7 @@ class BuildJob
     double contentBase = 0.01, contentSpan = 0.01;   // parte de la barra que ocupa cada paso del contenido
     public string LogPath;
     StreamWriter log;
-    Process current;
+    readonly List<Process> running = new List<Process>();
     readonly object procLock = new object();
     Dictionary<string, string> env;
 
@@ -756,10 +768,15 @@ class BuildJob
     public void Abort()
     {
         Cancel = true;
+        KillRunning();
+    }
+
+    void KillRunning()
+    {
         lock (procLock)
         {
-            if (current != null)
-                try { Process.Start(new ProcessStartInfo("taskkill", "/T /F /PID " + current.Id) { CreateNoWindow = true, UseShellExecute = false }); }
+            foreach (var p in running)
+                try { Process.Start(new ProcessStartInfo("taskkill", "/T /F /PID " + p.Id) { CreateNoWindow = true, UseShellExecute = false }); }
                 catch { }
         }
     }
@@ -790,14 +807,14 @@ class BuildJob
             };
             p.OutputDataReceived += h;
             p.ErrorDataReceived += h;
-            lock (procLock) { p.Start(); current = p; }
+            lock (procLock) { p.Start(); running.Add(p); }
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
             // WaitForExit() sin plazo espera además a que se cierre la salida, y un proceso auxiliar
             // que la herede puede dejarla abierta: la ventana no avanzaría nunca.
             while (!p.WaitForExit(500)) { }
             for (int i = 0; i < 50 && Thread.VolatileRead(ref abiertas) > 0; i++) Thread.Sleep(100);
-            lock (procLock) current = null;
+            lock (procLock) running.Remove(p);
             if (Cancel) throw new OperationCanceledException();
             return p.ExitCode;
         }
@@ -841,6 +858,8 @@ class BuildJob
                 GenerateContent(py.Path);
                 Report(0.95, L.T("Instalando el contenido"));
                 InstallContent();
+                Report(0.97, L.T("Precargando shaders y pipelines"));
+                Precache();
                 TidyPayload();
                 Builder.WriteContentStamp();
                 succeeded = true;
@@ -881,10 +900,24 @@ class BuildJob
                          // opciones del enlazador se partía si la carpeta del juego tiene espacios.
                          + " -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT="
                          ;
+            // ~190 comprobaciones de CMake (sobre todo de SDL3) ya resueltas para el llvm-mingw incluido: la
+            // configuración baja de 70-100 s a ~10 s. Solo si la semilla es de esta misma versión de clang.
+            string semilla = Path.Combine(Builder.Src, "cmake", "ac6-semilla-llvm-mingw.cmake");
+            if (Builder.UseMingw && File.Exists(semilla))
+            {
+                string version = null;
+                Exec(clang, "--version", l => { if (version == null) version = l.Trim(); });
+                string primera = File.ReadLines(semilla).FirstOrDefault() ?? "";
+                if (version != null && primera == "# clang: " + version) cfg = "-C " + Q(Fwd(semilla)) + " " + cfg;
+                else Log(L.T("La semilla de CMake es de otra versión de clang: se hacen todas las comprobaciones."));
+            }
 
-            // Contenido del juego que el repositorio no lleva (xex, datos del disco, texturas HD,
-            // traducción y pack de shaders): se genera desde la ISO la primera vez.
-            GenerateContent(tools[4].Path);
+            // Contenido del juego que el repositorio no lleva (xex, datos del disco, texturas HD, traducción y shaders):
+            // se genera desde la ISO la primera vez. Antes de compilar solo hace falta el xex; el resto (la
+            // remasterización va en la GPU) se hace a la vez que la compilación, que usa la CPU.
+            GenerateContent(tools[4].Path, true);
+            string python = tools[4].Path;
+            contenido = System.Threading.Tasks.Task.Run(() => GenerateContent(python, false, true));
 
             if (Builder.NeedsGenerate)
             {
@@ -912,7 +945,9 @@ class BuildJob
             var rx = new Regex(@"^\[(\d+)/(\d+)\]");
             int jobs = Builder.Jobs();
             Log(L.T("Compilando con ") + jobs + L.T(" procesos a la vez."));
-            Must(Exec(cmake, "--build " + Q(dir) + " -j " + jobs, line =>
+            // Solo el juego: sin rexglue.exe (la herramienta que genera el código, ya usada arriba si hacía falta) ni
+            // las pruebas de SDL3 (58 pasos, ~10 % del tiempo).
+            Must(Exec(cmake, "--build " + Q(dir) + " --target ac6recomp -j " + jobs, line =>
             {
                 var m = rx.Match(line);
                 if (m.Success)
@@ -922,6 +957,7 @@ class BuildJob
                 }
             }), L.T("La compilación"));
 
+            EsperarContenido();
             Report(0.96, L.T("Instalando"));
             string built = Directory.GetFiles(dir, "Garuda.exe", SearchOption.AllDirectories).FirstOrDefault();
             if (built == null) throw new Exception(L.T("La compilación no dejó Garuda.exe en ") + dir);
@@ -934,12 +970,14 @@ class BuildJob
             try { File.Delete(Path.Combine(Builder.Root, "Garuda.pdb")); } catch { }
             InstallContent();
             InstallVulkan(Path.GetDirectoryName(built));
-            TidyPayload();
             Builder.WriteContentStamp();
             Builder.WriteStamp();
             Log("Instalado: " + Builder.GameExe);
             Report(0.98, L.T("Precargando shaders y pipelines"));
             Precache();
+            // Lo sacado del disco (también vk-shaders.blobs) se borra después de traducir los shaders.
+            TidyPayload();
+            MeasurePc();
             // El exe anterior solo hace falta si algo falla durante la instalación.
             string anterior = Path.Combine(Builder.Root, "Garuda.anterior.exe");
             try { if (File.Exists(anterior)) { File.Delete(anterior); Log("Borrado " + anterior); } }
@@ -951,6 +989,12 @@ class BuildJob
         catch (Exception e) { Log("ERROR: " + e.Message); throw; }
         finally
         {
+            // Si la compilación falló con el contenido aún en marcha, se para antes de limpiar.
+            if (contenido != null && !contenido.IsCompleted)
+            {
+                KillRunning();
+                try { contenido.Wait(); } catch { }
+            }
             CleanUp();
             if (log != null) { log.Dispose(); log = null; }
             // Todo bien: el registro tampoco hace falta para jugar (si falla, se queda para ver qué pasó).
@@ -982,7 +1026,21 @@ class BuildJob
     // herramientas\contenido\generar.py: cada paso se salta si su resultado ya existe, así que
     // solo tarda la primera vez (sobre todo la remasterización con Real-ESRGAN). Lo que ya está
     // instalado junto al juego (--instalado) tampoco se genera.
-    void GenerateContent(string python)
+    System.Threading.Tasks.Task contenido;
+
+    // El contenido que va a la vez que la compilación: si aún no terminó, la barra pasa a mostrarlo.
+    void EsperarContenido()
+    {
+        if (contenido == null) return;
+        if (!contenido.IsCompleted) Report(0.955, L.T("Terminando el contenido desde tu disco"));
+        try { contenido.Wait(); }
+        catch (AggregateException e) { throw e.InnerException; }
+        contenido = null;
+    }
+
+    // soloXex: solo el default.xex (lo que necesita la generación del código). enParalelo: va a la vez que la
+    // compilación (sin tocar la barra de progreso, que es de la compilación).
+    void GenerateContent(string python, bool soloXex = false, bool enParalelo = false)
     {
         string dev = Path.GetDirectoryName(Builder.Src);
         string gen = Path.Combine(dev, "herramientas", "contenido", "generar.py");
@@ -992,22 +1050,29 @@ class BuildJob
         if (iso == null) iso = Launcher.SearchIso(Builder.Root);   // --compilar sin ventana
         Log(iso != null ? L.T("ISO del juego: ") + iso + " (" + Launcher.Describe(iso) + ")"
                         : L.T("Sin ISO del juego (se usa el contenido ya sacado, si lo hay)"));
-        Report(0.01, L.T("Preparando Python para el contenido del juego"));
-        if (Exec(python, "-c \"import numpy, PIL, xxhash\"", null) != 0)
-            Must(Exec(python, "-m pip install --user numpy pillow xxhash", null), L.T("La instalación de los módulos de Python"));
+        if (!enParalelo)
+        {
+            Report(0.01, L.T("Preparando Python para el contenido del juego"));
+            if (Exec(python, "-c \"import numpy, PIL, xxhash\"", null) != 0)
+                Must(Exec(python, "-m pip install --user numpy pillow xxhash", null), L.T("La instalación de los módulos de Python"));
+        }
         string args = "-u -X utf8 " + Q(gen) + (string.IsNullOrEmpty(iso) ? "" : " --iso " + Q(iso)) +
                       " --instalado " + Q(Builder.Root)
-                      // sin el pack de shaders; la traducción, solo con «Español (neutro)»
-                      + (Builder.WantsSpanish() ? " --solo disco traduccion texturas remaster" : " --solo disco texturas remaster")
+                      // sin el pack de shaders de D3D12; con los shaders del disco para el motor Vulkan (se traducen en la
+                      // precarga); la traducción, solo con «Español (neutro)»
+                      + (soloXex ? " --solo disco --sin-datos"
+                         : Builder.WantsSpanish() ? " --solo disco traduccion texturas remaster shaders" : " --solo disco texturas remaster shaders")
                       ;
-        Log(Builder.WantsSpanish() ? L.T("Idioma: español neutro, se prepara la traducción.")
-                                   : L.T("Idioma distinto de «Español (neutro)»: no se crea la traducción."));
-        string[] pasos = { "Disco", "Traducción", "Texturas", "Remasterización", "Pack" };
+        if (!soloXex)
+            Log(Builder.WantsSpanish() ? L.T("Idioma: español neutro, se prepara la traducción.")
+                                       : L.T("Idioma distinto de «Español (neutro)»: no se crea la traducción."));
+        string[] pasos = { "Disco", "Traducción", "Texturas", "Remasterización", "Pack", "Shaders" };
         string fase = "";
         double en = contentBase;
         var cuenta = new Regex(@"^\s+(\d+)/(\d+)$");
         int rc = Exec(python, args, line =>
         {
+            if (enParalelo) return;
             var m = cuenta.Match(line);
             if (m.Success)
             {
@@ -1104,6 +1169,12 @@ class BuildJob
         foreach (string f in Directory.GetFiles(Builder.Root, "amd_fidelityfx*_dx12.dll"))
             try { File.Delete(f); } catch { }
         string sdk = Path.Combine(Path.GetDirectoryName(Builder.Src), "sdk"), lic = Path.Combine(Builder.Root, "licencias");
+        // Runtime de Visual C++ 2015-2022 junto al exe (despliegue local, sin instalar nada): dxcompiler.dll, FidelityFX
+        // y XeSS lo necesitan y una PC nueva sin el «Visual C++ Redistributable» no lo tiene (el juego no arrancaba).
+        string crt = Path.Combine(sdk, "VCRuntime");
+        if (Directory.Exists(crt))
+            foreach (string f in Directory.GetFiles(crt, "*.dll"))
+                CopyIfNew(f, Path.Combine(Builder.Root, Path.GetFileName(f)));
         foreach (string n in new[] { "DLSS", "XeSS" })
         {
             string f = Path.Combine(sdk, n, "LICENSE.txt");
@@ -1148,13 +1219,25 @@ class BuildJob
         // Con el pack de shaders traducidos no hace falta llevar el juego a la pantalla de título: el
         // exe crea todos los pipelines del pack (caché del controlador) y se cierra en unos segundos.
         bool conPack = File.Exists(Path.Combine(Builder.Root, "cache-seed", "vk-shaders.pak"));
-        if (conPack) args = "--ac6_vk_pipelines_only=true --hidden=true --audio_mute=true";
-        conPackLog = conPack;
+        // Shaders sacados de tu disco (generar.py, paso shaders): se traducen aquí mismo, sin arrancar el juego, y
+        // luego se crean los pipelines. Si ya se tradujeron con esta versión del traductor (marca desde-disco-v*),
+        // la caché ya los tiene y basta con los pipelines.
+        string blobs = Path.Combine(Path.GetDirectoryName(Builder.Src), "extraido", "vk-shaders.blobs");
+        bool conBlobs = File.Exists(blobs);
+        bool traducidos = Directory.Exists(Path.Combine(Builder.Root, "cache", "vk-shaders")) &&
+                          Directory.GetFiles(Path.Combine(Builder.Root, "cache", "vk-shaders"), "desde-disco-v*.txt").Length > 0;
+        if (conPack || conBlobs || traducidos) args = "--ac6_vk_pipelines_only=true --hidden=true --audio_mute=true";
+        if (conBlobs)
+        {
+            args += " --ac6_vk_shader_blobs=" + Q(Fwd(blobs)) + " --ac6_vk_shader_threads=" + Math.Max(2, Environment.ProcessorCount);
+            Report(0.98, L.T("Traduciendo los shaders de tu disco"));
+        }
+        conPackLog = conPack || conBlobs || traducidos;
         // El juego llega a la pantalla de título: con una carpeta de partidas temporal y vacía.
         string partidas = Path.Combine(Path.GetTempPath(), "ac6-precarga-" + Process.GetCurrentProcess().Id);
         Directory.CreateDirectory(partidas);
         args += " --ac6_vk_renderer=todo --ac6_graphics_backend=vulkan --user_data_root=" + Q(Fwd(partidas));
-        plazo = conPack ? 600000 : 1500000;   // sin pack, la primera vez traduce todos los shaders
+        plazo = conPackLog ? 1200000 : 1500000;   // sin pack ni shaders del disco, la primera vez traduce todos los shaders jugando
         Log("> " + Builder.GameExe + " " + args);
         try
         {
@@ -1162,9 +1245,9 @@ class BuildJob
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Builder.Root };
             using (var p = new Process { StartInfo = psi })
             {
-                lock (procLock) { p.Start(); current = p; }
+                lock (procLock) { p.Start(); running.Add(p); }
                 bool done = p.WaitForExit(plazo);
-                lock (procLock) current = null;
+                lock (procLock) running.Remove(p);
                 if (Cancel) throw new OperationCanceledException();
                 if (!done) { try { p.Kill(); } catch { } Log(L.T("Aviso: la precarga no terminó a tiempo.")); }
                 else if (p.ExitCode != 0) Log(L.T("Aviso: la precarga terminó con el código ") + p.ExitCode + ".");
@@ -1176,7 +1259,512 @@ class BuildJob
         finally { try { Directory.Delete(partidas, true); } catch { } }
     }
 
+    // Ajustes gráficos y FPS para esta PC según su hardware (PcEstimate): sin abrir el juego.
+    void MeasurePc()
+    {
+        try
+        {
+            Report(0.99, L.T("Eligiendo los ajustes gráficos para esta PC"));
+            var hw = PcEstimate.Detect();
+            var plan = PcEstimate.Choose(hw);
+            PcEstimate.Apply(Builder.Root, plan);
+            Log(L.T("Ajustes para esta PC: ") + PcEstimate.Describe(hw, plan));
+        }
+        catch (Exception e) { Log(L.T("Aviso: no se pudieron elegir los ajustes para esta PC: ") + e.Message); }
+    }
+
     void Report(double f, string phase) { if (Progress != null) Progress(f, phase); }
+}
+
+// ======================================================================== ajustes para esta PC (sin abrir el juego)
+// Elige el perfil gráfico y los FPS objetivo (60, 75, 90 o 120, hasta el refresco del monitor) a partir del
+// hardware: tarjeta gráfica y su memoria, procesador, RAM y pantalla. No arranca nada: usa tablas de rendimiento
+// relativo y un modelo de coste calibrado con mediciones reales del juego en vuelo (misión 1):
+//   RTX 3070 Ti + Ryzen 5 5600X, perfil Calidad a 1920x1080: 5,0 ms de GPU por cuadro de escena (02/12/2026) y
+//   vuelo estable a 119,9 FPS (01/12/2026).
+// Requisitos (estimados con ese modelo; ver README):
+//   mínimos      GTX 750 Ti / RX 460 (2 GB), 4 núcleos tipo Ryzen 3 1200 / Core i5-4590, 8 GB: Consola, 60 FPS.
+//   recomendados GTX 1060 6 GB / RX 580, Ryzen 5 3600 / Core i5-10400, 16 GB: Calidad a 1080p, 60 FPS.
+//   alta tasa    RTX 3060 Ti / RX 6700 XT, Ryzen 5 5600X / Core i5-12400, 16 GB: Calidad a 1080p, 120 FPS.
+static class PcEstimate
+{
+    static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    // Rendimiento relativo de la GPU (GTX 1060 6 GB = 100), de reseñas a 1080p. Primera coincidencia gana: los
+    // nombres largos van antes que sus prefijos (3070 Ti antes que 3070).
+    static readonly string[][] Gpus =
+    {
+        // NVIDIA RTX 50 / 40 / 30 / 20
+        new[] { "RTX 5090", "700" }, new[] { "RTX 5080", "480" }, new[] { "RTX 5070 Ti", "420" }, new[] { "RTX 5070", "340" },
+        new[] { "RTX 5060 Ti", "270" }, new[] { "RTX 5060", "240" }, new[] { "RTX 5050", "190" },
+        new[] { "RTX 4090", "560" }, new[] { "RTX 4080 SUPER", "440" }, new[] { "RTX 4080", "430" },
+        new[] { "RTX 4070 Ti SUPER", "385" }, new[] { "RTX 4070 Ti", "360" }, new[] { "RTX 4070 SUPER", "330" },
+        new[] { "RTX 4070", "290" }, new[] { "RTX 4060 Ti", "235" }, new[] { "RTX 4060", "200" }, new[] { "RTX 4050", "160" },
+        new[] { "RTX 3090 Ti", "370" }, new[] { "RTX 3090", "345" }, new[] { "RTX 3080 Ti", "335" }, new[] { "RTX 3080", "300" },
+        new[] { "RTX 3070 Ti", "260" }, new[] { "RTX 3070", "245" }, new[] { "RTX 3060 Ti", "215" }, new[] { "RTX 3060", "170" },
+        new[] { "RTX 3050", "115" },
+        new[] { "RTX 2080 Ti", "250" }, new[] { "RTX 2080 SUPER", "210" }, new[] { "RTX 2080", "200" },
+        new[] { "RTX 2070 SUPER", "185" }, new[] { "RTX 2070", "170" }, new[] { "RTX 2060 SUPER", "160" }, new[] { "RTX 2060", "140" },
+        // NVIDIA GTX
+        new[] { "GTX 1660 SUPER", "125" }, new[] { "GTX 1660 Ti", "125" }, new[] { "GTX 1660", "110" },
+        new[] { "GTX 1650 SUPER", "95" }, new[] { "GTX 1650", "75" },
+        new[] { "GTX 1080 Ti", "215" }, new[] { "GTX 1080", "165" }, new[] { "GTX 1070 Ti", "150" }, new[] { "GTX 1070", "135" },
+        new[] { "GTX 1060", "100" }, new[] { "GTX 1050 Ti", "55" }, new[] { "GTX 1050", "45" }, new[] { "GT 1030", "20" },
+        new[] { "GTX 980 Ti", "110" }, new[] { "GTX 980", "90" }, new[] { "GTX 970", "75" }, new[] { "GTX 960", "55" },
+        new[] { "GTX 950", "45" }, new[] { "GTX 750 Ti", "35" }, new[] { "GTX 750", "30" },
+        // AMD RX 9000 / 7000 / 6000 / 5000
+        new[] { "RX 9070 XT", "410" }, new[] { "RX 9070", "360" }, new[] { "RX 9060 XT", "250" },
+        new[] { "RX 7900 XTX", "430" }, new[] { "RX 7900 XT", "380" }, new[] { "RX 7900 GRE", "320" }, new[] { "RX 7800 XT", "300" },
+        new[] { "RX 7700 XT", "260" }, new[] { "RX 7600 XT", "210" }, new[] { "RX 7600", "185" },
+        new[] { "RX 6950 XT", "350" }, new[] { "RX 6900 XT", "330" }, new[] { "RX 6800 XT", "310" }, new[] { "RX 6800", "270" },
+        new[] { "RX 6750 XT", "225" }, new[] { "RX 6700 XT", "215" }, new[] { "RX 6700", "195" }, new[] { "RX 6650 XT", "180" },
+        new[] { "RX 6600 XT", "170" }, new[] { "RX 6600", "150" }, new[] { "RX 6500 XT", "70" }, new[] { "RX 6400", "60" },
+        new[] { "RX 5700 XT", "170" }, new[] { "RX 5700", "155" }, new[] { "RX 5600 XT", "135" }, new[] { "RX 5500 XT", "95" },
+        // AMD Polaris / Vega
+        new[] { "Radeon VII", "185" }, new[] { "Vega 64", "155" }, new[] { "Vega 56", "140" },
+        new[] { "RX 590", "110" }, new[] { "RX 580", "100" }, new[] { "RX 570", "90" }, new[] { "RX 560", "50" }, new[] { "RX 550", "30" },
+        new[] { "RX 480", "95" }, new[] { "RX 470", "85" }, new[] { "RX 460", "45" },
+        // integradas y portátiles de juego
+        new[] { "890M", "85" }, new[] { "880M", "75" }, new[] { "780M", "70" }, new[] { "760M", "60" }, new[] { "680M", "60" },
+        new[] { "660M", "45" }, new[] { "AMD Custom GPU 0405", "45" }, new[] { "AMD Custom GPU 0932", "50" },
+        new[] { "Vega 8", "20" }, new[] { "Vega 11", "25" },
+        // Intel
+        new[] { "Arc B580", "190" }, new[] { "Arc B570", "170" }, new[] { "Arc A770", "175" }, new[] { "Arc A750", "160" },
+        new[] { "Arc A580", "135" }, new[] { "Arc A380", "60" }, new[] { "Arc 140V", "70" }, new[] { "Arc 130V", "60" },
+        new[] { "Arc(TM) Graphics", "50" }, new[] { "Iris(R) Xe", "30" }, new[] { "Iris Xe", "30" }, new[] { "UHD", "12" },
+    };
+
+    public class Hardware
+    {
+        public string Gpu = "", Cpu = "";
+        public int VramMB, Threads, Width, Height, Hz, MaxHz;
+        public double RamGB;
+    }
+
+    public class Plan
+    {
+        public ConfigForm.Profile Profile;
+        public int Fps;
+        public double GpuScore, CpuScore, GpuMs, CpuCap;
+        public string Tier, Note;
+        public int MoreHz, MoreFps;
+        public bool Rtx;   // el monitor admite más Hz que los puestos en Windows
+    }
+
+    public static Hardware Detect()
+    {
+        var h = new Hardware();
+        var g = Builder.GpuId().Split('|');
+        h.Gpu = g[0].Trim();
+        h.VramMB = Builder.GpuMemoryMB();
+        h.Cpu = Builder.CpuId().Split('|')[0].Trim();
+        h.Threads = Environment.ProcessorCount;
+        h.RamGB = Builder.RamGB();
+        int hz;
+        Size s = Display.Native(out hz);
+        h.Width = s.Width; h.Height = s.Height; h.Hz = hz;
+        h.MaxHz = Display.MaxHz(s.Width, s.Height);
+        return h;
+    }
+
+    static string Norm(string s)
+    {
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"\((TM|R)\)|NVIDIA|GeForce|AMD|Radeon|Intel", " ",
+                                                         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return " " + System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ").Trim() + " ";
+    }
+
+    // Rendimiento de la GPU (GTX 1060 = 100); portátiles (Laptop / Max-Q / Mobile) un 25 % menos. La tabla va de
+    // los nombres largos a los cortos (3070 Ti antes que 3070): gana la primera que aparece entera en el nombre.
+    public static double GpuScore(string name, int vramMB)
+    {
+        string n = Norm(name);
+        foreach (var e in Gpus)
+        {
+            string key = Norm(e[0]).Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(n, @"[\s(]" + System.Text.RegularExpressions.Regex.Escape(key) + @"[\s)]",
+                                                               System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                continue;
+            double v = double.Parse(e[1], Inv);
+            if (System.Text.RegularExpressions.Regex.IsMatch(name, "Laptop|Max-Q|Mobile", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) v *= 0.75;
+            if (key == "GTX 1060" && vramMB > 0 && vramMB < 4000) v = 92;   // la de 3 GB
+            return v;
+        }
+        if (name.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0 && name.IndexOf("Graphics", StringComparison.OrdinalIgnoreCase) >= 0)
+            return 25;   // integrada de AMD sin modelo (Vega de los Ryzen con G)
+        // desconocida: por la memoria de vídeo
+        return vramMB >= 12000 ? 250 : vramMB >= 8000 ? 180 : vramMB >= 6000 ? 130 : vramMB >= 4000 ? 90 : vramMB >= 2000 ? 45 : 20;
+    }
+
+    // Rendimiento por núcleo de la CPU (Ryzen 5 5600X = 100): el juego recompilado depende sobre todo del hilo
+    // principal y del de la GPU.
+    public static double CpuScore(string name, int threads)
+    {
+        var R = System.Text.RegularExpressions.Regex.Match(name, @"Ryzen\s+(?:AI\s+)?\d\s+(?:PRO\s+)?(?:HX\s+)?(\d)(\d{2,3})([A-Z]*)",
+                                                            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        double s = 0;
+        bool mobile = false;
+        if (name.IndexOf("Ryzen AI", StringComparison.OrdinalIgnoreCase) >= 0) s = 125;
+        else if (R.Success)
+        {
+            int gen = R.Groups[1].Value[0] - '0';
+            string suf = R.Groups[3].Value.ToUpperInvariant();
+            mobile = suf.StartsWith("U") || suf.StartsWith("H");
+            double[] byGen = { 0, 65, 70, 80, 78, 100, 100, 118, 112, 135 };
+            s = byGen[gen];
+            if (suf.StartsWith("G") && gen <= 5) s *= 0.92;   // APU de escritorio: menos caché
+        }
+        var I = System.Text.RegularExpressions.Regex.Match(name, @"i[3579]-(\d{4,5})([A-Z]*)");
+        if (I.Success)
+        {
+            string num = I.Groups[1].Value;
+            string suf = I.Groups[2].Value.ToUpperInvariant();
+            var th = System.Text.RegularExpressions.Regex.Match(name, @"(\d{1,2})th Gen");
+            // 12400 -> 12; 1165G7 y 1065G7 (portátiles de 10.ª y 11.ª) -> 11 y 10; 8250U -> 8
+            int gen = th.Success ? int.Parse(th.Groups[1].Value, Inv)
+                    : num.Length == 5 || (num[0] == '1' && suf.StartsWith("G")) ? int.Parse(num.Substring(0, 2), Inv) : num[0] - '0';
+            mobile = suf.Contains("U") || suf.Contains("H") || suf.Contains("P") || suf.Contains("Y");
+            s = gen >= 13 ? 120 : gen == 12 ? 105 : gen == 11 ? 90 : gen == 10 ? 80 : gen >= 8 ? 75 : gen >= 6 ? 68 : gen >= 4 ? 60 : 50;
+        }
+        var U = System.Text.RegularExpressions.Regex.Match(name, @"Ultra\s+\d\s+(\d)(\d{2})([A-Z]*)");
+        if (U.Success)
+        {
+            s = U.Groups[1].Value == "2" ? 125 : 100;
+            mobile = U.Groups[3].Value.ToUpperInvariant().Contains("U") || U.Groups[3].Value.ToUpperInvariant().Contains("H") ||
+                     U.Groups[3].Value.ToUpperInvariant().Contains("V");
+        }
+        if (s == 0) s = threads >= 12 ? 90 : threads >= 8 ? 75 : 55;   // desconocida
+        if (mobile) s *= 0.85;
+        if (threads < 4) s *= 0.6;          // el juego usa a la vez el hilo principal, el de la GPU, audio y E/S
+        else if (threads < 6) s *= 0.85;
+        return s;
+    }
+
+    // Píxeles que dibuja el juego con el perfil p en una pantalla de w x h.
+    static double Pixels(ConfigForm.Profile p, int w, int h)
+    {
+        if (p.Quality == "manual") return 1280.0 * p.Scale * 720.0 * p.Scale;
+        double f = p.Quality == "quality" ? 1.5 : p.Quality == "balanced" ? 1.7 : p.Quality == "performance" ? 2.0
+                 : p.Quality == "ultra" ? 3.0 : 1.0;
+        return (w / f) * (h / f);
+    }
+
+    // Coste relativo del detalle (terreno HD, efectos a resolución completa, distancia, filtrado).
+    static double Detail(ConfigForm.Profile p)
+    {
+        double d = 0.62;
+        if (p.Terrain) d += 0.12;
+        if (p.FullFx) d += 0.14;
+        d += (p.Lod - 1) * 0.24;   // 1,5x: +0,12
+        return d;                  // Calidad = 1,0
+    }
+
+    // Tiempo de GPU por cuadro previsto (ms). Calibrado: RTX 3070 Ti (260), Calidad a 1080p = 5,0 ms de escena;
+    // FSR 3 cuesta ~0,5 ms a 1080p en esa tarjeta.
+    public static double GpuMs(ConfigForm.Profile p, int w, int h, double score)
+    {
+        const double k = 5.0 * 260 / (1920.0 * 1080.0 / 1e6);
+        double scene = k * Pixels(p, w, h) / 1e6 * Detail(p) / score;
+        double outMp = w * (double)h / 1e6;
+        double post = p.Effect == "fsr3" ? 0.5 * outMp / 2.07 * 260 / score
+                    : p.Effect == "lanczos" ? 0.15 * Pixels(p, w, h) / 2.07e6 * 260 / score : 0.05 * 260 / score;
+        return scene + post;
+    }
+
+    // FPS que aguanta la CPU: el 5600X va a 120 estable con margen (~150).
+    public static double CpuCap(double cpuScore) { return 150.0 * cpuScore / 100.0; }
+
+    public static Plan Choose(Hardware hw)
+    {
+        var profiles = ConfigForm.Profiles;   // de más ligero a más pesado: Consola .. Ultra
+        double gs = GpuScore(hw.Gpu, hw.VramMB), cs = CpuScore(hw.Cpu, hw.Threads), cap = CpuCap(cs);
+        // Memoria: Ultra pide 6 GB de vídeo; las texturas remasterizadas (Calidad) 4 GB y 12 GB de RAM.
+        Func<ConfigForm.Profile, bool> fitsMemory = p =>
+            (p.Id != "ultra" || hw.VramMB == 0 || hw.VramMB >= 6000) &&
+            (!p.Remaster || ((hw.VramMB == 0 || hw.VramMB >= 3800) && hw.RamGB >= 11.5));
+        int[] targets = { 120, 90, 75, 60 };
+        Plan best = null;
+        foreach (int t in targets)
+        {
+            if (t > hw.Hz + 1 && t != 60) continue;   // más FPS que Hz no se ven
+            if (cap < t && t != 60) continue;
+            double budget = 1000.0 / t * 0.8;          // 20 % de margen para explosiones y nubes
+            ConfigForm.Profile pick = null;
+            for (int i = profiles.Length - 1; i >= 0; i--)
+                if (fitsMemory(profiles[i]) && GpuMs(profiles[i], hw.Width, hw.Height, gs) <= budget) { pick = profiles[i]; break; }
+            bool goodEnough = pick != null && Array.IndexOf(profiles, pick) >= 2;   // Equilibrado o mejor
+            if (goodEnough || t == 60)
+            {
+                best = new Plan { Profile = pick ?? profiles[0], Fps = t, GpuScore = gs, CpuScore = cs, CpuCap = cap };
+                break;
+            }
+        }
+        best.GpuMs = GpuMs(best.Profile, hw.Width, hw.Height, gs);
+        best.Rtx = hw.Gpu.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
+        // Si ni Consola llega a 60, mejor 30 FPS estables (como la Xbox 360) que 40-50 a tirones.
+        if (best.Fps == 60 && GpuMs(best.Profile, hw.Width, hw.Height, gs) > 1000.0 / 60 * 0.95) best.Fps = 30;
+        best.Tier = gs < 35 || cs < 50 || hw.RamGB < 7.5 ? L.T("por debajo de los mínimos")
+                  : gs < 100 || cs < 80 ? L.T("mínimos")
+                  : gs < 215 || cs < 100 ? L.T("recomendados") : L.T("alta tasa de refresco");
+        best.Note = string.Format(Inv, L.T("{0} FPS · GPU prevista {1:0.0} ms de {2:0.0} · {3}x{4} a {5} Hz · equipo: {6}"),
+                                  best.Fps, best.GpuMs, 1000.0 / best.Fps, hw.Width, hw.Height, hw.Hz, best.Tier);
+        // El monitor admite más Hz de los que tiene puestos Windows: con el juego en pantalla completa sin bordes
+        // manda el escritorio, así que se avisa en lugar de pedir más FPS de los que se ven.
+        if (hw.MaxHz > hw.Hz + 1)
+        {
+            var more = new Hardware { Gpu = hw.Gpu, Cpu = hw.Cpu, VramMB = hw.VramMB, Threads = hw.Threads, RamGB = hw.RamGB,
+                                      Width = hw.Width, Height = hw.Height, Hz = hw.MaxHz, MaxHz = hw.MaxHz };
+            var alt = Choose(more);
+            if (alt.Fps > best.Fps)
+            {
+                best.MoreHz = hw.MaxHz;
+                best.MoreFps = alt.Fps;
+                best.Note += string.Format(Inv, L.T(" · tu monitor admite {0} Hz: ponlo en Windows (Configuración > Pantalla > Pantalla avanzada) y vuelve a elegir los ajustes para jugar a {1} FPS"),
+                                           hw.MaxHz, alt.Fps);
+            }
+        }
+        return best;
+    }
+
+    public static string Describe(Hardware hw, Plan p)
+    {
+        return string.Format(Inv, "GPU {0} ({1} MB, rendimiento {2:0}) · CPU {3} ({4} hilos, rendimiento {5:0}, aguanta ~{6:0} FPS) · " +
+                                  "RAM {7:0.0} GB · pantalla {8}x{9} a {10} Hz (admite {14}) -> {11} a {12} FPS ({13})",
+                             hw.Gpu, hw.VramMB, p.GpuScore, hw.Cpu, hw.Threads, p.CpuScore, p.CpuCap, hw.RamGB, hw.Width,
+                             hw.Height, hw.Hz, p.Profile.Id + (p.Rtx && p.Profile.Effect == "fsr3" ? " (DLSS)" : ""), p.Fps, p.Note, hw.MaxHz);
+    }
+
+    // Escribe el plan en ac6recomp.toml (perfil, FPS y la marca «tu PC» del launcher y del menú F4).
+    public static void Apply(string root, Plan p)
+    {
+        var t = new Toml(Launcher.TomlPath(root));
+        if (!t.Exists) Display.FirstRun(t, root);
+        WriteProfile(t, p);
+        t.Save();
+    }
+
+    public static void WriteProfile(Toml t, Plan plan)
+    {
+        var p = plan.Profile;
+        // En NVIDIA RTX, DLSS en lugar de FSR 3.1.6: mejor imagen con el mismo coste (cuenta como el mismo perfil).
+        t.SetString("present_effect", p.Effect == "fsr3" && plan.Rtx ? "dlss" : p.Effect);
+        if (p.Quality != "manual") t.SetString("ac6_upscale_quality", p.Quality); else t.Remove("ac6_upscale_quality");
+        int scale = (int)Math.Round(p.Scale);
+        t.SetInt("draw_resolution_scale_x", scale);
+        t.SetInt("draw_resolution_scale_y", scale);
+        t.Remove("ac6_vk_scale");
+        t.Remove("resolution_scale");
+        t.SetInt("anisotropic_override", p.Aniso);
+        if (p.Lod != 1) t.SetDouble("ac6_lod_scale", p.Lod); else t.Remove("ac6_lod_scale");
+        t.SetBool("ac6_terrain_hd", p.Terrain);
+        t.SetBool("ac6_fullres_effects", p.FullFx);
+        t.SetBool("ac6_remaster", p.Remaster);
+        // FPS: el objetivo y el techo de la simulación como los escribe el launcher.
+        t.SetBool("ac6_unlock_fps", true);
+        t.SetDouble("ac6_fps_target", plan.Fps);
+        t.SetDouble("ac6_max_sim_fps", plan.Fps > 60 ? plan.Fps : 60);   // con 30, el techo sigue en 60 (como el launcher)
+        t.SetString("ac6_pc_profile", p.Id);
+        t.SetString("ac6_pc_profile_note", plan.Note);
+    }
+}
+
+// ======================================================================== medición de esta PC (en el juego, solo para calibrar: --medir-en-juego)
+// Al terminar de compilar se mide qué perfil gráfico aguanta esta PC. El juego se arranca oculto, sin sonido, con
+// una partida temporal y un mando virtual que llega solo al vuelo de la misión 1 (el mando físico no cuenta), y
+// mide 20 s de vuelo (ac6_benchmark_out): FPS, el 1 % de cuadros más lentos y el tiempo de GPU por cuadro. Primero
+// el perfil Calidad (resolución de la pantalla); si sobra mucha GPU, se prueba Ultra, y si no llega, el siguiente
+// más ligero que según la GPU medida pueda llegar: dos o tres arranques de 2 a 3 minutos. El perfil elegido se
+// escribe en ac6recomp.toml con ac6_pc_profile, que el launcher y el menú F4 marcan como «tu PC».
+static class PcBenchmark
+{
+    // Guion de mando: el de la ruta mision1 de las pruebas (A, IZQUIERDA para «sí» y START hasta el vuelo, solo
+    // antes del primer vuelo de verdad) y en vuelo un tirón del stick cada 12 s para no estrellarse.
+    const string Script = "^6s-600s/1.2s:A; ^5.5s-600s/1.2s:LEFT*0.2s; ^6s-600s/4s:START; !0s-3600s/12s:LY=-40*1s";
+    static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    public class Result
+    {
+        public ConfigForm.Profile Profile;
+        public bool Flight;
+        public double Fps, Target = 60, P99, Worst, GpuMs, Seconds;
+        public int Hitches;
+        public double Budget { get { return 1000.0 / Math.Max(1.0, Target); } }
+        // Va bien: casi todos los FPS del objetivo y sin tirones que se noten.
+        public bool Ok { get { return Flight && Fps >= Target * 0.95 && P99 <= Budget * 1.5; } }
+    }
+
+    static string Short(ConfigForm.Profile p) { return p.Name.Split(' ')[0]; }
+
+    // Píxeles que dibuja el juego con el perfil p en una pantalla de w x h.
+    static double Pixels(ConfigForm.Profile p, int w, int h)
+    {
+        if (p.Quality == "manual") return 1280.0 * p.Scale * 720.0 * p.Scale;
+        double f = p.Quality == "quality" ? 1.5 : p.Quality == "balanced" ? 1.7 : p.Quality == "performance" ? 2.0
+                 : p.Quality == "ultra" ? 3.0 : 1.0;
+        return (w / f) * (h / f);
+    }
+
+    // Mide y aplica. Devuelve el perfil elegido, o null si no se pudo medir (se quedan los ajustes que había).
+    public static ConfigForm.Profile Run(string root, Action<string> log, Action<double, string> progress,
+                                         Func<bool> cancel, Action<Process> track)
+    {
+        var profiles = ConfigForm.Profiles;
+        Func<string, ConfigForm.Profile> byId = id => profiles.First(p => p.Id == id);
+        int w, h, hz;
+        Size s = Display.Native(out hz);
+        w = s.Width; h = s.Height;
+        log(string.Format(Inv, "Medición de esta PC: pantalla {0}x{1} a {2} Hz.", w, h, hz));
+        var runs = new List<Result>();
+        int planned = 2;
+        Func<ConfigForm.Profile, Result> measure = p =>
+        {
+            progress(Math.Min(0.95, runs.Count / (double)planned),
+                     string.Format(L.T("Midiendo el rendimiento de esta PC: perfil {0} ({1} de hasta 3)"), Short(p), runs.Count + 1));
+            var r = RunOnce(root, p, w, h, log, cancel, track);
+            runs.Add(r);
+            return r;
+        };
+
+        var calidad = byId("calidad");
+        var cal = measure(calidad);
+        if (!cal.Flight)
+        {
+            log(L.T("Aviso: la medición no llegó a volar; se quedan los ajustes gráficos que había."));
+            return null;
+        }
+        ConfigForm.Profile chosen;
+        double budget = cal.Budget;
+        if (cal.Ok)
+        {
+            chosen = calidad;
+            var ultra = byId("ultra");
+            double guess = cal.GpuMs * Pixels(ultra, w, h) / Pixels(calidad, w, h);
+            if (cal.GpuMs > 0 && guess <= budget * 0.75 && Pixels(ultra, w, h) > Pixels(calidad, w, h) * 1.2)
+            {
+                var u = measure(ultra);
+                if (u.Ok && (u.GpuMs <= 0 || u.GpuMs <= u.Budget * 0.85)) chosen = ultra;
+            }
+        }
+        else
+        {
+            chosen = byId("consola");
+            planned = 3;
+            foreach (string id in new[] { "equilibrado", "rendimiento" })
+            {
+                var p = byId(id);
+                double guess = cal.GpuMs * Pixels(p, w, h) / Pixels(calidad, w, h);
+                // Se salta el intermedio si, por la GPU medida, tampoco llegaría.
+                if (id == "equilibrado" && cal.GpuMs > 0 && guess > budget * 1.1) continue;
+                var r = measure(p);
+                if (!r.Flight) break;
+                if (r.Ok) { chosen = p; break; }
+            }
+        }
+        string note = string.Join(" · ", runs.Select(r => string.Format(Inv, "{0} {1:0} FPS, GPU {2:0.0} ms",
+                                                                         Short(r.Profile), r.Fps, r.GpuMs)).ToArray()) +
+                      string.Format(Inv, L.T(" (objetivo {0:0} FPS, {1}x{2})"), cal.Target, w, h);
+        Apply(root, chosen, note);
+        log(L.T("Perfil elegido: ") + Short(chosen) + ". " + note);
+        progress(1, L.T("Perfil gráfico para esta PC: ") + Short(chosen));
+        return chosen;
+    }
+
+    static Result RunOnce(string root, ConfigForm.Profile p, int w, int h, Action<string> log, Func<bool> cancel,
+                          Action<Process> track)
+    {
+        var r = new Result { Profile = p };
+        string tmp = Path.Combine(Path.GetTempPath(), "ac6-medicion-" + Process.GetCurrentProcess().Id + "-" + p.Id);
+        string saves = Path.Combine(tmp, "partidas"), result = Path.Combine(tmp, "resultado.txt");
+        Directory.CreateDirectory(saves);
+        Func<string, string> q = v => "\"" + v.Replace('\\', '/') + "\"";
+        int scale = (int)Math.Round(p.Scale);
+        var args = new List<string> {
+            "--ac6_benchmark_out=" + q(result), "--ac6_pad_script=\"" + Script + "\"",
+            "--hidden=true", "--headless=true", "--audio_mute=true", "--user_data_root=" + q(saves),
+            "--log_file=" + q(Path.Combine(tmp, "ac6recomp.log")), "--ac6_session_log=false", "--ac6_skip_intro=true",
+            "--ac6_vk_renderer=todo", "--ac6_graphics_backend=vulkan",
+            "--fullscreen=false", "--window_width=" + w, "--window_height=" + h,
+            string.Format("--ac6_fsr3_output={0}x{1}", w, h),
+            "--ac6_frame_generation=false", "--show_fps=false", "--ac6_kbm_enabled=false",
+            "--ac6_pad_deadzone_left=0", "--ac6_pad_sensitivity=100", "--ac6_pad_invert_left=0", "--ac6_pad_remap=\"\"",
+            // el perfil
+            "--present_effect=" + p.Effect, "--ac6_upscale_quality=" + p.Quality,
+            "--draw_resolution_scale_x=" + scale, "--draw_resolution_scale_y=" + scale, "--ac6_vk_scale=0",
+            "--anisotropic_override=" + p.Aniso, "--ac6_lod_scale=" + p.Lod.ToString(Inv),
+            "--ac6_terrain_hd=" + (p.Terrain ? "true" : "false"), "--ac6_fullres_effects=" + (p.FullFx ? "true" : "false"),
+            "--ac6_remaster=" + (p.Remaster ? "true" : "false") };
+        string line = string.Join(" ", args.ToArray());
+        log("> " + Builder.GameExe + " " + line);
+        var t0 = DateTime.Now;
+        try
+        {
+            var psi = new ProcessStartInfo(Builder.GameExe, line) {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = root };
+            using (var proc = new Process { StartInfo = psi })
+            {
+                proc.Start();
+                track(proc);
+                try
+                {
+                    while (!proc.WaitForExit(500))
+                    {
+                        if (cancel()) { try { proc.Kill(); } catch { } throw new OperationCanceledException(); }
+                        if ((DateTime.Now - t0).TotalSeconds > 540)
+                        {
+                            try { proc.Kill(); } catch { }
+                            log(L.T("Aviso: la medición no terminó a tiempo."));
+                            break;
+                        }
+                    }
+                }
+                finally { track(null); }
+            }
+            if (File.Exists(result))
+                foreach (string l in File.ReadAllLines(result))
+                {
+                    int eq = l.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = l.Substring(0, eq).Trim();
+                    double v;
+                    if (!double.TryParse(l.Substring(eq + 1).Trim(), NumberStyles.Float, Inv, out v)) continue;
+                    if (k == "vuelo") r.Flight = v > 0;
+                    else if (k == "fps") r.Fps = v;
+                    else if (k == "objetivo" && v > 0) r.Target = v;
+                    else if (k == "p99_ms") r.P99 = v;
+                    else if (k == "peor_ms") r.Worst = v;
+                    else if (k == "gpu_ms") r.GpuMs = v;
+                    else if (k == "segundos") r.Seconds = v;
+                    else if (k == "tirones") r.Hitches = (int)v;
+                }
+        }
+        finally { try { Directory.Delete(tmp, true); } catch { } }
+        log(string.Format(Inv, "  {0}: vuelo={1} {2:0.0} FPS de {3:0}, 1 % más lento {4:0.0} ms, peor {5:0} ms, GPU {6:0.00} ms, {7} tirones ({8:0} s en total)",
+                          Short(p), r.Flight ? 1 : 0, r.Fps, r.Target, r.P99, r.Worst, r.GpuMs, r.Hitches,
+                          (DateTime.Now - t0).TotalSeconds));
+        return r;
+    }
+
+    // Escribe el perfil en ac6recomp.toml como lo guardaría el launcher, más ac6_pc_profile y su resumen.
+    public static void Apply(string root, ConfigForm.Profile p, string note)
+    {
+        var t = new Toml(Launcher.TomlPath(root));
+        if (!t.Exists) Display.FirstRun(t, root);
+        t.SetString("present_effect", p.Effect);
+        if (p.Quality != "manual") t.SetString("ac6_upscale_quality", p.Quality); else t.Remove("ac6_upscale_quality");
+        int scale = (int)Math.Round(p.Scale);
+        t.SetInt("draw_resolution_scale_x", scale);
+        t.SetInt("draw_resolution_scale_y", scale);
+        t.Remove("ac6_vk_scale");
+        t.Remove("resolution_scale");
+        t.SetInt("anisotropic_override", p.Aniso);
+        if (p.Lod != 1) t.SetDouble("ac6_lod_scale", p.Lod); else t.Remove("ac6_lod_scale");
+        t.SetBool("ac6_terrain_hd", p.Terrain);
+        t.SetBool("ac6_fullres_effects", p.FullFx);
+        t.SetBool("ac6_remaster", p.Remaster);
+        t.SetString("ac6_pc_profile", p.Id);
+        t.SetString("ac6_pc_profile_note", note);
+        t.Save();
+    }
 }
 
 // ======================================================================== ventana
@@ -1184,6 +1772,8 @@ class BuildJob
 class BuildForm : Form
 {
     public bool Ok;
+    public bool AskToPlay;       // primera vez: al terminar bien, pregunta si entrar al juego
+    public bool PlayRequested;   // respondió que sí (la ventana se cierra sola)
     readonly BuildJob job = new BuildJob();
     readonly ProgressBar bar = new ProgressBar { Minimum = 0, Maximum = 1000, Style = ProgressBarStyle.Continuous };
     readonly Label phase = new Label { AutoSize = false, Height = 26 };
@@ -1320,6 +1910,12 @@ class BuildForm : Form
             fraction = 1;
             bar.Value = 1000;
             time.Text = "100 %  ·  " + Fmt(clock.Elapsed.TotalSeconds);
+            if (AskToPlay)
+            {
+                PlayRequested = MessageBox.Show(this, L.T("¿Iniciar juego ahora?"), Text,
+                                                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+                Close();
+            }
         }
         else if (cancelled)
             phase.Text = onlyContent ? L.T("Cancelado. Lo que ya estaba hecho se conserva.") : L.T("Compilación cancelada. El juego instalado no ha cambiado.");

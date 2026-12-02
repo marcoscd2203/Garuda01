@@ -71,7 +71,7 @@ Los dos se pueden copiar a un pendrive o a un disco externo e instalar en una PC
 ### 3b. Con el zip (portátil)
 
 1. **Descomprime** el zip donde quieras, en una ruta corta (por ejemplo `D:\Garuda01`). Queda una carpeta
-   `Garuda01` con `Garuda01.exe`, `herramientas-compilador` y `LEEME.txt`.
+   `Garuda01` con `Garuda01.exe`, `juego/herramientas-compilador` y `LEEME.txt`.
 2. **Abre `Garuda01.exe`.** La primera vez busca tu ISO y, si no la encuentra, te pide elegirla.
 3. **Idioma.** Al principio es el de Windows. En la versión zip, en español se usa el texto en español de España
    que trae la ISO. Se cambia en el launcher (**Juego > Idioma del juego**) o en el menú **F4**.
@@ -122,6 +122,24 @@ de instalación. Para repetirlo: **Juego > Compilar e instalar para esta PC**.
 | El juego no abre o va mal | Actualiza el controlador de la tarjeta; comprueba que tu procesador tenga AVX2 |
 | Falla la compilación | Mira `juego\registro-compilacion\` y repite con **Juego > Compilar e instalar para esta PC** |
 
+### Requisitos y ajustes automáticos
+
+Valores estimados con el modelo de rendimiento del launcher (calibrado con una RTX 3070 Ti y un Ryzen 5 5600X en vuelo):
+
+| | Mínimos | Recomendados | Alta tasa de refresco |
+|---|---|---|---|
+| Tarjeta gráfica (Vulkan 1.2) | GTX 750 Ti / RX 460, 2 GB | GTX 1060 6 GB / RX 580 | RTX 3060 Ti / RX 6700 XT |
+| Procesador (AVX2) | 4 núcleos: Ryzen 3 1200 / Core i5-4590 | Ryzen 5 3600 / Core i5-10400 | Ryzen 5 5600X / Core i5-12400 |
+| RAM | 8 GB | 16 GB | 16 GB |
+| Resultado a 1080p | 60 FPS, perfil Rendimiento o Consola | 60-75 FPS, Equilibrado o Calidad | 120 FPS, Calidad |
+
+Al compilar (y la primera vez que se abre el launcher), los ajustes gráficos se eligen solos, **sin abrir el juego**: el
+launcher lee la tarjeta y su memoria, el procesador, la RAM y la resolución y los Hz del monitor, calcula cuánto
+tardaría la GPU en cada perfil y elige el mejor perfil con los FPS más altos que el monitor muestra (60, 75, 90 o 120;
+30 en equipos por debajo de los mínimos). En tarjetas RTX usa DLSS. Si el monitor admite más Hz de los que tiene
+puestos Windows, lo avisa. El perfil queda marcado como «tu PC» en el launcher y en el menú F4, y **Valores
+recomendados** lo vuelve a calcular.
+
 ---
 
 ## Installing Garuda01 (Ace Combat 6 · Vulkan)
@@ -171,7 +189,7 @@ Both can be copied to a USB stick or external drive and installed on an offline 
 ### 3b. Using the zip (portable)
 
 1. **Unzip** it anywhere, on a short path (e.g. `D:\Garuda01`). You get a `Garuda01` folder with `Garuda01.exe`,
-   `herramientas-compilador` and `LEEME.txt`.
+   `juego/herramientas-compilador` and `LEEME.txt`.
 2. **Run `Garuda01.exe`.** The first time it looks for your ISO and asks you to pick it if it can't find it.
 3. **Language.** At first it follows Windows. Change it in the launcher (**Game > Game language**) or in the
    **F4** menu.
@@ -220,6 +238,24 @@ the install folder. To retry: **Game > Build and install for this PC**.
 | Not enough space | Free ~9 GB for the first build |
 | The game won't start or runs badly | Update your GPU driver; check that your CPU supports AVX2 |
 | The build fails | Check `juego\registro-compilacion\` and retry with **Game > Build and install for this PC** |
+
+### Requirements and automatic settings
+
+Estimates from the launcher's performance model (calibrated in flight with an RTX 3070 Ti and a Ryzen 5 5600X):
+
+| | Minimum | Recommended | High refresh rate |
+|---|---|---|---|
+| Graphics card (Vulkan 1.2) | GTX 750 Ti / RX 460, 2 GB | GTX 1060 6 GB / RX 580 | RTX 3060 Ti / RX 6700 XT |
+| Processor (AVX2) | 4 cores: Ryzen 3 1200 / Core i5-4590 | Ryzen 5 3600 / Core i5-10400 | Ryzen 5 5600X / Core i5-12400 |
+| RAM | 8 GB | 16 GB | 16 GB |
+| Result at 1080p | 60 FPS, Performance or Console preset | 60-75 FPS, Balanced or Quality | 120 FPS, Quality |
+
+When building (and the first time the launcher opens) the graphics settings are chosen automatically **without
+opening the game**: the launcher reads the graphics card and its memory, the processor, the RAM and the monitor's
+resolution and refresh rate, estimates the GPU time of each preset and picks the best preset at the highest frame
+rate the monitor shows (60, 75, 90 or 120; 30 below the minimum). RTX cards use DLSS. If the monitor supports a higher
+refresh rate than Windows is set to, it says so. The preset is marked "your PC" in the launcher and the F4 menu, and
+**Recommended values** recalculates it.
 
 ---
 

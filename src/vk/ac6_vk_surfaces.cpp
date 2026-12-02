@@ -532,6 +532,12 @@ void RequestDump(Renderer& r, const Cmd& c) {
   const double every = REXCVAR_GET(ac6_vk_dump_seconds);
   const std::string dir = REXCVAR_GET(ac6_screenshot_dir);
   if (every <= 0 || dir.empty() || !c.a || !g_memory || !r.recording) return;
+  static bool dir_made = false;  // con ac6_screenshot_seconds = 0 nadie más crea la carpeta
+  if (!dir_made) {
+    dir_made = true;
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+  }
   const double t = ac6::autotest::GameSeconds();
   if (t < 0 || t - r.last_dump < every) return;
   uint32_t words[6];
@@ -546,7 +552,7 @@ void RequestDump(Renderer& r, const Cmd& c) {
   if (bpp != 4 && bpp != 8) return;
   r.last_dump = t;
   const double trace_at = REXCVAR_GET(ac6_vk_trace_at);
-  if (!r.trace_done && (trace_at > 0 ? t > trace_at : ac6::autotest::FlyingForCaptures() && t > 120)) {
+  if (!r.trace_done && (ac6::autotest::FlyingForCaptures() && t > (trace_at > 0 ? trace_at : 120.0))) {
     r.trace = true;  // el cuadro siguiente
     r.trace_done = true;
     r.trace_log.clear();
@@ -619,6 +625,14 @@ void BeginFrame(Renderer& r) {
       break;
     }
   const auto retire0 = std::chrono::steady_clock::now();
+  for (auto it = r.resolve_alternates.begin(); it != r.resolve_alternates.end();) {
+    if (it->second.used_frame + 60 > r.frame_number) {
+      ++it;
+    } else {
+      RetireResolved(r, it->second);
+      it = r.resolve_alternates.erase(it);
+    }
+  }
   // Búferes retirados cuyo cuadro ya terminó (Retire acaba de esperar a esta ranura).
   std::erase_if(r.retired, [&](RetiredBuffer& b) {
     if (b.frame + kFrameSlots > r.frame_number) return false;
@@ -942,6 +956,20 @@ void RetireResolved(Renderer& r, Renderer::Resolved& d) {
   d.levels = 1;
 }
 
+static bool SelectResolveTarget(Renderer& r, uint32_t base, Renderer::Resolved& d, bool depth) {
+  bool restored = false;
+  if ((d.texture && bool(d.framebuffer) != depth) || (!d.texture && r.resolve_alternates.contains(base))) {
+    auto& alternate = r.resolve_alternates[base];
+    if (alternate.texture && bool(alternate.framebuffer) != depth) RetireResolved(r, alternate);
+    std::swap(d, alternate);
+    restored = bool(d.texture);
+    // La textura se reutiliza, pero la huella describe la escritura nueva.
+    d.guest_base = 0;
+  }
+  d.used_frame = r.frame_number;
+  return restored;
+}
+
 // Descriptor de un destino de resolve con el swizzle de la constante de fetch que lo lee. Si el
 // resolve intercambia R y B, la imagen guarda el orden del render y el swizzle se deshace aquí.
 uint32_t ResolvedView(Renderer& r, Renderer::Resolved& d, uint32_t sw) {
@@ -1032,18 +1060,20 @@ bool ResolveDepth(Renderer& r, const Cmd& c) {
     p.set->setTexture(src->index, src->texture.get(), plume::RenderTextureLayout::SHADER_READ, src->sampled_view.get());
   }
   auto& d = r.resolved[base];
-  d.used_frame = r.frame_number;
   constexpr auto kFormat = plume::RenderFormat::R32_FLOAT;
   const uint32_t gw = f.size_2d.width + 1, gh = f.size_2d.height + 1;
   const uint32_t dw = std::max(1u, uint32_t(std::lround(gw * Scale()))), dh = std::max(1u, uint32_t(std::lround(gh * Scale())));
   const ResolveArea area = AreaOf(AliasResolve(r, c, *src), *src, gw, gh);
   if (area.w <= 0 || area.h <= 0) return true;
-  if (!d.texture || d.width != dw || d.height != dh || d.format != kFormat) {
+  // Un resolve de color del mismo formato no tiene framebuffer para escribir la profundidad.
+  const bool restored = SelectResolveTarget(r, base, d, true);
+  if (!d.texture || !d.framebuffer || d.width != dw || d.height != dh || d.format != kFormat) {
     RetireResolved(r, d);
     if (r.free_descriptors[0].empty()) return true;
     d.swap_rb = false;
     d.texture = r.device->createTexture(plume::RenderTextureDesc::ColorTarget(dw, dh, kFormat));
     if (!d.texture) return true;
+    ++r.resolve_targets_created;
     d.view = d.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(kFormat));
     const plume::RenderTexture* attachments[1] = {d.texture.get()};
     d.framebuffer = r.device->createFramebuffer(plume::RenderFramebufferDesc(attachments, 1, nullptr));
@@ -1053,6 +1083,8 @@ bool ResolveDepth(Renderer& r, const Cmd& c) {
     d.descriptor = r.free_descriptors[0].back();
     r.free_descriptors[0].pop_back();
     r.sets[0]->setTexture(d.descriptor, d.texture.get(), plume::RenderTextureLayout::SHADER_READ, d.view.get());
+  } else if (restored) {
+    ++r.resolve_targets_reused;
   }
   if (!d.framebuffer) return true;
   NoteGuest(r, d, f, base);
@@ -1084,6 +1116,12 @@ bool ResolveDepth(Renderer& r, const Cmd& c) {
                 plume::RenderTextureBarrier(d.texture.get(), plume::RenderTextureLayout::SHADER_READ));
   ++r.resolve_depth;
   if (gw == 1280 && gh == 720) r.fsr_depth = base;
+  if (r.trace && !r.trace_dir.empty() && r.trace_seq < 200) {
+    char n[96];
+    std::snprintf(n, sizeof(n), "vk-paso-%03u-Z-%08X-%ux%u.bmp", r.trace_seq++, base, d.width, d.height);
+    const auto u8 = (std::filesystem::u8path(r.trace_dir) / n).u8string();
+    DumpResolved(r, d, std::string(u8.begin(), u8.end()));
+  }
   return true;
 }
 
@@ -1126,7 +1164,6 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
   }
   const uint32_t level = c.dest_level;
   auto& d = r.resolved[base];
-  d.used_frame = r.frame_number;
   const uint32_t fw = f.size_2d.width + 1, fh = f.size_2d.height + 1;
   const double sc = Scale();
   const uint32_t tw = ScaledTexels(fw, sc), th = ScaledTexels(fh, sc);
@@ -1136,18 +1173,20 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
   const uint32_t gw = std::max(fw >> level, 1u), gh = std::max(fh >> level, 1u);
   const uint32_t dw = std::max(tw >> level, 1u), dh = std::max(th >> level, 1u);
   const ResolveArea area = AreaOf(AliasResolve(r, c, *src), *src, gw, gh);
+  if (area.w <= 0 || area.h <= 0) return;
+  const bool restored = SelectResolveTarget(r, base, d, false);
   if (PassTimes()) {
     PassMark(r, fmt::format("resolve {}", Describe(src->key)));
     if (!d.reads && d.writes) ++r.unread[fmt::format("{:08X} {}x{} <- {}", base, fw, fh, Describe(src->key))];
     d.reads = 0;
     ++d.writes;
   }
-  if (area.w <= 0 || area.h <= 0) return;
-  if (!d.texture || d.width != tw || d.height != th || d.format != src->format || d.levels < levels) {
+  if (!d.texture || d.framebuffer || d.width != tw || d.height != th || d.format != src->format || d.levels < levels) {
     RetireResolved(r, d);
     if (r.free_descriptors[0].empty()) return;
     d.texture = r.device->createTexture(plume::RenderTextureDesc::Texture2D(tw, th, levels, src->format));
     if (!d.texture) return;
+    ++r.resolve_targets_created;
     d.view = d.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(src->format));
     d.width = tw;
     d.height = th;
@@ -1156,6 +1195,8 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
     d.descriptor = r.free_descriptors[0].back();
     r.free_descriptors[0].pop_back();
     r.sets[0]->setTexture(d.descriptor, d.texture.get(), plume::RenderTextureLayout::SHADER_READ, d.view.get());
+  } else if (restored) {
+    ++r.resolve_targets_reused;
   }
   {
     const uint32_t sw = (f.dword_3 >> 1) & 0xFFF;

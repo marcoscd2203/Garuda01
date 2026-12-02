@@ -35,6 +35,7 @@
 #include <unordered_set>
 
 REXCVAR_DECLARE(bool, ac6_fix_dof);
+REXCVAR_DECLARE(bool, ac6_vk_pipelines_only);
 REXCVAR_DECLARE(bool, ac6_fix_water_line);
 REXCVAR_DECLARE(bool, ac6_fullres_effects);
 REXCVAR_DEFINE_INT32(ac6_vk_shader_threads, 0, "AC6/Vulkan",
@@ -45,13 +46,16 @@ REXCVAR_DEFINE_BOOL(ac6_fix_flare_flicker, true, "AC6/Fixes",
                     "Destellos y luces del hangar: visibilidad gradual en lugar de todo o nada (parpadeaban)");
 REXCVAR_DEFINE_STRING(ac6_vk_shader_cache, "cache/vk-shaders", "AC6/Vulkan",
                       "Carpeta de la caché de SPIR-V (vacío = sin caché en disco)");
+REXCVAR_DEFINE_STRING(ac6_vk_shader_blobs, "", "AC6/Vulkan",
+                      "Compilador: archivo con los shaders sacados del disco (generar.py, paso shaders); con "
+                      "ac6_vk_pipelines_only se traducen a la caché antes de crear los pipelines, sin arrancar el juego");
 
 namespace ac6::vk::shaders {
 namespace {
 
 // Versión de nuestra copia del traductor: cambia el nombre de los ficheros de la caché cuando
 // cambia lo que se genera (2: interpolantes ampliados, entradas sin repetir, 64 registros).
-constexpr int kTranslatorVersion = 18;  // 8: vértices en crudo, co-emisión, CondExec, signos
+constexpr int kTranslatorVersion = 23;  // 23: índice de vfetch con margen 0,0005 (21-22: pruebas con rcp truncado y 0,001); 8: vértices en crudo, co-emisión, CondExec, signos
 //  // 7: + texturas usadas
 //  // 5: entradas de vértice tras el SPIR-V; 6: + posiciones
 
@@ -208,18 +212,32 @@ void OpenPack() {
 
 bool ReadPacked(const std::string& name, std::vector<uint32_t>& data) {
   OpenPack();
-  std::lock_guard lock(g_pack.mutex);
-  if (!g_pack.file) return false;
-  const auto it = g_pack.index.find(name);
-  if (it == g_pack.index.end() || it->second.size % 4) return false;
-  std::vector<uint8_t> packed(it->second.packed);
-  if (_fseeki64(g_pack.file, int64_t(it->second.offset), SEEK_SET) ||
-      std::fread(packed.data(), 1, packed.size(), g_pack.file) != packed.size())
-    return false;
-  data.resize(it->second.size / 4);
+  std::vector<uint8_t> packed;
+  Pack::Entry e{};
+  {
+    // Bajo el cerrojo solo la lectura del archivo; la descompresión (lo caro) va fuera, en paralelo entre hilos.
+    std::lock_guard lock(g_pack.mutex);
+    if (!g_pack.file) return false;
+    const auto it = g_pack.index.find(name);
+    if (it == g_pack.index.end() || it->second.size % 4) return false;
+    e = it->second;
+    packed.resize(e.packed);
+    if (_fseeki64(g_pack.file, int64_t(e.offset), SEEK_SET) ||
+        std::fread(packed.data(), 1, packed.size(), g_pack.file) != packed.size())
+      return false;
+  }
+  // Un descompresor por hilo: el de la Compression API no admite llamadas a la vez.
+  struct Decomp {
+    DECOMPRESSOR_HANDLE h = nullptr;
+    ~Decomp() {
+      if (h) CloseDecompressor(h);
+    }
+  };
+  thread_local Decomp d;
+  if (!d.h && !CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF | COMPRESS_RAW, nullptr, &d.h)) return false;
+  data.resize(e.size / 4);
   SIZE_T got = 0;
-  return Decompress(g_pack.decompressor, packed.data(), packed.size(), data.data(), it->second.size, &got) &&
-         got == it->second.size;
+  return Decompress(d.h, packed.data(), packed.size(), data.data(), e.size, &got) && got == e.size;
 }
 
 bool LoadWords(const std::filesystem::path& p, std::vector<uint32_t>& data) {
@@ -498,7 +516,8 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
 
 void Worker() {
   SetThreadDescription(GetCurrentThread(), L"AC6 VK shaders");
-  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+  // En la precarga del compilador no hay juego al que dejar CPU: prioridad normal.
+  SetThreadPriority(GetCurrentThread(), REXCVAR_GET(ac6_vk_pipelines_only) ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_BELOW_NORMAL);
   IDxcCompiler3* dxc = nullptr;
   if (g_dxc_create) g_dxc_create(CLSID_DxcCompiler, IID_PPV_ARGS(&dxc));
   for (;;) {
@@ -631,6 +650,71 @@ uint64_t Submit(bool pixel, uint32_t object, const uint8_t* base) {
 void DropPreloaded() {
   std::lock_guard lock(g_mutex);
   g_preloaded.clear();
+}
+
+size_t TranslateBlobs(const std::filesystem::path& file) {
+  const auto t0 = std::chrono::steady_clock::now();
+  FILE* f = _wfopen(file.c_str(), L"rb");
+  if (!f) {
+    REXLOG_ERROR("AC6 VK shaders del disco: no se pudo abrir {}", file.string());
+    return 0;
+  }
+  char magic[8] = {};
+  uint32_t count = 0;
+  if (std::fread(magic, 1, 8, f) != 8 || std::memcmp(magic, "AC6VKBL1", 8) != 0 || std::fread(&count, 4, 1, f) != 1) {
+    std::fclose(f);
+    REXLOG_ERROR("AC6 VK shaders del disco: {} no es un archivo de shaders", file.string());
+    return 0;
+  }
+  size_t queued = 0, bad = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    uint64_t hash = 0;
+    uint32_t flags = 0, size = 0;
+    if (std::fread(&hash, 8, 1, f) != 1 || std::fread(&flags, 4, 1, f) != 1 || std::fread(&size, 4, 1, f) != 1 ||
+        size < 36 || size > 0x60000)
+      break;
+    Job job;
+    job.hash = hash;
+    job.pixel = (flags & 1) != 0;
+    job.blob.resize(size);
+    if (std::fread(job.blob.data(), 1, size, f) != size) break;
+    // El mismo hash que calcula el juego al crear el shader (Submit): si no, el archivo no vale.
+    if (XXH3_64bits(job.blob.data(), job.blob.size()) != hash) {
+      ++bad;
+      continue;
+    }
+    {
+      std::lock_guard lock(g_mutex);
+      if (!g_started || !g_known.insert(hash).second) continue;
+      g_jobs.push_back(std::move(job));
+    }
+    g_cv.notify_one();
+    ++queued;
+  }
+  std::fclose(f);
+  {
+    std::unique_lock lock(g_mutex);
+    g_idle_cv.wait(lock, [] { return g_jobs.empty() && g_busy == 0; });
+  }
+  size_t ok = 0;
+  {
+    std::lock_guard lock(g_mutex);
+    for (const auto& [h, t] : g_done) ok += t && t->ok ? 1 : 0;
+    // Ya están en la caché en disco: los pipelines los vuelven a leer de allí (menos memoria).
+    g_done.clear();
+  }
+  const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  REXLOG_ERROR("AC6 VK shaders del disco: {} de {} traducidos en {:.1f} s ({} ya estaban en la caché, {} fallidos, {} con "
+               "hash distinto)", ok, count, secs, g_disk_hits.load(), queued - ok, bad);
+  // Marca para generar.py: con esta versión del traductor, el disco ya está traducido en esta instalación.
+  if (const auto dir = CacheDir(); !dir.empty() && ok && g_disk_hits.load() < ok) {
+    if (FILE* m = _wfopen((dir / fmt::format("desde-disco-v{}.txt", kTranslatorVersion)).c_str(), L"wb")) {
+      const std::string text = fmt::format("{} de {} shaders del disco traducidos en {:.1f} s\n", ok, count, secs);
+      std::fwrite(text.data(), 1, text.size(), m);
+      std::fclose(m);
+    }
+  }
+  return ok;
 }
 
 std::shared_ptr<const Translated> Find(uint64_t hash) {

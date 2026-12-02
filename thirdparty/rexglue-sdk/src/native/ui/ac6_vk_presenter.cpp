@@ -23,7 +23,7 @@
 // launcher y el menú F4).
 REXCVAR_DEFINE_BOOL(d3d12_allow_variable_refresh_rate_and_tearing, true, "UI/D3D12",
                     "Permite el refresco variable y el tearing al presentar");
-REXCVAR_DEFINE_STRING(present_sync, "inmediato", "UI/D3D12",
+REXCVAR_DEFINE_STRING(present_sync, "mailbox", "UI/D3D12",
                       "Sincronización vertical: inmediato (sin esperar; tearing si el "
                       "monitor no tiene G-Sync/FreeSync), mailbox (sin tearing, muestra el "
                       "último cuadro en cada refresco), fifo (VSync clásico, espera al "

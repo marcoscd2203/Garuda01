@@ -181,6 +181,15 @@ partial class ConfigForm
         sp.Controls.Add(SmallButton(L.T("En el escritorio"), delegate { MakeShortcut(false, true); }));
         sp.Controls.Add(SmallButton(L.T("En el menú Inicio"), delegate { MakeShortcut(true, true); }));
         Row(t, L.T("Acceso directo al juego"), sp, L.T("Abre el juego directamente, sin pasar por el launcher, con la configuración guardada. Si falta preparar algo, se abre el launcher."));
+        var st = SmallButton(L.T("Añadir a la biblioteca de Steam"), delegate
+        {
+            try { MessageBox.Show(this, SteamLink.Add(Application.ExecutablePath, this), Text, MessageBoxButtons.OK, MessageBoxIcon.Information); }
+            catch (Exception ex) { MessageBox.Show(this, L.T("No se pudo añadir el juego a Steam:\n\n") + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        });
+        st.Enabled = SteamLink.Installed;
+        Row(t, "Steam", st, SteamLink.Installed
+            ? L.T("Lo añade como juego que no es de Steam, con su portada, su cabecera, su logo y su icono. Abre el juego directamente. Steam se cierra un momento si está abierto.")
+            : L.T("Steam no está instalado en esta PC."));
 
         Header(t, L.T("Versión"));
         lbVersion = new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted };
@@ -489,19 +498,48 @@ partial class ConfigForm
         for (int i = 0; i < remapBoxes.Length; i++)
             if (remapBoxes[i].SelectedIndex != i) remap.Add(PadButtons[i] + "=" + PadButtons[remapBoxes[i].SelectedIndex]);
         if (remap.Count > 0) cfg.SetString("ac6_pad_remap", string.Join(";", remap.ToArray())); else cfg.Remove("ac6_pad_remap");
+    }
 
-        // ac6_input.toml: se crea con los valores por defecto si aún no existe
-        if (!input.Exists) input = new Toml(InputPath(), Keys6.DefaultFile);
+    // Teclado y ratón (ac6_input.toml) en t.
+    void WriteInput(Toml t)
+    {
         foreach (var kv in binds)
         {
             string sec = kv.Key.Substring(0, kv.Key.IndexOf('.')), key = kv.Key.Substring(kv.Key.IndexOf('.') + 1);
-            input.SetRaw(key, Keys6.ToArray(kv.Value), sec);
+            t.SetRaw(key, Keys6.ToArray(kv.Value), sec);
         }
-        input.SetDouble("sensitivity_x", tbSensX.Value / 10.0, "mouse");
-        input.SetDouble("sensitivity_y", tbSensY.Value / 10.0, "mouse");
-        input.SetBool("invert_x", ckInvX.Checked, "mouse");
-        input.SetBool("invert_y", ckInvY.Checked, "mouse");
+        t.SetDouble("sensitivity_x", tbSensX.Value / 10.0, "mouse");
+        t.SetDouble("sensitivity_y", tbSensY.Value / 10.0, "mouse");
+        t.SetBool("invert_x", ckInvX.Checked, "mouse");
+        t.SetBool("invert_y", ckInvY.Checked, "mouse");
+    }
+
+    // Lo que se guardaría en ac6_input.toml (para saber si hay cambios sin guardar).
+    string InputText()
+    {
+        var t = (input.Exists ? input : new Toml(InputPath(), Keys6.DefaultFile)).Copy();
+        WriteInput(t);
+        return t.Text;
+    }
+
+    void SaveInput()
+    {
+        // ac6_input.toml: se crea con los valores por defecto si aún no existe
+        if (!input.Exists) input = new Toml(InputPath(), Keys6.DefaultFile);
+        WriteInput(input);
         input.Save();
+    }
+
+    // Carpetas de mods activadas o desactivadas en la lista y aún sin mover.
+    bool ModFoldersChanged()
+    {
+        for (int i = 0; i < modDirs.Count && i + BuiltInModCount < modList.Items.Count; i++)
+        {
+            bool on = modList.GetItemChecked(i + BuiltInModCount);
+            bool inOn = string.Equals(Path.GetDirectoryName(modDirs[i]).TrimEnd('\\'), ModsDir.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase);
+            if (on != inOn) return true;
+        }
+        return false;
     }
 
     // ============================================================ MODS

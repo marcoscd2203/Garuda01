@@ -15,6 +15,7 @@
 
 #include "ac6_vk_internal.h"
 
+
 REXCVAR_DEFINE_DOUBLE(ac6_vk_trace_at, 0.0, "AC6/Vulkan",
                       "Segundo de la prueba en que se saca la traza de un cuadro (0: en vuelo)");
 REXCVAR_DEFINE_DOUBLE(ac6_vk_dump_seconds, 0.0, "AC6/Vulkan",
@@ -49,7 +50,13 @@ REXCVAR_DEFINE_STRING(ac6_vk_capture, "", "AC6/Vulkan",
 REXCVAR_DEFINE_DOUBLE(ac6_vk_capture_start, 60.0, "AC6/Vulkan",
                       "Segundos desde el arranque del renderer propio hasta que empieza la captura");
 REXCVAR_DEFINE_BOOL(ac6_vk_capture_flight, false, "AC6/Vulkan", "La captura espera a estar en vuelo");
-REXCVAR_DEFINE_STRING(ac6_vk_skip_ps, "", "AC6/Vulkan", "Depuración: no dibuja con este objeto de shader (hexadecimal)");
+REXCVAR_DEFINE_BOOL(ac6_vk_dump_vs_constants, false, "AC6/Vulkan",
+                    "Depuración: escribe en el registro las constantes con nombre de cada VS de escena (una vez por shader)");
+REXCVAR_DEFINE_STRING(ac6_vk_skip_ps, "", "AC6/Vulkan", "Depuración: en el cuadro de la traza no dibuja con estos objetos de shader (hexadecimal, separados por comas)");
+REXCVAR_DEFINE_STRING(ac6_vk_skip_draws, "", "AC6/Vulkan",
+                      "Depuración: en el cuadro de la traza (o de la reproducción) no dibuja los draws con número desde-hasta (decimal; uno solo vale)");
+REXCVAR_DEFINE_INT32(ac6_vk_dump_draw, 0, "AC6/Vulkan",
+                     "Depuración: en el cuadro de la traza escribe los índices y las posiciones de este draw (número)");
 REXCVAR_DEFINE_STRING(ac6_vk_replay_dump, "", "AC6/Vulkan",
                       "Carpeta donde la reproducción vuelca los pasos del último cuadro (BMP)");
 REXCVAR_DEFINE_INT32(ac6_vk_capture_frames, 3, "AC6/Vulkan", "Cuadros que graba la captura");
@@ -212,6 +219,7 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
     if (!r.recording) BeginFrame(r);  // también los cuadros sin órdenes cuentan
     EndFrame(r);
     r.fsr.draws.clear();
+    r.fsr.cameras.clear();
     r.fsr.objects.clear();
     r.ids.used = false;
     r.ids.pending.clear();
@@ -446,6 +454,7 @@ void MaybeReport(Renderer& r) {
   r.skipped_prims.fill(0);
   g_surface_copies = g_surface_skipped = g_surface_clears = 0;
   r.resolve_copies = r.resolve_depth = r.resolve_skipped_depth = r.resolve_bad_dest = r.tex_from_resolve = 0;
+  r.resolve_targets_created = r.resolve_targets_reused = 0;
   for (auto it = r.textures.begin(); it != r.textures.end();) {
     if (it->second.used_frame + 600 < r.frame_number) {
       if (it->second.texture)
@@ -539,6 +548,7 @@ void Destroy(Renderer& r) {
   r.pipelines.clear();
   r.framebuffers.clear();
   r.resolved.clear();
+  r.resolve_alternates.clear();
   r.retired_framebuffers.clear();
   r.transfer_pipelines.clear();
   r.transfer_shaders.clear();
@@ -981,7 +991,11 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
         g_cap.memory.assign(kPhysicalMemorySize, 0);  // reservada y tocada ya, sin tirón después
     }
   }
-  shaders::Start();
+  // La precarga del compilador solo lee shaders ya traducidos del pack: sin traductor (DXC) ni sus hilos, salvo
+  // que traiga los shaders sacados del disco (ac6_vk_shader_blobs): entonces los traduce antes de los pipelines.
+  if (!REXCVAR_GET(ac6_vk_pipelines_only) || !REXCVAR_GET(ac6_vk_shader_blobs).empty()) shaders::Start();
+  if (REXCVAR_GET(ac6_vk_pipelines_only) && !REXCVAR_GET(ac6_vk_shader_blobs).empty())
+    shaders::TranslateBlobs(std::filesystem::u8path(REXCVAR_GET(ac6_vk_shader_blobs)));
   StartPipelineStore(*r);
   if (REXCVAR_GET(ac6_vk_pipelines_only)) PipelinesOnlyAndExit(*r);
   // Subida de texturas: al entrar en escena llegan unos 140 MB de golpe; la memoria se reserva y se toca ya.
@@ -1476,6 +1490,16 @@ void SessionAverages(double& gpu_ms, double& cpu_ms) {
   const uint64_t n = g_session_gpu_samples.load(std::memory_order_relaxed);
   gpu_ms = n ? g_session_gpu_us.load(std::memory_order_relaxed) / 1000.0 / double(n) : 0.0;
   cpu_ms = n ? g_session_busy_us.load(std::memory_order_relaxed) / 1000.0 / double(n) : 0.0;
+}
+
+void SessionCounters(uint64_t& gpu_us, uint64_t& gpu_samples, uint64_t& busy_us) {
+  gpu_us = g_session_gpu_us.load(std::memory_order_relaxed);
+  gpu_samples = g_session_gpu_samples.load(std::memory_order_relaxed);
+  busy_us = g_session_busy_us.load(std::memory_order_relaxed);
+}
+
+void SavePipelineCacheNow() {
+  if (g_r) SavePipelineCache(g_r->device.get(), false);
 }
 
 }  // namespace ac6::vk

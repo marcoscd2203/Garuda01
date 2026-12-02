@@ -707,25 +707,201 @@ bool IsFinalized() {
   return g_finalized;
 }
 
+namespace {
+
+std::string_view TrimView(std::string_view v) {
+  while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\r')) v.remove_prefix(1);
+  while (!v.empty() && (v.back() == ' ' || v.back() == '\t' || v.back() == '\r')) v.remove_suffix(1);
+  return v;
+}
+
+// Key of a `key = value` line, or empty for comments, blank lines and section headers.
+std::string LineKey(std::string_view line) {
+  line = TrimView(line);
+  if (line.empty() || line.front() == '#' || line.front() == '[') return {};
+  const size_t eq = line.find('=');
+  if (eq == std::string_view::npos || eq == 0) return {};
+  return std::string(TrimView(line.substr(0, eq)));
+}
+
+std::vector<std::string> ReadLines(const std::filesystem::path& path) {
+  std::vector<std::string> lines;
+  std::ifstream file(path, std::ios::binary);
+  if (!file) return lines;
+  std::string line;
+  while (std::getline(file, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    lines.push_back(std::move(line));
+  }
+  if (!lines.empty() && lines.front().rfind("\xEF\xBB\xBF", 0) == 0) lines.front().erase(0, 3);
+  return lines;
+}
+
+bool IsRegistered(const std::string& name) {
+  std::lock_guard lock(GetRegistryMutex());
+  return GetRegistryIndex().count(name) != 0;
+}
+
+}  // namespace
+
+// The config file is shared with other programs (AC6: "Configurar AC6.exe" edits the same file, keeping
+// comments and keys it does not know). Rewriting it from the registry alone dropped those lines, so the save
+// merges: each user-set flag replaces its line (or is added), a registered flag that is no longer user-set
+// loses its line (back to default), and everything else - comments, unknown keys, other sections - stays.
+// Written to a temporary file and moved over the old one, so a reader never sees half a file.
 void SaveConfig(const std::filesystem::path& config_path) {
-  std::string content = SerializeToTOML();
-  if (content.empty()) {
+  const std::string content = SerializeToTOML();
+  std::vector<std::pair<std::string, std::string>> fresh;  // key, line (registry order)
+  std::unordered_map<std::string, size_t> fresh_index;
+  for (size_t at = 0; at < content.size();) {
+    size_t nl = content.find('\n', at);
+    if (nl == std::string::npos) nl = content.size();
+    std::string line = content.substr(at, nl - at);
+    at = nl + 1;
+    std::string key = LineKey(line);
+    if (key.empty()) continue;
+    fresh_index[key] = fresh.size();
+    fresh.emplace_back(std::move(key), std::move(line));
+  }
+
+  const std::vector<std::string> old = ReadLines(config_path);
+  if (fresh.empty() && old.empty()) {
     REXLOG_DEBUG("SaveConfig: no modified flags to save");
     return;
   }
+  std::vector<std::string> out;
+  std::vector<bool> written(fresh.size(), false);
+  std::string section;
+  size_t root_end = std::string::npos;
+  for (const std::string& line : old) {
+    const std::string_view t = TrimView(line);
+    if (!t.empty() && t.front() == '[') {
+      if (root_end == std::string::npos) root_end = out.size();
+      const size_t close = t.find(']');
+      section = std::string(TrimView(t.substr(1, close == std::string_view::npos ? t.size() - 1 : close - 1)));
+      out.push_back(line);
+      continue;
+    }
+    const std::string key = LineKey(line);
+    if (key.empty()) {
+      out.push_back(line);
+      continue;
+    }
+    const std::string full = section.empty() ? key : section + "_" + key;
+    auto f = fresh_index.find(full);
+    if (f != fresh_index.end()) {
+      // A flag inside a section is rewritten flat in the root, the way the load flattens it.
+      if (section.empty() && !written[f->second]) {
+        out.push_back(fresh[f->second].second);
+        written[f->second] = true;
+      }
+      continue;
+    }
+    if (IsRegistered(full)) continue;  // no longer user-set: back to default
+    out.push_back(line);
+  }
+  if (root_end == std::string::npos) root_end = out.size();
+  size_t insert_at = root_end;
+  while (insert_at > 0 && TrimView(out[insert_at - 1]).empty()) --insert_at;
+  std::vector<std::string> added;
+  for (size_t i = 0; i < fresh.size(); ++i)
+    if (!written[i]) added.push_back(fresh[i].second);
+  out.insert(out.begin() + insert_at, added.begin(), added.end());
+  if (out.empty() || out.front().rfind("#", 0) != 0) out.insert(out.begin(), "# Auto-generated cvar configuration");
 
   try {
-    std::ofstream file(config_path);
-    if (!file) {
-      REXLOG_ERROR("SaveConfig: failed to open {}", rex::path_to_utf8(config_path));
-      return;
+    std::filesystem::path tmp = config_path;
+    tmp += ".tmp";
+    {
+      std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+      if (!file) {
+        REXLOG_ERROR("SaveConfig: failed to open {}", rex::path_to_utf8(tmp));
+        return;
+      }
+      for (const std::string& line : out) file << line << "\r\n";
+      if (!file.flush()) {
+        REXLOG_ERROR("SaveConfig: failed to write {}", rex::path_to_utf8(tmp));
+        return;
+      }
     }
-    file << "# Auto-generated cvar configuration\n";
-    file << content;
+    std::filesystem::rename(tmp, config_path);  // MoveFileEx(REPLACE_EXISTING): readers never see half a file
     REXLOG_INFO("Saved config to {}", rex::path_to_utf8(config_path));
   } catch (const std::exception& e) {
     REXLOG_ERROR("SaveConfig: {}", e.what());
   }
+}
+
+namespace {
+
+void FlattenToml(const toml::table& table, const std::string& prefix,
+                 std::unordered_map<std::string, std::string>& out) {
+  for (const auto& [key, value] : table) {
+    const std::string full = prefix.empty() ? std::string(key) : prefix + "_" + std::string(key);
+    if (value.is_table()) {
+      FlattenToml(*value.as_table(), full, out);
+    } else if (value.is_boolean()) {
+      out[full] = value.as_boolean()->get() ? "true" : "false";
+    } else if (value.is_integer()) {
+      out[full] = std::to_string(value.as_integer()->get());
+    } else if (value.is_floating_point()) {
+      out[full] = std::to_string(value.as_floating_point()->get());
+    } else if (value.is_string()) {
+      out[full] = value.as_string()->get();
+    }
+  }
+}
+
+bool SameValue(FlagType type, const std::string& a, const std::string& b) {
+  if (a == b) return true;
+  if (type == FlagType::String || type == FlagType::Boolean) return false;
+  char* ea = nullptr;
+  char* eb = nullptr;
+  const double da = std::strtod(a.c_str(), &ea), db = std::strtod(b.c_str(), &eb);
+  return ea != a.c_str() && eb != b.c_str() && da == db;
+}
+
+}  // namespace
+
+std::vector<std::string> ReloadConfig(const std::filesystem::path& config_path) {
+  std::vector<std::string> changed;
+  std::unordered_map<std::string, std::string> file_values;
+  try {
+    std::ifstream file(config_path, std::ios::binary);
+    if (!file) return changed;
+    FlattenToml(toml::parse(file, rex::path_to_utf8(config_path)), "", file_values);
+  } catch (const toml::parse_error& err) {
+    // Half-written or hand-broken file: keep the current values; the next change of the file retries.
+    REXLOG_WARN("ReloadConfig: {}: {}", rex::path_to_utf8(config_path), err.what());
+    return changed;
+  }
+  struct Change {
+    std::string name, value;
+    bool differs;
+  };
+  std::vector<Change> to_set;
+  std::vector<std::string> to_reset;
+  {
+    std::lock_guard lock(GetRegistryMutex());
+    for (const auto& entry : GetRegistryStorage()) {
+      if (entry.type == FlagType::Command || entry.cmdline_set) continue;
+      auto f = file_values.find(entry.name);
+      if (f == file_values.end()) {
+        if (entry.user_set) to_reset.push_back(entry.name);
+        continue;
+      }
+      // Same value as the user's choice: nothing to do (and no "restart pending" for it).
+      if (entry.user_set && SameValue(entry.type, entry.user_value, f->second)) continue;
+      // Not user-set yet but equal to the live value: only take ownership, it is not a change.
+      to_set.push_back({entry.name, f->second, !SameValue(entry.type, entry.getter(), f->second)});
+    }
+  }
+  for (const Change& c : to_set)
+    if (SetFlagByName(c.name, c.value) && c.differs) changed.push_back(c.name);
+  for (const std::string& name : to_reset) {
+    ResetToDefault(name);
+    changed.push_back(name);
+  }
+  return changed;
 }
 
 namespace testing {

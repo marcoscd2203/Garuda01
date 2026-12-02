@@ -49,7 +49,7 @@ Los dos se pueden copiar a un pendrive o a un disco externo e instalar en una PC
 ## 3b. Con el zip (portátil)
 
 1. **Descomprime** el zip donde quieras, en una ruta corta (por ejemplo `D:\Garuda01`). Queda una carpeta
-   `Garuda01` con `Garuda01.exe`, `herramientas-compilador` y `LEEME.txt`.
+   `Garuda01` con `Garuda01.exe`, `juego/herramientas-compilador` y `LEEME.txt`.
 2. **Abre `Garuda01.exe`.** La primera vez busca tu ISO y, si no la encuentra, te pide elegirla.
 3. **Idioma.** Al principio es el de Windows. En la versión zip, en español se usa el texto en español de España
    que trae la ISO. Se cambia en el launcher (**Juego > Idioma del juego**) o en el menú **F4**.
@@ -149,7 +149,7 @@ Both can be copied to a USB stick or external drive and installed on an offline 
 ## 3b. Using the zip (portable)
 
 1. **Unzip** it anywhere, on a short path (e.g. `D:\Garuda01`). You get a `Garuda01` folder with `Garuda01.exe`,
-   `herramientas-compilador` and `LEEME.txt`.
+   `juego/herramientas-compilador` and `LEEME.txt`.
 2. **Run `Garuda01.exe`.** The first time it looks for your ISO and asks you to pick it if it can't find it.
 3. **Language.** At first it follows Windows. Change it in the launcher (**Game > Game language**) or in the
    **F4** menu.

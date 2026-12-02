@@ -63,6 +63,9 @@ std::shared_ptr<const Translated> Find(uint64_t hash);
 bool Preload(uint64_t hash, bool pixel);
 // Libera los precargados (los pipelines ya están creados).
 void DropPreloaded();
+// Compilador: traduce a la caché en disco los shaders sacados del disco (generar.py, paso shaders; archivo de
+// ac6_vk_shader_blobs) sin arrancar el juego. Bloquea hasta terminar. Devuelve cuántos quedaron traducidos.
+size_t TranslateBlobs(const std::filesystem::path& file);
 // Pack de shaders traducidos que viene con el port.
 std::filesystem::path PackFile();
 // Paso 12: traducción del último shader creado en esa dirección de objeto del juego.

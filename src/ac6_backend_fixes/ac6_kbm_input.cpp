@@ -1243,10 +1243,14 @@ PPC_FUNC_IMPL(rex_sub_82390CE0) {
   // AC6Recomp: opciones del mando (zona muerta, sensibilidad, invertir,
   // reasignar) sobre el mando real, y cheats (ac6_pad_cheats.cpp).
   // AC6Recomp: menú de ajustes (LS + RS); abierto, se queda el mando.
-  if (state_ptr != 0 && ctx.r3.u32 == 0 && user == 0) {
+  // Con guion de prueba, el mando físico no cuenta: ni abre el menú ni pasa por las opciones del mando, y los
+  // jugadores 2-4 aparecen desconectados (solo existe el mando propio de la prueba, en el jugador 1).
+  const bool scripted = ac6::autotest::PadScriptActive();
+  if (scripted && user != 0) ctx.r3.u64 = 0x48F;
+  if (!scripted && state_ptr != 0 && ctx.r3.u32 == 0 && user == 0) {
     ac6::menu::OnPadPoll(base + state_ptr);
   }
-  if (state_ptr != 0 && ctx.r3.u32 == 0) {
+  if (!scripted && state_ptr != 0 && ctx.r3.u32 == 0) {
     ac6::padcheats::ApplyPadOptions(base, state_ptr);
   }
   if (user == 0) {
@@ -1286,7 +1290,7 @@ PPC_FUNC_IMPL(rex_sub_82390CE0) {
   // while an overlay holds keyboard focus, mouse buttons and the wheel while
   // the cursor is over an overlay. A gate closing mid-hold simply stops
   // asserting the bits - downstream edge detection sees a clean release.
-  if (REXCVAR_GET(ac6_kbm_enabled) && user == 0 && state_ptr != 0 &&
+  if (REXCVAR_GET(ac6_kbm_enabled) && !scripted && user == 0 && state_ptr != 0 &&
       ctx.r3.u32 == 0) {
     const GateState gate = QueryGate();
     if (FlightActive()) {

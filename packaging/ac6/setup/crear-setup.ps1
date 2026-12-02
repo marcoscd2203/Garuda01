@@ -1,6 +1,6 @@
 <#
   Crea el instalador sin datos del juego (como Blaze-Setup-...-sin-datos.exe del port de AC5):
-    crear-setup.ps1 [-Salida <carpeta>] [-Kit <herramientas-compilador>] [-Zip] [-SinInternet]
+    crear-setup.ps1 [-Salida <carpeta>] [-Kit <herramientas-compilador>] [-Zip] [-SinInternet] [-Nombre <nombre>]
   Lleva el launcher (AC6 Vulkan.exe de build-config.ps1 -Vulkan, instalado como Garuda01.exe) con el código, las herramientas para compilar (con
   herramientas-compilador\mingw, llvm-mingw libre: sin bibliotecas de Microsoft ni internet; preparar-mingw.ps1)
   y Desinstalar.exe. Nada del juego: el launcher
@@ -13,7 +13,8 @@
 param([string]$Salida = (Join-Path $PSScriptRoot '..\..\..\..\..\instaladores'),
       [string]$Kit = (Join-Path $PSScriptRoot '..\..\..\..\herramientas-compilador'),
       [switch]$Zip,
-      [switch]$SinInternet)
+      [switch]$SinInternet,
+      [string]$Nombre = '')   # nombre del instalador sin «.exe» (p. ej. 'Ace Combat 6 Port Setup'); vacío = Garuda01-Setup-<fecha>-<sufijo>
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $cfg = (Resolve-Path (Join-Path $PSScriptRoot '..\config')).Path
@@ -70,13 +71,13 @@ $src = @((Join-Path $PSScriptRoot 'Setup.cs'), (Join-Path $cfg 'Theme.cs'), (Joi
 $comun += "/resource:$cfg\ingles.json,AC6.Ingles.json"
 & $csc @comun /define:DESINSTALADOR "/out:$tmp\Desinstalar.exe" @src
 if ($LASTEXITCODE) { throw 'No se pudo compilar Desinstalar.exe' }
-$out = Join-Path $Salida "Garuda01-Setup-$fecha-$sufijo.exe"
+$out = Join-Path $Salida $(if ($Nombre) { "$Nombre.exe" } else { "Garuda01-Setup-$fecha-$sufijo.exe" })
 & $csc @comun "/resource:$launcher,AC6.Launcher" "/resource:$kitZip,AC6.Kit" "/resource:$tmp\Desinstalar.exe,AC6.Desinstalar" `
     "/resource:$cfg\fondo-config.png,AC6.Background.png" "/resource:$ico,AC6.Icono" "/out:$out" @src
 if ($LASTEXITCODE) { throw 'No se pudo compilar el instalador' }
 'Instalador: {0} ({1:n0} MB)' -f $out, ((Get-Item $out).Length / 1MB)
 
-# 4. Versión portátil en zip: el launcher y las herramientas en herramientas-compilador (donde las deja el
+# 4. Versión portátil en zip: el launcher y las herramientas en juego\herramientas-compilador (donde las deja el
 #    instalador). Sin accesos, entrada en Programas ni desinstalador: se borra la carpeta y listo.
 if ($Zip) {
     $zipOut = Join-Path $Salida "Garuda01-$fecha-portable-$sufijo.zip"
@@ -122,7 +123,7 @@ Saves go to Documents\ac6recomp. To remove it, delete the folder.
             $rel = $f.FullName.Substring($Kit.Length + 1)
             if ($rel -match $fuera) { continue }
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $f.FullName,
-                'Garuda01/herramientas-compilador/' + $rel.Replace('\', '/'), 'Optimal')
+                'Garuda01/juego/herramientas-compilador/' + $rel.Replace('\', '/'), 'Optimal')
         }
     } finally { $z.Dispose() }
     'Portátil: {0} ({1:n0} MB)' -f $zipOut, ((Get-Item $zipOut).Length / 1MB)

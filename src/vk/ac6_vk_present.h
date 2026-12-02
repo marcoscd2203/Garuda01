@@ -31,6 +31,8 @@ struct FsrFrame {
   std::vector<std::pair<uint64_t, std::array<float, 16>>> objects;
   float jitter_x = 0.0f, jitter_y = 0.0f;
   std::vector<std::pair<uint64_t, std::array<float, 16>>> draws;
+  // Vista-proyección de la escena (WVP · World⁻¹) de los draws que traen las dos matrices.
+  std::vector<std::array<float, 16>> cameras;
 };
 // Igual, del lado del procesador de órdenes: qué imágenes tiene el cuadro (están en el anillo, ver Source).
 struct FsrShared {
@@ -42,6 +44,8 @@ struct FsrShared {
   std::vector<std::pair<uint64_t, std::array<float, 16>>> objects;
   float jitter_x = 0.0f, jitter_y = 0.0f;
   std::vector<std::pair<uint64_t, std::array<float, 16>>> draws;
+  // Vista-proyección de la escena (WVP · World⁻¹) de los draws que traen las dos matrices.
+  std::vector<std::array<float, 16>> cameras;
 };
 
 // Hilo de grabación: copia `source` (en SHADER_READ; R8G8B8A8 o R10G10B10A2) a la siguiente textura

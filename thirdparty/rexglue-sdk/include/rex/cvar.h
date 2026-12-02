@@ -109,6 +109,10 @@ void ApplyEnvironment();
 void FinalizeInit();
 bool IsFinalized();
 void SaveConfig(const std::filesystem::path& config_path);
+// Re-reads a config file that another program changed (AC6: the launcher, while the game runs). Applies only
+// the values that differ from the user's current ones and resets to default the user-set flags the file no
+// longer has. Command-line overrides keep their precedence. Returns the names of the flags it changed.
+std::vector<std::string> ReloadConfig(const std::filesystem::path& config_path);
 
 //=============================================================================
 // Flag Registry

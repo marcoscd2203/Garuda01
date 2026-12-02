@@ -16,6 +16,7 @@
 #include "ac6_media.h"
 #include "ac6_quick.h"
 #include "ac6_session_log.h"
+#include "ac6_sysmon.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -35,6 +36,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -47,6 +49,8 @@ REXCVAR_DEFINE_STRING(ac6_menu_language, "auto", "AC6",
                       "Idioma del menú F4: auto (el del juego), es o en");
 REXCVAR_DEFINE_BOOL(ac6_menu_test_open, false, "AC6/Testing",
                     "Pruebas: abre el menú F4 (para comparar la interfaz sin teclado ni mando)");
+REXCVAR_DEFINE_INT32(ac6_menu_test_page, -1, "AC6/Testing",
+                     "Pruebas: página que abre ac6_menu_test_open (0 Pantalla, 2 Rendimiento, 6 Sistema; -1 la última)");
 REXCVAR_DEFINE_BOOL(ac6_escape_quits, true, "AC6",
                     "ESC cierra el juego (no con el menú F4 abierto ni con teclado y ratón, "
                     "donde ESC es la pausa)");
@@ -56,6 +60,12 @@ REXCVAR_DEFINE_BOOL(ac6_end_quits, true, "AC6",
 REXCVAR_DEFINE_BOOL(ac6_pad_quit_combo, true, "AC6",
                     "Mando: BACK (Select) mantenido 3 s cierra el juego");
 REXCVAR_DECLARE(bool, ac6_kbm_enabled);
+REXCVAR_DEFINE_STRING(ac6_pc_profile, "", "AC6",
+                      "Perfil gráfico que eligió la medición al compilar el juego para esta PC (consola, rendimiento, "
+                      "equilibrado, calidad o ultra). Lo escriben el compilador de Configurar AC6; el launcher y el "
+                      "menú F4 lo marcan como «tu PC»");
+REXCVAR_DEFINE_STRING(ac6_pc_profile_note, "", "AC6",
+                      "Resumen de la medición al compilar (FPS y GPU de los perfiles medidos)");
 
 namespace ac6::menu {
 namespace {
@@ -242,13 +252,15 @@ const std::vector<Item>& Items() {
       {"Juega por encima de los 30 FPS de la consola, con la física corregida.",
        "Play above the console's 30 FPS, with corrected physics."});
     c("ac6_fps_target", {"FPS objetivo", "Target FPS"},
-      {"Se aplica en vuelo. La física del juego está validada hasta 60 FPS.",
-       "Applies in flight. Game physics are validated up to 60 FPS."},
+      {"Se aplica en vuelo (menús y cinemáticas van a 60). Para ver más de 60, el monitor debe ir a esa frecuencia.",
+       "Applies in flight (menus and cutscenes run at 60). To see more than 60, the display must run at that rate."},
       {{"60", {"60 FPS", "60 FPS"}},
-       {"0", {"Automático (divisor del refresco)", "Automatic (refresh divisor)"}},
+       {"0", {"Automático (refresco del monitor)", "Automatic (display refresh rate)"}},
        {"30", {"30 FPS (consola)", "30 FPS (console)"}},
-       {"90", {"90 FPS (experimental, monitor de 90 Hz)", "90 FPS (experimental, 90 Hz display)"}},
-       {"120", {"120 FPS (experimental, monitor de 120 Hz)", "120 FPS (experimental, 120 Hz display)"}}});
+       {"75", {"75 FPS (monitor de 75 Hz)", "75 FPS (75 Hz display)"}},
+       {"90", {"90 FPS (monitor de 90 Hz)", "90 FPS (90 Hz display)"}},
+       {"120", {"120 FPS (monitor de 120 Hz)", "120 FPS (120 Hz display)"}},
+       {"144", {"144 FPS (monitor de 144 Hz)", "144 FPS (144 Hz display)"}}});
     when("ac6_unlock_fps", "true");
     b("ac6_dynamic_vblank", {"Menús y cinemáticas a 60 Hz", "Menus and cutscenes at 60 Hz"},
       {"Menús y cinemáticas a su ritmo original aunque el vuelo vaya más rápido.",
@@ -622,8 +634,47 @@ std::string Get(const char* name) { return rex::cvar::GetFlagByName(name); }
 bool GetBool(const char* name) { return Get(name) == "true"; }
 double GetNum(const char* name) { return std::strtod(Get(name).c_str(), nullptr); }
 
+// Sincronización con Configurar AC6, que edita el mismo ac6recomp.toml. El guardado del SDK combina con el
+// archivo (conserva las líneas del launcher) y lo reemplaza de golpe; aquí un hilo mira cada medio segundo si
+// el archivo cambió por fuera y aplica solo lo que cambió (lo de «reinicio» queda pendiente de reinicio).
+std::mutex g_config_mutex;
+std::filesystem::file_time_type g_config_time{};
+uintmax_t g_config_size = 0;
+
+void StampConfig(std::filesystem::file_time_type& time, uintmax_t& size) {
+  std::error_code ec;
+  time = std::filesystem::last_write_time(g_config_path, ec);
+  if (ec) time = {};
+  size = std::filesystem::file_size(g_config_path, ec);
+  if (ec) size = 0;
+}
+
+void WatchConfig() {
+  std::thread([] {
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      std::lock_guard lock(g_config_mutex);
+      std::filesystem::file_time_type time;
+      uintmax_t size;
+      StampConfig(time, size);
+      if (time == g_config_time && size == g_config_size) continue;
+      g_config_time = time;
+      g_config_size = size;
+      if (time == std::filesystem::file_time_type{}) continue;  // borrado: se queda lo que hay
+      const std::vector<std::string> changed = rex::cvar::ReloadConfig(g_config_path);
+      if (changed.empty()) continue;
+      std::string names;
+      for (const std::string& n : changed) names += (names.empty() ? "" : ", ") + n;
+      REXLOG_WARN("AC6 ajustes: ac6recomp.toml cambió fuera del juego (Configurar AC6); aplicados: {}", names);
+    }
+  }).detach();
+}
+
 void Save() {
-  if (!g_config_path.empty()) rex::cvar::SaveConfig(g_config_path);
+  if (g_config_path.empty()) return;
+  std::lock_guard lock(g_config_mutex);
+  rex::cvar::SaveConfig(g_config_path);
+  StampConfig(g_config_time, g_config_size);
 }
 
 void Set(const char* name, const std::string& value) {
@@ -729,12 +780,13 @@ void ApplyOption(const Item& it, int i) {
     case Kind::kChoice:
       Set(it.cvar, it.choices[i].value);
       if (std::string(it.cvar) == "ac6_fps_target") {
-        // Como Configurar AC6: 90 y 120 FPS suben el techo de la simulación a ese ritmo; al
-        // volver a un objetivo normal, el techo vuelve a 60.
+        // Como el launcher: por encima de 60 FPS el techo de la simulación sube a ese ritmo; con 60 o
+        // 30, vuelve a 60.
         const double target = std::strtod(it.choices[i].value, nullptr);
         const double ceiling = GetNum("ac6_max_sim_fps");
-        if (target > 60 && ceiling != target) Set("ac6_max_sim_fps", it.choices[i].value);
-        else if (target <= 60 && (ceiling == 90 || ceiling == 120)) Set("ac6_max_sim_fps", "60");
+        // Automático: techo 240 (el juego toma el refresco del monitor por debajo de ese techo).
+        const char* wanted = target > 60 ? it.choices[i].value : target == 0 ? "240" : "60";
+        if (ceiling != std::strtod(wanted, nullptr)) Set("ac6_max_sim_fps", wanted);
       }
       break;
     case Kind::kLanguage:
@@ -785,11 +837,18 @@ const Preset kPresets[] = {
      "lanczos", "manual", 3.0, true, true, true, "5", 2.0},
 };
 
+// DLSS y XeSS hacen el papel del FSR 3.1.6 de los perfiles (mismo coste): cuentan como el mismo perfil y, si ya
+// se usan, elegir un perfil no los cambia. Igual que en Configurar AC6 (SameEffect).
+bool IsTemporal(const std::string& e) { return e == "fsr3" || e == "dlss" || e == "xess"; }
+bool SameEffect(const std::string& current, const char* preset) {
+  return current == preset || (std::strcmp(preset, "fsr3") == 0 && IsTemporal(current));
+}
+
 void ApplyPreset(int preset) {
   const Preset& p = kPresets[preset];
   SetScale(p.scale);
   Set("ac6_upscale_quality", p.quality);
-  Set("present_effect", p.effect);
+  if (!(std::strcmp(p.effect, "fsr3") == 0 && IsTemporal(Get("present_effect")))) Set("present_effect", p.effect);
   Set("anisotropic_override", p.aniso);
   Set("ac6_fullres_effects", p.fullfx ? "true" : "false");
   Set("ac6_terrain_hd", p.terrain ? "true" : "false");
@@ -799,7 +858,7 @@ void ApplyPreset(int preset) {
 }
 
 bool PresetActive(const Preset& p) {
-  if (Get("present_effect") != p.effect || Get("ac6_upscale_quality") != p.quality) return false;
+  if (!SameEffect(Get("present_effect"), p.effect) || Get("ac6_upscale_quality") != p.quality) return false;
   if (std::strcmp(p.quality, "manual") == 0) {
     const double vk = GetNum("ac6_vk_scale");
     if (std::fabs((vk > 0 ? vk : GetNum("draw_resolution_scale_x")) - p.scale) > 1e-3) return false;
@@ -851,11 +910,11 @@ float g_s = 1.0f;  // escala de la interfaz (1 = 1080p)
 
 const ImVec4 kAccent(0.32f, 0.64f, 1.00f, 1.00f);
 const ImVec4 kAmber(1.00f, 0.76f, 0.30f, 1.00f);
-const ImVec4 kText(0.92f, 0.94f, 0.97f, 1.00f);
-const ImVec4 kTextDim(0.56f, 0.62f, 0.72f, 1.00f);
-const ImVec4 kWindowBg(0.035f, 0.045f, 0.070f, 0.97f);
+const ImVec4 kText(0.96f, 0.97f, 0.99f, 1.00f);
+const ImVec4 kTextDim(0.70f, 0.75f, 0.84f, 1.00f);  // ayuda: contraste alto, se lee bien
+const ImVec4 kWindowBg(0.030f, 0.038f, 0.060f, 0.98f);
 const ImVec4 kSidebarBg(0.050f, 0.065f, 0.100f, 1.00f);
-const ImVec4 kCard(0.075f, 0.095f, 0.145f, 1.00f);
+const ImVec4 kCard(0.080f, 0.102f, 0.155f, 1.00f);
 const ImVec4 kCardHover(0.095f, 0.125f, 0.185f, 1.00f);
 const ImVec4 kCardFocus(0.110f, 0.160f, 0.250f, 1.00f);
 
@@ -863,7 +922,7 @@ ImU32 Col(const ImVec4& c, float alpha = 1.0f) {
   return ImGui::GetColorU32(ImVec4(c.x, c.y, c.z, c.w * alpha));
 }
 
-float FontBase() { return 20.0f * g_s; }
+float FontBase() { return 21.0f * g_s; }
 
 struct FontScope {
   explicit FontScope(float size) { ImGui::PushFont(g_font, size); }
@@ -930,7 +989,7 @@ void DrawItem(const Item& it) {
   ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p0.y + pad));
   ImGui::BeginGroup();
   {
-    FontScope f(21.0f * g_s);
+    FontScope f(22.5f * g_s);
     ImGui::PushStyleColor(ImGuiCol_Text, kText);
     ImGui::TextUnformatted(L(it.label));
     ImGui::PopStyleColor();
@@ -946,7 +1005,7 @@ void DrawItem(const Item& it) {
   }
   const char* help = L(it.help);
   if (help && *help) {
-    FontScope f(16.5f * g_s);
+    FontScope f(18.0f * g_s);
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + text_w);
     ImGui::PushStyleColor(ImGuiCol_Text, kTextDim);
     ImGui::TextWrapped("%s", help);
@@ -1041,7 +1100,8 @@ void DrawItem(const Item& it) {
   const bool hovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(p0, p1);
   dl->ChannelsSetCurrent(0);
   dl->AddRectFilled(p0, p1, Col(focused ? kCardFocus : hovered ? kCardHover : kCard),
-                    8 * g_s);
+                    12 * g_s);
+  if (focused) dl->AddRect(p0, p1, Col(kAccent, 0.55f), 12 * g_s, 0, 1.5f * g_s);
   if (focused)
     dl->AddRectFilled(p0, ImVec2(p0.x + 4 * g_s, p1.y), Col(kAccent), 8 * g_s,
                       ImDrawFlags_RoundCornersLeft);
@@ -1056,8 +1116,8 @@ void DrawItem(const Item& it) {
 }
 
 void SectionTitle(const char* text) {
-  ImGui::Dummy(ImVec2(0, 8 * g_s));
-  FontScope f(15.0f * g_s);
+  ImGui::Dummy(ImVec2(0, 10 * g_s));
+  FontScope f(17.0f * g_s);
   ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
   ImGui::TextUnformatted(text);
   ImGui::PopStyleColor();
@@ -1076,13 +1136,192 @@ void RecordFrame(float dt) {
   g_ms_count = std::min(g_ms_count + 1, kHistory);
 }
 
+const ImVec4 kGood(0.36f, 0.86f, 0.55f, 1.0f);
+const ImVec4 kBad(1.00f, 0.42f, 0.38f, 1.0f);
+const ImVec4 kViolet(0.72f, 0.55f, 1.00f, 1.0f);
+const ImVec4 kTeal(0.30f, 0.85f, 0.85f, 1.0f);
+
+ImVec4 TempColor(float c) { return c < 0 ? kTextDim : c < 70 ? kGood : c < 85 ? kAmber : kBad; }
+ImVec4 LoadColor(float p) { return p < 0 ? kTextDim : p < 85 ? kText : p < 97 ? kAmber : kBad; }
+
+// Tarjeta con fondo redondeado alrededor de lo que se dibuje entre el constructor y el destructor.
+struct Card {
+  ImDrawList* dl;
+  ImVec2 p0;
+  float avail, pad;
+  explicit Card(const char* title = nullptr, const char* subtitle = nullptr) {
+    dl = ImGui::GetWindowDrawList();
+    avail = ImGui::GetContentRegionAvail().x;
+    pad = 18 * g_s;
+    p0 = ImGui::GetCursorScreenPos();
+    dl->ChannelsSplit(2);
+    dl->ChannelsSetCurrent(1);
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p0.y + pad * 0.8f));
+    ImGui::BeginGroup();
+    if (title) {
+      {
+        FontScope f(21.0f * g_s);
+        ImGui::TextColored(kText, "%s", title);
+      }
+      if (subtitle && *subtitle) {
+        ImGui::SameLine(0, 12 * g_s);
+        FontScope f(17.0f * g_s);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3 * g_s);
+        ImGui::TextColored(kTextDim, "%s", subtitle);
+      }
+      ImGui::Dummy(ImVec2(0, 2 * g_s));
+    }
+  }
+  float Inner() const { return avail - pad * 2; }
+  ~Card() {
+    ImGui::EndGroup();
+    const ImVec2 p1(p0.x + avail, ImGui::GetItemRectMax().y + pad * 0.8f);
+    dl->ChannelsSetCurrent(0);
+    dl->AddRectFilled(p0, p1, Col(kCard), 12 * g_s);
+    dl->AddRect(p0, p1, Col(kAccent, 0.10f), 12 * g_s);
+    dl->ChannelsMerge();
+    ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
+    ImGui::Dummy(ImVec2(avail, 10 * g_s));
+  }
+};
+
+struct Tile {
+  const char* label;
+  std::string value;
+  ImVec4 color;
+  std::string sub;
+};
+
+// Cuadrícula de datos: valor grande, nombre debajo y un detalle opcional.
+void Tiles(const std::vector<Tile>& tiles, int cols, float width) {
+  const float gap = 10 * g_s;
+  const float w = (width - gap * (cols - 1)) / cols;
+  const float h = 96 * g_s;
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 o = ImGui::GetCursorScreenPos();
+  for (size_t i = 0; i < tiles.size(); ++i) {
+    const int r = int(i) / cols, c = int(i) % cols;
+    const ImVec2 p(o.x + c * (w + gap), o.y + r * (h + gap));
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Col(kWindowBg, 0.85f), 10 * g_s);
+    const Tile& t = tiles[i];
+    {
+      FontScope f(31.0f * g_s);
+      ImGui::SetCursorScreenPos(ImVec2(p.x + 14 * g_s, p.y + 9 * g_s));
+      ImGui::TextColored(t.color, "%s", t.value.c_str());
+    }
+    {
+      FontScope f(16.5f * g_s);
+      ImGui::SetCursorScreenPos(ImVec2(p.x + 14 * g_s, p.y + 50 * g_s));
+      ImGui::TextColored(kText, "%s", t.label);
+      if (!t.sub.empty()) {
+        ImGui::SetCursorScreenPos(ImVec2(p.x + 14 * g_s, p.y + 71 * g_s));
+        ImGui::PushClipRect(p, ImVec2(p.x + w - 6 * g_s, p.y + h), true);
+        ImGui::TextColored(kTextDim, "%s", t.sub.c_str());
+        ImGui::PopClipRect();
+      }
+    }
+  }
+  const int rows = (int(tiles.size()) + cols - 1) / cols;
+  ImGui::SetCursorScreenPos(o);
+  ImGui::Dummy(ImVec2(width, rows * h + (rows - 1) * gap));
+}
+
+struct Series {
+  const char* name;
+  std::vector<float> v;  // < 0: sin dato
+  ImVec4 color;
+  const char* unit;
+};
+
+// Gráfica de líneas con rejilla, escala a la izquierda y leyenda con el último valor.
+void Chart(const char* id, const std::vector<Series>& series, float ymin, float ymax, float step, int capacity,
+           float width, float height, const float* marks = nullptr, int nmarks = 0) {
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 o = ImGui::GetCursorScreenPos();
+  const float axis = 52 * g_s;
+  const ImVec2 a(o.x + axis, o.y + 6 * g_s), b(o.x + width, o.y + height);
+  dl->AddRectFilled(a, b, Col(kWindowBg, 0.9f), 8 * g_s);
+  auto y_of = [&](float v) { return b.y - (std::clamp(v, ymin, ymax) - ymin) / (ymax - ymin) * (b.y - a.y); };
+  {
+    FontScope f(14.5f * g_s);
+    for (float v = ymin; v <= ymax + 1e-3f; v += step) {
+      const float y = y_of(v);
+      dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), Col(kTextDim, 0.16f));
+      char t[16];
+      std::snprintf(t, sizeof(t), "%.0f", v);
+      const ImVec2 ts = ImGui::CalcTextSize(t);
+      dl->AddText(ImVec2(a.x - ts.x - 8 * g_s, y - ts.y * 0.5f), Col(kTextDim), t);
+    }
+    for (int i = 0; i < nmarks; ++i) {  // referencias (p. ej. 16,7 ms = 60 FPS)
+      const float y = y_of(marks[i]);
+      for (float x = a.x; x < b.x; x += 10 * g_s)
+        dl->AddLine(ImVec2(x, y), ImVec2(std::min(b.x, x + 5 * g_s), y), Col(kAmber, 0.55f), 1.5f * g_s);
+    }
+  }
+  dl->PushClipRect(a, b, true);
+  const float dx = (b.x - a.x) / float(std::max(2, capacity - 1));
+  for (const Series& s : series) {
+    const int n = int(s.v.size());
+    const float x0 = b.x - dx * float(n - 1);
+    std::vector<ImVec2> run;
+    auto flush = [&] {
+      if (run.size() >= 2) dl->AddPolyline(run.data(), int(run.size()), Col(s.color), ImDrawFlags_None, 2.2f * g_s);
+      run.clear();
+    };
+    for (int i = 0; i < n; ++i) {
+      if (s.v[i] < 0) {
+        flush();
+        continue;
+      }
+      run.emplace_back(x0 + dx * float(i), y_of(s.v[i]));
+    }
+    flush();
+  }
+  dl->PopClipRect();
+  ImGui::SetCursorScreenPos(ImVec2(a.x, b.y + 8 * g_s));
+  ImGui::PushID(id);
+  FontScope f(16.5f * g_s);
+  bool first = true;
+  for (const Series& s : series) {
+    if (!first) ImGui::SameLine(0, 26 * g_s);
+    first = false;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float sz = ImGui::GetFontSize() * 0.62f;
+    dl->AddRectFilled(ImVec2(p.x, p.y + (ImGui::GetFontSize() - sz) * 0.5f),
+                      ImVec2(p.x + sz, p.y + (ImGui::GetFontSize() + sz) * 0.5f), Col(s.color), 3 * g_s);
+    ImGui::Dummy(ImVec2(sz + 4 * g_s, ImGui::GetFontSize()));
+    ImGui::SameLine(0, 4 * g_s);
+    const float last = s.v.empty() ? -1 : s.v.back();
+    if (last >= 0)
+      ImGui::Text("%s  %.0f%s", s.name, last, s.unit);
+    else
+      ImGui::TextColored(kTextDim, "%s  %s", s.name, L("no disponible", "not available"));
+  }
+  ImGui::PopID();
+}
+
+std::string Fmt(const char* f, double v) {
+  char b[64];
+  std::snprintf(b, sizeof(b), f, v);
+  return b;
+}
+
+std::string Fmt2(const char* f, double a, double b) {
+  char t[96];
+  std::snprintf(t, sizeof(t), f, a, b);
+  return t;
+}
+
 void DrawPerformance() {
   float avg = 0, worst = 0, p99 = 0;
+  std::vector<float> frames;
   if (g_ms_count) {
     std::vector<float> v;
     v.reserve(g_ms_count);
-    for (int i = 0; i < g_ms_count; ++i) v.push_back(g_ms[(g_ms_pos - 1 - i + kHistory) % kHistory]);
-    for (float x : v) {
+    for (int i = 0; i < g_ms_count; ++i) {
+      const float x = g_ms[(g_ms_pos - g_ms_count + i + kHistory) % kHistory];
+      frames.push_back(x);
+      v.push_back(x);
       avg += x;
       worst = std::max(worst, x);
     }
@@ -1090,66 +1329,107 @@ void DrawPerformance() {
     std::sort(v.begin(), v.end());
     p99 = v[std::min(v.size() - 1, size_t(v.size() * 0.99f))];
   }
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float avail = ImGui::GetContentRegionAvail().x;
-  const float pad = 16 * g_s;
-  const ImVec2 p0 = ImGui::GetCursorScreenPos();
-  dl->ChannelsSplit(2);
-  dl->ChannelsSetCurrent(1);
-  ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p0.y + pad));
-  ImGui::BeginGroup();
-  struct Stat {
-    const char* name;
-    char value[32];
-  } stats[4];
-  stats[0].name = "FPS";
-  std::snprintf(stats[0].value, 32, "%.0f", avg > 0 ? 1000.0f / avg : 0.0f);
-  stats[1].name = L("media", "average");
-  std::snprintf(stats[1].value, 32, "%.1f ms", avg);
-  stats[2].name = L("1 % peor", "1% low");
-  std::snprintf(stats[2].value, 32, "%.1f ms", p99);
-  stats[3].name = L("peor", "worst");
-  std::snprintf(stats[3].value, 32, "%.1f ms", worst);
-  const float col_w = (avail - pad * 2) / 4.0f;
-  const float x0 = ImGui::GetCursorPosX();
-  for (int i = 0; i < 4; ++i) {
-    if (i) ImGui::SameLine(x0 + col_w * i);
-    ImGui::BeginGroup();
-    {
-      FontScope f(34.0f * g_s);
-      ImGui::TextColored(i == 0 ? kAccent : kText, "%s", stats[i].value);
-    }
-    {
-      FontScope f(15.0f * g_s);
-      ImGui::TextColored(kTextDim, "%s", stats[i].name);
-    }
-    ImGui::EndGroup();
-  }
-  ImGui::Dummy(ImVec2(0, 6 * g_s));
-  float plot[kHistory];
-  for (int i = 0; i < g_ms_count; ++i)
-    plot[i] = g_ms[(g_ms_pos - g_ms_count + i + kHistory) % kHistory];
-  ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.03f, 0.04f, 0.06f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_PlotLines, kAccent);
-  ImGui::PlotLines("##ms", plot, std::max(1, g_ms_count), 0, nullptr, 0.0f,
-                   std::max(33.4f, worst * 1.1f), ImVec2(avail - pad * 2, 130 * g_s));
-  ImGui::PopStyleColor(2);
+  const ac6::sysmon::Snapshot s = ac6::sysmon::Latest();
+  const ac6::sysmon::History h = ac6::sysmon::GetHistory();
+  const char* na = L("no disponible", "not available");
+  auto val = [&](float v, const char* f) { return v < 0 ? std::string("-") : Fmt(f, v); };
+
+  // ---- cuadros
   {
-    FontScope f(15.0f * g_s);
-    ImGui::TextColored(kTextDim, "%s",
-                       L("Tiempo de cuadro presentado, últimos 300 cuadros con el menú abierto.",
-                         "Presented frame time, last 300 frames with the menu open."));
+    Card card(L("Cuadros", "Frames"), L("últimos 300 cuadros con el menú abierto", "last 300 frames with the menu open"));
+    const float fps = avg > 0 ? 1000.0f / avg : 0.0f;
+    Tiles({{"FPS", Fmt("%.0f", fps), kAccent, Fmt(L("%.1f ms de media", "%.1f ms average"), avg)},
+           {L("1 % más lento", "1% low"), Fmt("%.1f ms", p99), p99 > 33.4f ? kAmber : kText,
+            Fmt(L("= %.0f FPS", "= %.0f FPS"), p99 > 0 ? 1000.0 / p99 : 0.0)},
+           {L("Peor cuadro", "Worst frame"), Fmt("%.1f ms", worst), worst > 50 ? kBad : worst > 33.4f ? kAmber : kText, ""},
+           {L("GPU por cuadro", "GPU per frame"), val(s.gpu_frame_ms, "%.2f ms"), kTeal,
+            L("tiempo de dibujo de la escena", "scene render time")}},
+          4, card.Inner());
+    ImGui::Dummy(ImVec2(0, 6 * g_s));
+    const float top = std::max(40.0f, std::ceil(worst * 1.15f / 10.0f) * 10.0f);
+    const float marks[] = {16.7f, 33.3f};
+    Chart("ms", {{L("Tiempo de cuadro", "Frame time"), frames, kAccent, " ms"}}, 0, top, top > 80 ? 20.0f : 10.0f,
+          kHistory, card.Inner(), 150 * g_s, marks, 2);
   }
-  ImGui::EndGroup();
-  const ImVec2 p1(p0.x + avail, ImGui::GetItemRectMax().y + pad);
-  dl->ChannelsSetCurrent(0);
-  dl->AddRectFilled(p0, p1, Col(kCard), 8 * g_s);
-  dl->ChannelsMerge();
-  ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
-  ImGui::Dummy(ImVec2(avail, 6 * g_s));
+
+  // ---- GPU
+  {
+    const std::string name = s.gpu_name.empty() ? std::string(L("Tarjeta gráfica", "Graphics card")) : s.gpu_name;
+    Card card("GPU", name.c_str());
+    std::string vram = "-", vram_sub;
+    if (s.vram_used_gb >= 0 && s.vram_total_gb > 0) {
+      vram = Fmt2("%.1f / %.0f GB", s.vram_used_gb, s.vram_total_gb);
+      vram_sub = Fmt(L("el juego: %.2f GB", "the game: %.2f GB"), s.vram_game_gb);
+    }
+    Tiles({{L("Carga", "Load"), val(s.gpu_load, "%.0f %%"), LoadColor(s.gpu_load),
+            s.gpu_load_game >= 0 ? Fmt(L("el juego: %.0f %%", "the game: %.0f %%"), s.gpu_load_game) : ""},
+           {L("Temperatura", "Temperature"), val(s.gpu_temp, "%.0f °C"), TempColor(s.gpu_temp), s.gpu_temp < 0 ? na : ""},
+           {L("Reloj", "Clock"), val(s.gpu_mhz, "%.0f MHz"), kText,
+            s.gpu_mhz_max > 0 ? Fmt(L("máximo %.0f MHz", "max %.0f MHz"), s.gpu_mhz_max) : (s.gpu_mhz < 0 ? na : "")},
+           {L("Memoria de vídeo", "Video memory"), vram, kText, vram_sub},
+           {L("Consumo", "Power"), val(s.gpu_power, "%.0f %%"), kText,
+            s.gpu_power >= 0 ? L("del máximo de la tarjeta", "of the card's limit") : na},
+           {L("Ventilador", "Fan"), s.gpu_fan_rpm >= 0 ? Fmt("%.0f RPM", s.gpu_fan_rpm) : "-", kText,
+            s.gpu_fan_rpm < 0 ? L("parado o no disponible", "stopped or not available") : ""},
+           {L("Reloj de la memoria", "Memory clock"), val(s.gpu_mem_mhz, "%.0f MHz"), kText, s.gpu_mem_mhz < 0 ? na : ""},
+           {L("Juego en la GPU", "Game on the GPU"), val(s.gpu_load_game, "%.0f %%"), kText,
+            L("motor más usado por el juego", "busiest engine for the game")}},
+          4, card.Inner());
+  }
+
+  // ---- CPU y memoria
+  {
+    const std::string sub = s.cpu_name.empty() ? std::string()
+                                               : s.cpu_name + Fmt(L("  ·  %.0f hilos", "  ·  %.0f threads"), s.cpu_threads);
+    Card card(L("CPU y memoria", "CPU and memory"), sub.c_str());
+    std::string ram = "-", ram_sub;
+    if (s.ram_total_gb > 0) {
+      ram = Fmt2("%.1f / %.0f GB", s.ram_used_gb, s.ram_total_gb);
+      ram_sub = Fmt(L("%.0f %% en uso", "%.0f %% in use"), 100.0 * s.ram_used_gb / s.ram_total_gb);
+    }
+    Tiles({{L("Carga", "Load"), val(s.cpu_load, "%.0f %%"), LoadColor(s.cpu_load),
+            s.cpu_load_game >= 0 ? Fmt(L("el juego: %.0f %%", "the game: %.0f %%"), s.cpu_load_game) : ""},
+           {L("Núcleo más cargado", "Busiest core"), val(s.cpu_core_max, "%.0f %%"), LoadColor(s.cpu_core_max),
+            L("si llega a 100 %, limita los FPS", "at 100% it limits the FPS")},
+           {L("Frecuencia", "Clock"), s.cpu_mhz > 0 ? Fmt("%.2f GHz", s.cpu_mhz / 1000.0) : "-", kText,
+            s.cpu_mhz > 0 ? L("media de todos los núcleos", "average of all cores") : na},
+           {L("Temperatura", "Temperature"), val(s.cpu_temp, "%.0f °C"), TempColor(s.cpu_temp),
+            s.cpu_temp >= 0 ? L("zona térmica de la placa (ACPI)", "board thermal zone (ACPI)")
+                            : L("Windows no la da sin un controlador", "Windows doesn't expose it without a driver")},
+           {L("RAM del sistema", "System RAM"), ram, kText, ram_sub},
+           {L("RAM del juego", "Game RAM"), s.ram_game_gb >= 0 ? Fmt("%.2f GB", s.ram_game_gb) : "-", kText,
+            s.ram_game_ws_gb >= 0 ? Fmt(L("en memoria física: %.2f GB", "in physical memory: %.2f GB"), s.ram_game_ws_gb) : ""}},
+          3, card.Inner());
+  }
+
+  // ---- historial
+  {
+    Card card(L("Historial", "History"), L("últimos 60 s, una muestra cada medio segundo", "last 60 s, one sample every half second"));
+    {
+      FontScope f(17.0f * g_s);
+      ImGui::TextColored(kTextDim, "%s", L("Carga y memoria (%)", "Load and memory (%)"));
+    }
+    Chart("carga",
+          {{"GPU", h.gpu_load, kAccent, " %"}, {"CPU", h.cpu_load, kGood, " %"},
+           {L("RAM", "RAM"), h.ram_pct, kViolet, " %"}, {L("VRAM", "VRAM"), h.vram_pct, kTeal, " %"}},
+          0, 100, 25, ac6::sysmon::kHistory, card.Inner(), 150 * g_s);
+    ImGui::Dummy(ImVec2(0, 8 * g_s));
+    {
+      FontScope f(17.0f * g_s);
+      ImGui::TextColored(kTextDim, "%s", L("Temperatura (°C)", "Temperature (°C)"));
+    }
+    Chart("temp", {{"GPU", h.gpu_temp, kAmber, " °C"}, {"CPU", h.cpu_temp, kBad, " °C"}}, 20, 100, 20,
+          ac6::sysmon::kHistory, card.Inner(), 130 * g_s);
+  }
+  if (!s.valid) {
+    FontScope f(16.5f * g_s);
+    ImGui::TextColored(kTextDim, "%s", L("Midiendo…", "Measuring…"));
+  }
 }
 
 int g_reset_target = -2;  // -2 nada, -1 todo, >= 0 una página
+bool g_quit_confirm = false;       // pregunta «¿Salir del juego?» abierta
+float g_footer_buttons_x = 1e9f;   // dónde empiezan los botones del pie (para no tapar los atajos)
 
 void ResetPage(int page) {
   for (const Item& it : Items())
@@ -1160,8 +1440,13 @@ void ResetPage(int page) {
 void DrawSystem() {
   const float avail = ImGui::GetContentRegionAvail().x;
   SectionTitle(L("JUEGO", "GAME"));
-  if (ImGui::Button(L("Reiniciar el juego", "Restart the game"), ImVec2(avail * 0.5f, 0)))
+  const float third = (avail - 20 * g_s) / 3.0f;
+  if (ImGui::Button(L("Volver al juego", "Back to the game"), ImVec2(third, 0))) g_visible.store(false);
+  ImGui::SameLine(0, 10 * g_s);
+  if (ImGui::Button(L("Reiniciar el juego", "Restart the game"), ImVec2(third, 0)))
     Restart();
+  ImGui::SameLine(0, 10 * g_s);
+  if (ImGui::Button(L("Salir del juego", "Quit game"), ImVec2(third, 0))) g_quit_confirm = true;
   ImGui::TextColored(kTextDim, "%s",
                      L("Aplica los ajustes marcados «reinicio». Guarda antes la partida.",
                        "Applies settings marked \"restart\". Save your game first."));
@@ -1208,7 +1493,10 @@ void DrawPresets() {
     if (p) ImGui::SameLine(0, sp);
     ImGui::PushID(p);
     const bool active = PresetActive(kPresets[p]);
-    const std::string label = std::string(L(kPresets[p].name)) + "\n" + L(kPresets[p].desc);
+    static const char* const kIds[] = {"consola", "rendimiento", "equilibrado", "calidad", "ultra"};
+    const bool measured = REXCVAR_GET(ac6_pc_profile) == kIds[p];
+    const std::string label = std::string(L(kPresets[p].name)) + (measured ? L(" · tu PC", " · your PC") : "") +
+                              "\n" + L(kPresets[p].desc);
     if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.38f));
     {
       FontScope f(16.5f * g_s);
@@ -1223,6 +1511,9 @@ void DrawPresets() {
              "Custom. Pick a preset to set resolution, upscaling and detail at once.");
   FontScope f(16.5f * g_s);
   ImGui::TextColored(kTextDim, "%s", help);
+  if (!REXCVAR_GET(ac6_pc_profile).empty() && !REXCVAR_GET(ac6_pc_profile_note).empty())
+    ImGui::TextColored(kTextDim, "%s %s", L("«Tu PC»: medido al compilar.", "\"Your PC\": measured when building."),
+                       REXCVAR_GET(ac6_pc_profile_note).c_str());
 }
 
 void FeedGamepad(ImGuiIO& io) {
@@ -1343,9 +1634,13 @@ void OnPadPoll(uint8_t* s) {
 
 bool MenuInEnglish() { return ReadMenuInEnglish(); }
 
+void SaveSettings() { Save(); }
+
 SettingsMenu::SettingsMenu(rex::ui::ImGuiDrawer* drawer, std::filesystem::path config_path)
     : ImGuiDialog(drawer) {
   g_config_path = std::move(config_path);
+  StampConfig(g_config_time, g_config_size);
+  WatchConfig();
   for (const Item& it : Items())
     for (const char* c : CvarsOf(it)) g_initial[c] = Get(c);
   // La lista técnica del SDK deja F4 al menú.
@@ -1420,8 +1715,12 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
   if (REXCVAR_GET(ac6_menu_test_open) != test_open) {
     test_open = REXCVAR_GET(ac6_menu_test_open);
     g_visible.store(test_open);
+    if (test_open && REXCVAR_GET(ac6_menu_test_page) >= 0 && REXCVAR_GET(ac6_menu_test_page) < kPageCount)
+      g_page = REXCVAR_GET(ac6_menu_test_page);
   }
+  ac6::sysmon::SetActive(g_visible.load() && g_page == kRendimiento);
   if (!g_visible.load()) {
+    g_quit_confirm = false;
     io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
     g_ms_count = 0;
     g_page_shown = -1;
@@ -1489,8 +1788,8 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
   style.C(ImGuiCol_ModalWindowDimBg, ImVec4(0, 0, 0, 0.5f));
 
   // Compacto: deja ver el juego alrededor y cabe a 1280x720 sin desplazar la barra lateral.
-  const ImVec2 size(std::min(io.DisplaySize.x * 0.92f, 1240.0f * g_s),
-                    std::min(io.DisplaySize.y * 0.88f, 800.0f * g_s));
+  const ImVec2 size(std::min(io.DisplaySize.x * 0.94f, 1420.0f * g_s),
+                    std::min(io.DisplaySize.y * 0.92f, 900.0f * g_s));
   ImGui::SetNextWindowSize(size, ImGuiCond_Always);
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                           ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -1503,9 +1802,9 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
     const ImVec2 ws = ImGui::GetWindowSize();
-    const float header_h = 56 * g_s;
-    const float footer_h = 44 * g_s;
-    const float sidebar_w = 210 * g_s;
+    const float header_h = 64 * g_s;
+    const float footer_h = 64 * g_s;
+    const float sidebar_w = 232 * g_s;
 
     // ---- cabecera
     dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + header_h), Col(kSidebarBg), 12 * g_s,
@@ -1545,16 +1844,16 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
                             ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding)) {
         ImDrawList* sdl = ImGui::GetWindowDrawList();
         for (int p = 0; p < kPageCount; ++p) {
-          FontScope f(19.0f * g_s);
+          FontScope f(20.5f * g_s);
           const bool sel = p == g_page;
           const ImVec2 ip = ImGui::GetCursorScreenPos();
           ImGui::PushID(p);
           char label[64];
           std::snprintf(label, sizeof(label), "   %s", L(kPages[p].name));
-          if (ImGui::Selectable(label, sel, 0, ImVec2(0, 38 * g_s))) g_page = p;
+          if (ImGui::Selectable(label, sel, 0, ImVec2(0, 44 * g_s))) g_page = p;
           ImGui::PopID();
           if (sel)
-            sdl->AddRectFilled(ImVec2(ip.x, ip.y + 8 * g_s), ImVec2(ip.x + 4 * g_s, ip.y + 30 * g_s),
+            sdl->AddRectFilled(ImVec2(ip.x, ip.y + 9 * g_s), ImVec2(ip.x + 4 * g_s, ip.y + 35 * g_s),
                                Col(kAccent), 2 * g_s);
         }
       }
@@ -1574,12 +1873,13 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
         }
         // Título y descripción en una sola línea.
         {
-          FontScope f(26.0f * g_s);
+          FontScope f(30.0f * g_s);
           ImGui::TextUnformatted(L(kPages[g_page].name));
         }
-        ImGui::SameLine(0, 14 * g_s);
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6 * g_s);
-        ImGui::TextColored(kTextDim, "%s", L(kPages[g_page].desc));
+        {
+          FontScope f(18.0f * g_s);
+          ImGui::TextColored(kTextDim, "%s", L(kPages[g_page].desc));
+        }
 
         if (g_page == kGraficos) DrawPresets();
         if (g_page == kRendimiento) {
@@ -1635,6 +1935,27 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
     dl->AddLine(ImVec2(wp.x, fy), ImVec2(wp.x + ws.x, fy), Col(kAccent, 0.25f));
     bool pending = false;
     for (const Item& it : Items()) pending |= PendingRestart(it);
+    {
+      // Botones a la derecha: cerrar el menú y salir del juego (con confirmación).
+      StyleScope fb;
+      fb.V(ImGuiStyleVar_FramePadding, ImVec2(16 * g_s, 9 * g_s));
+      fb.V(ImGuiStyleVar_FrameRounding, 8 * g_s);
+      FontScope f(18.0f * g_s);
+      const char* close_label = L("Cerrar menú", "Close menu");
+      const char* quit_label = L("Salir del juego", "Quit game");
+      const float bw_close = ImGui::CalcTextSize(close_label).x + 32 * g_s;
+      const float bw_quit = ImGui::CalcTextSize(quit_label).x + 32 * g_s;
+      const float by = ws.y - footer_h + (footer_h - ImGui::GetFrameHeight()) * 0.5f;
+      const float right = ws.x - 22 * g_s;
+      ImGui::SetCursorPos(ImVec2(right - bw_quit - bw_close - 10 * g_s, by));
+      if (ImGui::Button(close_label, ImVec2(bw_close, 0))) g_visible.store(false);
+      ImGui::SameLine(0, 10 * g_s);
+      fb.C(ImGuiCol_Button, ImVec4(0.55f, 0.16f, 0.16f, 0.85f));
+      fb.C(ImGuiCol_ButtonHovered, ImVec4(0.75f, 0.22f, 0.22f, 1.0f));
+      fb.C(ImGuiCol_ButtonActive, ImVec4(0.85f, 0.28f, 0.28f, 1.0f));
+      if (ImGui::Button(quit_label, ImVec2(bw_quit, 0))) g_quit_confirm = true;
+      g_footer_buttons_x = right - bw_quit - bw_close - 10 * g_s;
+    }
     ImGui::SetCursorPos(ImVec2(26 * g_s, ws.y - footer_h + (footer_h - ImGui::GetFrameHeight()) * 0.5f));
     if (pending) {
       ImGui::AlignTextToFramePadding();
@@ -1643,14 +1964,59 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
                            "Some changes apply after a restart."));
       ImGui::SameLine();
       if (ImGui::Button(L("Reiniciar ahora", "Restart now"))) Restart();
-      ImGui::SameLine(0, 30 * g_s);
+    } else {
+      FontScope f(17.0f * g_s);
+      const char* hints = L("LB/RB  sección    A  elegir    Y/Supr  por defecto    B/Esc  cerrar",
+                            "LB/RB  section    A  select    Y/Del  default    B/Esc  close");
+      // Solo si cabe a la izquierda de los botones (pantallas pequeñas: los atajos están en Sistema).
+      if (26 * g_s + ImGui::CalcTextSize(hints).x + 20 * g_s < g_footer_buttons_x) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(kTextDim, "%s", hints);
+      }
     }
+
+    // ---- confirmación de salir del juego
+    if (g_quit_confirm && !ImGui::IsPopupOpen("##quit")) ImGui::OpenPopup("##quit");
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
+                            ImVec2(0.5f, 0.5f));
     {
-      FontScope f(16.0f * g_s);
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextColored(kTextDim, "%s",
-                         L("LB/RB  sección     A  elegir     Y/Supr  por defecto     B/Esc  cerrar",
-                           "LB/RB  section     A  select     Y/Del  default     B/Esc  close"));
+      StyleScope qm;
+      qm.V(ImGuiStyleVar_WindowPadding, ImVec2(28 * g_s, 24 * g_s));
+      if (ImGui::BeginPopupModal("##quit", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        {
+          FontScope f(26.0f * g_s);
+          ImGui::TextUnformatted(L("¿Salir del juego?", "Quit the game?"));
+        }
+        {
+          FontScope f(18.0f * g_s);
+          ImGui::TextColored(kTextDim, "%s",
+                             L("Lo que no hayas guardado en la partida se perderá. Los ajustes ya están guardados.",
+                               "Anything not saved in your game will be lost. Settings are already saved."));
+        }
+        ImGui::Dummy(ImVec2(0, 10 * g_s));
+        StyleScope qp;
+        qp.V(ImGuiStyleVar_FramePadding, ImVec2(16 * g_s, 10 * g_s));
+        {
+          StyleScope qb;
+          qb.C(ImGuiCol_Button, ImVec4(0.55f, 0.16f, 0.16f, 0.9f));
+          qb.C(ImGuiCol_ButtonHovered, ImVec4(0.75f, 0.22f, 0.22f, 1.0f));
+          if (ImGui::Button(L("Salir del juego", "Quit game"), ImVec2(220 * g_s, 0))) {
+            g_quit_confirm = false;
+            ImGui::CloseCurrentPopup();
+            QuitGame("menú F4");
+          }
+        }
+        ImGui::SameLine(0, 12 * g_s);
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        if (ImGui::Button(L("Seguir jugando", "Keep playing"), ImVec2(220 * g_s, 0)) ||
+            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+          g_quit_confirm = false;
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+      } else if (g_quit_confirm && !ImGui::IsPopupOpen("##quit")) {
+        g_quit_confirm = false;
+      }
     }
 
     // ---- confirmación de restablecer

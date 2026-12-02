@@ -28,6 +28,8 @@
 #include "ac6_ammo.h"
 #include "render_hooks.h"
 #include "ac6_issue_log.h"
+#include "ac6_menu.h"
+#include "vk/ac6_vk.h"
 
 #include <rex/cvar.h>
 #include <sstream>
@@ -46,6 +48,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <thread>
 #include <string>
@@ -55,13 +58,15 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <dbghelp.h>
+#include <tlhelp32.h>
 #endif
 
 REXCVAR_DEFINE_STRING(ac6_pad_script, "", "AC6/Testing",
                       "Scripted pad input for automated tests (see ac6_autotest.cpp)");
 REXCVAR_DEFINE_STRING(ac6_cvar_script, "", "AC6/Testing",
                       "Cambios de cvars por tiempo para las pruebas: \"108s:nombre=valor; 116s:nombre=valor\" "
-                      "(segundos desde el primer cuadro presentado)");
+                      "(segundos desde el primer cuadro presentado). \"50s:@guardar=1\" guarda los ajustes como el menú F4");
 REXCVAR_DEFINE_BOOL(ac6_perf_log, false, "AC6/Testing",
                     "Log fps / worst frame time periodically ('AC6 perf:' lines)");
 REXCVAR_DEFINE_BOOL(hidden, false, "AC6/Testing",
@@ -81,6 +86,16 @@ REXCVAR_DEFINE_DOUBLE(ac6_screenshot_seconds, 10.0, "AC6/Testing",
                       "Interval between ac6_screenshot_dir captures, in seconds (0 = off)");
 REXCVAR_DEFINE_INT32(ac6_perf_log_seconds, 5, "AC6/Testing",
                      "Interval of the ac6_perf_log lines, in seconds");
+REXCVAR_DEFINE_INT32(ac6_hang_dump_seconds, 20, "AC6/Testing",
+                     "Solo con ac6_pad_script: si el juego pasa estos segundos sin presentar un cuadro, escribe en el "
+                     "registro la pila de cada hilo ('AC6 cuelgue:'). 0 = desactivado");
+
+REXCVAR_DEFINE_STRING(ac6_benchmark_out, "", "AC6/Testing",
+                      "Medición del compilador: tras 3 s seguidos de vuelo y 4 s de calentamiento, mide FPS, tirones y "
+                      "GPU durante ac6_benchmark_seconds de vuelo, los escribe en este archivo y cierra el juego");
+REXCVAR_DEFINE_DOUBLE(ac6_benchmark_seconds, 20.0, "AC6/Testing", "Segundos de vuelo que mide ac6_benchmark_out");
+REXCVAR_DEFINE_DOUBLE(ac6_benchmark_timeout, 420.0, "AC6/Testing",
+                      "ac6_benchmark_out: segundos sin llegar al vuelo antes de rendirse (escribe vuelo=0 y cierra)");
 
 namespace ac6::autotest {
 namespace {
@@ -274,10 +289,96 @@ bool StepHeld(const Step& st, double frames, double secs) {
 
 }  // namespace
 
+namespace {
+void StartHangWatchdog();
+
+// Medición del compilador (ac6_benchmark_out): el launcher arranca el juego oculto con una partida temporal y
+// un guion de mando hasta la misión 1; aquí se mide el vuelo y se escribe el resultado (clave=valor por línea).
+void Benchmark(int64_t now, bool flying) {
+  static const std::string out = REXCVAR_GET(ac6_benchmark_out);
+  static bool s_done = false;
+  if (out.empty() || s_done) return;
+#if defined(_WIN32)
+  static const bool s_eco_off = [] {
+    // Ventana oculta: Windows 11 aplicaría EcoQoS y la medición saldría más lenta que jugando.
+    struct { ULONG version, control, state; } st{1, 1, 0};  // PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+    return SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &st, sizeof(st)) != 0;
+  }();
+  (void)s_eco_off;
+#endif
+  const double since_start = (now - g_first_frame_us.load(std::memory_order_relaxed)) / 1e6;
+  const double want = std::max(5.0, REXCVAR_GET(ac6_benchmark_seconds));
+  static int64_t s_flown_at = 0, s_start = 0, s_last = 0, s_flight_us = 0;
+  static uint64_t s_last_frame = 0, s_frames = 0, s_gpu0 = 0, s_samples0 = 0, s_busy0 = 0;
+  static std::vector<double> s_times;
+  static double s_target = 60;
+
+  auto finish = [&](bool ok) {
+    s_done = true;
+    uint64_t gpu = 0, samples = 0, busy = 0;
+    ac6::vk::SessionCounters(gpu, samples, busy);
+    const uint64_t n = samples - s_samples0;
+    const double secs = s_flight_us / 1e6;
+    std::vector<double> t = s_times;
+    std::sort(t.begin(), t.end());
+    const double p99 = t.empty() ? 0 : t[std::min(t.size() - 1, size_t(t.size() * 0.99))];
+    const double worst = t.empty() ? 0 : t.back();
+    const double budget = 1000.0 / std::max(1.0, s_target);
+    const size_t hitches = std::count_if(t.begin(), t.end(), [&](double v) { return v > budget * 2.0; });
+    const std::string text = fmt::format(
+        "vuelo={}\nsegundos={:.1f}\nllegada_s={:.1f}\nobjetivo={:.0f}\nfps={:.2f}\np99_ms={:.2f}\npeor_ms={:.1f}\n"
+        "tirones={}\ngpu_ms={:.3f}\ncpu_ms={:.3f}\n",
+        ok && secs >= 5 ? 1 : 0, secs, s_flown_at ? (s_flown_at - g_first_frame_us.load()) / 1e6 : since_start, s_target,
+        secs > 0 ? s_frames / secs : 0.0, p99, worst, hitches, n ? (gpu - s_gpu0) / 1000.0 / double(n) : 0.0,
+        n ? (busy - s_busy0) / 1000.0 / double(n) : 0.0);
+    REXLOG_ERROR("AC6 medición: {}", text);
+#if defined(_WIN32)
+    std::wstring w(out.size() + 1, L'\0');
+    w.resize(MultiByteToWideChar(CP_UTF8, 0, out.c_str(), -1, w.data(), int(w.size())));
+    if (!w.empty() && w.back() == L'\0') w.pop_back();
+    if (FILE* f = _wfopen(w.c_str(), L"wb")) {
+      std::fwrite(text.data(), 1, text.size(), f);
+      std::fclose(f);
+    }
+    ac6::vk::SavePipelineCacheNow();  // lo compilado en la medición sirve para la primera partida
+    rex::ShutdownLogging();
+    TerminateProcess(GetCurrentProcess(), ok ? 0 : 2);
+#endif
+  };
+
+  if (!g_has_flown.load(std::memory_order_relaxed)) {
+    if (since_start > REXCVAR_GET(ac6_benchmark_timeout)) finish(false);
+    return;
+  }
+  if (s_flown_at == 0) s_flown_at = now;
+  if (now - s_flown_at < 4000000) return;  // calentamiento: shaders y pipelines del primer vistazo
+  const ::ac6::FrameStats fs = ::ac6::GetFrameStats();
+  if (s_start == 0) {
+    s_start = s_last = now;
+    s_last_frame = fs.frame_count;
+    s_target = ::ac6::ResolvePacingTargetFps();
+    ac6::vk::SessionCounters(s_gpu0, s_samples0, s_busy0);
+    return;
+  }
+  const int64_t dt = now - s_last;
+  s_last = now;
+  if (flying) {
+    s_flight_us += dt;
+    if (fs.frame_count != s_last_frame) {
+      s_frames += fs.frame_count - s_last_frame;
+      s_times.push_back(fs.frame_time_ms);
+    }
+  }
+  s_last_frame = fs.frame_count;
+  if (s_flight_us >= int64_t(want * 1e6)) finish(true);
+  else if (now - s_start > int64_t((want + 40) * 1e6)) finish(s_flight_us >= 5000000);  // la misión cortó el vuelo
+}
+}  // namespace
+
 void OnFrameBoundary() {
   const int64_t now = NowUs();
   int64_t expected = 0;
-  g_first_frame_us.compare_exchange_strong(expected, now, std::memory_order_relaxed);
+  if (g_first_frame_us.compare_exchange_strong(expected, now, std::memory_order_relaxed)) StartHangWatchdog();
 
   // Guion de cvars (ac6_cvar_script).
   {
@@ -306,6 +407,11 @@ void OnFrameBoundary() {
     for (auto& st : steps) {
       if (st.done || t < st.t) continue;
       st.done = true;
+      if (st.name == "@guardar") {  // guarda como el menú F4 (prueba del guardado combinado)
+        ac6::menu::SaveSettings();
+        REXLOG_ERROR("AC6 autotest: {:.1f} s ajustes guardados como desde el menú F4", t);
+        continue;
+      }
       const bool ok = rex::cvar::SetFlagByName(st.name, st.value);
       REXLOG_ERROR("AC6 autotest: {:.1f} s cvar {} = {}{}", t, st.name, st.value,
                    ok ? "" : " (rechazado)");
@@ -335,6 +441,8 @@ void OnFrameBoundary() {
 
   ac6::issues::OnFrameBoundary(
       (now - g_first_frame_us.load(std::memory_order_relaxed)) / 1e6, flying);
+
+  Benchmark(now, flying);
 
   if (!REXCVAR_GET(ac6_perf_log)) return;
   // Imágenes del juego (el contador del overlay F3), no fronteras de cuadro:
@@ -387,13 +495,10 @@ bool PadScriptActive() {
 
 void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
   if (!PadScriptActive() || state_ptr == 0) return;
-  if (ret == 0x48F) {  // ERROR_DEVICE_NOT_CONNECTED: mando sintético neutro
-    static uint32_t s_packet = 0;
-    for (uint32_t i = 0; i < 16; ++i) *(base + state_ptr + i) = 0;
-    rex::memory::store_and_swap<uint32_t>(base + state_ptr, ++s_packet);
-    ret = 0;
-  }
-  if (ret != 0) return;
+  // Con guion, el juego solo ve el mando propio de la prueba: el estado del mando físico (si hay uno conectado)
+  // se descarta y se parte de un mando neutro; el número de paquete solo cambia cuando cambia el guion.
+  for (uint32_t i = 0; i < 16; ++i) *(base + state_ptr + i) = 0;
+  ret = 0;
 
   // El reloj del guion empieza cuando el juego ya entrega cuadros seguidos (un arranque lento por disco
   // o CPU ocupados no lo desfasa) y se para durante los parones de más de 0,25 s.
@@ -707,5 +812,158 @@ void StartHiddenWindowWatcher() {
   }).detach();
 #endif
 }
+
+namespace {
+
+#if defined(_WIN32)
+// Pila de cada hilo del proceso, para los cuelgues de las pruebas (no hay depurador en esta PC). Cada hilo se
+// suspende solo mientras se recorre su pila (direcciones en un arreglo fijo, sin reservar memoria); los nombres
+// se buscan después con dbghelp, cargado en tiempo de ejecución (usa el pdb de la compilación).
+void DumpAllThreadStacks(double stalled_seconds) {
+  struct Stack {
+    DWORD tid = 0;
+    int n = 0;
+    DWORD64 pc[40] = {};
+    std::string name;
+  };
+  std::vector<Stack> stacks;
+  stacks.reserve(512);
+  const DWORD self = GetCurrentThreadId(), pid = GetCurrentProcessId();
+  using GetDescFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
+  const auto get_desc = reinterpret_cast<GetDescFn>(
+      reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription")));
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+  if (snap == INVALID_HANDLE_VALUE) return;
+  THREADENTRY32 te{};
+  te.dwSize = sizeof(te);
+  for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
+    if (te.th32OwnerProcessID != pid || te.th32ThreadID == self) continue;
+    if (stacks.size() == stacks.capacity()) break;
+    HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION, FALSE,
+                          te.th32ThreadID);
+    if (!h) continue;
+    stacks.emplace_back();
+    Stack& st = stacks.back();
+    st.tid = te.th32ThreadID;
+    if (SuspendThread(h) != DWORD(-1)) {
+      CONTEXT ctx{};
+      ctx.ContextFlags = CONTEXT_FULL;
+      if (GetThreadContext(h, &ctx)) {
+        while (st.n < 40 && ctx.Rip && ctx.Rsp) {
+          st.pc[st.n++] = ctx.Rip;
+          DWORD64 image = 0;
+          PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &image, nullptr);
+          if (!fn) {  // función hoja: la dirección de vuelta está en la cima de la pila
+            ctx.Rip = *reinterpret_cast<DWORD64*>(ctx.Rsp);
+            ctx.Rsp += 8;
+            continue;
+          }
+          void* handler_data = nullptr;
+          DWORD64 frame = 0;
+          RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, fn, &ctx, &handler_data, &frame, nullptr);
+        }
+      }
+      ResumeThread(h);
+    }
+    if (get_desc) {
+      PWSTR desc = nullptr;
+      if (SUCCEEDED(get_desc(h, &desc)) && desc) {
+        for (const wchar_t* c = desc; *c; ++c) st.name += *c < 128 ? char(*c) : '?';
+        LocalFree(desc);
+      }
+    }
+    CloseHandle(h);
+  }
+  CloseHandle(snap);
+
+  using SymSetOptionsFn = DWORD(WINAPI*)(DWORD);
+  using SymInitializeFn = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
+  using SymFromAddrFn = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO);
+  using SymGetLineFn = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD, PIMAGEHLP_LINE64);
+  static HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll");
+  auto proc = [](const char* name) {
+    return dbghelp ? reinterpret_cast<void*>(GetProcAddress(dbghelp, name)) : nullptr;
+  };
+  const auto sym_options = reinterpret_cast<SymSetOptionsFn>(proc("SymSetOptions"));
+  const auto sym_init = reinterpret_cast<SymInitializeFn>(proc("SymInitialize"));
+  const auto sym_from_addr = reinterpret_cast<SymFromAddrFn>(proc("SymFromAddr"));
+  const auto sym_line = reinterpret_cast<SymGetLineFn>(proc("SymGetLineFromAddr64"));
+  const HANDLE process = GetCurrentProcess();
+  static bool s_sym_ready = false;
+  if (!s_sym_ready && sym_options && sym_init) {
+    sym_options(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+    s_sym_ready = sym_init(process, nullptr, TRUE) != FALSE;
+  }
+
+  REXLOG_ERROR("AC6 cuelgue: {:.0f} s sin presentar cuadros; pilas de {} hilos", stalled_seconds, stacks.size());
+  alignas(SYMBOL_INFO) char sym_buf[sizeof(SYMBOL_INFO) + 512];
+  for (const Stack& st : stacks) {
+    REXLOG_ERROR("AC6 cuelgue: hilo {} '{}' ({} marcos)", st.tid, st.name, st.n);
+    for (int i = 0; i < st.n; ++i) {
+      std::string where;
+      HMODULE mod = nullptr;
+      if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                             reinterpret_cast<LPCWSTR>(st.pc[i]), &mod) && mod) {
+        char path[MAX_PATH] = "";
+        GetModuleFileNameA(mod, path, MAX_PATH);
+        const char* base = std::strrchr(path, '\\');
+        char off[32];
+        std::snprintf(off, sizeof(off), "+0x%llx",
+                      static_cast<unsigned long long>(st.pc[i] - reinterpret_cast<DWORD64>(mod)));
+        where = std::string(base ? base + 1 : path) + off;
+      }
+      if (s_sym_ready && sym_from_addr) {
+        auto* sym = reinterpret_cast<PSYMBOL_INFO>(sym_buf);
+        std::memset(sym_buf, 0, sizeof(sym_buf));
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 511;
+        DWORD64 disp = 0;
+        if (sym_from_addr(process, st.pc[i], &disp, sym)) {
+          where += std::string(" ") + sym->Name;
+          IMAGEHLP_LINE64 line{};
+          line.SizeOfStruct = sizeof(line);
+          DWORD line_disp = 0;
+          if (sym_line && sym_line(process, st.pc[i], &line_disp, &line) && line.FileName) {
+            const char* file = std::strrchr(line.FileName, '\\');
+            where += std::string(" (") + (file ? file + 1 : line.FileName) + ":" + std::to_string(line.LineNumber) + ")";
+          }
+        }
+      }
+      REXLOG_ERROR("AC6 cuelgue:   #{} {:016x} {}", i, st.pc[i], where);
+    }
+  }
+  REXLOG_ERROR("AC6 cuelgue: fin de las pilas");
+}
+#endif
+
+// Vigilante de cuelgues de las pruebas (solo con guion de mando): si en ac6_hang_dump_seconds no se presenta
+// ningún cuadro, vuelca las pilas una vez; vuelve a vigilar cuando el juego presenta de nuevo.
+void StartHangWatchdog() {
+#if defined(_WIN32)
+  const int limit = REXCVAR_GET(ac6_hang_dump_seconds);
+  if (limit <= 0 || !PadScriptActive()) return;
+  std::thread([limit] {
+    uint64_t last_presents = rex::graphics::GraphicsSystem::GetGuestPresentCount();
+    int64_t last_change = NowUs();
+    bool dumped = false;
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      const uint64_t presents = rex::graphics::GraphicsSystem::GetGuestPresentCount();
+      const int64_t now = NowUs();
+      if (presents != last_presents) {
+        if (dumped) REXLOG_ERROR("AC6 cuelgue: vuelve a presentar cuadros tras {:.1f} s", (now - last_change) / 1e6);
+        last_presents = presents, last_change = now, dumped = false;
+        continue;
+      }
+      if (!dumped && now - last_change >= int64_t(limit) * 1000000) {
+        dumped = true;
+        DumpAllThreadStacks((now - last_change) / 1e6);
+      }
+    }
+  }).detach();
+#endif
+}
+
+}  // namespace
 
 }  // namespace ac6::autotest

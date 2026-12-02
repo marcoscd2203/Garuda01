@@ -35,8 +35,9 @@ std::shared_ptr<const std::unordered_set<uint64_t>> DynamicKeys();
 // Datos del cuadro del renderer propio: si hay profundidad, el jitter con el que se grabó y las matrices de sus draws
 // (todas y las de los objetos con número propio).
 using ExternalDraws = std::vector<std::pair<uint64_t, std::array<float, 16>>>;
+// cameras: vista-proyección exacta de la escena (WVP · World⁻¹) de los draws que traen las dos matrices.
 void SetExternalFrame(bool have_depth, float jitter_x, float jitter_y, const ExternalDraws& draws,
-                      const ExternalDraws& objects);
+                      const ExternalDraws& objects, const std::vector<std::array<float, 16>>& cameras);
 
 // Plan del reescalado del cuadro para la composición Vulkan; falso sin reescalador.
 bool PlanVulkan(uint32_t render_width, uint32_t render_height, uint32_t output_width, uint32_t output_height,

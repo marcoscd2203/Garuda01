@@ -713,6 +713,7 @@ bool LoadFsrVk() {
   g_fsr.query = reinterpret_cast<PfnFfxQuery>(GetProcAddress(g_fsr.dll, "ffxQuery"));
   g_fsr.dispatch = reinterpret_cast<PfnFfxDispatch>(GetProcAddress(g_fsr.dll, "ffxDispatch"));
   g_fsr.ok = g_fsr.create && g_fsr.destroy && g_fsr.configure && g_fsr.query && g_fsr.dispatch;
+  REXLOG_WARN("AC6 FidelityFX: DLL cargada ({}), consultando versiones", g_fsr.ok ? "funciones completas" : "incompleta");
   if (g_fsr.ok && g_fsr.loader) {
     // La 3.1.x más reciente (FSR 4 exige otra tarjeta y otros datos).
     VkDeviceContext device = FfxDeviceContext();
@@ -826,8 +827,11 @@ Ctx EnsureAsync(ffxContext& context, uint32_t (&size)[4], std::future<ffxContext
   }
   std::copy(want, want + 4, pending_size);
   // Cargar la DLL (y consultar sus versiones) también tarda: todo en segundo plano.
+  REXLOG_WARN("AC6 FidelityFX: contexto {}x{} -> {}x{} pedido en segundo plano", p.rw, p.rh, p.ow, p.oh);
   pending = std::async(std::launch::async, [make](uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) -> ffxContext {
-    return LoadFsrVk() ? make(rw, rh, ow, oh) : nullptr;
+    const bool loaded = LoadFsrVk();
+    REXLOG_WARN("AC6 FidelityFX: biblioteca {}", loaded ? "cargada" : "no disponible");
+    return loaded ? make(rw, rh, ow, oh) : nullptr;
   }, p.rw, p.rh, p.ow, p.oh);
   return Ctx::kPending;
 }
@@ -1374,6 +1378,15 @@ UpResult RunUpscale(plume::RenderCommandList& list, Slot& s, const present::Sour
   result.real = composed;
 
   // E3: cuadro intermedio (entre el anterior y este), con la interfaz de este cuadro.
+  {
+    static int last = -1;
+    const int now = int(p.mode) * 4 + (p.generate ? 2 : 0) + (have_depth ? 1 : 0);
+    if (now != last && (p.generate || last >= 0)) {
+      last = now;
+      REXLOG_WARN("AC6 generación de cuadros (composición): modo {}, pedida {}, profundidad {}", p.mode, p.generate,
+                  have_depth);
+    }
+  }
   if (p.generate && have_depth && EnsureFrameGeneration(p)) {
     Intermediate* generated = EnsureTarget(g_up.generated, p.ow, p.oh, kUpscaledFormat, true);
     Intermediate* presented = EnsureTarget(g_up.presented, p.ow, p.oh, kIntermediateFormat);

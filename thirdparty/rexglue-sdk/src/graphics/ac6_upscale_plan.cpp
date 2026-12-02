@@ -45,8 +45,18 @@ REXCVAR_DEFINE_BOOL(ac6_frame_generation, false, "GPU",
                     "con FSR 3.1.6, DLSS o XeSS");
 REXCVAR_DEFINE_BOOL(ac6_frame_generation_only, false, "GPU",
                     "AC6Recomp (pruebas): presenta solo los cuadros generados");
+REXCVAR_DEFINE_BOOL(ac6_fsr_reset_without_camera, true, "GPU",
+                    "Reescalado temporal: sin cámara reconocida en un cuadro con escena, sin historial (evita "
+                    "los fantasmas de las cinemáticas)");
 REXCVAR_DEFINE_BOOL(ac6_fsr3_log, false, "GPU",
                     "AC6Recomp: registra el estado de FSR 3.1 cada 5 s");
+REXCVAR_DEFINE_BOOL(ac6_fsr_exact_camera, true, "GPU",
+                    "Reescalado temporal con la cámara real de la escena (ACE_mWorldViewProj · ACE_mWorld⁻¹) en vez de "
+                    "estimarla con los draws lejanos");
+REXCVAR_DEFINE_DOUBLE(ac6_fsr_cut_distance, 400.0, "GPU",
+                      "Corte de plano: la cámara salta más de esta distancia entre dos cuadros (reinicia el historial)");
+REXCVAR_DEFINE_DOUBLE(ac6_fsr_cut_angle, 40.0, "GPU",
+                      "Corte de plano: la cámara gira más de estos grados entre dos cuadros (reinicia el historial)");
 REXCVAR_DEFINE_BOOL(ac6_fsr_cinematics, true, "GPU",
                     "AC6Recomp: en las cinemáticas del motor, movimiento por objeto aunque no haya "
                     "referencia lejana de cámara, sin la zona quieta del avión propio y reinicio en "
@@ -148,6 +158,7 @@ struct State {
   float jitter_x = 0.0f, jitter_y = 0.0f;  // píxeles host
   bool jitter_on = false;
   // Estadística para el registro.
+  uint32_t log_cuts = 0, log_exact = 0;
   uint32_t log_candidates = 0, log_inliers = 0, log_frames = 0, log_resets = 0,
            log_depth = 0, log_prehud = 0;
   std::chrono::steady_clock::time_point last_frame{}, last_log{};
@@ -162,6 +173,14 @@ std::mutex g_dynamic_mutex;
 std::shared_ptr<const std::unordered_set<uint64_t>> g_dynamic;
 std::vector<std::pair<uint64_t, std::array<float, 16>>> g_all_cur, g_all_prev, g_objects;
 std::unordered_map<uint64_t, uint32_t> g_dynamic_age;  // clave -> cuadros que le quedan
+// Cámara exacta del cuadro actual y del anterior (vista-proyección, vector fila).
+struct ExactCamera {
+  bool valid = false;
+  Mat4 vp{};
+  double pos[3] = {}, fwd[3] = {};
+  uint32_t votes = 0, seen = 0;
+};
+ExactCamera g_cam_cur, g_cam_prev;
 
 }  // namespace
 
@@ -482,8 +501,8 @@ uint32_t UpdateObjects(const Mat4& r, bool have_r, double max_disp, float* out) 
 // Cámara y reinicio del cuadro.
 struct CameraPlan {
   Mat4 r;
-  bool have_r = false, cinematic = false, reset = false;
-  double fov = 0.0;
+  bool have_r = false, cinematic = false, reset = false, exact = false;
+  double fov = 0.0, move = 0.0, turn = 0.0;
   uint32_t candidates = 0, inliers = 0;
 };
 
@@ -495,8 +514,35 @@ CameraPlan PlanCamera(int path) {
   const bool switched = g_last_path != path;
   g_last_path = path;
   p.r = Identity();
-  p.have_r = ComputeReprojection(p.r, p.candidates, p.inliers, p.fov);
-  p.reset = g.reset_next || switched;
+  bool cut = false;
+  // La cámara real (validada con todos los draws del cuadro, ver PickCamera) va primero; si falta en este cuadro o
+  // en el anterior, se estima con los draws lejanos que se repiten.
+  if (REXCVAR_GET(ac6_fsr_exact_camera) && g_cam_cur.valid && g_cam_prev.valid) {
+    // Cámara real: R = VP_actual⁻¹ · VP_anterior, sin estimar nada.
+    Mat4 inv;
+    if (Invert(g_cam_cur.vp, inv)) {
+      p.r = Mul(inv, g_cam_prev.vp);
+      p.have_r = p.exact = true;
+      p.candidates = p.inliers = g_cam_cur.votes;
+      const auto& m = g_cam_cur.vp.m;
+      const double sy = std::sqrt(m[0][1] * m[0][1] + m[1][1] * m[1][1] + m[2][1] * m[2][1]);
+      if (sy > 1e-6) p.fov = 2.0 * std::atan(1.0 / sy);
+    }
+    {
+      double d2 = 0.0, dot = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        d2 += (g_cam_cur.pos[i] - g_cam_prev.pos[i]) * (g_cam_cur.pos[i] - g_cam_prev.pos[i]);
+        dot += g_cam_cur.fwd[i] * g_cam_prev.fwd[i];
+      }
+      const double angle = std::acos(std::clamp(dot, -1.0, 1.0)) * 57.29577951308232;
+      cut = std::sqrt(d2) > REXCVAR_GET(ac6_fsr_cut_distance) || angle > REXCVAR_GET(ac6_fsr_cut_angle);
+      p.move = std::sqrt(d2);
+      p.turn = angle;
+    }
+  }
+  if (!p.exact) p.have_r = ComputeReprojection(p.r, p.candidates, p.inliers, p.fov);
+  p.reset = g.reset_next || switched || cut;
+  if (cut) ++g_state.log_cuts;
   // Cinemáticas: la cámara suele ir cerca de los aviones, sin draws lejanos que sirvan de referencia.
   p.cinematic = REXCVAR_GET(ac6_fsr_cinematics) && ::ac6::CinematicPlaying();
   static bool prev_cinematic = false;
@@ -504,13 +550,18 @@ CameraPlan PlanCamera(int path) {
   prev_cinematic = p.cinematic;
   // Corte de escena: había referencias de cámara y ya no se repite ninguna.
   static uint32_t prev_candidates = 0;
-  if (!p.candidates && prev_candidates >= 4) p.reset = true;
+  if (!p.exact && !p.candidates && prev_candidates >= 4) p.reset = true;
   // En cinemática, referencias que no se ponen de acuerdo = cambio de plano.
-  if (p.cinematic && !p.have_r && p.candidates > 2) p.reset = true;
+  if (!p.exact && p.cinematic && !p.have_r && p.candidates > 2) p.reset = true;
   prev_candidates = p.candidates;
+  // Draws de escena sin cámara que los explique (cinemáticas: la cámara va pegada a los aviones y todos los draws
+  // quedan cerca, por debajo de ac6_fsr3_static_distance): acumular con movimiento nulo deja estelas de todo lo que
+  // se mueve (fantasmas). Sin cámara, el cuadro se reescala sin historial (y sin jitter, que solo sigue si se acumula).
+  if (!p.have_r && !g_state.draws_cur.empty() && REXCVAR_GET(ac6_fsr_reset_without_camera)) p.reset = true;
   if (p.have_r) {
     double x, y;
-    if (!Reproject(p.r, 0.0, 0.0, 0.002, x, y) || std::abs(x) > 0.75 || std::abs(y) > 0.75) {
+    if (!Reproject(p.r, 0.0, 0.0, 0.002, x, y) || std::abs(x) > (p.exact ? 1.5 : 0.75) ||
+        std::abs(y) > (p.exact ? 1.5 : 0.75)) {
       p.reset = true;  // corte de cámara
     }
   } else {
@@ -553,9 +604,15 @@ float FrameDeltaMs() {
 
 }  // namespace
 
+namespace {
+void PickCamera(const std::vector<std::array<float, 16>>& cams, const ExternalDraws& draws);
+}  // namespace
+
 void SetExternalFrame(bool depth,
-                      float jitter_x, float jitter_y, const ExternalDraws& draws, const ExternalDraws& objects) {
+                      float jitter_x, float jitter_y, const ExternalDraws& draws, const ExternalDraws& objects,
+                      const std::vector<std::array<float, 16>>& cameras) {
   g_ext = {true, depth, jitter_x, jitter_y};
+  PickCamera(cameras, draws);
   g_all_cur.clear();
   for (const auto& d : draws)
     if (Finite(d.second)) g_all_cur.push_back(d);
@@ -564,6 +621,105 @@ void SetExternalFrame(bool depth,
   for (const auto& [key, m] : draws) rex::graphics::ac6fsr::RecordDraw(key, m.data());
   if (depth) ++g_state.log_depth;
 }
+
+namespace {
+// Centro de la cámara (x = y = w = 0 en clip) y dirección de la vista (columna w).
+bool CameraPose(const Mat4& vp, double (&pos)[3], double (&fwd)[3]) {
+  const int cols[3] = {0, 1, 3};
+  double a[3][4];
+  for (int r = 0; r < 3; ++r) {
+    for (int k = 0; k < 3; ++k) a[r][k] = vp.m[k][cols[r]];
+    a[r][3] = -vp.m[3][cols[r]];
+  }
+  for (int c = 0; c < 3; ++c) {
+    int p = c;
+    for (int r = c + 1; r < 3; ++r)
+      if (std::abs(a[r][c]) > std::abs(a[p][c])) p = r;
+    if (!(std::abs(a[p][c]) > 1e-12)) return false;
+    for (int k = 0; k < 4; ++k) std::swap(a[p][k], a[c][k]);
+    for (int r = 0; r < 3; ++r) {
+      if (r == c) continue;
+      const double f = a[r][c] / a[c][c];
+      for (int k = 0; k < 4; ++k) a[r][k] -= f * a[c][k];
+    }
+  }
+  for (int i = 0; i < 3; ++i) pos[i] = a[i][3] / a[i][i];
+  const double len = std::sqrt(vp.m[0][3] * vp.m[0][3] + vp.m[1][3] * vp.m[1][3] + vp.m[2][3] * vp.m[2][3]);
+  if (!(len > 1e-12)) return false;
+  for (int i = 0; i < 3; ++i) fwd[i] = vp.m[i][3] / len;
+  return std::isfinite(pos[0]) && std::isfinite(pos[1]) && std::isfinite(pos[2]);
+}
+
+// La vista-proyección de la escena. Candidatas: WVP · World⁻¹ de los draws que traen las dos matrices; hay pasadas con
+// matrices sueltas (24 que giran de 20 en 20° en vuelo y en el hangar) y la interfaz tiene su propia cámara. Se agrupan
+// las iguales y cada grupo se valida con todos los draws del cuadro: con la VP buena, WVP · VP⁻¹ es la matriz del mundo
+// de cada draw de la escena, afín (última columna 0, 0, 0, 1). Gana el grupo que explica más draws.
+void PickCamera(const std::vector<std::array<float, 16>>& cams, const ExternalDraws& draws) {
+  g_cam_cur = ExactCamera{};
+  g_cam_cur.seen = uint32_t(cams.size());
+  if (cams.empty()) return;
+  auto close = [](const std::array<float, 16>& a, const std::array<float, 16>& b) {
+    double scale = 0.0, diff = 0.0;
+    for (int i = 0; i < 16; ++i) {
+      scale = std::max(scale, double(std::abs(a[i])));
+      diff = std::max(diff, double(std::abs(a[i] - b[i])));
+    }
+    return diff <= 1e-3 * std::max(scale, 1e-6);
+  };
+  // Grupos de candidatas iguales (representante y votos).
+  std::vector<std::pair<size_t, uint32_t>> groups;
+  for (size_t i = 0; i < cams.size(); ++i) {
+    if (!Finite(cams[i])) continue;
+    bool found = false;
+    for (auto& g : groups)
+      if (close(cams[g.first], cams[i])) {
+        ++g.second;
+        found = true;
+        break;
+      }
+    if (!found && groups.size() < 32) groups.emplace_back(i, 1u);
+  }
+  // Draws de muestra (repartidos por el cuadro).
+  const size_t step = std::max<size_t>(1, draws.size() / 96);
+  uint32_t sampled = 0;
+  size_t best = 0;
+  uint32_t best_score = 0, best_votes = 0;
+  for (const auto& [index, votes] : groups) {
+    Mat4 inv;
+    if (!Invert(ToMat(cams[index]), inv)) continue;
+    uint32_t score = 0, n = 0;
+    for (size_t d = 0; d < draws.size(); d += step) {
+      if (!Finite(draws[d].second)) continue;
+      ++n;
+      const Mat4 w = Mul(ToMat(draws[d].second), inv);
+      double scale = 0.0;
+      for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 3; ++c) scale = std::max(scale, std::abs(w.m[r][c]));
+      const double tol = 2e-3 * std::max(scale, 1.0);
+      if (std::abs(w.m[0][3]) < tol && std::abs(w.m[1][3]) < tol && std::abs(w.m[2][3]) < tol &&
+          std::abs(w.m[3][3] - 1.0) < 2e-2)
+        ++score;
+    }
+    sampled = n;
+    if (score > best_score || (score == best_score && votes > best_votes)) {
+      best_score = score;
+      best_votes = votes;
+      best = index;
+    }
+  }
+  static auto last_dump = std::chrono::steady_clock::time_point();
+  if (REXCVAR_GET(ac6_fsr3_log) && std::chrono::steady_clock::now() - last_dump >= std::chrono::seconds(10)) {
+    last_dump = std::chrono::steady_clock::now();
+    REXLOG_WARN("AC6 cámara exacta: {} candidatas en {} grupos; la mejor explica {} de {} draws (la eligen {})",
+                cams.size(), groups.size(), best_score, sampled, best_votes);
+  }
+  // Que explique al menos 4 draws y la cuarta parte de los de muestra.
+  if (best_score < 4 || best_score * 4 < sampled) return;
+  g_cam_cur.vp = ToMat(cams[best]);
+  g_cam_cur.votes = best_score;
+  g_cam_cur.valid = CameraPose(g_cam_cur.vp, g_cam_cur.pos, g_cam_cur.fwd);
+}
+}  // namespace
 
 uint32_t VulkanMode() {
   using M = rex::graphics::ac6fsr::Mode;
@@ -617,6 +773,17 @@ bool PlanVulkan(uint32_t render_width, uint32_t render_height, uint32_t output_w
   // E3: generación de cuadros, con profundidad y si el monitor muestra el doble de cuadros.
   out.generate = REXCVAR_GET(ac6_frame_generation) && have_depth && ::ac6::vk::compose::FrameGenerationAvailable() &&
                  DisplayFitsGeneration();
+  if (REXCVAR_GET(ac6_frame_generation)) {
+    // Por qué no se genera (una vez por cambio): sin profundidad, sin FidelityFX o el monitor no llega.
+    const int why = out.generate ? 0 : !have_depth ? 1 : !::ac6::vk::compose::FrameGenerationAvailable() ? 2 : 3;
+    static int last_why = -1;
+    if (why != last_why) {
+      last_why = why;
+      static const char* const kWhy[] = {"se genera", "sin profundidad de la escena", "FidelityFX no disponible",
+                                         "el monitor no llega al doble de FPS"};
+      REXLOG_WARN("AC6 generación de cuadros (plan): {}", kWhy[why]);
+    }
+  }
   // Estado del cuadro (lo mismo que Dispatch): fases del jitter y acumulación.
   g.ctx_rw = render_width;
   g.ctx_rh = render_height;
@@ -626,16 +793,20 @@ bool PlanVulkan(uint32_t render_width, uint32_t render_height, uint32_t output_w
   g.dispatched = !reset;
   ++g_state.log_frames;
   if (reset) ++g_state.log_resets;
+  if (plan.exact) ++g_state.log_exact;
   g_state.log_candidates += plan.candidates;
   g_state.log_inliers += plan.inliers;
   const auto now = std::chrono::steady_clock::now();
   if (REXCVAR_GET(ac6_fsr3_log) && now - g_state.last_log >= std::chrono::seconds(5)) {
     REXLOG_WARN("AC6 reescalado Vulkan: {} cuadros, modo {}, {}x{} -> {}x{}, referencias {:.1f} (coinciden {:.1f}), "
-                "reinicios {}, fov {:.3f}, jitter ({:.3f},{:.3f}), objetos {}",
+                "reinicios {} (cortes {}), cámara exacta {} de {} cuadros, fov {:.3f}, jitter ({:.3f},{:.3f}), "
+                "objetos {}; cámara en ({:.1f},{:.1f},{:.1f}), se movió {:.2f} y giró {:.2f}°",
                 g_state.log_frames, out.mode, render_width, render_height, output_width, output_height,
                 double(g_state.log_candidates) / g_state.log_frames,
-                double(g_state.log_inliers) / g_state.log_frames, g_state.log_resets, plan.fov, out.jx, out.jy,
-                objects);
+                double(g_state.log_inliers) / g_state.log_frames, g_state.log_resets, g_state.log_cuts,
+                g_state.log_exact, g_state.log_frames, plan.fov, out.jx, out.jy, objects, g_cam_cur.pos[0],
+                g_cam_cur.pos[1], g_cam_cur.pos[2], plan.move, plan.turn);
+    g_state.log_cuts = g_state.log_exact = 0;
     g_state.last_log = now;
     g_state.log_frames = g_state.log_candidates = g_state.log_inliers = g_state.log_resets = 0;
   }
@@ -681,6 +852,9 @@ void EndFrame() {
   g_state.draws_cur.clear();
   std::swap(g_all_prev, g_all_cur);
   g_all_cur.clear();
+  // Sin cámara este cuadro (menús, pantallas de carga): la siguiente no se compara con una vieja.
+  g_cam_prev = g_cam_cur;
+  g_cam_cur = ExactCamera{};
   g_objects.clear();
   ++g.frame;
   g_ext = External{};

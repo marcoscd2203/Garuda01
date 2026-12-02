@@ -362,13 +362,40 @@ void RecordDraw(Renderer& r, const Cmd& c) {
     }
   }
   if (r.trace) {
-    static uint32_t skip = 0;
+    // ac6_vk_skip_ps: uno o varios objetos de shader (hexadecimal, separados por comas).
+    static std::vector<uint32_t> skip;
     static bool once = false;
     if (!once) {
       once = true;
-      skip = uint32_t(std::strtoul(REXCVAR_GET(ac6_vk_skip_ps).c_str(), nullptr, 16));
+      const std::string list = REXCVAR_GET(ac6_vk_skip_ps);
+      for (const char* p = list.c_str(); *p;) {
+        char* end = nullptr;
+        const uint32_t v = uint32_t(std::strtoul(p, &end, 16));
+        if (end == p) break;
+        if (v) skip.push_back(v);
+        p = *end == ',' ? end + 1 : end;
+      }
     }
-    if (skip && (r.state[kStatePixelShader] == skip || r.state[kStateVertexShader] == skip)) return;
+    for (const uint32_t s : skip)
+      if (r.state[kStatePixelShader] == s || r.state[kStateVertexShader] == s) return;
+    // Depuración (ac6_vk_skip_draws): quita un rango de draws por número; se cuenta igual para que la
+    // numeración no cambie. Sirve para buscar qué draw dibuja un fallo en una reproducción.
+    static uint64_t skip_from = 0, skip_to = 0;
+    static bool skip_read = false;
+    if (!skip_read) {
+      skip_read = true;
+      const std::string range = REXCVAR_GET(ac6_vk_skip_draws);
+      if (!range.empty()) {
+        char* end = nullptr;
+        skip_from = std::strtoull(range.c_str(), &end, 10);
+        skip_to = end && *end == '-' ? std::strtoull(end + 1, nullptr, 10) : skip_from;
+      }
+    }
+    if (skip_from && r.draws_done >= skip_from && r.draws_done <= skip_to) {
+      r.trace_log += fmt::format("  draw {} QUITADO (ac6_vk_skip_draws)\n", r.draws_done);
+      ++r.draws_done;
+      return;
+    }
     r.trace_log += fmt::format("  draw {} vs {:08X} ps {:08X} prim {} n {} ini {} base {} idx {} z {:08X} mezcla {:08X} cc {:08X} modo {:08X} ocl {:08X}\n", r.draws_done,
                                r.state[kStateVertexShader], r.state[kStatePixelShader], prim, c.b, c.c, c.base_vertex, c.flags,
                                Reg(r, 0x2200), Reg(r, 0x2201), Reg(r, 0x2202), Reg(r, 0x2205), Reg(r, 0x2104));
@@ -389,6 +416,46 @@ void RecordDraw(Renderer& r, const Cmd& c) {
         t += fmt::format(" t{}[{} d{} s{} info {:08X}: {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}]", u.slot, u.dimension, r.draw_tex[(u.dimension - 1) * 32 + u.slot], r.draw_tex[96 + u.slot], r.texture_info[u.slot], w[0], w[1], w[2], w[3], w[4], w[5]);
       }
     r.trace_log += "    " + t + "\n";
+    // Depuración (ac6_vk_dump_draw): índices, vértices y constantes del VS de un draw, en la traza.
+    if (REXCVAR_GET(ac6_vk_dump_draw) > 0 && r.draws_done == uint64_t(REXCVAR_GET(ac6_vk_dump_draw))) {
+      std::string d = fmt::format("    VOLCADO draw {}: índices de {} bits en 0x{:08X}, reinicio {} (0x{:X}), VTE {:08X}, CLIP_CNTL {:08X}, SC_MODE {:08X}, DEPTHCONTROL {:08X}\n     ",
+                                  r.draws_done, r.draw_index_32 ? 32 : 16, r.draw_index_guest,
+                                  (Reg(r, 0x2205) >> 21) & 1, Reg(r, 0x2103), Reg(r, 0x2206), Reg(r, 0x2204),
+                                  Reg(r, 0x2205), Reg(r, 0x2200));
+      if (c.flags && r.draw_index_guest)
+        for (uint32_t i = 0; i < c.b && i < 65536; ++i) {
+          const uint8_t* p = g_memory->physical_membase() + r.draw_index_guest;
+          const uint32_t v = r.draw_index_32 ? rex::memory::load_and_swap<uint32_t>(p + 4 * i)
+                                             : rex::memory::load_and_swap<uint16_t>(p + 2 * i);
+          d += fmt::format(" {}", v);
+        }
+      d += "\n    constantes VS (c0-c255, las que recibe el shader):";
+      for (uint32_t k = 0; k < 256 * 4; ++k) {
+        float f;
+        std::memcpy(&f, &r.consts[k], 4);
+        d += fmt::format("{}{:.6g}", k % 4 ? " " : fmt::format("\n     c{}:", k / 4), f);
+      }
+      d += "\n";
+      for (size_t b = 0; b < r.draw_bindings.size(); ++b) {
+        const VertexBinding& vb = r.draw_bindings[b];
+        if (!vb.guest || !vb.stride) continue;
+        const uint32_t words = std::min<uint32_t>(vb.stride / 4, 8);
+        const uint32_t count = std::min<uint32_t>(16384, (vb.size ? vb.size : 16384) / vb.stride);
+        d += fmt::format("    enlace {}: 0x{:08X}, zancada {} B, {} B, endian {}\n", b, vb.guest, vb.stride, vb.size, vb.endian);
+        for (uint32_t e = 0; e < count; ++e) {
+          const uint8_t* p = g_memory->physical_membase() + (vb.guest & 0x1FFFFFFFu) + uint64_t(e) * vb.stride;
+          d += fmt::format("     [{}]", e);
+          for (uint32_t w = 0; w < words; ++w) {
+            const uint32_t u = rex::memory::load_and_swap<uint32_t>(p + 4 * w);
+            float f;
+            std::memcpy(&f, &u, 4);
+            d += fmt::format(" {:.6g}", f);
+          }
+          d += "\n";
+        }
+      }
+      r.trace_log += d;
+    }
   }
   const uint32_t vte = Reg(r, 0x2206);  // PA_CL_VTE_CNTL
   if ((vte & 0x3F) != 0x3F) {
@@ -522,11 +589,19 @@ void RecordDraw(Renderer& r, const Cmd& c) {
   // FSR 3.1: desplazamiento subpíxel de los draws de escena.
   // Solo las vistas de la cámara (1280x720 o su mitad, en proporción): con los mapas de sombras, los
   // reflejos o el entorno desplazados, la luz temblaba de un cuadro a otro.
-  if (r.jitter_on && prim != 8 && (depth_control & 2) && !((Reg(r, 0x2204) >> 16) & 1)) {
-    const float share = float(target.width) / float(1280 * scale);
-    const float view = std::abs(vp[2]) / std::max(1.0f, std::abs(vp[3]));
-    const bool camera = (share > 0.49f && share < 1.01f) && target.height * 1.7f < target.width * 1.01f &&
-                        std::abs(view - 16.0f / 9.0f) < 0.02f;
+  const bool scene_draw = prim != 8 && (depth_control & 2) && !((Reg(r, 0x2204) >> 16) & 1);
+  const float share = float(target.width) / float(1280 * scale);
+  const float view = std::abs(vp[2]) / std::max(1.0f, std::abs(vp[3]));
+  const bool camera = scene_draw && (share > 0.49f && share < 1.01f) && target.height * 1.7f < target.width * 1.01f &&
+                      std::abs(view - 16.0f / 9.0f) < 0.02f;
+  // Cámara exacta (reescalado temporal): solo de los draws que van a la vista de la cámara; los mapas de entorno y
+  // de sombras tienen sus propias cámaras.
+  if (r.fsr_cam_pending) {
+    // La interfaz (tras BeginHud) tiene su cámara fija: la escalera de cabeceo en 3D, por ejemplo.
+    if (camera && !r.hud.valid) r.fsr.cameras.push_back(r.fsr_cam_vp);
+    r.fsr_cam_pending = false;
+  }
+  if (r.jitter_on && scene_draw) {
     if (camera) {
       vp[0] += r.jitter_x * share;
       vp[1] += r.jitter_y * share;
@@ -1387,7 +1462,7 @@ void RecordFsrDraw(Renderer& r, const Cmd& c) {
   if (!vs) return;
   auto& m = r.fsr_matrix[r.state[kStateVertexShader]];
   if (m.first != vs->hash) {
-    m = {vs->hash, false};
+    m = {vs->hash, uint8_t(0)};
     // Tabla de constantes del contenedor (D3DXSHADER_CONSTANTTABLE).
     const uint32_t header = r.state[kStateVertexShader] + native::kVsHeader, at = G32(header + 16);
     if (at && at < 0x10000) {
@@ -1396,10 +1471,29 @@ void RecordFsrDraw(Renderer& r, const Cmd& c) {
       for (uint32_t i = 0; i < std::min(count, 256u) && info < 0x10000; ++i) {
         const uint32_t set_index = G32(table + info + i * 20 + 4), n = G32(table + info + i * 20 + 8) >> 16;
         if ((set_index >> 16) != 2) continue;
+        const uint32_t first = set_index & 0xFFFF;
         for (uint32_t k = 0; k < 4; ++k)
-          if (218 + k >= (set_index & 0xFFFF) && 218 + k < (set_index & 0xFFFF) + n) covered |= 1u << k;
+          if (218 + k >= first && 218 + k < first + n) covered |= 1u << k;
+        // ACE_mWorld (c168, 3 registros: columnas de la matriz del mundo).
+        for (uint32_t k = 0; k < 3; ++k)
+          if (168 + k >= first && 168 + k < first + n) covered |= 16u << k;
       }
-      m.second = covered == 15;
+      if (REXCVAR_GET(ac6_vk_dump_vs_constants)) {  // nombres de las constantes float del VS (depuración)
+        std::string s;
+        for (uint32_t i = 0; i < std::min(count, 256u) && info < 0x10000; ++i) {
+          const uint32_t e = table + info + i * 20, name = G32(e), set_index = G32(e + 4), n = G32(e + 8) >> 16;
+          if ((set_index >> 16) != 2 || name >= 0x10000) continue;
+          std::string nm;
+          for (uint32_t k = 0; k < 48; ++k) {
+            const char ch = char(*Guest(table + name + k));
+            if (!ch) break;
+            nm += (ch >= 32 && ch < 127) ? ch : '?';
+          }
+          s += " " + nm + "=c" + std::to_string(set_index & 0xFFFF) + "/" + std::to_string(n);
+        }
+        REXLOG_WARN("AC6 VK constantes VS {:016X}:{}", vs->hash, s);
+      }
+      m.second = uint8_t((covered & 15) == 15 ? ((covered & 0x70) == 0x70 ? 3 : 1) : 0);
     }
   }
   if (!m.second || r.fsr.draws.size() >= 4096) return;
@@ -1408,6 +1502,45 @@ void RecordFsrDraw(Renderer& r, const Cmd& c) {
   const uint64_t key = vs->hash ^ (uint64_t(r.state[kStateIndexAddress] + c.c * 2) * 0x9E3779B97F4A7C15ull) ^
                        (uint64_t(c.b) << 37) ^ (uint64_t(c.a) << 21);
   r.fsr.draws.emplace_back(key, rows);
+  // Cámara exacta: VP = World⁻¹ · WVP (vector fila). Unas pocas por cuadro bastan para el consenso.
+  if ((m.second & 2) && r.fsr.cameras.size() < 128) {
+    double inv[4][8] = {};
+    for (int row = 0; row < 4; ++row) {
+      for (int col = 0; col < 3; ++col) inv[row][col] = std::bit_cast<float>(r.consts[(168 + col) * 4 + row]);
+      inv[row][3] = row == 3 ? 1.0 : 0.0;
+      inv[row][4 + row] = 1.0;
+    }
+    bool ok = true;
+    for (int col = 0; col < 4 && ok; ++col) {
+      int p = col;
+      for (int k = col + 1; k < 4; ++k)
+        if (std::abs(inv[k][col]) > std::abs(inv[p][col])) p = k;
+      if (!(std::abs(inv[p][col]) > 1e-12)) {
+        ok = false;
+        break;
+      }
+      if (p != col)
+        for (int j = 0; j < 8; ++j) std::swap(inv[p][j], inv[col][j]);
+      const double f = 1.0 / inv[col][col];
+      for (int j = 0; j < 8; ++j) inv[col][j] *= f;
+      for (int k = 0; k < 4; ++k) {
+        const double g2 = inv[k][col];
+        if (k == col || g2 == 0.0) continue;
+        for (int j = 0; j < 8; ++j) inv[k][j] -= g2 * inv[col][j];
+      }
+    }
+    if (ok) {
+      std::array<float, 16> vp;
+      for (int a = 0; a < 4; ++a)
+        for (int b = 0; b < 4; ++b) {
+          double sum = 0.0;
+          for (int k = 0; k < 4; ++k) sum += inv[a][k + 4] * double(rows[k * 4 + b]);
+          vp[a * 4 + b] = float(sum);
+        }
+      r.fsr_cam_vp = vp;
+      r.fsr_cam_pending = true;
+    }
+  }
   if (r.ids.keys && r.ids.keys->count(key)) {
     r.ids.draw = true;
     r.ids.draw_key = key;
@@ -1418,6 +1551,7 @@ void RecordFsrDraw(Renderer& r, const Cmd& c) {
 void ApplyGameFixes(Renderer& r, Cmd& c) {
   r.terrain_hd = r.trail_mask = false;
   r.ids.draw = false;
+  r.fsr_cam_pending = false;
   if (!g_memory) return;
   const auto* ps = FindShader(r, r.state[kStatePixelShader]);
   const uint64_t ph = ps ? ps->hash : 0;
@@ -1587,9 +1721,9 @@ std::string StateSummary(const Renderer& r, double f) {
                   g_surface_skipped / f) +
       fmt::format("; resolves: {:.1f} copiados en la GPU, {:.1f} de profundidad hechos, {:.1f} de "
                   "profundidad sin hacer, {:.1f} con destino no válido, {} destinos, {:.1f} lecturas de "
-                  "textura desde ellos",
+                  "textura desde ellos, {:.2f} destinos creados y {:.2f} alternos reutilizados",
                   r.resolve_copies / f, r.resolve_depth / f, r.resolve_skipped_depth / f, r.resolve_bad_dest / f,
-                  r.resolved.size(), r.tex_from_resolve / f) +
+                  r.resolved.size(), r.tex_from_resolve / f, r.resolve_targets_created / f, r.resolve_targets_reused / f) +
       fmt::format(" (primitivas sin hacer: 1 puntos {:.1f}, 8 rectángulos {:.1f}, otras {:.1f})",
                   r.skipped_prims[1] / f, r.skipped_prims[8] / f,
                   (r.draws_skipped_prim - r.skipped_prims[1] - r.skipped_prims[8]) / f);

@@ -90,5 +90,9 @@ bool ReplacesGpu();
 void WaitRecorded();
 // Medias de toda la sesión: GPU y CPU del hilo de grabación, ms por cuadro.
 void SessionAverages(double& gpu_ms, double& cpu_ms);
+// Contadores de la sesión (para medias por tramos: medición del compilador).
+void SessionCounters(uint64_t& gpu_us, uint64_t& gpu_samples, uint64_t& busy_us);
+// Guarda ya la caché de pipelines del controlador (antes de cerrar el juego a la fuerza).
+void SavePipelineCacheNow();
 
 }  // namespace ac6::vk

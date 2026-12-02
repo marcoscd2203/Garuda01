@@ -61,7 +61,9 @@ foreach ($n in 'DLSS/LICENSE.txt', 'DLSS/include', 'DLSS/lib/Windows_x86_64/x64/
                'FSR/license.md',
                # FSR 3.1.6 y su generación de cuadros (motor Vulkan): sin ellas el launcher instalaba el juego sin FSR 3.
                'FSR/amd_fidelityfx_loader_vk.dll', 'FSR/amd_fidelityfx_upscaler_vk.dll',
-               'FSR/amd_fidelityfx_framegeneration_vk.dll') {
+               'FSR/amd_fidelityfx_framegeneration_vk.dll',
+               # Runtime de Visual C++ junto al juego: DXC, FidelityFX y XeSS lo necesitan y Windows no lo trae.
+               'VCRuntime') {
     Agregar "$Base\sdk\$n" "sdk/$n"
 }
 

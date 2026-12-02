@@ -41,6 +41,26 @@ class Toml
         Lines.AddRange(content.Replace("\r\n", "\n").TrimEnd('\n').Split('\n'));
     }
 
+    Toml(string path, IEnumerable<string> lines) { this.path = path; Lines.AddRange(lines); }
+
+    // Copia en memoria (mismo archivo de destino).
+    public Toml Copy() { return new Toml(path, Lines); }
+
+    public string Text { get { return string.Join("\n", Lines); } }
+
+    // Claves de la raíz (antes de la primera sección) con su valor tal cual.
+    public Dictionary<string, string> Root()
+    {
+        var d = new Dictionary<string, string>();
+        foreach (string l in Lines)
+        {
+            if (l.Trim().StartsWith("[")) break;
+            string k = KeyOf(l);
+            if (k != null) d[k] = ValueOf(l);
+        }
+        return d;
+    }
+
     public bool Exists { get { return path != null && File.Exists(path); } }
 
     // Rango de líneas de una sección ("" = antes de la primera sección).
@@ -188,6 +208,21 @@ static class Display
     static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE dm);
 
     // resolución real del monitor principal (sin el escalado de Windows) y su refresco
+    // Refresco más alto que admite el monitor principal a w x h (aunque Windows lo tenga más bajo).
+    public static int MaxHz(int w, int h)
+    {
+        int best = 0;
+        try
+        {
+            var dm = new DEVMODE();
+            dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+            for (int i = 0; EnumDisplaySettings(null, i, ref dm); i++)
+                if (dm.dmPelsWidth == w && dm.dmPelsHeight == h && dm.dmDisplayFrequency > best) best = dm.dmDisplayFrequency;
+        }
+        catch { }
+        return best;
+    }
+
     public static Size Native(out int hz)
     {
         hz = 60;
@@ -237,6 +272,8 @@ static class Display
         t.SetInt("ac6_missile_guidance_percent", 100);
         t.SetInt("ac6_missile_lock_range_percent", 100);
         t.SetBool("ac6_remaster", true);
+        // Perfil gráfico y FPS según el hardware de esta PC (sin abrir el juego).
+        try { PcEstimate.WriteProfile(t, PcEstimate.Choose(PcEstimate.Detect())); } catch { }
     }
 
     // Idioma del juego según el de los textos. Inglés: el de la ISO. Español: con el setup, la traducción propia
@@ -531,11 +568,23 @@ static class Launcher
 }
 
 // ---------------------------------------------------------------- imagen de carga
-// Arte a pantalla (encima de todo) durante 3 s mientras el juego abre su ventana. Un clic la cierra antes.
+// Arte en una ventana sin bordes, centrada y encima de todo, durante 3 s mientras el juego abre su ventana. Un clic
+// la cierra antes. Ocupa el 40 % del ancho de la pantalla (sin pasar del tamaño del arte) y se pinta en píxeles reales:
+// el launcher no declara DPI y, con el escalado de Windows (125 %), la imagen salía estirada y borrosa.
 static class Splash
 {
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    static readonly IntPtr PerMonitorV2 = new IntPtr(-4);   // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+
+    sealed class Ventana : Form
+    {
+        protected override CreateParams CreateParams
+        {
+            get { var p = base.CreateParams; p.ClassStyle |= 0x20000; /* CS_DROPSHADOW */ return p; }
+        }
+    }
 
     public static void Show(int ms, Process game)
     {
@@ -549,14 +598,19 @@ static class Splash
         }
         catch { }
         if (img == null) return;
-        var area = Screen.PrimaryScreen.Bounds;
-        // Toda la anchura (o altura) de la pantalla sin deformar el arte; el resto, en negro.
-        double k = Math.Min(area.Width / (double)img.Width, area.Height / (double)img.Height);
-        var r = new Rectangle(0, 0, (int)(img.Width * k), (int)(img.Height * k));
-        r.X = (area.Width - r.Width) / 2; r.Y = (area.Height - r.Height) / 2;
-        using (var f = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual,
-                                  Bounds = area, TopMost = true, BackColor = Color.Black, Text = Edition.Title,
-                                  ShowIcon = false, Cursor = Cursors.AppStarting })
+        // Píxeles reales solo para esta ventana (Windows 10 1607 o posterior; antes, como siempre).
+        IntPtr antes = IntPtr.Zero;
+        try { antes = SetThreadDpiAwarenessContext(PerMonitorV2); } catch { }
+        var area = Screen.PrimaryScreen.WorkingArea;
+        double k = Math.Min(1.0, Math.Min(area.Width * 0.40 / img.Width, area.Height * 0.60 / img.Height));
+        var tam = new Size((int)Math.Round(img.Width * k), (int)Math.Round(img.Height * k));
+        var r = new Rectangle(Point.Empty, tam);
+        var donde = new Rectangle(area.X + (area.Width - tam.Width) / 2, area.Y + (area.Height - tam.Height) / 2,
+                                  tam.Width, tam.Height);
+        using (var f = new Ventana { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual,
+                                     Bounds = donde, TopMost = true, BackColor = Color.Black, Text = Edition.Title,
+                                     ShowIcon = false, ShowInTaskbar = false, Cursor = Cursors.AppStarting,
+                                     AutoScaleMode = AutoScaleMode.None })
         using (var timer = new Timer { Interval = ms })
         {
             f.GetType().GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(f, true, null);
@@ -571,6 +625,7 @@ static class Splash
             f.ShowDialog();
         }
         img.Dispose();
+        try { if (antes != IntPtr.Zero) SetThreadDpiAwarenessContext(antes); } catch { }
         try
         {
             if (game != null && !game.HasExited)
@@ -806,7 +861,7 @@ partial class ConfigForm : Form
     // Opción del combo de idioma: user_language y ac6_disc_text_language (texto europeo del disco).
     static readonly int[] Langs = { 1, 2, 5, 1, 1, 1, 1 };
     static readonly string[] DiscLangs = { "", "", "", "spanish", "french", "german", "italian" };
-    static readonly double[] FpsTargets = { 60, 0, 30, 90, 120 };
+    static readonly double[] FpsTargets = { 60, 0, 30, 75, 90, 120, 144 };
 
     public ConfigForm(string root)
     {
@@ -877,6 +932,7 @@ partial class ConfigForm : Form
         Theme.Style(host);
         AcceptButton = bPlay;
         LoadAll();
+        WatchConfig();
         ActiveControl = navBar;   // sin esto, la ruta de la ISO aparece seleccionada
         tbIso.SelectionStart = 0;
         Shown += delegate { if (!previewOnly) BeginInvoke((Action)FirstRunSetup); };
@@ -1591,12 +1647,18 @@ partial class ConfigForm : Form
             return;
         try
         {
-            cfg.SetString("game_iso", iso);
-            // El idioma elegido decide si se crea la traducción al español (aunque no se haya pulsado Guardar).
-            cfg.SetInt("user_language", Langs[cbLang.SelectedIndex]);
-            if (DiscLangs[cbLang.SelectedIndex].Length > 0) cfg.SetString("ac6_disc_text_language", DiscLangs[cbLang.SelectedIndex]);
-            else cfg.Remove("ac6_disc_text_language");
-            cfg.Save();
+            // Solo estas claves, sobre el archivo tal como esté (el resto de la ventana sigue sin guardar).
+            var t = new Toml(Launcher.TomlPath(root));
+            if (!t.Exists) t = cfg.Copy();
+            foreach (var d in new[] { t, cfg })
+            {
+                d.SetString("game_iso", iso);
+                // El idioma elegido decide si se crea la traducción al español (aunque no se haya pulsado Guardar).
+                d.SetInt("user_language", Langs[cbLang.SelectedIndex]);
+                if (DiscLangs[cbLang.SelectedIndex].Length > 0) d.SetString("ac6_disc_text_language", DiscLangs[cbLang.SelectedIndex]);
+                else d.Remove("ac6_disc_text_language");
+            }
+            t.Save();
         }
         catch (Exception ex) { MessageBox.Show(this, L.T("No se pudo guardar la ruta de la ISO: ") + ex.Message, Text); return; }
         string reason = Builder.RebuildReason() ?? L.T("Ya está compilado para esta PC; se vuelve a compilar igualmente.");
@@ -1654,26 +1716,52 @@ partial class ConfigForm : Form
         return Page(L.T("Juego"), t);
     }
 
-    // Los mismos perfiles que el menú F4 (kProfiles de ac6_menu.cpp).
-    sealed class Profile
+    // Los mismos perfiles que el menú F4 (kPresets de ac6_menu.cpp). Id: el valor de ac6_pc_profile.
+    internal sealed class Profile
     {
-        public string Name, Effect, Quality; public double Scale; public bool Terrain, FullFx, Remaster; public int Aniso; public double Lod;
+        public string Id, Name, Effect, Quality; public double Scale; public bool Terrain, FullFx, Remaster; public int Aniso; public double Lod;
     }
-    static readonly Profile[] Profiles =
+    internal static readonly Profile[] Profiles =
     {
-        new Profile { Name = L.T("Consola - como en Xbox 360"), Effect = "bilinear", Quality = "manual", Scale = 1, Aniso = -1, Lod = 1 },
-        new Profile { Name = L.T("Rendimiento - equipos modestos o portátiles"), Effect = "fsr3", Quality = "performance", Scale = 1, Aniso = 2, Lod = 1 },
-        new Profile { Name = L.T("Equilibrado - buena imagen, GPU media"), Effect = "fsr3", Quality = "quality", Scale = 1, Terrain = true, Aniso = 4, Lod = 1 },
-        new Profile { Name = L.T("Calidad - resolución de la pantalla"), Effect = "fsr3", Quality = "native", Scale = 1, Terrain = true, FullFx = true, Remaster = true, Aniso = 5, Lod = 1.5 },
-        new Profile { Name = L.T("Ultra - por encima de la pantalla (GPU potente)"), Effect = "lanczos", Quality = "manual", Scale = 3, Terrain = true, FullFx = true, Remaster = true, Aniso = 5, Lod = 2 },
+        new Profile { Id = "consola", Name = L.T("Consola - como en Xbox 360"), Effect = "bilinear", Quality = "manual", Scale = 1, Aniso = -1, Lod = 1 },
+        new Profile { Id = "rendimiento", Name = L.T("Rendimiento - equipos modestos o portátiles"), Effect = "fsr3", Quality = "performance", Scale = 1, Aniso = 2, Lod = 1 },
+        new Profile { Id = "equilibrado", Name = L.T("Equilibrado - buena imagen, GPU media"), Effect = "fsr3", Quality = "quality", Scale = 1, Terrain = true, Aniso = 4, Lod = 1 },
+        new Profile { Id = "calidad", Name = L.T("Calidad - resolución de la pantalla"), Effect = "fsr3", Quality = "native", Scale = 1, Terrain = true, FullFx = true, Remaster = true, Aniso = 5, Lod = 1.5 },
+        new Profile { Id = "ultra", Name = L.T("Ultra - por encima de la pantalla (GPU potente)"), Effect = "lanczos", Quality = "manual", Scale = 3, Terrain = true, FullFx = true, Remaster = true, Aniso = 5, Lod = 2 },
     };
     ComboBox cbProfile;
     bool applyingProfile;
 
+    internal static bool IsTemporal(string e) { return e == "fsr3" || e == "dlss" || e == "xess"; }
+    // DLSS y XeSS cuentan como el FSR 3.1.6 de los perfiles (mismo papel y coste parecido).
+    internal static bool SameEffect(string current, string profile)
+    {
+        return current == profile || (profile == "fsr3" && IsTemporal(current));
+    }
+
+    // El perfil que eligió la medición al compilar (ac6_pc_profile) lleva la marca «tu PC», como en el menú F4.
+    void MarkMeasuredProfile()
+    {
+        if (cbProfile == null || cbProfile.Items.Count < Profiles.Length) return;
+        string id = cfg.GetString("ac6_pc_profile", "");
+        bool keep = applyingProfile;
+        applyingProfile = true;
+        int sel = cbProfile.SelectedIndex;
+        for (int i = 0; i < Profiles.Length; i++)
+        {
+            string name = Profiles[i].Name + (Profiles[i].Id == id ? L.T(" · recomendado para tu PC") : "");
+            if ((string)cbProfile.Items[i] != name) cbProfile.Items[i] = name;
+        }
+        cbProfile.SelectedIndex = sel;
+        applyingProfile = keep;
+    }
+
     void ApplyProfile(Profile p)
     {
         applyingProfile = true;
-        cbEffect.SelectedIndex = Array.IndexOf(Effects, p.Effect);
+        // Los perfiles temporales van con FSR 3.1.6; si ya se usa DLSS o XeSS (mismo coste, otra tarjeta), se queda.
+        if (!(p.Effect == "fsr3" && IsTemporal(Effects[Math.Max(0, cbEffect.SelectedIndex)])))
+            cbEffect.SelectedIndex = Array.IndexOf(Effects, p.Effect);
         cbQuality.SelectedIndex = Array.IndexOf(Qualities, p.Quality);
         cbRes.SelectedIndex = Array.IndexOf(Scales, p.Scale);
         ckTerrain.Checked = p.Terrain; ckFullFx.Checked = p.FullFx; ckRemaster.Checked = p.Remaster;
@@ -1687,7 +1775,7 @@ partial class ConfigForm : Form
     void MatchProfile()
     {
         if (applyingProfile || cbLod == null || cbLod.SelectedIndex < 0) return;
-        int at = Array.FindIndex(Profiles, p => cbEffect.SelectedIndex == Array.IndexOf(Effects, p.Effect) &&
+        int at = Array.FindIndex(Profiles, p => SameEffect(Effects[Math.Max(0, cbEffect.SelectedIndex)], p.Effect) &&
             cbQuality.SelectedIndex == Array.IndexOf(Qualities, p.Quality) &&
             (p.Quality != "manual" || cbRes.SelectedIndex == Array.IndexOf(Scales, p.Scale)) &&
             ckTerrain.Checked == p.Terrain && ckFullFx.Checked == p.FullFx && ckRemaster.Checked == p.Remaster &&
@@ -1775,9 +1863,10 @@ partial class ConfigForm : Form
         Header(t, L.T("Fluidez"));
         ckUnlock = Check(L.T("Desbloquear FPS en vuelo"));
         Row(t, "", ckUnlock, L.T("Vuela por encima de los 30 FPS de la consola."));
-        cbFps = Combo(L.T("60 FPS (monitor de 60 Hz)"), L.T("Automático (divisor del refresco del monitor)"), L.T("30 FPS (como la consola)"),
-                      L.T("90 FPS (experimental, monitor de 90 Hz)"), L.T("120 FPS (experimental, monitor de 120 Hz)"));
-        Row(t, L.T("FPS objetivo"), cbFps, L.T("Se aplica en vuelo. La física está validada hasta 60 FPS."));
+        cbFps = Combo(L.T("60 FPS (monitor de 60 Hz)"), L.T("Automático (el refresco del monitor)"), L.T("30 FPS (como la consola)"),
+                      L.T("75 FPS (monitor de 75 Hz)"), L.T("90 FPS (monitor de 90 Hz)"), L.T("120 FPS (monitor de 120 Hz)"),
+                      L.T("144 FPS (monitor de 144 Hz)"));
+        Row(t, L.T("FPS objetivo"), cbFps, L.T("Se aplica en vuelo (menús y cinemáticas van a 60). Para ver más de 60 FPS, el monitor debe estar a esa frecuencia en Windows."));
         cbSync = Combo(L.T("Desactivada (mínima latencia)"), L.T("Mailbox (sin tearing, poca latencia)"),
                        L.T("FIFO (VSync clásico)"), L.T("Adaptativa (VSync; tearing solo si un cuadro llega tarde)"));
         Row(t, L.T("Sincronización vertical"), cbSync, L.T("Evita el corte horizontal de la imagen (tearing). Desactivada: mejor con G-Sync/FreeSync. FIFO: la más regular."));
@@ -1918,6 +2007,22 @@ partial class ConfigForm : Form
         ckUnlock.Checked = true; cbFps.SelectedIndex = 0; ckDynVblank.Checked = true; ckCine60.Checked = true; ckCineClamp.Checked = true;
         ckVsync.Checked = true; ckTearing.Checked = true; cbLatency.SelectedIndex = 0; cbSync.SelectedIndex = 1;
         nuCursor.Value = 3;
+        // Perfil gráfico y FPS según el hardware de esta PC (sin abrir el juego), como al compilar.
+        try
+        {
+            var plan = PcEstimate.Choose(PcEstimate.Detect());
+            ApplyProfile(plan.Profile);
+            if (plan.Rtx && plan.Profile.Effect == "fsr3") cbEffect.SelectedIndex = Array.IndexOf(Effects, "dlss");
+            cbFps.SelectedIndex = IndexOf(FpsTargets, (double)plan.Fps, 0);
+            ckUnlock.Checked = true;
+            cfg.SetString("ac6_pc_profile", plan.Profile.Id);
+            cfg.SetString("ac6_pc_profile_note", plan.Note);
+            MarkMeasuredProfile();
+            if (plan.MoreHz > 0)
+                MessageBox.Show(this, string.Format(L.T("Tu monitor admite {0} Hz y Windows lo tiene a menos. Ponlo a {0} Hz en Configuración > Pantalla > Pantalla avanzada y pulsa otra vez «Valores recomendados» para jugar a {1} FPS."),
+                                                    plan.MoreHz, plan.MoreFps), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch { }
     }
 
     // ------------------------------------------------------------ cargar / guardar
@@ -1927,6 +2032,7 @@ partial class ConfigForm : Form
     void LoadAll()
     {
         cfg = new Toml(Launcher.TomlPath(root));
+        loadedFile = cfg.Copy();
         if (!cfg.Exists) Display.FirstRun(cfg, root);
         input = new Toml(InputPath());
 
@@ -1999,7 +2105,7 @@ partial class ConfigForm : Form
         ckVsync.Checked = cfg.GetBool("vsync", true);
         cbReflex.SelectedIndex = Math.Max(0, Array.IndexOf(ReflexModes, cfg.GetString("ac6_reflex", "off")));
         ckFrameGen.Checked = cfg.GetBool("ac6_frame_generation", false);
-        cbSync.SelectedIndex = IndexOf(SyncModes, cfg.GetString("present_sync", "inmediato"), 0);
+        cbSync.SelectedIndex = IndexOf(SyncModes, cfg.GetString("present_sync", "mailbox"), 1);
         ckLossless.Checked = ckLossless.Enabled && Lossless.Wanted(root);
         ckTearing.Checked = cfg.GetBool("d3d12_allow_variable_refresh_rate_and_tearing", true);
         cbLatency.SelectedIndex = Math.Max(0, Math.Min(2, cfg.GetInt("d3d12_max_frame_latency", 1) - 1));
@@ -2022,11 +2128,15 @@ partial class ConfigForm : Form
         LoadMods();
         ckTexSwaps.Checked = cfg.GetBool("ac6_texture_swaps_enabled", false);
         ckTexReplace.Checked = cfg.GetBool("ac6_texture_swaps_replace_enabled", false);
+        MarkMeasuredProfile();
+        loadedForm = FormValues(cfg);
+        loadedInput = InputText();
+        lastText = ReadText(Launcher.TomlPath(root));
     }
 
-    bool SaveAll()
+    // Lo que esta ventana escribe en ac6recomp.toml, en cfg y sin tocar nada más (sirve también para comparar).
+    void WriteCfg()
     {
-        try
         {
             if (tbIso.Text.Length > 0) cfg.SetString("game_iso", tbIso.Text); else cfg.Remove("game_iso");
             if (tbDlc.Text.Length > 0) cfg.SetString("dlc_dir", tbDlc.Text); else cfg.Remove("dlc_dir");
@@ -2085,10 +2195,10 @@ partial class ConfigForm : Form
             cfg.SetBool("ac6_unlock_fps", ckUnlock.Checked);
             double fpsTarget = FpsTargets[cbFps.SelectedIndex];
             double simulationCeiling = cfg.GetDouble("ac6_max_sim_fps", 60);
-            if (fpsTarget > 60 && simulationCeiling != fpsTarget)
-                cfg.SetDouble("ac6_max_sim_fps", fpsTarget);
-            else if (fpsTarget <= 60 && (simulationCeiling == 90 || simulationCeiling == 120))
-                cfg.SetDouble("ac6_max_sim_fps", 60);
+            // Techo de la simulación: el objetivo si pasa de 60; en automático, 240 (el juego elige el refresco
+            // del monitor por debajo de ese techo); con 60 o 30, 60.
+            double ceiling = fpsTarget > 60 ? fpsTarget : fpsTarget == 0 ? 240 : 60;
+            if (simulationCeiling != ceiling) cfg.SetDouble("ac6_max_sim_fps", ceiling);
             cfg.SetDouble("ac6_fps_target", fpsTarget);
             cfg.SetBool("ac6_dynamic_vblank", ckDynVblank.Checked);
             cfg.SetDouble("ac6_exposure_speed", ExposureSpeeds[cbExposure.SelectedIndex]);
@@ -2098,7 +2208,6 @@ partial class ConfigForm : Form
             cfg.SetString("present_sync", SyncModes[cbSync.SelectedIndex]);
             cfg.SetString("ac6_reflex", ReflexModes[cbReflex.SelectedIndex]);
             cfg.SetBool("ac6_frame_generation", ckFrameGen.Checked);
-            if (ckLossless.Enabled) Lossless.SetWanted(root, ckLossless.Checked);
             cfg.SetBool("d3d12_allow_variable_refresh_rate_and_tearing", ckTearing.Checked);
             cfg.SetInt("d3d12_max_frame_latency", cbLatency.SelectedIndex + 1);
             cfg.SetDouble("ac6_cursor_hide_seconds", (double)nuCursor.Value);
@@ -2115,13 +2224,24 @@ partial class ConfigForm : Form
             SaveAmmo();
             // Cheats retirados (28/11/2026): sin archivo, el motor del juego no aplica nada.
             cfg.Remove("ac6_cheats_file");
-            foreach (string viejo in new[] { "cheats.txt", "cheats-activos.txt" })
-                try { File.Delete(Path.Combine(root, viejo)); } catch { }
             cfg.SetBool("ac6_texture_swaps_enabled", ckTexSwaps.Checked);
             cfg.SetBool("ac6_texture_swaps_replace_enabled", ckTexReplace.Checked);
             SaveControls();
-            cfg.Save();
+        }
+    }
+
+    bool SaveAll()
+    {
+        try
+        {
+            if (ckLossless.Enabled) Lossless.SetWanted(root, ckLossless.Checked);
+            foreach (string viejo in new[] { "cheats.txt", "cheats-activos.txt" })
+                try { File.Delete(Path.Combine(root, viejo)); } catch { }
+            SaveInput();
+            bool external = SaveMerged();
             SaveMods();
+            // El archivo traía cambios de fuera (menú F4, medición del compilador): la ventana los muestra.
+            if (external) LoadAll();
             return true;
         }
         catch (Exception e)
@@ -2129,6 +2249,106 @@ partial class ConfigForm : Form
             MessageBox.Show(this, L.T("No se pudo guardar la configuración:\n\n") + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
+    }
+
+    // ------------------------------------------------------------ sincronización con el menú F4
+    // El menú F4 del juego guarda en el mismo ac6recomp.toml aunque esta ventana esté abierta, y el compilador
+    // escribe ahí el perfil medido para esta PC. Por eso no se guarda el archivo entero tal como se leyó: se
+    // combina con el que haya en ese momento. Gana lo que se cambió en esta ventana; lo demás queda como lo dejó
+    // el otro. Si el archivo cambia por fuera y aquí no hay nada sin guardar, la ventana se recarga sola.
+    Toml loadedFile;                            // el archivo tal como se leyó
+    Dictionary<string, string> loadedForm;      // lo que esta ventana habría escrito justo después de leerlo
+    string loadedInput, lastText;
+    FileSystemWatcher watcher;
+    System.Windows.Forms.Timer watchDelay;
+
+    // Lo que escribiría la ventana sobre una copia de t (claves de la raíz).
+    Dictionary<string, string> FormValues(Toml t)
+    {
+        var keep = cfg;
+        cfg = t.Copy();
+        try { WriteCfg(); return cfg.Root(); }
+        finally { cfg = keep; }
+    }
+
+    static string Get(Dictionary<string, string> d, string k) { string v; return d.TryGetValue(k, out v) ? v : null; }
+
+    static bool SameMap(Dictionary<string, string> a, Dictionary<string, string> b)
+    {
+        return a.Count == b.Count && a.All(kv => Get(b, kv.Key) == kv.Value);
+    }
+
+    bool HasUnsavedEdits()
+    {
+        if (loadedForm == null) return false;
+        return !SameMap(FormValues(cfg), loadedForm) || InputText() != loadedInput || ModFoldersChanged();
+    }
+
+    static string ReadText(string path)
+    {
+        try { return File.Exists(path) ? File.ReadAllText(path) : ""; }
+        catch (IOException) { return null; }
+    }
+
+    // Guarda combinando con el archivo actual. Devuelve true si el archivo había cambiado desde que se leyó.
+    bool SaveMerged()
+    {
+        string path = Launcher.TomlPath(root);
+        var disk = new Toml(path);
+        var mine = FormValues(cfg);
+        var form0 = loadedForm ?? new Dictionary<string, string>();
+        var file0 = loadedFile != null ? loadedFile.Root() : new Dictionary<string, string>();
+        var theirs = disk.Root();
+        bool external = !SameMap(file0, theirs);
+        var keys = new HashSet<string>(mine.Keys);
+        keys.UnionWith(form0.Keys);
+        keys.UnionWith(file0.Keys);
+        foreach (string k in keys)
+        {
+            string m = Get(mine, k), f = Get(form0, k), b = Get(file0, k), t = Get(theirs, k);
+            // Cambiada aquí: gana esta ventana. Sin cambiar aquí, solo se escribe lo que la ventana completa por su
+            // cuenta (valores que faltaban) y solo si nadie tocó la clave por fuera.
+            bool write = m != f || (f != b && t == b);
+            if (!write || m == t) continue;
+            if (m == null) disk.Remove(k); else disk.SetRaw(k, m);
+        }
+        disk.Save();
+        cfg = disk;
+        loadedFile = disk.Copy();
+        loadedForm = FormValues(cfg);
+        lastText = ReadText(path);
+        return external;
+    }
+
+    void WatchConfig()
+    {
+        watchDelay = new System.Windows.Forms.Timer { Interval = 400 };
+        watchDelay.Tick += delegate { watchDelay.Stop(); ExternalChange(); };
+        try
+        {
+            watcher = new FileSystemWatcher(root, "ac6recomp.toml") {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
+            FileSystemEventHandler h = delegate
+            {
+                try { BeginInvoke((Action)delegate { watchDelay.Stop(); watchDelay.Start(); }); } catch { }
+            };
+            watcher.Changed += h;
+            watcher.Created += h;
+            watcher.Renamed += delegate(object s, RenamedEventArgs e) { h(s, e); };
+            watcher.EnableRaisingEvents = true;
+        }
+        catch (Exception e) { Debug.WriteLine("Sin vigilancia de ac6recomp.toml: " + e.Message); }
+        FormClosed += delegate { if (watcher != null) watcher.Dispose(); watchDelay.Dispose(); };
+    }
+
+    void ExternalChange()
+    {
+        string text = ReadText(Launcher.TomlPath(root));
+        if (text == null) { watchDelay.Start(); return; }   // aún se está escribiendo
+        if (text == lastText || IsDisposed) return;
+        // Con cambios sin guardar no se pisa nada: al guardar se combinan con los del archivo.
+        if (HasUnsavedEdits()) return;
+        LoadAll();
     }
 
     // "--roundtrip": carga la configuración en la ventana y la vuelve a guardar
@@ -2176,6 +2396,42 @@ static class Program
             try { MsKit.Download(args[1], w, (f, t) => w(string.Format("{0:0}% {1}", f * 100, t)), () => false); return 0; }
             catch (Exception ex) { w(ex.ToString()); return 1; }
         }
+        // Ajustes para esta PC sin abrir el juego: --medir [juego] [informe] los aplica; --estimar «GPU|VRAM MB|CPU|hilos|
+        // RAM GB|AnchoxAlto|Hz» [informe] solo calcula para un equipo descrito (pruebas). --medir-en-juego: la medición
+        // en vuelo (calibración del modelo; abre el juego oculto).
+        if (args.Length > 0 && (args[0] == "--medir" || args[0] == "--estimar" || args[0] == "--medir-en-juego"))
+        {
+            bool estimar = args[0] == "--estimar";
+            string rep = args.Length > 2 ? args[2] : Path.Combine(Path.GetTempPath(), "ac6-medicion.log");
+            Action<string> w = l => File.AppendAllText(rep, l + Environment.NewLine);
+            try
+            {
+                if (args[0] == "--medir-en-juego")
+                {
+                    Builder.Init(args.Length > 1 ? args[1] : root);
+                    return PcBenchmark.Run(Builder.Root, w, (f, t) => { }, () => false, p => { }) != null ? 0 : 1;
+                }
+                PcEstimate.Hardware hw;
+                if (estimar)
+                {
+                    var d = args[1].Split('|');
+                    var wh = d[5].Split('x');
+                    hw = new PcEstimate.Hardware { Gpu = d[0], VramMB = int.Parse(d[1]), Cpu = d[2], Threads = int.Parse(d[3]),
+                        RamGB = double.Parse(d[4], CultureInfo.InvariantCulture), Width = int.Parse(wh[0]), Height = int.Parse(wh[1]),
+                        Hz = int.Parse(d[6]) };
+                }
+                else
+                {
+                    Builder.Init(args.Length > 1 ? args[1] : root);
+                    hw = PcEstimate.Detect();
+                }
+                var plan = PcEstimate.Choose(hw);
+                w(PcEstimate.Describe(hw, plan));
+                if (!estimar) PcEstimate.Apply(Builder.Root, plan);
+                return 0;
+            }
+            catch (Exception ex) { w(ex.ToString()); return 1; }
+        }
         if (args.Length > 0 && args[0] == "--compilar")   // compila e instala sin ventana (pruebas)
         {
             Builder.Init(args.Length > 1 ? args[1] : root);
@@ -2209,20 +2465,78 @@ static class Program
             return 0;
         }
         // "--jugar" (acceso directo al juego): abre Garuda.exe sin pasar por el launcher. Si falta algo (primera
-        // vez, contenido sin generar o sin configuración), se abre el launcher para prepararlo.
-        if (args.Contains("--jugar"))
+        // vez, contenido sin generar o sin configuración), se prepara igual que tras el instalador.
+        // "--primera-vez" (lo pasa el instalador al terminar): solo la ventana de compilación y, al acabar, la
+        // pregunta de si entrar al juego.
+        // "--steam" (lo pasa el instalador): añade el juego a la biblioteca de Steam. "--steam-prueba <carpeta>": lo
+        // mismo sobre una carpeta de Steam de pruebas, sin cerrar ni abrir Steam.
+        if (args.Length > 0 && (args[0] == "--steam" || (args[0] == "--steam-prueba" && args.Length > 1)))
+        {
+            try
+            {
+                string msg = SteamLink.Add(Application.ExecutablePath, null, args[0] == "--steam" ? null : args[1]);
+                if (args[0] == "--steam") MessageBox.Show(msg, Edition.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return 0;
+            }
+            catch (Exception e)
+            {
+                if (args[0] == "--steam") MessageBox.Show(L.T("No se pudo añadir el juego a Steam:\n\n") + e.Message, Edition.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                else Console.Error.WriteLine(e);
+                return 1;
+            }
+        }
+        if (args.Contains("--probar-carga")) { Splash.Show(4000, null); return 0; }   // pruebas: solo la imagen de inicio
+        bool primera = args.Contains("--primera-vez");
+        if (args.Contains("--jugar") || primera)
         {
             Builder.Init(root);
             bool listo = File.Exists(Launcher.Exe(root)) && File.Exists(Launcher.TomlPath(root)) &&
                          (!Builder.SourceAvailable || Builder.MissingContent().Count == 0);
-            if (listo)
+            if (listo && !primera)
             {
                 try { Launcher.Play(root, null); return 0; }
                 catch (Exception e) { MessageBox.Show(L.T("No se pudo iniciar el juego:\n\n") + e.Message, Edition.Title, MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
+            else if (Builder.SourceAvailable && PrimeraVez(root, listo)) return 0;
         }
         Application.Run(new ConfigForm(root));
         return 0;
+    }
+
+    // Prepara el juego solo con la ventana de compilación (sin el launcher detrás) y, si sale bien, pregunta si entrar.
+    // Falso si no se pudo (falta algo o falló): entonces se abre el launcher para arreglarlo.
+    static bool PrimeraVez(string root, bool listo)
+    {
+        var t = new Toml(Launcher.TomlPath(root));
+        if (!t.Exists) { Display.FirstRun(t, root); t.Save(); }
+        if (!listo)
+        {
+            if (Builder.MissingTools().Any(m => m.WingetId != Builder.MsDownload)) return false;   // el launcher dice qué falta
+            // El controlador de la tarjeta gráfica trae Vulkan (vulkan-1.dll): sin él no funcionan el juego, la
+            // remasterización de texturas ni la precarga de shaders.
+            if (!File.Exists(Path.Combine(Environment.SystemDirectory, "vulkan-1.dll")))
+            {
+                MessageBox.Show(L.T("Esta PC no tiene Vulkan: instala el controlador más reciente de tu tarjeta gráfica (NVIDIA, AMD o Intel) y vuelve a abrir el juego."),
+                                Edition.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return true;
+            }
+            bool noExe = !File.Exists(Launcher.Exe(root));
+            string reason = noExe ? L.T("Primera vez en esta PC: se compila Garuda.exe para este procesador y se prepara el contenido desde tu ISO.")
+                                  : L.T("Texturas HD") + (Builder.WantsSpanish() ? L.T(" y traducción") : "") + L.T(" desde tu disco; lo que ya existe se omite.");
+            using (var f = new BuildForm(reason, !noExe) { AskToPlay = true, StartPosition = FormStartPosition.CenterScreen, ShowInTaskbar = true })
+            {
+                try { f.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+                Application.Run(f);
+                if (!f.Ok) return false;
+                if (!f.PlayRequested) return true;
+            }
+        }
+        else if (MessageBox.Show(L.T("¿Iniciar juego ahora?"), Edition.Title, MessageBoxButtons.YesNo,
+                                 MessageBoxIcon.Question) != DialogResult.Yes)
+            return true;
+        try { Launcher.Play(root, null); }
+        catch (Exception e) { MessageBox.Show(L.T("No se pudo iniciar el juego:\n\n") + e.Message, Edition.Title, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        return true;
     }
 }
 

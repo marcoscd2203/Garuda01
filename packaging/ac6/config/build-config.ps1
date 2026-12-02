@@ -6,7 +6,7 @@
 param([string]$Destino = (Join-Path $PSScriptRoot '..\..\..\..\..\AC6Recomp'), [switch]$Vulkan)
 $ErrorActionPreference = 'Stop'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$src = @((Join-Path $PSScriptRoot 'Config.cs'), (Join-Path $PSScriptRoot 'Tabs.cs'), (Join-Path $PSScriptRoot 'Theme.cs'), (Join-Path $PSScriptRoot 'Builder.cs'), (Join-Path $PSScriptRoot 'MsKit.cs'), (Join-Path $PSScriptRoot 'Idioma.cs'))
+$src = @((Join-Path $PSScriptRoot 'Config.cs'), (Join-Path $PSScriptRoot 'Tabs.cs'), (Join-Path $PSScriptRoot 'Theme.cs'), (Join-Path $PSScriptRoot 'Builder.cs'), (Join-Path $PSScriptRoot 'MsKit.cs'), (Join-Path $PSScriptRoot 'Idioma.cs'), (Join-Path $PSScriptRoot 'Steam.cs'))
 $refs = '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll', '/r:System.IO.Compression.dll',
         '/r:System.IO.Compression.FileSystem.dll', '/r:System.Web.Extensions.dll'
 $Destino = [IO.Path]::GetFullPath($Destino)
@@ -26,7 +26,9 @@ if ($Vulkan) {
     & (Join-Path $PSScriptRoot 'empaquetar.ps1') -Salida $zip
     $dentro = "/resource:$zip,AC6.Fuente", "/resource:$zip.id,AC6.Fuente.id"
 }
-& $csc @comun @refs "/win32icon:$icono" "/resource:$icono,AC6.Config.Icon.ico" "/resource:$fondo,AC6.Config.Background.png" "/resource:$carga,AC6.Config.Carga.jpg" "/resource:$ingles,AC6.Ingles.json" @dentro "/out:$Destino\$nombre" @src
+# Página del juego en Steam (herramientas/arte-steam.py).
+$steam = Get-ChildItem (Join-Path $PSScriptRoot '..\steam') -Filter *.png | ForEach-Object { "/resource:$($_.FullName),AC6.Steam.$($_.Name)" }
+& $csc @comun @refs "/win32icon:$icono" "/resource:$icono,AC6.Config.Icon.ico" "/resource:$fondo,AC6.Config.Background.png" "/resource:$carga,AC6.Config.Carga.jpg" "/resource:$ingles,AC6.Ingles.json" @dentro @steam "/out:$Destino\$nombre" @src
 $codigo = $LASTEXITCODE
 if ($Vulkan) { Remove-Item -LiteralPath $zip, "$zip.id" }
 if ($codigo) { throw 'No se pudo compilar el launcher' }

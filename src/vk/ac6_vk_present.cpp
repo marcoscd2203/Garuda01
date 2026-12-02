@@ -133,6 +133,7 @@ bool Copy(plume::RenderDevice* device, plume::RenderCommandList* list, plume::Re
     g_current_fsr.jitter_x = fsr->jitter_x;
     g_current_fsr.jitter_y = fsr->jitter_y;
     g_current_fsr.draws = std::move(fsr->draws);
+    g_current_fsr.cameras = std::move(fsr->cameras);
     if (fsr->depth && CopyTo(dev, list, fsr->depth, g_depth[g_next], fsr->width, fsr->height, 2))
       g_current_fsr.depth = true;
     if (fsr->prehud && CopyTo(dev, list, fsr->prehud, g_prehud[g_next], fsr->width, fsr->height,
