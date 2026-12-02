@@ -745,7 +745,8 @@ void XThread::DeliverAPCs() {
         dispatcher->Execute(thread_state_.get(), normal_routine, normal_args,
                             rex::countof(normal_args));
       } else {
-        REXSYS_ERROR("DeliverAPCs: normal_routine {:08X} not found", normal_routine);
+        REXSYS_ERROR("DeliverAPCs: normal_routine {:08X} not found (thid={}, ctx={:08X}, arg1={:08X}, arg2={:08X})",
+                     normal_routine, thread_id_, normal_context, arg1, arg2);
       }
     }
 

@@ -862,7 +862,10 @@ void KernelState::CompleteOverlappedEx(uint32_t overlapped_ptr, X_RESULT result,
   X_HANDLE event_handle = XOverlappedGetEvent(ptr);
   if (event_handle) {
     auto ev = object_table()->LookupObject<XEvent>(event_handle);
-    if (!ev) {
+    if (!ev && uint32_t(event_handle) == 0xFEFEFEFE) {
+      // AC6Recomp: XOVERLAPPED sin rellenar por el juego (ver la rutina más abajo).
+      REXSYS_DEBUG("CompleteOverlappedEx: evento FEFEFEFE sin rellenar en {:08X}", overlapped_ptr);
+    } else if (!ev) {
       REXSYS_WARN("CompleteOverlappedEx: missing XEvent for handle {:08X}",
                   uint32_t(event_handle));
     } else {
@@ -872,9 +875,14 @@ void KernelState::CompleteOverlappedEx(uint32_t overlapped_ptr, X_RESULT result,
   if (XOverlappedGetCompletionRoutine(ptr)) {
     X_HANDLE thread_handle = XOverlappedGetContext(ptr);
     auto thread = object_table()->LookupObject<XThread>(thread_handle);
-    if (thread) {
+    uint32_t routine = XOverlappedGetCompletionRoutine(ptr);
+    // AC6Recomp: AC6 deja sin rellenar el evento, la rutina y el contexto de algunas XOVERLAPPED (relleno 0xFE de
+    // memoria sin inicializar: FEFEFEFE). Encolar ese APC solo daba "DeliverAPCs: normal_routine FEFEFEFE not
+    // found" al entregarlo; si la rutina no es una función del juego, no se encola (el resultado es el mismo).
+    if (!function_dispatcher_->GetFunction(routine)) {
+      REXSYS_DEBUG("CompleteOverlappedEx: rutina {:08X} desconocida en {:08X}; sin APC", routine, overlapped_ptr);
+    } else if (thread) {
       // Queue APC on the thread that requested the overlapped operation.
-      uint32_t routine = XOverlappedGetCompletionRoutine(ptr);
       thread->EnqueueApc(routine, result, length, overlapped_ptr);
     }
   }
