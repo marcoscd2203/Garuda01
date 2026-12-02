@@ -38,6 +38,10 @@ param(
     [string]$Guion = '',
     [int]$Mision = 0,               # 1-15: entra en esa misión por FREE MISSION (partida 'misiones')
     [string]$Dificultad = 'EASY',   # con -Mision: EASY, NORMAL, HARD, EXPERT o ACE
+    # Con -Mision: paso de vuelo. LB+RB (el autopiloto del juego) no nivela con el mando de la prueba: el avión
+    # sigue en picado y se estrella a los 35 s, igual que sin tocar nada (01/12). Un tirón del stick (LY=-40, 1 s
+    # cada 12 s; -20 cae en la zona muerta) lo mantiene en el aire ~166 s, hasta que lo derriban los misiles.
+    [string]$Autopiloto = '!0s-3600s/12s:LY=-40*1s',
     [switch]$Rendimiento,
     [int]$HastaVuelo = 0,
     [int]$Escala = 1,
@@ -111,7 +115,7 @@ if ($Mision -gt 0) {
     # Misión concreta por FREE MISSION (necesita una partida con misiones superadas; por defecto
     # la de pruebas 'misiones'). Carga el FILE 01 (IZQUIERDA = SÍ), CAMPAIGN, FREE MISSION (3 abajo),
     # dificultad (abajo desde EASY), misión (derecha desde la 01) y luego A/START hasta el vuelo
-    # (briefing, hangar con el avión por defecto). En vuelo, autopiloto (LB + RB).
+    # (briefing, hangar con el avión por defecto). En vuelo, tirones del stick hacia atrás (-Autopiloto).
     # Ojo: IZQUIERDA sigue hasta los 43,6 s (la carga de la partida a veces tarda más de 40 s) y en el hangar
     # cambia el color del avión: según en qué pantalla caiga, sale una pintura u otra (no es un fallo, 01/12).
     if ($Mision -gt 15) { throw '-Mision va de 1 a 15' }
@@ -131,7 +135,7 @@ if ($Mision -gt 0) {
     $pasos += '^67s:A'
     for ($i = 0; $i -lt $Mision - 1; $i++) { $pasos += [string]::Format($inv, '^{0}s:RIGHT*0.15s', 71 + 0.8 * $i) }
     $a = [math]::Ceiling(71 + 0.8 * ($Mision - 1) + 3)
-    $pasos += "^${a}s-600s/1.2s:A", ("^{0}s-600s/4s:START" -f ($a + 2)), '!0s-3600s:LB+RB'
+    $pasos += "^${a}s-600s/1.2s:A", ("^{0}s-600s/4s:START" -f ($a + 2)), $Autopiloto
     if ($guionExtra) { $pasos += $guionExtra }
     $Guion = $pasos -join '; '
     Write-Host "Misión $Mision en $($niveles[$nivel]) (FREE MISSION): $Guion"

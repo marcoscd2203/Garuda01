@@ -4,7 +4,7 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado (01/12/2026, 22:25)
+## Estado (01/12/2026, 23:25)
 
 - **Motor:** solo el renderer Vulkan propio sobre plume. **El motor D3D12 está quitado del todo (29/11):** borrados
   el backend D3D12 del SDK (`graphics/d3d12`, `native/ui/d3d12`, `rex/ui/d3d12`), el traductor DXBC y sus shaders
@@ -19,6 +19,17 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   and_tearing` y `d3d12_max_frame_latency` (son opciones de la presentación Vulkan y están en las configuraciones).
   Sin Vulkan 1.2 el juego avisa (español e inglés) y sale. Garuda.exe 34,2 -> 31,8 MB; sin `amd_fidelityfx*_dx12.dll`
   (61 MB). Composición final, FSR 3.1.6, generación de cuadros, DLSS, XeSS y NIS en Vulkan.
+- **El «parón» de los 35 s en la misión 1 era un derribo (01/12):** el avión baja en picado desde el despegue,
+  salta PULL UP y se estrella en la ciudad a los 135 s (MISSION FAILED y repetición). LB+RB, mantenido o a golpes,
+  no hace nada con el mando de la prueba: sin tocar nada se estrella en el mismo segundo. `probar.ps1` tiene ahora
+  `-Autopiloto` y por defecto da un tirón del stick (`!0s-3600s/12s:LY=-40*1s`; -20 cae en la zona muerta y
+  -40 cada 5 s sube sin parar): vuela de 100 a 266 s y cae por los misiles enemigos (62 % de daño), que ya es el
+  juego. Las capturas solo salen con `-FueraDePantalla` (con `--hidden` no hay imagen que capturar). Por qué
+  LB+RB no actúa: sin mirar (¿no es el autopiloto en AC6, o hace falta algo más?).
+- **Cierre 2 s más rápido (01/12):** al cerrar, el «Audio Worker» se quedaba dentro de la función de audio del
+  juego esperando a un hilo ya terminado y el runtime esperaba siempre los 2 s enteros (29 de 29 cierres).
+  `AudioRuntime` marca cuándo está dentro de esa función (`in_guest_callback_`) y, si a los 100 ms sigue ahí, lo
+  termina ya. 0 avisos en las 5 pruebas siguientes.
 - **Cuelgue intermitente en los menús (01/12, arreglado):** interbloqueo del juego, no del renderer. `rex_sub_82345CE0`
   es una variable de condición (mutante +0, evento de reinicio automático +4, valor u64 +16) que esperan dos hilos
   con valores distintos (principal: 8233A610 pone 1, 8233A620 espera 0; trabajador 8233A890 espera 1, trabaja,
@@ -28,8 +39,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   (al vencer vuelve a mirar el valor). Reproducido antes con `--vsync=false` (1 de 5, pilas en
   `registros/prueba-20261201-214711`: principal y `XThread2118` en 82345CE0, render y GPU en reposo); con el
   arreglo 0 de 12 arranques al título y misión 1 a 59,8 FPS. El vigilante (`--ac6_hang_dump_seconds=8`) y la tanda
-  de 75 s con `-Guion '?6s-36s/2s:START; ?10s-60s/1.5s:A'` sirven para repetirlo. Aparte (no bloquea): al cerrar,
-  el «Audio Worker» se queda en una espera del juego y el runtime lo termina a los 2 s.
+  de 75 s con `-Guion '?6s-36s/2s:START; ?10s-60s/1.5s:A'` sirven para repetirlo.
 - **Guion de pruebas (01/12, arreglado):** paso nuevo `^` en `ac6_pad_script` (`ac6_autotest.cpp`): solo fuera del
   vuelo y hasta llevar 3 s seguidos en vuelo; luego no se aplica nunca más (registro «3 s seguidos en vuelo»).
   `probar.ps1 -Mision` (y `giro.ps1`) usan `^` para todos los pasos de menú: antes los A/START de `?` seguían cada
@@ -87,8 +97,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   junto al launcher de versiones anteriores), el zip la lleva en `Garuda01/juego/herramientas-compilador/`, el
   launcher la busca primero en `juego\` (sigue aceptando la de junto al launcher) e `instalar.ps1` pone el enlace en
   `juego\` y quita el antiguo.
-- **Instalado (01/12, 22:25):** `Garuda-Vulkan\juego` Garuda.exe 3827762A3DDA (sin el interbloqueo de los menús;
-  antes 8F6372FD90E3, guion de pruebas con `^`; antes
+- **Instalado (01/12, 23:25):** `Garuda-Vulkan\juego` Garuda.exe 3060E49E09D0 (cierre sin la espera del audio;
+  antes 3827762A3DDA, sin el interbloqueo de los menús; antes 8F6372FD90E3, guion de pruebas con `^`; antes
   BD9514DD7767, traductor v23: sin franja ni dientes de sierra, destinos alternos de resolve, mando propio en pruebas). Antes (30/11): 8BBECC7FAB4B (DPI, cinemáticas sin fantasmas) y
   `Garuda-Vulkan\AC6 Vulkan.exe` (03:07, busca las herramientas en `juego\`); en `juego\`, `herramientas-compilador`
   es un enlace (junction) a las del proyecto, que crea `instalar.ps1` (el enlace viejo junto al launcher, quitado).
