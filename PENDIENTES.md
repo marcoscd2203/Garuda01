@@ -4,7 +4,7 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado (01/12/2026, 23:25)
+## Estado (02/12/2026, 00:05)
 
 - **Motor:** solo el renderer Vulkan propio sobre plume. **El motor D3D12 está quitado del todo (29/11):** borrados
   el backend D3D12 del SDK (`graphics/d3d12`, `native/ui/d3d12`, `rex/ui/d3d12`), el traductor DXBC y sus shaders
@@ -19,6 +19,15 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   and_tearing` y `d3d12_max_frame_latency` (son opciones de la presentación Vulkan y están en las configuraciones).
   Sin Vulkan 1.2 el juego avisa (español e inglés) y sale. Garuda.exe 34,2 -> 31,8 MB; sin `amd_fidelityfx*_dx12.dll`
   (61 MB). Composición final, FSR 3.1.6, generación de cuadros, DLSS, XeSS y NIS en Vulkan.
+- **Tirones de 200-350 ms en las misiones 11 y 12: ya no salen (01/12):** con DLSS x1,5 a 1080p, misión 11 a
+  60,0 FPS en 120 s de vuelo (0 de 24 ventanas estables con cuadros > 25 ms; el peor, 76 ms, al salir de la
+  cinemática), misión 12 a 59,9 (el avión cayó a los 38 s) y misión 11 con la caché de shaders vacía (`-CacheFria`)
+  a 59,9, 0 de 23. Se dan por resueltos con la cola de órdenes y la caché de shaders.
+- **`DeliverAPCs: normal_routine FEFEFEFE not found` (01/12, quitado):** al cargar la partida el juego completa una
+  XOVERLAPPED sin rellenar el evento, la rutina ni el contexto (relleno 0xFE: `00000000 00000031 F8000020 FEFEFEFE
+  FEFEFEFE FEFEFEFE 00000000`). `CompleteOverlappedEx` (`kernel_state.cpp`) ya no encola un APC cuya rutina no es
+  una función del juego (antes se encolaba y al entregarlo no hacía nada) y el evento FEFEFEFE va a depuración. El
+  error de `DeliverAPCs` lleva ahora hilo, contexto y argumentos por si sale otro.
 - **El «parón» de los 35 s en la misión 1 era un derribo (01/12):** el avión baja en picado desde el despegue,
   salta PULL UP y se estrella en la ciudad a los 135 s (MISSION FAILED y repetición). LB+RB, mantenido o a golpes,
   no hace nada con el mando de la prueba: sin tocar nada se estrella en el mismo segundo. `probar.ps1` tiene ahora
@@ -47,7 +56,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   falso vuelo de ~0,5 s (98,3-98,8 s) y aún falta pulsar A para despegar: por eso no basta con «el primer vuelo»
   (con esa regla el juego se quedó 124 s parado). Comprobado (`registros/prueba-20261201-211403`): vuelo a 99,9 s,
   59,8 FPS, tras el parón de 135 s no se pulsa nada. Los guiones de cinemáticas (`cine*.ps1`, `luz`, `dof`…) siguen
-  con `?` a propósito. El parón de los 35 s sigue sin volver a vuelo en 100 s: qué pide la misión ahí, sin mirar.
+  con `?` a propósito. El parón de los 35 s era el avión estrellándose (ver arriba).
 - **Renderer partido (29/11):** `src/vk/ac6_vk.cpp` (6.261 líneas) en `ac6_vk.cpp` (cola, hilo de grabación, captura
   y reproducción, ganchos), `ac6_vk_surfaces.cpp`, `ac6_vk_textures.cpp`, `ac6_vk_pipelines.cpp` y `ac6_vk_draw.cpp`;
   tipos, estado compartido (variables `inline`) y declaraciones en `ac6_vk_internal.h` (espacio `ac6::vk::detail`).
@@ -97,8 +106,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   junto al launcher de versiones anteriores), el zip la lleva en `Garuda01/juego/herramientas-compilador/`, el
   launcher la busca primero en `juego\` (sigue aceptando la de junto al launcher) e `instalar.ps1` pone el enlace en
   `juego\` y quita el antiguo.
-- **Instalado (01/12, 23:25):** `Garuda-Vulkan\juego` Garuda.exe 3060E49E09D0 (cierre sin la espera del audio;
-  antes 3827762A3DDA, sin el interbloqueo de los menús; antes 8F6372FD90E3, guion de pruebas con `^`; antes
+- **Instalado (02/12, 00:05):** `Garuda-Vulkan\juego` Garuda.exe 7A7436A5EC12 (sin los APC FEFEFEFE; antes
+  3060E49E09D0, cierre sin la espera del audio; antes 3827762A3DDA, sin el interbloqueo de los menús; antes 8F6372FD90E3, guion de pruebas con `^`; antes
   BD9514DD7767, traductor v23: sin franja ni dientes de sierra, destinos alternos de resolve, mando propio en pruebas). Antes (30/11): 8BBECC7FAB4B (DPI, cinemáticas sin fantasmas) y
   `Garuda-Vulkan\AC6 Vulkan.exe` (03:07, busca las herramientas en `juego\`); en `juego\`, `herramientas-compilador`
   es un enlace (junction) a las del proyecto, que crea `instalar.ps1` (el enlace viejo junto al launcher, quitado).
@@ -197,15 +206,13 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Falta
 
-- **FPS por encima de 60 (01/12, launcher recompilado):** vuelo de la misión 1 a 119,9 FPS de media (`--ac6_fps_target=120 --ac6_max_sim_fps=120`, peor cuadro 21,6 ms), menús a 60. El «flight stopped» a los ~35 s es un evento de la misión: a 60 FPS el vuelo se para igual, 35,0 s después de empezar (`prueba-20261201-205409` contra `-204731`). Launcher (`AC6 Vulkan.exe`, 01/12 20:50) con 30/60/75/90/120/144 y automático (techo 240); `--revisar` sin solapes a 900x560 y 1920x1040. Falta: probarlo en un monitor de más de 60 Hz (el del usuario está a 60 Hz; admite 75).
+- **FPS por encima de 60 (01/12, launcher recompilado):** vuelo de la misión 1 a 119,9 FPS de media (`--ac6_fps_target=120 --ac6_max_sim_fps=120`, peor cuadro 21,6 ms), menús a 60. El «flight stopped» a los ~35 s era el avión de prueba estrellándose (ver arriba), no un fallo. Launcher (`AC6 Vulkan.exe`, 01/12 20:50) con 30/60/75/90/120/144 y automático (techo 240); `--revisar` sin solapes a 900x560 y 1920x1040. Falta: probarlo en un monitor de más de 60 Hz (el del usuario está a 60 Hz; admite 75).
 - **Pruebas con el mando propio (01/12):** con guion (`ac6_pad_script`) el juego solo ve el mando virtual: se
   descarta el estado del mando físico, no se abre el menú F4 con LS+RS, no se aplican las opciones del mando, los
   jugadores 2-4 salen desconectados y no entra el teclado (`ac6_autotest.cpp`, `ac6_kbm_input.cpp`). Compilado.
 - **Imagen borrosa del usuario:** usa `present_effect = fsr3` con `ac6_upscale_quality = native` (FSR como AA
   temporal a 1080p, suaviza). Recomendar DLSS con escala manual x2 (supermuestreo 1440p -> 1080p) o subir la nitidez.
 
-- **Aviso visto en las pruebas (también en la versión normal):** `DeliverAPCs: normal_routine FEFEFEFE not found` al
-  entrar en la misión; no impide jugar.
 - **GitHub:** el remoto `github` de `Source` ya apunta a `marcoscd2203/Garuda01` (29/11); los de
   `AC6Recomp-desarrollo` y `AC6Recomp-desarrollo/Source` siguen en `shana2203/GarudaRecomp` (GitHub redirige).
 - **mingw:** comprobar en cada cambio grande que el launcher compila desde el zip (llvm-mingw); el 29/11 se probó con
@@ -230,7 +237,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 - **Presentación por defecto:** `present_sync` es «inmediato» por defecto (tearing y ritmo irregular en monitores de
   60 Hz sin G-Sync/FreeSync). Valorar «fifo» por defecto o el tope = refresco con VSync.
 - **Validación antes de publicar:** misiones 1-15, cinemáticas y vídeos, sesiones largas, generación de cuadros en
-  monitor de 120 Hz o más, tirones de 200-350 ms en vuelo en las misiones 11 y 12 (DLSS/NIS), XeSS + generación a
+  monitor de 120 Hz o más, XeSS + generación a
   41 FPS, aviso «formato 23 (k_24_8_FLOAT) sin soportar».
 - **Licencias:** revisar las de los SDK que van con el exe (DLSS, XeSS, FidelityFX).
 - **Python** sigue haciendo falta para sacar el contenido del disco (va en las herramientas del instalador).
