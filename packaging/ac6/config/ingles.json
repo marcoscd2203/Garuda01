@@ -632,5 +632,12 @@
  "Añadir a la biblioteca de Steam": "Add to the Steam library",
  "Lo añade como juego que no es de Steam, con su portada, su cabecera, su logo y su icono. Abre el juego directamente. Steam se cierra un momento si está abierto.": "Adds it as a non-Steam game, with its cover, header, logo and icon. It opens the game directly. Steam closes for a moment if it is open.",
  "Steam no está instalado en esta PC.": "Steam is not installed on this PC.",
- "Añadir el juego a la biblioteca de Steam, con su portada": "Add the game to the Steam library, with its cover"
+ "Añadir el juego a la biblioteca de Steam, con su portada": "Add the game to the Steam library, with its cover",
+ "Buscar en la PC": "Search this PC",
+ "Detener": "Stop",
+ "Buscando la ISO de Ace Combat 6…": "Searching for the Ace Combat 6 ISO…",
+ "Buscando en ": "Searching in ",
+ "Búsqueda detenida. Elige la ISO con «Elegir…».": "Search stopped. Choose the ISO with “Choose…”.",
+ "No hay ninguna ISO de Ace Combat 6 en esta PC (discos internos y USB). Elígela con «Elegir…».": "There is no Ace Combat 6 ISO on this PC (internal and USB drives). Choose it with “Choose…”.",
+ "Busca tu ISO de Ace Combat 6 con «Buscar en la PC» o elígela con «Elegir…».": "Find your Ace Combat 6 ISO with “Search this PC” or choose it with “Choose…”."
 }

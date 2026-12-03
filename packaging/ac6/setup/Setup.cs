@@ -121,39 +121,41 @@ static class Iso
 
     public static bool IsAc6(string file) { return File.Exists(file) && TitleId(file) == Ac6TitleId; }
 
-    // Descargas, Escritorio, Documentos y la raíz de cada disco (poco profundo, unos segundos como mucho).
-    public static string Search()
+    // Búsqueda a fondo («Buscar en la PC»): todos los discos internos y USB, carpeta por carpeta, hasta encontrarla
+    // o que se pida parar. Solo se abren los .iso de más de 1 GB (la de AC6 ocupa ~7 GB). progress recibe la carpeta.
+    public static string SearchAll(Action<string> progress, Func<bool> stop)
     {
-        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var places = new List<KeyValuePair<string, int>> {
-            new KeyValuePair<string, int>(Path.Combine(home, "Downloads"), 2),
-            new KeyValuePair<string, int>(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), 2),
-            new KeyValuePair<string, int>(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), 2) };
+        var drives = new List<string>();
         foreach (var d in DriveInfo.GetDrives())
-            try { if (d.DriveType == DriveType.Fixed && d.IsReady) places.Add(new KeyValuePair<string, int>(d.RootDirectory.FullName, 2)); } catch { }
-        var watch = Stopwatch.StartNew();
-        foreach (var p in places)
+            try { if ((d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable) && d.IsReady) drives.Add(d.RootDirectory.FullName); } catch { }
+        // Por niveles y en todos los discos a la vez (primero las carpetas del usuario): una ISO cerca de la raíz de
+        // cualquier disco sale enseguida, sin recorrer antes otro disco entero.
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var cola = new Queue<string>();
+        foreach (string r in new[] { Path.Combine(home, "Downloads"), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                                     Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) }.Concat(drives))
+            if (Directory.Exists(r)) cola.Enqueue(r);
+        var vistas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (cola.Count > 0)
         {
-            var queue = new Queue<KeyValuePair<string, int>>();
-            if (Directory.Exists(p.Key)) queue.Enqueue(p);
-            while (queue.Count > 0 && watch.ElapsedMilliseconds < 6000)
+            if (stop()) return null;
+            string cur = cola.Dequeue();
+            if (!vistas.Add(cur.TrimEnd('\\'))) continue;
+            progress(cur);
+            try
             {
-                var cur = queue.Dequeue();
-                try
+                foreach (var f in new DirectoryInfo(cur).EnumerateFiles("*.iso"))
+                    if (f.Length > (1L << 30) && IsAc6(f.FullName)) return f.FullName;
+                foreach (var info in new DirectoryInfo(cur).EnumerateDirectories())
                 {
-                    foreach (string f in Directory.GetFiles(cur.Key, "*.iso")) if (IsAc6(f)) return f;
-                    if (cur.Value == 0) continue;
-                    foreach (string d in Directory.GetDirectories(cur.Key))
-                    {
-                        var info = new DirectoryInfo(d);
-                        if ((info.Attributes & (FileAttributes.System | FileAttributes.ReparsePoint)) != 0) continue;
-                        string n = info.Name.ToLowerInvariant();
-                        if (n == "windows" || n.StartsWith("program") || n == "appdata" || n.StartsWith("$")) continue;
-                        queue.Enqueue(new KeyValuePair<string, int>(d, cur.Value - 1));
-                    }
+                    if ((info.Attributes & (FileAttributes.System | FileAttributes.ReparsePoint)) != 0) continue;
+                    string n = info.Name.ToLowerInvariant();
+                    if (n == "windows" || n.StartsWith("$") || n == "system volume information" || n == "programdata" ||
+                        n == "node_modules" || n == ".git" || n == "winsxs") continue;
+                    cola.Enqueue(info.FullName);
                 }
-                catch { }
             }
+            catch { }
         }
         return null;
     }
@@ -320,7 +322,8 @@ class SetupForm : Form
     readonly Panel body = new Panel();
     readonly Label title = new Label(), text = new Label(), status = new Label();
     readonly TextBox tbIso = new TextBox(), tbDir = new TextBox();
-    readonly Button bIso, bDir, bNext, bBack;
+    readonly Button bIso, bDir, bNext, bBack, bSearch;
+    volatile bool searching, stopSearch;
     readonly CheckBox ckDesktop = new DarkCheckBox { Checked = true, AutoSize = true };
     readonly CheckBox ckStart = new DarkCheckBox { Checked = true, AutoSize = true };
     readonly CheckBox ckOpen = new DarkCheckBox { Checked = true, AutoSize = true };
@@ -373,6 +376,7 @@ class SetupForm : Form
         tbIso.SetBounds(34, 214, 330, 24);
         tbDir.SetBounds(34, 214, 330, 24);
         bIso = Theme.MakeButton(L.T("Elegir…"), false, 90); bIso.SetBounds(372, 212, 92, 28);
+        bSearch = Theme.MakeButton(L.T("Buscar en la PC"), false, 170); bSearch.SetBounds(34, 248, 170, 30);
         bDir = Theme.MakeButton(L.T("Elegir…"), false, 90); bDir.SetBounds(372, 212, 92, 28);
         ckDesktop.Location = new Point(34, 214);
         ckStart.Location = new Point(34, 244);
@@ -385,7 +389,7 @@ class SetupForm : Form
         bar.SetBounds(34, 214, 430, 20);
         bNext = Theme.MakeButton(L.T("Siguiente"), true, 130); bNext.SetBounds(334, 440, 130, 34);
         bBack = Theme.MakeButton(L.T("Atrás"), false, 100); bBack.SetBounds(224, 440, 100, 34);
-        body.Controls.AddRange(new Control[] { title, text, status, tbIso, tbDir, bIso, bDir, ckDesktop, ckStart, ckOpen, ckSteam, rbEn, rbEs, bar, bNext, bBack });
+        body.Controls.AddRange(new Control[] { title, text, status, tbIso, tbDir, bIso, bDir, bSearch, ckDesktop, ckStart, ckOpen, ckSteam, rbEn, rbEs, bar, bNext, bBack });
         Theme.Style(body);
         rbEn.ForeColor = rbEs.ForeColor = Theme.Ink;
         rbEn.BackColor = rbEs.BackColor = Theme.Base;
@@ -396,6 +400,7 @@ class SetupForm : Form
         tbIso.ForeColor = tbDir.ForeColor = Theme.Ink;
         tbIso.BorderStyle = tbDir.BorderStyle = BorderStyle.FixedSingle;
 
+        bSearch.Click += delegate { SearchIso(); };
         bIso.Click += delegate
         {
             using (var d = new OpenFileDialog { Filter = L.T("Imagen de disco (*.iso)|*.iso"), Title = L.T("ISO de Ace Combat 6") })
@@ -420,11 +425,8 @@ class SetupForm : Form
         tbDir.Text = Path.Combine(drive, L.T("Juegos"), "Garuda01");
         Shown += delegate
         {
+            // El cuadro de la ISO empieza vacío: se rellena con «Buscar en la PC» o «Elegir…».
             Show(0);
-            Cursor = Cursors.WaitCursor;
-            string found = Iso.Search();
-            Cursor = Cursors.Default;
-            if (found != null && tbIso.Text.Length == 0) tbIso.Text = found;
             CheckIso();
         };
     }
@@ -443,12 +445,57 @@ class SetupForm : Form
 
     bool isoOk, dirOk;
 
+    // «Buscar en la PC» (otra vez: «Detener»): recorre todos los discos en segundo plano.
+    void SearchIso()
+    {
+        if (searching) { stopSearch = true; return; }
+        searching = true;
+        stopSearch = false;
+        bSearch.Text = L.T("Detener");
+        bIso.Enabled = bNext.Enabled = false;
+        status.ForeColor = Theme.Muted;
+        status.Text = L.T("Buscando la ISO de Ace Combat 6…");
+        Cursor = Cursors.AppStarting;
+        var reloj = Stopwatch.StartNew();
+        long ultimo = 0;
+        var th = new System.Threading.Thread(() =>
+        {
+            string found = Iso.SearchAll(dir =>
+            {
+                if (reloj.ElapsedMilliseconds - ultimo < 150) return;
+                ultimo = reloj.ElapsedMilliseconds;
+                string corta = dir.Length > 60 ? dir.Substring(0, 22) + "…" + dir.Substring(dir.Length - 36) : dir;
+                try { BeginInvoke((Action)delegate { if (searching && !stopSearch && page == 1) status.Text = L.T("Buscando en ") + corta; }); } catch { }
+            }, () => stopSearch || IsDisposed);
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    searching = false;
+                    Cursor = Cursors.Default;
+                    bSearch.Text = L.T("Buscar en la PC");
+                    bIso.Enabled = true;
+                    if (found != null) tbIso.Text = found;
+                    // Si ya se cambió de página (eso detiene la búsqueda), no tocar el estado de la otra página.
+                    if (page != 1) return;
+                    CheckIso();
+                    if (found != null) return;
+                    status.ForeColor = Color.FromArgb(255, 190, 90);
+                    status.Text = stopSearch ? L.T("Búsqueda detenida. Elige la ISO con «Elegir…».")
+                                             : L.T("No hay ninguna ISO de Ace Combat 6 en esta PC (discos internos y USB). Elígela con «Elegir…».");
+                });
+            }
+            catch { }
+        }) { IsBackground = true };
+        th.Start();
+    }
+
     void CheckIso()
     {
         string f = tbIso.Text.Trim();
         isoOk = Iso.IsAc6(f);
-        status.ForeColor = isoOk ? Theme.Accent2 : Color.FromArgb(255, 190, 90);
-        status.Text = f.Length == 0 ? L.T("No se encontró la ISO en esta PC: elígela con «Elegir…».")
+        status.ForeColor = isoOk ? Theme.Accent2 : f.Length == 0 ? Theme.Muted : Color.FromArgb(255, 190, 90);
+        status.Text = f.Length == 0 ? L.T("Busca tu ISO de Ace Combat 6 con «Buscar en la PC» o elígela con «Elegir…».")
                     : isoOk ? L.T("ISO de Ace Combat 6 correcta. No se copia ni se modifica: el juego la lee desde donde está.")
                             : L.T("Ese archivo no es una ISO de Ace Combat 6 (Xbox 360).");
         if (page == 1) bNext.Enabled = isoOk;
@@ -482,7 +529,8 @@ class SetupForm : Form
     void Show(int p)
     {
         page = p;
-        foreach (Control c in new Control[] { tbIso, bIso, tbDir, bDir, ckDesktop, ckStart, ckOpen, ckSteam, rbEn, rbEs, bar }) c.Visible = false;
+        foreach (Control c in new Control[] { tbIso, bIso, bSearch, tbDir, bDir, ckDesktop, ckStart, ckOpen, ckSteam, rbEn, rbEs, bar }) c.Visible = false;
+        stopSearch = true;   // cambiar de página detiene la búsqueda
         bBack.Visible = p >= 1 && p <= 3;
         bNext.Enabled = true;
         // Textos fijos, en el idioma elegido en la primera página.
@@ -492,6 +540,7 @@ class SetupForm : Form
         ckOpen.Text = L.T("Preparar el juego al terminar (compila para esta PC y pregunta si entrar)");
         ckSteam.Text = L.T("Añadir el juego a la biblioteca de Steam, con su portada");
         bIso.Text = bDir.Text = L.T("Elegir…");
+        if (!searching) bSearch.Text = L.T("Buscar en la PC");
         bBack.Text = L.T("Atrás");
         bNext.Text = L.T("Siguiente");
         status.Text = "";
@@ -508,7 +557,7 @@ class SetupForm : Form
                             L.T("hace falta tu propia ISO (Xbox 360, EE. UU.).\n\nLa primera vez que abras el launcher se compila el juego ") +
                             L.T("para tu procesador y se generan desde la ISO las texturas HD, la traducción y los shaders. ") +
                             L.T("Al terminar se borra todo lo que no hace falta para jugar.");
-                tbIso.Visible = bIso.Visible = true;
+                tbIso.Visible = bIso.Visible = bSearch.Visible = true;
                 CheckIso();
                 break;
             case 2:
