@@ -4,7 +4,151 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado (02/12/2026, 00:05)
+## Estado (02/12/2026, 15:30; instalado E44812DEEC0A: cámara exacta para DLSS/FSR 3/XeSS, XeSS con generación de cuadros; trabajo del 02/12 en git: e13da3e0)
+
+- **Limpieza y mapa de carpetas (03/12):** `herramientas/limpiar.ps1` (sin parámetros solo muestra; `-Borrar` borra)
+  quitó 9,1 GB: instalación de prueba `E:\T\sp`, 25 respaldos `version-*` (quedan los 2 últimos) y
+  `AC6 Vulkan.anterior.exe`, 541 registros anteriores al 02/12, capturas `.ac6vk` y `rep-*/bis-*/vol-*` (queda
+  `franja2.ac6vk`), copias del juego `pruebas\medir|precarga|bin|disco-limpio`, pruebas antiguas y notas sueltas,
+  `d3d12-separado`, `juego\` y `__pycache__`. Conserva lo citado en los PENDIENTES. `pruebas\` solo tiene carpetas
+  (notas en `pruebas\notas`). Mapa de todo en `E:\AC6\LEEME.md`. No se movieron carpetas: más de 30 scripts usan
+  sus rutas fijas.
+- **ISO en el asistente del setup (02/12):** el cuadro de la ISO empieza vacío (ya no se busca sola al abrir). Botón
+  «Buscar en la PC» (`Iso.SearchAll`): todos los discos internos y USB por niveles a la vez (antes las carpetas del
+  usuario), en segundo plano con la carpeta en curso, «Detener» para parar; solo abre los .iso de más de 1 GB.
+  Probado: encuentra la ISO de `E:\AC6` en 0,0 s (50 carpetas; disco por disco tardaba 19 s), se detiene al
+  instante, rellena el cuadro y habilita «Siguiente». En git: f7cb51fc (03/12; antes sin commit). Corregido (03/12):
+  cambiar de página durante la búsqueda la detiene y ya no pisa el estado de la otra página (probado por reflexión).
+  El instalador se llama `Ace Combat 6 Port Setup.exe` (renombrado a
+  mano; `crear-setup.ps1` sigue sacando `Garuda01-Setup-<fecha>-sin-datos.exe`).
+- **Steam (02/12):** el juego se añade a la biblioteca de Steam como juego que no es de Steam, con su página:
+  portada 600x900, cápsula 920x430, cabecera 3840x1240, logo y icono hechos con el arte del launcher
+  (`herramientas/arte-steam.py` -> `Source/packaging/ac6/steam`, van dentro del launcher). `Steam.cs`: lee y escribe
+  `userdata/<cuenta>/config/shortcuts.vdf` (VDF binario; conserva lo que no entiende), appid como Steam (CRC32 de exe
+  + nombre), imágenes en `grid/` con la posición del logo, lanza el launcher con `--jugar`; si ya existe, se
+  actualiza. Steam reescribe el archivo al cerrarse: si está abierto, pide cerrarlo (`steam.exe -shutdown`) y lo
+  vuelve a abrir. Desde el setup (casilla, solo si Steam está instalado; corre `--steam` antes de `--primera-vez`) y
+  desde el launcher (Juego > Accesos directos > Steam). Probado con un Steam falso (`--steam-prueba <carpeta>`): crea,
+  no duplica y conserva otro acceso con etiquetas y valores de 64 bits. Sin probar en el Steam real del usuario.
+- **Primer arranque, imagen de inicio y dependencias (02/12):**
+  - El setup abre el launcher con `--primera-vez`: solo la ventana de compilación (sin el launcher detrás) y, al
+    terminar bien, «¿Iniciar juego ahora?»; con Sí abre el juego y con No se cierra (los dos cierran el compilador).
+    Si falla o se cancela, la ventana queda para leer el error y luego se abre el launcher. `--jugar` sin el juego
+    preparado usa el mismo camino. Probado: solo la ventana de compilación, pregunta tras 12 min, No cierra todo.
+  - Imagen de inicio: ventana sin bordes del 40 % del ancho de la pantalla, centrada, con sombra y en píxeles reales
+    (antes a pantalla completa y, sin DPI declarado, estirada y borrosa con el escalado al 125 %). `--probar-carga`
+    la muestra sola (pruebas). Probada: 768x432 centrada en 1920x1080.
+  - Dependencias en una PC nueva: el `Garuda.exe` de llvm-mingw solo usa DLL de Windows, pero `dxcompiler.dll`,
+    FidelityFX y XeSS piden el runtime de Visual C++ 2015-2022, que Windows no trae y el setup no llevaba. Ahora va
+    junto al juego (`paquete/sdk/VCRuntime`, 6 DLL de Microsoft.VC143.CRT 14.44.35112, despliegue local sin
+    administrador; `InstallVulkan` las copia). Sin `vulkan-1.dll` (controlador de la tarjeta) el primer arranque avisa
+    de instalar el controlador. Python, numpy/PIL/xxhash, CMake, ninja, clang y Real-ESRGAN van en el kit; .NET 4 y el
+    CRT universal vienen con Windows 10/11.
+- **Compilador del launcher más rápido (02/12):** compilación completa desde cero con el launcher
+  (`--compilar`, carpeta nueva): **18 min -> 10,5 min**. Medido por partes (`herramientas/perfil-compilador.ps1`):
+  - Procesos a la vez: con llvm-mingw (sin LTO) el archivo más pesado pide ~400 MB; `Builder.Jobs` reserva 640 MB
+    por proceso (antes 1,5 GB: con 3 GB libres compilaba con 2 procesos). Con MSVC/LTO sigue en 1,5 GB.
+  - `cmake --build --target ac6recomp`: sin `rexglue.exe` ni las pruebas de SDL3 (58 pasos, ~180 s de CPU).
+  - Semilla de CMake `Source/cmake/ac6-semilla-llvm-mingw.cmake` (189 comprobaciones, sobre todo de SDL3; sin las
+    del procesador): configurar baja de 71-103 s a 9-12 s. El launcher la pasa con `-C` solo si su primera línea
+    coincide con `clang --version`. Si cambia el llvm-mingw: `perfil-compilador.ps1` y `semilla-cmake.py`.
+  - Contenido a la vez que la compilación: primero solo el `default.xex` (`generar.py --solo disco --sin-datos`) y el
+    resto (texturas, remasterización en la GPU, shaders) en paralelo; se espera antes de instalar.
+  - Texturas, pack y shaders leen DATA00/01.PAC directamente de la ISO (`xiso.Region`, `Disco(..., iso)`): ya no se
+    copian 2,8 GB (110 s en el disco duro); solo se copian para la traducción. El xex se saca el primero.
+  - Remasterización 486 s -> 321 s, misma salida byte a byte: la GPU amplía un lote mientras otros procesos reducen,
+    codifican y escriben el anterior (lotes de 64, PNG temporales sin apenas compresión, `-j` de Real-ESRGAN);
+    procesos según la RAM libre (con 8 dio MemoryError).
+  - Lo que queda: traducir los 2803 shaders (~120 s) y compilar el código.
+- **Ajustes automáticos para la PC, sin abrir el juego (02/12, decisión del usuario):** al compilar
+  (`BuildJob.MeasurePc`), en la primera vez (`Display.FirstRun`) y con «Valores recomendados», `PcEstimate`
+  (`Builder.cs`) lee GPU y VRAM (registro), CPU e hilos, RAM y resolución/Hz del monitor y elige perfil y FPS
+  objetivo (120/90/75/60 hasta los Hz de Windows; 30 si ni Consola llega a 60). Modelo: tabla de rendimiento de GPU
+  (GTX 1060 = 100) y de CPU por núcleo (5600X = 100), coste de GPU = píxeles x detalle / rendimiento, calibrado con
+  la medición real (3070 Ti, Calidad 1080p = 5,0 ms; 5600X a 119,9 FPS), presupuesto 80 % del cuadro, memoria
+  (Ultra >= 6 GB de VRAM, texturas remaster >= 4 GB y 12 GB de RAM); prefiere más FPS mientras el perfil sea
+  Equilibrado o mejor. En RTX pone DLSS (DLSS/XeSS cuentan como el FSR 3 de los perfiles en launcher y F4). Avisa si
+  el monitor admite más Hz que los de Windows (`Display.MaxHz`). Requisitos mínimos/recomendados/alta tasa en el
+  README. `--medir [juego] [informe]` aplica, `--estimar "GPU|VRAM|CPU|hilos|RAM|WxH|Hz"` simula: 17 equipos
+  probados (UHD 620 -> Consola a 30; GTX 1060 + 3600 -> Equilibrado a 60; RTX 3060 a 144 Hz -> Equilibrado a 120;
+  3070 Ti -> Calidad a 60/75/120 según Hz; 4090 -> Calidad a 120). Esta PC: monitor a 60 Hz en 1080p (75 Hz solo
+  hasta 1280x1024): Calidad + DLSS a 60 FPS; toml anterior en `respaldos\ac6recomp-antes-de-ajustes-auto-20261202.toml`.
+  La medición en vuelo (`ac6_benchmark_out`, `--medir-en-juego`) queda solo para recalibrar el modelo. La precarga
+  de pipelines del compilador (`--ac6_vk_pipelines_only`) sigue arrancando Garuda.exe oculto unos segundos (no es
+  el juego, solo crea pipelines).
+- **Precarga de pipelines del compilador optimizada (02/12):** el pack `pack-vulkan` era del traductor v14 (25/11) y
+  el juego está en v23: lo descartaba y la precarga creaba 0 pipelines (cada instalación traducía ~2800 shaders
+  jugando). Rehecho con las cachés locales (2788 shaders v23, 1269 pipelines, todos con shader) y `compilar.ps1`
+  lo rehace solo si la versión del pack no es la de `kTranslatorVersion` (y no copia uno viejo). Código: sin
+  DXC ni hilos de traducción en `--ac6_vk_pipelines_only`; módulos de shader creados fuera del cerrojo global; el
+  pack se descomprime fuera de su cerrojo con un descompresor por hilo; los hilos de pipelines no duermen 2 s ni
+  re-recorren claves sin shader (se descartan al acabar de leer el pack) y van a prioridad normal; el cierre espera
+  a que terminen en vez de 3 s sin pipelines nuevos. Medido (`pruebas\precarga`, misma caché del controlador de
+  14.749 KB): antes 6,0-8,7 s, ahora 0,6-1,2 s (1269 pipelines en 0,1-0,7 s en vez de 5,5-6,0 s). «Frío» es sin
+  caché propia; la del controlador de NVIDIA no se borra.
+- **Shaders desde la ISO en el compilador (02/12, hecho):** los contenedores de shader están tal cual en DATA00/01.PAC
+  (cabecera 0x102A110x, parte virtual y detrás el microcódigo) y su XXH3 es el mismo que calcula el juego al crear
+  el shader (`Submit`): 2778 de los 2787 vistos jugando (píxel y vértice). Paso nuevo `shaders` de `generar.py`:
+  saca los 2803 shaders distintos del disco (3 MB) a `extraido/vk-shaders.blobs`; la receta
+  `herramientas/contenido/receta-shaders-vk.json` solo dice qué entradas los llevan (2), así tarda 3 s (sin receta,
+  ~3 min). La precarga del compilador (`--ac6_vk_pipelines_only --ac6_vk_shader_blobs=… --ac6_vk_shader_threads=N`)
+  comprueba cada hash, los traduce a `cache/vk-shaders` (`shaders::TranslateBlobs`, sin arrancar el juego) y crea
+  los pipelines; deja `desde-disco-v<N>.txt` y en la siguiente compilación con la misma versión del traductor el
+  paso se salta. Instalación limpia sin pack: 2803 de 2803 traducidos en 117 s (12 hilos) y 1269 pipelines en
+  0,7 s; segunda vez 0,7 s en total. El archivo de shaders va en la carpeta de compilación y se borra con ella;
+  el setup no lleva nada del juego (la receta son números de entrada). `Builder.Precache` ya no lleva el juego
+  hasta el título cuando hay shaders del disco o ya traducidos.
+  Prueba completa con el launcher (`AC6 Vulkan.exe --compilar` en `pruebas/compilar-launcher`, carpeta nueva): 2803
+  de 2803 traducidos en 113 s, 1004 pipelines en 0,6 s (los del `vk-pipelines.bin` del setup), ajustes «calidad» a
+  60 FPS escritos, carpeta de compilación borrada. Corregido: `TidyPayload` borraba `extraido` antes de `Precache`
+  (la precarga caía al modo viejo hasta el título); ahora va después, y la ruta de solo contenido también precarga.
+- **Launcher y F4 sincronizados (02/12, nuevo):** `rex::cvar::SaveConfig` ya no reescribe el archivo entero: combina
+  (cambia o añade las cvars del usuario, quita las que volvieron al valor por defecto y conserva comentarios, claves
+  desconocidas y secciones) y lo reemplaza de golpe (.tmp + rename). `rex::cvar::ReloadConfig` aplica solo lo que
+  cambió por fuera. El F4 vigila `ac6recomp.toml` cada 0,5 s y recarga (registro «AC6 ajustes: … aplicados»). El
+  launcher guarda con combinación a tres bandas (gana lo cambiado en la ventana; lo demás queda como lo dejó el
+  juego o la medición), se recarga solo si el archivo cambia y no hay nada sin guardar (FileSystemWatcher) y el
+  guardado de la ISO antes de compilar ya no pisa el resto. Probado: cambio externo aplicado en caliente (solo
+  `ac6_exposure_speed`) y guardado del F4 (`ac6_cvar_script` con `@guardar=1`) conservando comentario y clave del
+  launcher. Valores por defecto launcher/cvars comparados: coinciden.
+- **Menú F4 (02/12):** página Rendimiento nueva (`src/ac6_sysmon.cpp`, solo mide con esa página abierta): cuadros
+  (FPS, 1 % más lento, peor, GPU por cuadro, gráfica con líneas de 60/30 FPS); GPU (carga total y del juego,
+  temperatura, reloj y máximo, memoria de vídeo total/juego, consumo % del máximo, ventilador, reloj de memoria) con
+  los contadores de Windows y D3DKMT (como el Administrador de tareas); CPU (carga total/juego, núcleo más cargado,
+  frecuencia real, temperatura de la zona térmica ACPI, oculta si marca menos de 25 °C, como los 16,9 °C de esta placa con el Ryzen 5600X: Windows no da la del encapsulado sin controlador); RAM del
+  sistema y del juego; historial de 60 s de cargas y temperaturas. Botones «Cerrar menú» y «Salir del juego» (con
+  confirmación) en el pie y «Volver al juego / Reiniciar / Salir» en Sistema; textos más grandes y con más
+  contraste, ventana mayor. `ac6_menu_test_page` abre una página en las pruebas. Comprobado con capturas
+  (RTX 3070 Ti: 57 °C, 1950 MHz, 6,7/8 GB).
+- **`present_sync` por defecto «mailbox»** (antes «inmediato», con tearing) en el juego y en el launcher.
+- **Cámara exacta para DLSS/FSR 3/XeSS (02/12, hecho):** el volcado de constantes (`ac6_vk_dump_vs_constants`) dio
+  `ACE_mWorldViewProj` = c218-c221 y `ACE_mWorld` = c168-c170 (3 registros, columnas). En los draws que traen las dos,
+  `VP = World⁻¹ · WVP` (`RecordFsrDraw`, `ac6_vk_draw.cpp`); solo cuentan los que van a la vista de la cámara (misma
+  regla que el jitter) y antes de la interfaz (`r.hud.valid`: la escalera de cabeceo 3D tiene su cámara fija). Hay
+  además 24 draws con matrices sueltas que giran de 20 en 20° (vuelo y hangar), por eso `PickCamera`
+  (`ac6_upscale_plan.cpp`) agrupa las candidatas y valida cada grupo con todos los draws del cuadro: con la VP buena,
+  `WVP · VP⁻¹` es afín (última columna 0,0,0,1); gana el grupo que explica más (≥ 4 y ≥ 1/4). Con ella
+  `R = VP_actual⁻¹ · VP_anterior` (sin estimar), fov de la VP, y cortes de plano por posición/giro de la cámara
+  (`ac6_fsr_cut_distance` 400, `ac6_fsr_cut_angle` 40). Si falta, la estimación de antes con los draws lejanos.
+  `ac6_fsr_exact_camera` (sí). Medido (ruta `hangar`, DLSS y FSR 3): vuelo con cámara exacta en el 100 % de los
+  cuadros, 60,0 FPS (mín. 59,7); hangar 301 de 301 cuadros sin reinicios (antes 1 reinicio por cuadro = sin
+  historial); 67 reinicios en ~6000 cuadros con cámara (al empezar el vuelo). Los «objetos con movimiento propio»
+  bajan de ~100 a 0-17: con la cámara estimada, su error marcaba el decorado como móvil. Registro con
+  `ac6_fsr3_log`: «cámara exacta N de M cuadros», posición, cuánto se movió y giró, y cada 10 s los grupos.
+- **XeSS (02/12):** x3 ya no da tirones (60,0 FPS, peor 43 ms). Con generación de cuadros no generaba nada: cada cuadro
+  volvía a preguntar `xessGetPipelineBuildStatus` antes de ver que ya estaba listo y la composición se quedaba en
+  «pendiente» (y paradas de 1-2,6 s). Ahora primero mira si está listo (`ac6_vk_dlss_xess.cpp`): generación activa,
+  59,8 FPS (mín. 58,4), peor 144 ms. FSR 3 + generación: 600 intermedios en 10 s, 59,8 FPS. Avisos nuevos: por qué no
+  se genera (plan y composición) y la carga de FidelityFX en segundo plano.
+- **Formato 23 (k_24_8_FLOAT):** ya no sale en Vulkan (0 texturas sin soportar en las pruebas del 02/12).
+- **CPU/GPU (02/12):** con los ajustes del usuario (DLSS) en vuelo: GPU 1,5-1,7 ms por cuadro, hilo del renderer
+  ~3,8 ms (vértices 1,1-1,5, grabación 1,1-1,3, resto 0,7-1,0: ~85 resolves y 23 copias por cuadro). Probado el cambio
+  de orden de bytes de los vértices con AVX2: sin mejora medible (el compilador ya lo vectorizaba), deshecho.
+  Lo siguiente con margen: los resolves/copias por cuadro y el recorrido de índices de los búferes dinámicos (9 MB).
+- **Pruebas:** `probar.ps1 -Mision 1` se quedó dos veces en los menús (13:10 y 13:15, 02/12; a las 12:59 sí entró);
+  `-Ruta hangar` y `-Ruta mision1` van bien. Sin mirar la causa.
+
+## Estado anterior (02/12/2026, 00:05)
 
 - **Motor:** solo el renderer Vulkan propio sobre plume. **El motor D3D12 está quitado del todo (29/11):** borrados
   el backend D3D12 del SDK (`graphics/d3d12`, `native/ui/d3d12`, `rex/ui/d3d12`), el traductor DXBC y sus shaders
@@ -78,7 +222,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   dejaba estela. Ahora sin cámara en un cuadro con draws de escena no hay historial (`ac6_fsr_reset_without_camera`,
   por defecto sí; sin historial tampoco hay jitter). Vuelo con FSR igual que antes (96 referencias, 0 reinicios).
   Mejor arreglo pendiente: la cámara exacta de la escena (ver «Falta»). Cinemática con FSR (30/11,
-  `pruebas/cine-nueva-fsr.log`): 59,3 FPS de media, 1 reinicio por cuadro (sin historial, como se buscaba).
+  `pruebas/notas/cine-nueva-fsr.log`): 59,3 FPS de media, 1 reinicio por cuadro (sin historial, como se buscaba).
 - **Matriz de escaladores (30/11, `pruebas/matriz-escalas`, misión 1, escala interna x1/x2/x3):** en vuelo todos
   a 57,9-59,8 FPS (bilinear, FSR 3, DLSS, XeSS, NIS), sin cierres. x3 con XeSS 53,6 FPS (mín 37, tirones de hasta
   850 ms). x3-bilinear dio 41 FPS la primera vez y 58,7 al repetirlo (fue la caché de shaders/primera vez). x3 con NIS
@@ -141,9 +285,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   juego» (escritorio o Inicio): «Ace Combat 6 - Garuda01 (Jugar)» / «(Play)», que abre el launcher con `--jugar`
   (mismo icono con el arte, comprobado): lanza Garuda.exe con la configuración guardada sin mostrar el launcher; si
   falta Garuda.exe, `ac6recomp.toml` o contenido de la ISO, abre el launcher. El desinstalador borra los dos nombres.
-  **Imagen de carga (30/11):** al jugar (JUGAR o `--jugar`) se ve `config/carga.jpg` (recurso `AC6.Config.Carga.jpg`)
-  a pantalla completa, encima de todo, 3 s mientras el juego abre la ventana; un clic la cierra. Probado con un
-  Garuda.exe falso (se ve y se cierra a los ~3,2 s). En la PC de desarrollo el launcher se sigue llamando `AC6 Vulkan.exe`
+  **Imagen de carga (30/11, ventana del 40 % desde el 02/12):** al jugar (JUGAR o `--jugar`) se ve `config/carga.jpg`
+  (recurso `AC6.Config.Carga.jpg`) encima de todo, 3 s mientras el juego abre la ventana; un clic la cierra. En la PC de desarrollo el launcher se sigue llamando `AC6 Vulkan.exe`
   (`build-config.ps1 -Vulkan`); el instalador y el zip lo instalan como `Garuda01.exe`.
   **Sin cheats** (retirados: al guardar se quitan `ac6_cheats_file`, `cheats.txt` y `cheats-activos.txt`). Lleva
   dentro todo el código y las herramientas de contenido (nada del juego). Primer arranque: sin `Garuda.exe` propone
@@ -173,13 +316,23 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   `Garuda01` con el launcher, `juego\herramientas-compilador` y LEEME.txt). Ambos probados el 28/11 (setup con
   `--prueba`, zip descomprimido + `--fijar-iso`). Zip probado desde cero en «E:\AC6\prueba con espacios»:
   `--compilar` código 0 en 1.460 s (compilación + contenido) y el Garuda.exe arranca. El setup falla con rutas de más de 260 caracteres (.NET 4).
-- **Release en GitHub:** `v2026.11.30` (la última, 30/11: imagen de carga y acceso directo al juego; setup
-  `Garuda01-Setup-20261130-sin-datos.exe` 387 MB y zip 382 MB; commit 660a7ab9; setup probado con `--prueba` en
-  ruta corta), `v2026.11.29.2` (solo motor Vulkan, commit b1a4aef3) y las anteriores `v2026.11.29`, `v2026.11.28.2` y `v2026.11.28`
-  (https://github.com/marcoscd2203/Garuda01/releases). Notas en español e inglés, con los pasos de instalación.
-  Para el siguiente: `crear-setup.ps1 -Zip` y subir los dos archivos por la API con la credencial del Git Credential
-  Manager (`gh` no está instalado y el `.git/config` de `Source` pone `gh` de ayudante: para `git push` usar
-  `-c credential.https://github.com.helper= -c credential.https://github.com.helper=manager`).
+- **Setup «Ace Combat 6 Port Setup» (03/12):** `E:\AC6\instaladores\Ace Combat 6 Port Setup.exe` (395 MB, sin
+  datos del juego), hecho con el commit f7cb51fc (e13da3e0 + búsqueda de la ISO; la release v2026.12.02 no la lleva).
+  Probado el 03/12 con `--prueba` (código 0, 11 s). `crear-setup.ps1 -Nombre '<nombre>'` elige el
+  nombre del archivo (vacío = el de siempre). Probado con `--prueba` en `E:\T\sp` (código 0, 68 s: launcher, kit en
+  `juego\`, desinstalador, icono; carpeta de prueba borrada el 03/12). Capturas de las 6 páginas (es/en) sin
+  instalar: guion que carga el exe por reflexión y llama a `SetupForm.Show(n)`. Detalle: en inglés la carpeta por
+  defecto sigue siendo «Juegos\Garuda01» (se calcula con el idioma de Windows antes de elegir idioma). Sin publicar.
+- **Release en GitHub:** **`v2026.12.02`** (02/12, commit e13da3e0, la última: «Steam, compilación en ~10 min y ajustes
+  automáticos») con `Garuda01-Setup-20261202-sin-datos.exe` (395 MB) y `Garuda01-20261202-portable-sin-datos.zip`
+  (391 MB), subidos y comprobados (tamaños iguales a los locales). Notas en español e inglés como las anteriores, con el
+  changelog desde v2026.11.30 (Steam, primer arranque, compilación 18 -> 10,5 min, ajustes automáticos, runtime de
+  VC++, cámara exacta, XeSS con generación, franja del terreno, página Rendimiento, cuelgue de menús, cierre, APC).
+  `v2026.11.30` sigue publicada sin archivos (queda superada; borrarla si se quiere). Anteriores: `v2026.11.29.2`,
+  `v2026.11.29`, `v2026.11.28.2`, `v2026.11.28` (https://github.com/marcoscd2203/Garuda01/releases).
+  Cómo publicar: `crear-setup.ps1 -Zip`; `git push` con `-c credential.https://github.com.helper=
+  -c credential.https://github.com.helper=manager` (`gh` no está instalado); release por la API con la credencial del
+  Git Credential Manager (`target_commitish` con el SHA completo; el corto da «Validation Failed»).
 - **README (29/11):** descripción del port en español al principio (además de la inglesa) y nombres del setup, del zip
   y del launcher (`Garuda01.exe`) al día, también en `INSTALACION.md`. La descripción del repositorio ya está en español.
 - **Guía de instalación (29/11):** `Source/INSTALACION.md` (español e inglés: requisitos, setup, zip, primera
@@ -219,8 +372,6 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   el motor D3D12 quitado y el renderer partido (ver abajo).
 - **Instalador:** probarlo en otra PC sin Visual Studio ni Python (descarga real de MsKit con el recorte; compilación
   completa desde cero). Sin firma de código: SmartScreen avisará.
-- **Shaders desde el disco:** el pack de shaders Vulkan sale de la caché del juego; en una PC nueva se traducen en la
-  precarga y al usarse. Generarlo desde la ISO necesita una receta por hash de contenedor (microcódigo en los PAC).
 - **Imagen de carga con el juego real:** solo probada con un exe falso; ver con el juego que la ventana del juego no
   quede tapada más de 3 s ni pierda el foco al cerrarse la imagen (pantalla completa exclusiva).
 - **Sin probar en el motor sin D3D12:** menú F4 abierto (compactado el 28/11, sin verlo), pantalla completa real,
@@ -228,17 +379,10 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 - **CPU:** el estado por draw (registros y constantes de fetch) aún se copia entero; podría ir por diferencias como
   las constantes. Medido el 30/11 (misión 1, 5600X): el proceso entero usa ~0,3 núcleos en vuelo; grabación ~1,5 ms
   por cuadro; GPU 1-2,5 ms (3070 Ti). El renderer no es el cuello de botella.
-- **Cámara exacta para FSR/DLSS/XeSS (idea de GracemeriaRecomp, GPL-3.0: solo la idea, sin copiar código):** tomar
-  la view-projection de la escena de las constantes de VS que la mayoría de los draws de escena comparten (en su
-  port, c116-c119; aquí hay que comprobar el registro), en vez de estimarla con los draws lejanos; y reiniciar el
-  historial en cortes de cámara (más de 400 m o 40° entre cuadros). Con eso las cinemáticas tendrían reescalado
-  temporal sin fantasmas. También de ahí: máscara reactiva automática (escena opaca vs. cuadro final) para humo y
-  efectos, y con VSync el tope de FPS = refresco del monitor.
-- **Presentación por defecto:** `present_sync` es «inmediato» por defecto (tearing y ritmo irregular en monitores de
-  60 Hz sin G-Sync/FreeSync). Valorar «fifo» por defecto o el tope = refresco con VSync.
+- **De la idea de GracemeriaRecomp (GPL-3.0, solo la idea):** máscara reactiva automática (escena opaca vs. cuadro
+  final) para humo y efectos, y con VSync el tope de FPS = refresco del monitor. (La cámara exacta ya está.)
 - **Validación antes de publicar:** misiones 1-15, cinemáticas y vídeos, sesiones largas, generación de cuadros en
-  monitor de 120 Hz o más, XeSS + generación a
-  41 FPS, aviso «formato 23 (k_24_8_FLOAT) sin soportar».
+  monitor de 120 Hz o más.
 - **Licencias:** revisar las de los SDK que van con el exe (DLSS, XeSS, FidelityFX).
 - **Python** sigue haciendo falta para sacar el contenido del disco (va en las herramientas del instalador).
 
