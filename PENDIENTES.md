@@ -4,7 +4,7 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado (02/12/2026, 15:30; instalado E44812DEEC0A: cámara exacta para DLSS/FSR 3/XeSS, XeSS con generación de cuadros; trabajo del 02/12 en git: e13da3e0)
+## Estado (03/12/2026, 15:00; instalado E44812DEEC0A; código en git hasta f7cb51fc, proyecto hasta ac2a4c34)
 
 - **Limpieza y mapa de carpetas (03/12):** `herramientas/limpiar.ps1` (sin parámetros solo muestra; `-Borrar` borra)
   quitó 9,1 GB: instalación de prueba `E:\T\sp`, 25 respaldos `version-*` (quedan los 2 últimos) y
@@ -13,6 +13,10 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   `d3d12-separado`, `juego\` y `__pycache__`. Conserva lo citado en los PENDIENTES. `pruebas\` solo tiene carpetas
   (notas en `pruebas\notas`). Mapa de todo en `E:\AC6\LEEME.md`. No se movieron carpetas: más de 30 scripts usan
   sus rutas fijas.
+- **Git al día (03/12):** `Source` `f7cb51fc`; proyecto (rama `proyecto`) `a3b842c1` (PENDIENTES y limpiar.ps1) y
+  `ac2a4c34` (scripts del 02/12: shaders desde la ISO, remasterización, semilla de CMake, arte de Steam). Nada sin
+  commit. **Falta:** push de las dos ramas a GitHub. El repo del proyecto da «dubious ownership»: usar
+  `git -c safe.directory=E:/AC6/AC6Recomp-vulkan`; no hay identidad de git configurada (se usa la del último commit).
 - **ISO en el asistente del setup (02/12):** el cuadro de la ISO empieza vacío (ya no se busca sola al abrir). Botón
   «Buscar en la PC» (`Iso.SearchAll`): todos los discos internos y USB por niveles a la vez (antes las carpetas del
   usuario), en segundo plano con la carpeta en curso, «Detener» para parar; solo abre los .iso de más de 1 GB.
