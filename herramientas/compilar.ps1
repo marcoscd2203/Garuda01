@@ -129,7 +129,29 @@ try {
     # Pack local de shaders traducidos y pipelines (herramientas\pack_vk_shaders.py -> pack-vulkan): con él
     # los pipelines se crean al arrancar sin esperar al juego. Sale del juego: solo para instalar aquí.
     $vkPack = Join-Path $raiz 'pack-vulkan'
-    if (Test-Path -LiteralPath (Join-Path $vkPack 'vk-shaders.pak')) {
+    # El pack sirve solo si es de la versión actual del traductor (kTranslatorVersion): si no, el juego lo descarta
+    # y la precarga del compilador no crea ningún pipeline (pasó del 25/11 al 02/12: pack v14 con el traductor v23).
+    # Se rehace solo con los shaders ya traducidos de las cachés locales (pruebas e instalación).
+    $fuenteShaders = Get-Content (Join-Path $source 'src\vk\ac6_vk_shaders.cpp') -Raw
+    $version = if ($fuenteShaders -match 'kTranslatorVersion\s*=\s*(\d+)') { [int]$Matches[1] } else { 0 }
+    $pak = Join-Path $vkPack 'vk-shaders.pak'
+    $versionPack = 0
+    if (Test-Path -LiteralPath $pak) {
+        $fs = [IO.File]::OpenRead($pak)
+        try { $b = New-Object byte[] 12; [void]$fs.Read($b, 0, 12); $versionPack = [BitConverter]::ToInt32($b, 8) } finally { $fs.Dispose() }
+    }
+    if ($version -and $versionPack -ne $version) {
+        $caches = @((Join-Path (Split-Path $raiz -Parent) 'Garuda-Vulkan\juego\cache\vk-shaders'),
+                    (Join-Path $raiz 'pruebas\bin\cache\vk-shaders')) | Where-Object { Test-Path -LiteralPath $_ }
+        $hay = @($caches | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter "*-v$version*.spv" -ErrorAction SilentlyContinue } | Select-Object -First 1)
+        if ($hay.Count) {
+            Paso "Pack de shaders v$version (era v$versionPack)" { python (Join-Path $PSScriptRoot 'pack_vk_shaders.py') $vkPack $version @caches }
+        } else {
+            Write-Warning "El pack de shaders es v$versionPack y el traductor v${version}: sin shaders v$version en las cachés para rehacerlo; no se copia"
+            $pak = $null
+        }
+    }
+    if ($pak -and (Test-Path -LiteralPath $pak)) {
         New-Item -ItemType Directory -Path $vkSeed -Force | Out-Null
         foreach ($n in 'vk-shaders.pak', 'vk-pipelines.bin') {
             Copy-Item -LiteralPath (Join-Path $vkPack $n) -Destination (Join-Path $vkSeed $n) -Force

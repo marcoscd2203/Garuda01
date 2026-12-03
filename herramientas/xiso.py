@@ -56,6 +56,14 @@ class Xiso:
             if right:
                 stack.append(right * 4)
 
+    def abrir(self, ruta):
+        """Archivo de la imagen como un archivo de solo lectura (seek/read/tell), sin copiarlo."""
+        ruta = ruta.replace("\\", "/").lower()
+        for path, start, length, is_dir in self.walk():
+            if not is_dir and path.lower() == ruta:
+                return Region(self.f.name, self.base + start * SECTOR, length)
+        raise FileNotFoundError(f"No está en la imagen: {ruta}")
+
     def walk(self, sector=None, size=None, prefix=""):
         if sector is None:
             sector, size = self.root_sector, self.root_size
@@ -78,6 +86,33 @@ class Xiso:
                     raise SystemExit("Imagen truncada")
                 out.write(chunk)
                 left -= len(chunk)
+
+
+class Region:
+    """Trozo de la imagen visto como un archivo (cada uno con su propio descriptor)."""
+
+    def __init__(self, path, start, length):
+        self.f = open(path, "rb")
+        self.start, self.length, self.pos = start, length, 0
+
+    def seek(self, pos, whence=0):
+        self.pos = pos if whence == 0 else self.pos + pos if whence == 1 else self.length + pos
+        return self.pos
+
+    def tell(self):
+        return self.pos
+
+    def read(self, n=-1):
+        n = self.length - self.pos if n is None or n < 0 else min(n, self.length - self.pos)
+        if n <= 0:
+            return b""
+        self.f.seek(self.start + self.pos)
+        b = self.f.read(n)
+        self.pos += len(b)
+        return b
+
+    def close(self):
+        self.f.close()
 
 
 def main(argv):

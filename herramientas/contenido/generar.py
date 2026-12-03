@@ -12,6 +12,10 @@ Pasos (en este orden; cada uno se salta si su resultado ya está, salvo con --fo
               (del disco y del pak: sus fuentes llevan las letras añadidas)
   remaster    Real-ESRGAN: menús 3x y aviso ESRB en español
   pack        microcódigo de los shaders (receta-shaders.json) + pipelines -> pack-pipelines
+  shaders     shaders del motor Vulkan: todos los contenedores de shader de DATA00/01.PAC (los mismos hashes
+              que calcula el juego) -> extraido/vk-shaders.blobs; la precarga del compilador los traduce y crea
+              los pipelines sin arrancar el juego. Se salta si el juego instalado ya los tradujo con esta
+              versión del traductor (cache/vk-shaders/desde-disco-v<N>.txt)
 
 La traducción nativa del disco (textos europeos, ac6_disc_text_language) no necesita nada
 generado: el port la lee del disco al arrancar.
@@ -56,7 +60,15 @@ PIPELINES = AQUI / "4E4D07D1.rtv.d3d12.xpso"
 ARCHIVOS_DISCO = ("DATA.TBL", "DATA00.PAC", "DATA01.PAC")
 AVISO = "cBBF49BCB364E49E9_1280x720_m1_f20"   # aviso ESRB (remaster/aviso_esrb.py)
 INSTALADO: Path | None = None
-PASOS = ("disco", "traduccion", "texturas", "remaster", "pack")
+ISO: str | None = None  # --iso: texturas, pack y shaders leen sus entradas de aquí si los datos no están copiados
+
+
+def abrir_disco(pak=None):
+    from recetas import Disco
+    return Disco(DISCO, pak, ISO)
+PASOS = ("disco", "traduccion", "texturas", "remaster", "pack", "shaders")
+SHADERS_VK = RAIZ / "extraido" / "vk-shaders.blobs"
+RECETA_VK = AQUI / "receta-shaders-vk.json"   # solo números de entrada de DATA.TBL que llevan shaders
 
 
 def paso(nombre: str):
@@ -149,10 +161,10 @@ def sacar_disco(iso, forzar: bool, con_datos: bool):
         raise SystemExit("Falta --iso para sacar los datos del disco")
     from xiso import Xiso
     x = Xiso(str(iso))
-    for path, start, length, is_dir in x.walk():
-        dest = quiero.get(path.lower())
-        if is_dir or dest is None:
-            continue
+    encontrados = [(path, start, length) for path, start, length, is_dir in x.walk()
+                   if not is_dir and path.lower() in quiero]
+    for path, start, length in sorted(encontrados, key=lambda e: e[0].lower() != "default.xex"):
+        dest = quiero[path.lower()]
         t0 = time.time()
         x.copy(start, length, str(dest))
         print(f"{path} -> {dest} ({length / 1048576:.0f} MB, {time.time() - t0:.0f} s)", flush=True)
@@ -218,7 +230,7 @@ def generar_texturas(forzar: bool):
     from recetas import Disco
     # Con el pak: las fuentes que amplía la traducción también se remasterizan.
     pak = PAK if PAK.exists() or INSTALADO is None else INSTALADO / "traduccion" / "es-419" / PAK.name
-    hechas, malas = volcado_desde_disco(Disco(DISCO, pak), VOLCADO, forzar, solo)
+    hechas, malas = volcado_desde_disco(abrir_disco(pak), VOLCADO, forzar, solo)
     print(f"{hechas} texturas sacadas del disco (faltaban {len(solo)}, {malas} no coinciden)")
 
 
@@ -305,15 +317,88 @@ def generar_pack(forzar: bool):
     if (PACK / "4E4D07D1.xsh").exists() and not forzar:
         # Ya hay pack (quizá con shaders grabados jugando): solo se completa con la receta.
         tmp = PACK / "_receta"
-        pack_desde_disco(Disco(DISCO), tmp)
+        pack_desde_disco(abrir_disco(), tmp)
         subprocess.run([sys.executable, str(HERR / "pack_pipelines.py"), str(PACK), str(PACK), str(tmp)],
                        check=True)
         shutil.rmtree(tmp, ignore_errors=True)
         print("pack completado con la receta")
         return
-    puestos, malos, sin = pack_desde_disco(Disco(DISCO), PACK)
+    puestos, malos, sin = pack_desde_disco(abrir_disco(), PACK)
     print(f"{puestos} shaders sacados del disco, {malos} no coinciden, {sin} sin receta "
           f"(se compilarán al usarse por primera vez)")
+
+
+# ------------------------------------------------------------------------------- shaders del motor Vulkan
+
+def version_traductor() -> int:
+    """kTranslatorVersion del código incluido (Source/src/vk/ac6_vk_shaders.cpp)."""
+    import re
+    f = RAIZ / "Source" / "src" / "vk" / "ac6_vk_shaders.cpp"
+    m = re.search(r"kTranslatorVersion\s*=\s*(\d+)", f.read_text(encoding="utf-8", errors="ignore")) if f.exists() else None
+    return int(m.group(1)) if m else 0
+
+
+def shaders_vk_pendiente(forzar: bool) -> bool:
+    if forzar:
+        return True
+    v = version_traductor()
+    if INSTALADO is not None and (INSTALADO / "cache" / "vk-shaders" / f"desde-disco-v{v}.txt").exists():
+        return False
+    return not SHADERS_VK.exists()
+
+
+def generar_shaders_vk(forzar: bool):
+    """Contenedores de shader de Xbox 360 tal cual en los datos del disco: cabecera 0x102A110x (big endian),
+    parte virtual de virtual_size bytes y detrás el microcódigo (physical_size). El juego calcula su hash con
+    XXH3 de las dos partes al crear el shader (ac6_vk_shaders.cpp, Submit): 2778 de los 2787 shaders vistos
+    jugando están así en el disco (02/12/2026). Salida: "AC6VKBL1", u32 número; por shader u64 hash, u32
+    banderas (bit 0: píxel), u32 tamaño y el contenedor."""
+    if not shaders_vk_pendiente(forzar):
+        print("ya está")
+        return
+    import re
+    from recetas import Disco
+    disco = abrir_disco()
+    receta = json.loads(RECETA_VK.read_text(encoding="utf-8")) if RECETA_VK.exists() else None
+    entradas = receta["entradas"] if receta else list(range(len(disco.entries)))
+    pat = re.compile(rb"\x10\x2A\x11[\x00\x01]")
+    vistos, salida, con_shaders = set(), [], []
+    for n, idx in enumerate(entradas, 1):
+        if n % 25 == 0 or n == len(entradas):
+            print(f"  {n}/{len(entradas)}", flush=True)
+        try:
+            d = disco.entry(idx)
+        except Exception:
+            continue
+        antes = len(salida)
+        for m in pat.finditer(d):
+            p = m.start()
+            if p % 4 or p + 28 > len(d):
+                continue
+            flags, vsize, psize, _, ctab, defs, sh = struct.unpack_from(">7I", d, p)
+            if not (36 <= vsize <= 0x10000 and 0 < psize <= 0x40000 and 0 < ctab < vsize and defs < vsize and
+                    0 < sh < vsize) or p + vsize + psize > len(d):
+                continue
+            blob = d[p:p + vsize + psize]
+            h = xxhash.xxh3_64_intdigest(blob)
+            if h in vistos:
+                continue
+            vistos.add(h)
+            salida.append(struct.pack("<QII", h, 1 if (flags & 1) == 0 else 0, len(blob)) + blob)
+        if len(salida) > antes:
+            con_shaders.append(idx)
+    SHADERS_VK.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SHADERS_VK.with_suffix(".tmp")
+    with open(tmp, "wb") as f:
+        f.write(b"AC6VKBL1" + struct.pack("<I", len(salida)))
+        for b in salida:
+            f.write(b)
+    tmp.replace(SHADERS_VK)
+    if receta is None:
+        RECETA_VK.write_text(json.dumps({"version": 1, "entradas": con_shaders}, indent=0), encoding="utf-8")
+        print(f"receta: {len(con_shaders)} entradas con shaders -> {RECETA_VK.name}")
+    print(f"{len(salida)} shaders del disco para el traductor ({SHADERS_VK.stat().st_size >> 20} MB, se borra al "
+          f"terminar de compilar)")
 
 
 def main():
@@ -321,21 +406,26 @@ def main():
     ap.add_argument("--iso", help="imagen del disco de Ace Combat 6 (necesaria para el paso disco)")
     ap.add_argument("--solo", nargs="*", choices=PASOS)
     ap.add_argument("--forzar", action="store_true")
+    ap.add_argument("--sin-datos", action="store_true",
+                    help="con el paso disco, solo el xex (lo que necesita la compilación antes que nada)")
     ap.add_argument("--instalado", help="carpeta del juego: lo que ya esté allí no se genera")
     a = ap.parse_args()
+    global INSTALADO, ISO
     if a.instalado:
-        global INSTALADO
         INSTALADO = Path(a.instalado)
+    ISO = a.iso
     # El pack de shaders es del motor D3D12: sin su receta (motor Vulkan) no se genera.
     pasos = a.solo or [p for p in PASOS if p != "pack" or RECETA_SH.exists()]
     t0 = time.time()
     if "disco" in pasos:
         paso("Disco: xex y datos")
-        # Los datos (3 GB) solo hacen falta si alguno de los pasos pedidos va a generar algo.
-        con_datos = (a.solo == ["disco"] or
+        # Los datos (2,8 GB) solo se copian para la traducción, cuyas herramientas leen la carpeta: texturas, pack y
+        # shaders leen sus entradas directamente de la ISO (copiarlos costaba ~110 s en un disco duro).
+        con_datos = not a.sin_datos and (a.solo == ["disco"] or
                      ("traduccion" in pasos and traduccion_pendiente(a.forzar) is not None) or
-                     ("texturas" in pasos and bool(volcados_que_faltan(a.forzar))) or
-                     ("pack" in pasos and pack_pendiente(a.forzar)))
+                     (not a.iso and (("texturas" in pasos and bool(volcados_que_faltan(a.forzar))) or
+                                     ("pack" in pasos and pack_pendiente(a.forzar)) or
+                                     ("shaders" in pasos and shaders_vk_pendiente(a.forzar)))))
         sacar_disco(a.iso, a.forzar, con_datos)
     if "traduccion" in pasos:
         paso("Traducción es-419")
@@ -349,6 +439,9 @@ def main():
     if "pack" in pasos:
         paso("Pack de shaders y pipelines")
         generar_pack(a.forzar)
+    if "shaders" in pasos:
+        paso("Shaders del motor Vulkan")
+        generar_shaders_vk(a.forzar)
     print(f"Contenido generado en {time.time() - t0:.0f} s")
 
 

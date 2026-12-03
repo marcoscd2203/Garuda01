@@ -44,10 +44,17 @@ class Disco:
     fuentes llevan letras añadidas): se numeran como entrada + 100000."""
     PAK_BASE = 100000
 
-    def __init__(self, carpeta: Path, pak: Path | None = None):
-        raw = (carpeta / "DATA.TBL").read_bytes()
+    def __init__(self, carpeta: Path, pak: Path | None = None, iso=None):
+        # Sin los datos copiados a la carpeta, se leen directamente de la ISO (sin escribir 2,8 GB).
+        if iso and not all((carpeta / n).exists() for n in ("DATA.TBL", "DATA00.PAC", "DATA01.PAC")):
+            from xiso import Xiso
+            x = Xiso(str(iso))
+            raw = x.abrir("DATA.TBL").read()
+            self.fh = {False: x.abrir("DATA00.PAC"), True: x.abrir("DATA01.PAC")}
+        else:
+            raw = (carpeta / "DATA.TBL").read_bytes()
+            self.fh = {False: open(carpeta / "DATA00.PAC", "rb"), True: open(carpeta / "DATA01.PAC", "rb")}
         self.packs, self.entries = read_tbl(raw)
-        self.fh = {False: open(carpeta / "DATA00.PAC", "rb"), True: open(carpeta / "DATA01.PAC", "rb")}
         self.pak = {}
         if pak and pak.exists():
             b = pak.read_bytes()

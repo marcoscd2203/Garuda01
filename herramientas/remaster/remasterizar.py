@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+from concurrent.futures import ProcessPoolExecutor
 import shutil
 import struct
 import subprocess
@@ -327,9 +329,10 @@ def esrgan(entradas: dict[str, np.ndarray], modelo: str) -> dict[str, np.ndarray
         ent.mkdir()
         sal.mkdir()
         for k, im in entradas.items():
-            Image.fromarray(im).save(ent / f"{k}.png")
+            Image.fromarray(im).save(ent / f"{k}.png", compress_level=1)
+        hilos = max(2, min(8, (os.cpu_count() or 4) // 2))
         r = subprocess.run([str(ESRGAN), "-i", str(ent), "-o", str(sal), "-n", modelo, "-s", "4",
-                            "-f", "png"], capture_output=True, text=True)
+                            "-f", "png", "-j", f"{hilos}:2:{hilos}"], capture_output=True, text=True)
         out = {}
         for k in entradas:
             p = sal / f"{k}.png"
@@ -396,6 +399,13 @@ def es_mapa_normales(img):
 
 def procesar_lote(lote: list[tuple[str, int, int, int, np.ndarray]], escala=ESCALA):
     """lote: (clave, fmt, w, h, img). Devuelve {clave: img a escala x}."""
+    grandes, fotos = ampliar_lote(lote)
+    return {k: terminar(img, w, h, grandes.get(("c", k)), grandes.get(("a", k)), k in fotos, escala)
+            for k, fmt, w, h, img in lote}
+
+
+def ampliar_lote(lote):
+    """Parte de GPU: Real-ESRGAN 4x del color y del alfa. Devuelve ({("c"|"a", clave): img 4x}, fotos)."""
     color = {"realesrgan-x4plus": {}, "realesrgan-x4plus-anime": {}}
     alfa = {}
     for k, fmt, w, h, img in lote:
@@ -410,24 +420,53 @@ def procesar_lote(lote: list[tuple[str, int, int, int, np.ndarray]], escala=ESCA
     for modelo, ims in color.items():
         grandes.update({("c", k): v for k, v in esrgan(ims, modelo).items()})
     grandes.update({("a", k): v for k, v in esrgan(alfa, "realesrgan-x4plus-anime").items()})
-    res = {}
-    for k, fmt, w, h, img in lote:
-        W, H = w * escala, h * escala
-        if ("c", k) in grandes:
-            rgb = reducir(grandes[("c", k)].astype(np.float32), W, H)
-            if k in color["realesrgan-x4plus"]:
-                # El modelo general sobreafila las fotos (mapas satelitales): se mezcla con
-                # un Lanczos del original para conservar tonos y textura fina.
-                base = reducir(rellenar_transparente(img)[..., :3].astype(np.float32), W, H)
-                rgb = MEZCLA_FOTO * rgb + (1 - MEZCLA_FOTO) * base
-        else:
-            rgb = np.broadcast_to(img[0, 0, :3], (H, W, 3)).astype(np.float32)
-        if ("a", k) in grandes:
-            a = reducir(grandes[("a", k)].astype(np.float32).mean(-1, keepdims=True), W, H)
-        else:
-            a = np.full((H, W, 1), img[0, 0, 3], np.float32)
-        res[k] = np.concatenate([rgb, a], -1)
-    return res
+    return grandes, set(color["realesrgan-x4plus"])
+
+
+def terminar(img, w, h, gc, ga, foto, escala):
+    """Parte de CPU: de 4x a la escala final, mezcla de las fotos y alfa."""
+    W, H = w * escala, h * escala
+    if gc is not None:
+        rgb = reducir(gc.astype(np.float32), W, H)
+        if foto:
+            # El modelo general sobreafila las fotos (mapas satelitales): se mezcla con
+            # un Lanczos del original para conservar tonos y textura fina.
+            base = reducir(rellenar_transparente(img)[..., :3].astype(np.float32), W, H)
+            rgb = MEZCLA_FOTO * rgb + (1 - MEZCLA_FOTO) * base
+    else:
+        rgb = np.broadcast_to(img[0, 0, :3], (H, W, 3)).astype(np.float32)
+    if ga is not None:
+        a = reducir(ga.astype(np.float32).mean(-1, keepdims=True), W, H)
+    else:
+        a = np.full((H, W, 1), img[0, 0, 3], np.float32)
+    return np.concatenate([rgb, a], -1)
+
+
+def memoria_libre_gb() -> float:
+    """Memoria física disponible (Windows); 4 GB si no se puede saber."""
+    try:
+        import ctypes
+
+        class Estado(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        e = Estado()
+        e.dwLength = ctypes.sizeof(Estado)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(e)):
+            return e.ullAvailPhys / 2**30
+    except Exception:
+        pass
+    return 4.0
+
+
+def terminar_y_escribir(clave, fmt, w, h, img, gc, ga, foto):
+    """En un proceso aparte: termina la textura, la codifica y la escribe."""
+    escribir_dds(SALIDA / f"{clave}.dds", fmt, w * ESCALA, h * ESCALA,
+                 [codificar(fmt, terminar(img, w, h, gc, ga, foto, ESCALA))])
+    return clave
 
 
 def candidatas(forzar, solo):
@@ -449,7 +488,7 @@ def main():
     ap.add_argument("--solo", nargs="*")
     ap.add_argument("--solo-lista", help="archivo con las claves (como --solo)")
     ap.add_argument("--lista", action="store_true")
-    ap.add_argument("--lote", type=int, default=24)
+    ap.add_argument("--lote", type=int, default=64)
     ap.add_argument("--modelos", help="archivo con las claves de texturas de modelos 3D")
     a = ap.parse_args()
     if a.modelos:
@@ -499,14 +538,37 @@ def main():
         pend.append((clave, fmt, w, h, mips, data))
     print(f"{len(pend)} texturas por remasterizar; saltadas: {saltadas}")
     hechas = 0
-    for i in range(0, len(pend), a.lote):
-        trozo = pend[i:i + a.lote]
-        lote = [(k, fmt, w, h, decodificar(fmt, w, h, data)) for k, fmt, w, h, _, data in trozo]
-        res = procesar_lote(lote)
-        for k, fmt, w, h, _, _ in trozo:
-            escribir_dds(SALIDA / f"{k}.dds", fmt, w * ESCALA, h * ESCALA, [codificar(fmt, res[k])])
+    # Lo de CPU (reducir, mezclar, codificar en BC y escribir) va en otros procesos mientras la GPU amplía el
+    # lote siguiente: antes iban en serie y la GPU esperaba ~40 % del tiempo.
+    # Una textura grande pide hasta ~1,5 GB al codificarse en BC (float32 por bloque): sin pasar de la memoria libre
+    # (02/12/2026: con 8 procesos y poca RAM libre, MemoryError).
+    procesos = max(1, min(6, (os.cpu_count() or 2) - 1, int(memoria_libre_gb() / 1.5)))
+    print(f"{procesos} procesos para terminar las texturas", flush=True)
+    with ProcessPoolExecutor(procesos) as pool:
+        pendientes = []
+        for i in range(0, len(pend), a.lote):
+            trozo = pend[i:i + a.lote]
+            lote = [(k, fmt, w, h, decodificar(fmt, w, h, data)) for k, fmt, w, h, _, data in trozo]
+            grandes, fotos = ampliar_lote(lote)
+            for k, fmt, w, h, img in lote:
+                # Sin acumular más de dos por proceso (cada una lleva sus imágenes 4x en memoria).
+                while len(pendientes) >= procesos * 2:
+                    pendientes.pop(0).result()
+                    hechas += 1
+                pendientes.append(pool.submit(terminar_y_escribir, k, fmt, w, h, img, grandes.get(("c", k)),
+                                              grandes.get(("a", k)), k in fotos))
+            del grandes
+            listas = [f for f in pendientes if f.done()]
+            for f in listas:
+                f.result()
+                pendientes.remove(f)
+                hechas += 1
+            print(f"  {hechas}/{len(pend)}", flush=True)
+        for f in pendientes:
+            f.result()
             hechas += 1
-        print(f"  {hechas}/{len(pend)}", flush=True)
+            if hechas % 16 == 0 or hechas == len(pend):
+                print(f"  {hechas}/{len(pend)}", flush=True)
     print(f"listo: {hechas} texturas en {SALIDA}")
 
 

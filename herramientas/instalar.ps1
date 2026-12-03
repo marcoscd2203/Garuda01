@@ -28,9 +28,15 @@ if (-not $Iso) {
 }
 
 New-Item -ItemType Directory -Force $Destino | Out-Null
-# El launcher compila solo con las herramientas incluidas (sin Visual Studio): junto a él, un enlace a las del
-# proyecto (como las que instala el setup), sin copiarlas.
-$kitLanzador = Join-Path (Split-Path ([IO.Path]::GetFullPath($Destino)) -Parent) 'herramientas-compilador'
+# El launcher compila solo con las herramientas incluidas (sin Visual Studio): dentro de la carpeta del juego, un
+# enlace a las del proyecto (donde el setup instala las suyas), sin copiarlas. El enlace antiguo, junto al
+# launcher, se quita (solo el enlace: las herramientas del proyecto no se tocan).
+$kitViejo = Join-Path (Split-Path ([IO.Path]::GetFullPath($Destino)) -Parent) 'herramientas-compilador'
+if ((Test-Path $kitViejo) -and ((Get-Item $kitViejo -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    [IO.Directory]::Delete($kitViejo, $false)
+    "Quitado el enlace antiguo: $kitViejo"
+}
+$kitLanzador = Join-Path ([IO.Path]::GetFullPath($Destino)) 'herramientas-compilador'
 $kitProyecto = Join-Path $raiz 'herramientas-compilador'
 if (-not (Test-Path $kitLanzador) -and (Test-Path (Join-Path $kitProyecto 'llvm\bin\clang.exe'))) {
     New-Item -ItemType Junction -Path $kitLanzador -Target $kitProyecto | Out-Null
@@ -48,8 +54,10 @@ if (Test-Path $viejo) {
 Copy-Item $exe.FullName $Destino -Force
 $pdb = [IO.Path]::ChangeExtension($exe.FullName, '.pdb')
 if (Test-Path $pdb) { Copy-Item $pdb $Destino -Force }
-# DLL que deje la compilación junto al exe (si las hay).
-Get-ChildItem $exe.DirectoryName -Filter *.dll | Copy-Item -Destination $Destino -Force
+# DLL que deje la compilación junto al exe (si las hay). Las _dx12 eran del motor D3D12 (quitado el 29/11/2026):
+# no se copian y se borran las de instalaciones anteriores.
+Get-ChildItem $exe.DirectoryName -Filter *.dll | Where-Object Name -notlike '*_dx12.dll' | Copy-Item -Destination $Destino -Force
+Get-ChildItem $Destino -Filter 'amd_fidelityfx*_dx12.dll' | Remove-Item -Force -ErrorAction SilentlyContinue
 # DXC (traducción de shaders a SPIR-V del renderer Vulkan propio), del SDK de Vulkan.
 if ($env:VULKAN_SDK) {
     foreach ($dll in 'dxcompiler.dll', 'dxil.dll') {
