@@ -17,7 +17,10 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <condition_variable>
+#include <stop_token>
 #include <string>
+#include <thread>
 #include <vector>
 
 REXCVAR_DEFINE_STRING(ac6_issue_log_dir, "", "AC6/Testing",
@@ -98,6 +101,38 @@ bool Ignored(const std::string& msg) {
   return false;
 }
 
+// Escritura en disco fuera del hilo del juego. Crear, cerrar y renombrar archivos (el resumen
+// cada 5 s) puede tardar decenas de milisegundos con el antivirus mirando, y eso salía como un
+// tirón periódico en las cinemáticas. Los hilos del juego solo encolan texto; un hilo aparte escribe.
+std::mutex g_queue_mutex;
+std::condition_variable_any g_queue_cv;
+std::vector<std::pair<FILE*, std::string>> g_queue;
+bool g_summary_requested = false;
+
+void Post(FILE* f, std::string line) {
+  if (!f) return;
+  {
+    std::lock_guard lock(g_queue_mutex);
+    g_queue.emplace_back(f, std::move(line));
+  }
+  g_queue_cv.notify_one();
+}
+
+void RequestSummary() {
+  {
+    std::lock_guard lock(g_queue_mutex);
+    g_summary_requested = true;
+  }
+  g_queue_cv.notify_one();
+}
+
+template <typename... Args>
+std::string Format(const char* fmt, Args... args) {
+  char buf[512];
+  const int n = std::snprintf(buf, sizeof(buf), fmt, args...);
+  return std::string(buf, n > 0 ? std::min<size_t>(static_cast<size_t>(n), sizeof(buf) - 1) : 0);
+}
+
 class IssueSink : public spdlog::sinks::base_sink<std::mutex> {
  protected:
   void sink_it_(const spdlog::details::log_msg& msg) override {
@@ -130,12 +165,9 @@ class IssueSink : public spdlog::sinks::base_sink<std::mutex> {
       g_issue_dirty = true;
     }
     if (first) {
-      std::lock_guard lock(g_file_mutex);
-      if (g_issues) {
-        std::fprintf(g_issues, "[%9.2f s] [%s] [%s]%s %s\n", t, level, category.c_str(),
-                     flying ? " [vuelo]" : "", text.c_str());
-        std::fflush(g_issues);
-      }
+      Post(g_issues, Format("[%9.2f s] [%s] [%s]%s ", t, level, category.c_str(),
+                            flying ? " [vuelo]" : "") +
+                         text + "\n");
     }
   }
   void flush_() override {}
@@ -176,6 +208,34 @@ FILE* OpenCsv(const char* name, const char* header) {
   return f;
 }
 
+void WriterLoop(std::stop_token stop) {
+  std::vector<std::pair<FILE*, std::string>> batch;
+  for (;;) {
+    bool summary = false;
+    {
+      std::unique_lock lock(g_queue_mutex);
+      g_queue_cv.wait(lock, stop, [] { return !g_queue.empty() || g_summary_requested; });
+      batch.swap(g_queue);
+      summary = g_summary_requested;
+      g_summary_requested = false;
+    }
+    if (!batch.empty()) {
+      std::lock_guard lock(g_file_mutex);
+      for (auto& [f, line] : batch) std::fwrite(line.data(), 1, line.size(), f);
+      for (FILE* f : {g_perf, g_hitch, g_issues})
+        if (f) std::fflush(f);
+      batch.clear();
+    }
+    if (summary) WriteSummary();
+    if (stop.stop_requested()) {
+      std::lock_guard lock(g_queue_mutex);
+      if (g_queue.empty()) break;
+    }
+  }
+}
+
+std::jthread g_writer;
+
 }  // namespace
 
 bool Active() { return g_active.load(std::memory_order_relaxed); }
@@ -199,6 +259,7 @@ void Init() {
     REXLOG_ERROR("AC6 issues: no se pudo escribir en {}", dir);
     return;
   }
+  g_writer = std::jthread(WriterLoop);
   g_active = true;
   rex::AddSink(std::make_shared<IssueSink>());
   REXLOG_ERROR("AC6 issues: registro de problemas en {}", dir);
@@ -237,14 +298,12 @@ void OnFrameBoundary(double t, bool flying) {
       // pipelines_async cuenta todas las creaciones; las de fondo son el total menos las síncronas.
       const uint64_t sync = now_c.sync - s_prev_c.sync;
       const uint64_t total = now_c.total - s_prev_c.total;
-      std::lock_guard lock(g_file_mutex);
-      std::fprintf(g_hitch, "%.2f,%.1f,%d,%.1f,%llu,%llu,%llu,%llu\n", t, ms, flying ? 1 : 0,
+      Post(g_hitch, Format("%.2f,%.1f,%d,%.1f,%llu,%llu,%llu,%llu\n", t, ms, flying ? 1 : 0,
                    ss::last_present_wait_ms.load(std::memory_order_relaxed),
                    static_cast<unsigned long long>(now_c.shaders - s_prev_c.shaders),
                    static_cast<unsigned long long>(sync),
                    static_cast<unsigned long long>(total >= sync ? total - sync : 0),
-                   static_cast<unsigned long long>(now_c.textures - s_prev_c.textures));
-      std::fflush(g_hitch);
+                   static_cast<unsigned long long>(now_c.textures - s_prev_c.textures)));
     }
     s_prev_c = now_c;
   }
@@ -268,17 +327,15 @@ void OnFrameBoundary(double t, bool flying) {
     const uint64_t presents = ss::host_presents.load(std::memory_order_relaxed);
     const uint32_t gap_us = ss::host_present_max_gap_us.exchange(0, std::memory_order_relaxed);
     const uint32_t slow = ss::host_present_slow.exchange(0, std::memory_order_relaxed);
-    std::lock_guard lock(g_file_mutex);
     static uint64_t s_last_textures = now_c.textures;
-    std::fprintf(g_perf, "%.1f,%.2f,%zu,%.2f,%.2f,%.1f,%u,%d,%llu,%.1f,%u,%llu\n", t, n / secs, n,
+    Post(g_perf, Format("%.1f,%.2f,%zu,%.2f,%.2f,%.1f,%u,%d,%llu,%.1f,%u,%llu\n", t, n / secs, n,
                  avg, p99, worst, s_hitches, flying ? 1 : 0,
                  static_cast<unsigned long long>(presents - s_last_presents), gap_us / 1000.0,
-                 slow, static_cast<unsigned long long>(now_c.textures - s_last_textures));
+                 slow, static_cast<unsigned long long>(now_c.textures - s_last_textures)));
     s_last_presents = presents;
     s_last_textures = now_c.textures;
-    std::fflush(g_perf);
   }
-  WriteSummary();
+  RequestSummary();
   s_window.clear();
   s_window_start = t;
   s_hitches = 0;
