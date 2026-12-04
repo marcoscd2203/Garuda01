@@ -14,6 +14,12 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   de 17-21 ms, con un caso de 29 ms. Las bajadas a ~58,5 FPS (unos 8 presentes de ~34 ms) solo aparecen al cargar
   la escena desde el menú y al salir de ella. Esa es la única mejora posible que queda. Compilación `A4FD858472BB`
   instalada. Registro: `registros/prueba-20261204-101236`.
+- **Git y paquetes (04/12):** el trabajo pendiente de Codex (videos a 60 FPS, reloj de cinemáticas, composición)
+  quedó en `e83383ee`. `vulkan-propio` y `proyecto` están subidas a `marcoscd2203/Garuda01`. La rama `proyecto` de
+  `AC6Recomp-desarrollo` es otra historia, la del port D3D12, y no se sube ahí. Se compiló desde el commit y se
+  crearon `E:\AC6\instaladores\Garuda01-Setup-20261204-sin-datos.exe` (395 MB) y
+  `Garuda01-20261204-portable-sin-datos.zip` (391 MB). El setup se probó con `--prueba` (código 0). Falta crear la
+  release en GitHub. `gh` no está instalado y el push usa el administrador de credenciales de Windows.
 
 - **Videos del disco a 60 FPS (03/12):** `ac6_movies_60` genera un cuadro intermedio entre cada par de imágenes
   consecutivas cuando el reproductor va a ~30 FPS. Dos pases Vulkan estiman movimiento por bloques y reconstruyen
