@@ -4,7 +4,45 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado (03/12/2026, 15:00; instalado E44812DEEC0A; código en git hasta f7cb51fc, proyecto hasta ac2a4c34)
+## Estado al 04/12/2026
+
+- **Cinemáticas sin tirones de 5 s (04/12):** las escrituras del registro de problemas y de rendimiento
+  (`ac6_issue_log.cpp`) pasan a un hilo escritor con cola. Antes se hacían en el hilo del juego cada 5 s y producían
+  un cuadro de 30-50 ms. Prueba con presentación real, `-FueraDePantalla` y salida 2560×1440 DLSS sobre 5 escenas
+  de la galería: 60,0 llamadas/s y 30,00 cuadros/s de línea de tiempo en las 85 muestras. Atraso entre −0,01 y
+  +0,01 pasos, sin pasos extra y sin ajustes de subtítulo de más de 75 ms. El peor cuadro dentro de las escenas fue
+  de 17-21 ms, con un caso de 29 ms. Las bajadas a ~58,5 FPS (unos 8 presentes de ~34 ms) solo aparecen al cargar
+  la escena desde el menú y al salir de ella. Esa es la única mejora posible que queda. Compilación `A4FD858472BB`
+  instalada. Registro: `registros/prueba-20261204-101236`.
+
+- **Videos del disco a 60 FPS (03/12):** `ac6_movies_60` genera un cuadro intermedio entre cada par de imágenes
+  consecutivas cuando el reproductor va a ~30 FPS. Dos pases Vulkan estiman movimiento por bloques y reconstruyen
+  la imagen a medio camino. En cortes y zonas sin una correspondencia fiable se conserva el cuadro anterior.
+  Las letras de los subtítulos conservan el cuadro anterior en el intermedio y pasan al siguiente en el cuadro real.
+  La cadencia de decodificación y el reloj de subtítulos conservan los tiempos originales.
+  En la apertura se capturaron 1017 cuadros en 17 s (60,0 FPS), sin descartes en la captura, por encima de los
+  30 cuadros/s del decodificador. La prueba midió cambios de luminancia en 731 de 1016 transiciones en el centro
+  de la imagen. «Toma de conciencia» entregó 1064 cuadros (59,3 FPS) en el tramo medido, con subtítulos en
+  español neutro y avances del reloj de 33 ms en los puntos registrados. Se verificaron los shaders con DXC y
+  spirv-val. La compilación final `4DD19DA0ACB3`, instalada el 04/12, mantiene separado el ajuste de cadencia
+  para video y para el generador de cuadros de vuelo. La prueba final con los ajustes nativos del usuario capturó
+  897 cuadros a 60,0 FPS, sin descartes. Registros `registros/prueba-20261203-160514`,
+  `registros/prueba-20261203-160639` y `registros/prueba-20261204-000453`.
+
+- **Cinemáticas de la historia (03/12):** los gestores DD y EM comparten un reloj de 30 Hz que interpola a la
+  cadencia de presentación y corrige la deriva con las muestras consumidas de audio. La recuperación tras un tirón
+  ejecuta pasos adicionales acotados para mantener los eventos del secuenciador y los subtítulos. En los videos
+  del disco, el reloj de subtítulos toma el último cuadro del decodificador y conserva el desplazamiento del juego.
+  Vulkan omite el reescalado temporal de las escenas 3D para estos videos. Aplica la gamma original y usa
+  NIS con nitidez moderada si hay que ampliar. Se corrigió la lectura FP16 en capturas para inspeccionar esa salida.
+  La primera escena de la campaña, en Gracemeria, promedió 59,6 FPS en el tramo medido con los ajustes del usuario
+  y subtítulos visibles. Tras una pausa de 110 ms, quedó un atraso de 0,29 pasos de 30 Hz y se redujo a 0,01 en el
+  siguiente intervalo. En el visor se comprobó el salto a «Toma de conciencia», con reinicio del reloj y subtítulos
+  en español neutro. Su transición al video del disco sostuvo 30 FPS, con avances del reloj de subtítulos de 33 ms
+  en los puntos registrados a 5 y 10 s del video. La apertura del disco se probó también con salida 1920×1080 y NIS
+  desde 1280×720.
+  Compilación `924222AB25F3` instalada en `E:/AC6/Garuda-Vulkan/juego`. Registro de campaña
+  `registros/prueba-20261203-154418`. Registro del visor `registros/prueba-20261203-154745`.
 
 - **Limpieza y mapa de carpetas (03/12):** `herramientas/limpiar.ps1` (sin parámetros solo muestra; `-Borrar` borra)
   quitó 9,1 GB: instalación de prueba `E:\T\sp`, 25 respaldos `version-*` (quedan los 2 últimos) y
