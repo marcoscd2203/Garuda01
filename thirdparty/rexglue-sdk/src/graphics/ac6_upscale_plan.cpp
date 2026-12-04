@@ -739,9 +739,9 @@ bool DisplayFitsGeneration();
 }  // namespace
 
 bool PlanVulkan(uint32_t render_width, uint32_t render_height, uint32_t output_width, uint32_t output_height,
-                bool have_depth, bool have_ids, bool pwl, ::ac6::vk::compose::TemporalPlan& out) {
+                bool have_depth, bool have_ids, bool pwl, bool spatial_movie, ::ac6::vk::compose::TemporalPlan& out) {
   out = {};
-  out.mode = VulkanMode();
+  out.mode = spatial_movie ? ::ac6::vk::compose::kNis : VulkanMode();
   out.rw = render_width;
   out.rh = render_height;
   out.ow = output_width;
@@ -749,7 +749,8 @@ bool PlanVulkan(uint32_t render_width, uint32_t render_height, uint32_t output_w
   out.pwl = pwl;
   out.dt = FrameDeltaMs();
   if (out.mode == ::ac6::vk::compose::kNis) {
-    out.sharpness = float(std::clamp(double(REXCVAR_GET(ac6_nis_sharpness)), 0.0, 1.0));
+    out.sharpness = float(std::clamp(double(REXCVAR_GET(ac6_nis_sharpness)), 0.0, spatial_movie ? 0.2 : 1.0));
+    if (spatial_movie) g.reset_next = true;
     return true;
   }
   if (out.mode == ::ac6::vk::compose::kNone) return false;

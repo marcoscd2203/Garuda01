@@ -208,11 +208,13 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
         if (it != r.resolved.end() && it->second.texture &&
             (it->second.format == F::R8G8B8A8_UNORM || it->second.format == F::R10G10B10A2_UNORM))
         {
-          PrepareFsr(r, it->first, it->second.width, it->second.height);
-          plume::RenderTexture* gamma = ApplyGamma(r, it->second);
+          const bool disc_movie = c.flags != 0;
+          if (!disc_movie) PrepareFsr(r, it->first, it->second.width, it->second.height);
+          plume::RenderTexture* gamma = ApplyGamma(r, it->second, disc_movie);
           r.present_copied = present::Copy(r.device.get(), &r.List(), gamma ? gamma : it->second.texture.get(),
                                            it->second.width, it->second.height,
-                                           it->second.format == F::R10G10B10A2_UNORM, &r.fsr, gamma != nullptr);
+                                           it->second.format == F::R10G10B10A2_UNORM,
+                                           disc_movie ? nullptr : &r.fsr, gamma != nullptr, disc_movie);
         }
       }
     }
@@ -1396,6 +1398,7 @@ void OnSwap(uint32_t device, uint32_t front_buffer, const uint8_t* base) {
   ReportSlowSwap();
   g_swap_seen.store(true, std::memory_order_relaxed);
   Cmd c{CmdType::kSwap};
+  c.flags = ac6::ConsumeDiscMovieDraw();
   ReadBound(device, base, c);
   c.a = front_buffer;
   ReadFetch(base, front_buffer, c);

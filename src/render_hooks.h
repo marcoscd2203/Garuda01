@@ -38,6 +38,9 @@ bool IsCinematicActive();
 // Una cinemática del motor está en marcha, con independencia del freno.
 bool CinematicPlaying();
 
+// Consume en el Swap la señal de que el cuadro dibujó un video del disco.
+bool ConsumeDiscMovieDraw();
+
 // FPS objetivo del limitador (cadencia del desbloqueo).
 double ResolvePacingTargetFps();
 

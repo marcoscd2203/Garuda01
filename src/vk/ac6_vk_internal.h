@@ -991,7 +991,7 @@ bool UntileLevel(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, const Te
                  uint32_t level, const rex::graphics::FormatInfo& info, uint8_t* out);
 bool PrepareDepthPass(Renderer& r);
 bool PrepareGammaPass(Renderer& r);
-plume::RenderTexture* ApplyGamma(Renderer& r, Renderer::Resolved& src);
+plume::RenderTexture* ApplyGamma(Renderer& r, Renderer::Resolved& src, bool disc_movie);
 void RetireResolved(Renderer& r, Renderer::Resolved& d);
 uint32_t ResolvedView(Renderer& r, Renderer::Resolved& d, uint32_t sw);
 

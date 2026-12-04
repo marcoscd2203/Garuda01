@@ -41,7 +41,7 @@ void SetExternalFrame(bool have_depth, float jitter_x, float jitter_y, const Ext
 
 // Plan del reescalado del cuadro para la composición Vulkan; falso sin reescalador.
 bool PlanVulkan(uint32_t render_width, uint32_t render_height, uint32_t output_width, uint32_t output_height,
-                bool have_depth, bool have_ids, bool pwl, ::ac6::vk::compose::TemporalPlan& out);
+                bool have_depth, bool have_ids, bool pwl, bool spatial_movie, ::ac6::vk::compose::TemporalPlan& out);
 uint32_t VulkanMode();
 bool FrameGenerationWanted();
 // Tamaño de salida del reescalado (el de la ventana, con la proporción del juego); falso si no hay reescalado.

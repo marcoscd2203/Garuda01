@@ -1,27 +1,34 @@
-// Cinemáticas con el motor del juego a la cadencia del desbloqueo (ac6_cutscene_60).
-//
-// El gestor de cinemáticas (DD 0x82184460, EM 0x821856F8) avanza su línea de tiempo un cuadro de 30 FPS
-// por llamada y muestrea cámara, actores y efectos en cuadros enteros. Aquí cada llamada avanza
-// S = dt*30 (como mucho 1: un paso mayor se saltaría registros) y, durante la evaluación, se suma la
-// fracción a los tiempos de muestreo enteros. Si un cuadro tarda más de 1/30 s, el atraso se recupera con
-// llamadas extra de un cuadro entero, para no perder la sincronía con la música.
+// El secuenciador de las cinemáticas del motor usa cuadros de 30 Hz. Cámara, actores y subtítulos
+// avanzan con el mismo paso. Cada llamada cruza como máximo un cuadro para ejecutar todos los eventos.
 #include <algorithm>
+#include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 
+#include <native/audio/audio_system.h>
 #include <rex/ppc.h>
 #include "render_hooks.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
+#include <rex/system/kernel_state.h>
 
 #include "ac6_native_graphics.h"
+
+PPC_EXTERN_FUNC(__imp__rex_sub_821D9140);  // Actualización del reproductor de moviepack.bin
+PPC_EXTERN_FUNC(__imp__sub_8232A7C0);      // Avance del reloj de subtítulos
 
 REXCVAR_DEFINE_BOOL(ac6_cutscene_60, true, "AC6",
                     "Cinemáticas del motor a la cadencia desbloqueada, con movimiento interpolado");
 REXCVAR_DEFINE_BOOL(ac6_cutscene_log, false, "AC6/Testing", "Registra el avance de las cinemáticas");
+REXCVAR_DEFINE_BOOL(ac6_cutscene_resync, true, "AC6/Fixes",
+                    "Recupera el atraso de las cinemáticas respecto al audio tras un tirón");
+REXCVAR_DEFINE_INT32(ac6_cutscene_resync_max_ticks, 3, "AC6/Fixes",
+                     "Máximo de pasos adicionales por cuadro de cinemática (0: sin tope por cuadro)")
+    .debug_only();
 
 namespace {
 
@@ -32,114 +39,165 @@ uint8_t* GuestBase() {
 
 using Clock = std::chrono::steady_clock;
 
-double g_step = 1.0;      // avance de la línea de tiempo en esta llamada
-double g_ratio = 1.0;     // dt*30 del cuadro presentado
-double g_fraction = 0.0;  // parte fraccionaria del tiempo que se evalúa
-bool g_eval = false;
-double g_debt = 0.0;      // cuadros de 30 FPS que el tiempo real le saca a la línea de tiempo
-double g_advanced = 0.0;
-Clock::time_point g_last{};
-uint32_t g_manager = 0;
+constexpr double kDemoHz = 30.0;
+constexpr double kSamplesPerTick = double(rex::audio::kAudioFrameSampleRate) / kDemoHz;
+constexpr double kMaxDebt = 60.0;
 
-bool Active() { return REXCVAR_GET(ac6_cutscene_60) && ac6::TimingHooksActive(); }
+struct DemoClock {
+  Clock::time_point last{};
+  uint32_t manager = 0;
+  uint32_t site = 0;
+  bool interpolate = false;
+  double elapsed = 0.0;
+  double issued = 0.0;
+  uint64_t audio_origin = 0;
+  uint64_t audio_last = 0;
+  double audio_anchor = 0.0;
+  double phase = 0.0;
+  double log_seconds = 0.0;
+  double log_ticks = 0.0;
+  unsigned log_frames = 0;
+  unsigned log_extras = 0;
+};
+
+thread_local DemoClock g_demo;
+thread_local double g_step = 1.0;
+thread_local double g_frame_step = 1.0;
+thread_local double g_fraction = 0.0;
+thread_local double g_advanced = 0.0;
+thread_local bool g_interpolate = false;
+thread_local bool g_eval = false;
+std::atomic<bool> g_disc_movie_draw{false};
 
 uint32_t Load32(uint8_t* base, uint32_t address) {
   return rex::memory::load_and_swap<uint32_t>(base + address);
 }
 
-// Registro (ac6_cutscene_log): muestreos con la fracción añadida y los que no la llevan (tiempo no entero).
-uint64_t g_applied = 0, g_skipped = 0;
-double g_skipped_last[4] = {};
-uint32_t g_skipped_site[4] = {};
-
-void Sample(PPCRegister& time, uint32_t anim, uint8_t* base, uint32_t site) {
-  if (!g_eval || g_fraction == 0.0) return;
-  if (time.f64 != std::floor(time.f64)) {
-    g_skipped_last[g_skipped & 3] = time.f64;
-    g_skipped_site[g_skipped & 3] = site;
-    ++g_skipped;
-    return;
-  }
-  ++g_applied;
+void Sample(PPCRegister& time, uint32_t anim) {
+  if (!g_eval || g_fraction == 0.0 || time.f64 != std::floor(time.f64)) return;
   double t = time.f64 + g_fraction;
-  if (anim && base) {
-    const double length = Load32(base, anim + 40);
-    if (length <= 1.0) return;
-    t = std::min(t, length - 1.0);
+  if (anim) {
+    if (auto* base = GuestBase()) {
+      const double length = Load32(base, anim + 40);
+      if (length <= 1.0) return;
+      t = std::min(t, length - 1.0);
+    }
   }
   time.f64 = float(t);
 }
 
-// Devuelve false si la cinemática debe ir como en la consola.
-bool Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*), uint32_t id, uint32_t state_offset) {
-  const auto now = Clock::now();
-  double dt = std::chrono::duration<double>(now - g_last).count();
-  const bool fresh = g_manager != id || dt > 0.5;
-  g_manager = id;
-  g_last = now;
-  if (fresh && REXCVAR_GET(ac6_cutscene_log)) REXLOG_WARN("Cinemática {:08X}: inicio", id);
-  if (fresh || !Active()) {
-    g_debt = 0.0;
-    g_ratio = g_step = 1.0;
-    return false;
+double Elapsed(Clock::time_point now, Clock::time_point then) {
+  return std::chrono::duration<double>(now - then).count();
+}
+
+uint64_t AudioSamples(const PPCContext& ctx) {
+  auto* audio = ctx.kernel_state ? ctx.kernel_state->native_audio_system() : nullptr;
+  return audio ? audio->GetClientTimingSnapshot(0).consumed_samples : 0;
+}
+
+// El audio se entrega en bloques. El reloj monotónico interpola entre ellos y la corrección de fase
+// absorbe la deriva sin que cada bloque se convierta en un salto de cámara.
+void FollowAudio(DemoClock& clock, uint64_t samples, double dt) {
+  if (!samples || samples < clock.audio_last) clock.audio_origin = 0;
+  if (samples && !clock.audio_origin) {
+    clock.audio_origin = samples;
+    clock.audio_anchor = clock.elapsed + clock.phase;
   }
+  clock.audio_last = samples;
+  if (!clock.audio_origin) return;
+  const double audio_ticks = clock.audio_anchor + double(samples - clock.audio_origin) / kSamplesPerTick;
+  const double error = audio_ticks - clock.elapsed - clock.phase;
+  if (std::abs(error) > 3.0) {
+    // Cambio de dispositivo o reloj detenido. Deja que la escena siga con tiempo monotónico.
+    clock.audio_origin = 0;
+    return;
+  }
+  clock.phase += std::clamp(error * dt * 2.0, -dt, dt);
+}
+
+void Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*), uint32_t id, uint32_t state_offset) {
   const uint32_t manager = ctx.r3.u32;
   const auto playing = [&] { return Load32(base, manager + state_offset) == 1; };
-  // A cadencia estable el paso es constante; el resto (y los tirones) va al atraso acumulado.
-  const double target = 1.0 / ac6::ResolvePacingTargetFps();
-  const double steady = std::abs(dt - target) < 0.0015 ? target : dt;
-  g_ratio = std::min(1.0, steady * 30.0);
+  const auto now = Clock::now();
+  const bool interpolate = REXCVAR_GET(ac6_cutscene_60) && REXCVAR_GET(ac6_unlock_fps);
+  const bool resync = REXCVAR_GET(ac6_cutscene_resync);
+  g_interpolate = interpolate;
+  g_frame_step = 1.0;
   if (!playing()) {
-    g_debt = 0.0;
-    g_step = g_ratio;
+    g_demo = {};
     original(ctx, base);
-    g_step = 1.0;
-    return true;
+    g_interpolate = false;
+    return;
   }
-  g_debt = std::clamp(g_debt + dt * 30.0, -4.0, 45.0);
-  // Corrección suave de la deriva del paso fijo.
-  g_step = std::clamp(g_ratio * (1.0 + std::clamp((g_debt - g_ratio) * 0.02, -0.02, 0.02)), 0.0, 1.0);
-  const PPCContext entry = ctx;
+
+  auto& clock = g_demo;
+  const bool fresh = clock.manager != manager || clock.site != id || clock.interpolate != interpolate;
+  const double nominal = interpolate ? std::min(1.0, kDemoHz / ac6::ResolvePacingTargetFps()) : 1.0;
+  const double dt = fresh ? nominal / kDemoHz : Elapsed(now, clock.last);
+  if (fresh) {
+    clock = {};
+    clock.manager = manager;
+    clock.site = id;
+    clock.interpolate = interpolate;
+    if (REXCVAR_GET(ac6_cutscene_log)) REXLOG_WARN("Cinemática {:08X}: inicio (interpolación {})", id, interpolate);
+  }
+  clock.last = now;
+  clock.elapsed += std::min(dt * kDemoHz, kMaxDebt);
+  const uint64_t samples = resync ? AudioSamples(ctx) : 0;
+  FollowAudio(clock, samples, std::min(dt, 0.1));
+  const double due = clock.elapsed + clock.phase - clock.issued;
+  const double measured = std::min(1.0, dt * kDemoHz);
+  const double steady = std::abs(measured - nominal) <= 0.045 ? nominal : measured;
+  g_step = interpolate ? std::clamp(steady + std::clamp((due - steady) * 0.10, -0.10, 0.10), 0.0, 1.0) : 1.0;
+  const double extra_due = resync ? due - g_step : 0.0;
+  // Cuidado con las llamadas duplicadas al caer por debajo de la cadencia nativa. Conserva
+  // la fase fraccionaria y limita el trabajo para que un tirón no cause otro en el cuadro siguiente.
+  const int configured_cap = REXCVAR_GET(ac6_cutscene_resync_max_ticks);
+  const int cap = configured_cap > 0 ? configured_cap : int(kMaxDebt);
+  const int wanted = extra_due >= (interpolate ? 1.5 : 2.0)
+                         ? std::min(int(std::min(extra_due, kMaxDebt)), cap) : 0;
+  PPCContext entry;
+  if (wanted) entry = ctx;
+  const double first_step = g_step;
   g_advanced = 0.0;
   original(ctx, base);
-  g_debt -= g_step;
   int extra = 0;
-  if (g_debt >= 2.0) {
-    while (extra < 3 && g_debt >= 1.0 && playing()) {
-      ctx = entry;
-      g_step = 1.0;
-      original(ctx, base);
-      g_debt -= 1.0;
-      ++extra;
-    }
+  for (; extra < wanted && playing(); ++extra) {
+    ctx = entry;
+    g_step = 1.0;
+    original(ctx, base);
   }
   g_step = 1.0;
+  g_interpolate = false;
+  g_eval = false;
+  g_frame_step = first_step + extra;
+  clock.issued += g_frame_step;
+  if (due > kMaxDebt) clock.elapsed = clock.issued - clock.phase + kMaxDebt;
   if (REXCVAR_GET(ac6_cutscene_log)) {
-    static double total_dt = 0, total_adv = 0;
-    static uint32_t calls = 0, extras = 0;
-    total_dt += dt;
-    total_adv += g_advanced;
-    extras += extra;
-    if (++calls >= 120) {
-      REXLOG_WARN("Cinemática {:08X}: {:.1f} llamadas/s, {:.2f} cuadros/s de línea de tiempo, atraso {:.2f}, extra {}; "
-                  "muestreos con fracción {}, sin ella {} (últimos {:.3f}@{} {:.3f}@{} {:.3f}@{} {:.3f}@{})", id,
-                  calls / total_dt, total_adv / total_dt, g_debt, extras, g_applied, g_skipped, g_skipped_last[0],
-                  g_skipped_site[0], g_skipped_last[1], g_skipped_site[1], g_skipped_last[2], g_skipped_site[2],
-                  g_skipped_last[3], g_skipped_site[3]);
-      g_applied = g_skipped = 0;
-      total_dt = total_adv = 0;
-      calls = extras = 0;
+    clock.log_seconds += dt;
+    clock.log_ticks += g_advanced;
+    clock.log_extras += extra;
+    if (++clock.log_frames >= 120 || extra) {
+      REXLOG_WARN("Cinemática {:08X}: {:.1f} llamadas/s, {:.2f} cuadros/s de línea de tiempo, atraso {:.2f}, extra {}, audio {}",
+                  id, clock.log_frames / clock.log_seconds, clock.log_ticks / clock.log_seconds,
+                  due - g_frame_step, clock.log_extras, clock.audio_origin != 0);
+      clock.log_seconds = clock.log_ticks = 0;
+      clock.log_frames = clock.log_extras = 0;
     }
   }
-  return true;
+  if (!playing()) clock = {};
 }
 
 }  // namespace
 
 namespace ac6 {
-bool CutsceneExec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*), bool em) {
-  return em ? Exec(ctx, base, original, 0x821856F8, 0x10000 + 14084)
-            : Exec(ctx, base, original, 0x82184460, 0x10000 + 6900);
+bool ConsumeDiscMovieDraw() {
+  return g_disc_movie_draw.exchange(false, std::memory_order_relaxed);
+}
+
+void CutsceneExec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*), bool em) {
+  if (em) Exec(ctx, base, original, 0x821856F8, 0x10000 + 14084);
+  else Exec(ctx, base, original, 0x82184460, 0x10000 + 6900);
 }
 }  // namespace ac6
 
@@ -149,19 +207,69 @@ void ac6CutsceneStepHook(PPCRegister& f13) {
 }
 void ac6CutsceneEvalBeginHook(PPCRegister& f1) {
   g_eval = true;
-  g_fraction = Active() ? f1.f64 - std::floor(f1.f64) : 0.0;
+  g_fraction = g_interpolate ? f1.f64 - std::floor(f1.f64) : 0.0;
 }
 void ac6CutsceneEvalEndHook() { g_eval = false; }
 void ac6CutsceneSampleHook(PPCRegister& f1, PPCRegister& r4) {
-  Sample(f1, r4.u32, GuestBase(), 1);
+  Sample(f1, r4.u32);
 }
 void ac6CutsceneSampleCallHook(PPCRegister& f1, PPCRegister& r3) {
-  Sample(f1, r3.u32, GuestBase(), 2);
+  Sample(f1, r3.u32);
 }
-void ac6CutscenePoseHook(PPCRegister& f1) { Sample(f1, 0, nullptr, 3); }
+void ac6CutscenePoseHook(PPCRegister& f1) { Sample(f1, 0); }
 void ac6CutsceneClockHook(PPCRegister& f) {
   if (g_step != 1.0) f.f64 = float(f.f64 * g_step);
 }
 void ac6CutsceneFrameHook(PPCRegister& f) {
-  if (g_ratio != 1.0 && Active()) f.f64 = float(f.f64 * g_ratio);
+  if (g_frame_step != 1.0 && ac6::CinematicPlaying()) {
+    f.f64 = float(f.f64 * g_frame_step);
+  }
+}
+
+PPC_FUNC_IMPL(rex_sub_821D9140) {
+  PPC_FUNC_PROLOGUE();
+  const uint32_t player = ctx.r3.u32;
+  const uint32_t state = Load32(base, player + 12);
+  if ((state == 3 || state == 4) && Load32(base, player + 64)) {
+    g_disc_movie_draw.store(true, std::memory_order_relaxed);
+    if (REXCVAR_GET(ac6_cutscene_log)) {
+      static thread_local uint64_t previous = 0;
+      const uint64_t frame = ac6::GetFrameStats().frame_count + 1;
+      if (!previous || frame > previous + 1) REXLOG_WARN("Cinemática del disco: reproducción");
+      previous = frame;
+    }
+  }
+  __imp__rex_sub_821D9140(ctx, base);
+}
+
+PPC_FUNC_IMPL(sub_8232A7C0) {
+  PPC_FUNC_PROLOGUE();
+  // En el estado 10 de 821949C8, r31 apunta a la tarea y +660 al reproductor.
+  // Otros llamadores usan este mismo contador para secuencias ajenas al video.
+  if (ctx.lr == 0x8219567C && REXCVAR_GET(ac6_cutscene_resync)) {
+    constexpr uint32_t kDiscMoviePlayerVtable = 0x82067E0C;
+    const uint32_t player = Load32(base, ctx.r31.u32 + 660);
+    if (player && Load32(base, player) == kDiscMoviePlayerVtable) {
+      const uint32_t decoder = Load32(base, player + 64);
+      const uint32_t rate = decoder ? Load32(base, decoder + 20) : 0;
+      if (rate) {
+        // 823D37D8 guarda el último cuadro decodificado en +16. Empieza en 1
+        // y conserva su posición cuando el decodificador reajusta su reloj.
+        const uint32_t current = Load32(base, decoder + 16);
+        const uint32_t divisor = Load32(base, decoder + 24);
+        const double position = current > 0 ? double(current - 1) * divisor / rate : 0.0;
+        const double offset = std::bit_cast<float>(Load32(base, ctx.r31.u32 + 696));
+        const double subtitle = std::bit_cast<float>(Load32(base, ctx.r3.u32 + 108));
+        ctx.f1.f64 = float(offset + position - subtitle);
+        if (REXCVAR_GET(ac6_cutscene_log)) {
+          static thread_local double last_position = -5.0;
+          if (position < last_position || position >= last_position + 5.0 || std::abs(ctx.f1.f64) > 0.075) {
+            REXLOG_WARN("Cinemática del disco: posición {:.3f} s, ajuste de subtítulo {:+.3f} s", position, ctx.f1.f64);
+            last_position = position;
+          }
+        }
+      }
+    }
+  }
+  __imp__sub_8232A7C0(ctx, base);
 }

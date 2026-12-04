@@ -30,6 +30,7 @@
 #include <rex/graphics/nis_config.h>
 
 #include "ac6_vk_dlss_xess.h"
+#include "shaders/ac6_movie_interpolation.h"
 #include "shaders/ac6_nis_vk_cs.h"
 
 #include <algorithm>
@@ -53,6 +54,9 @@ REXCVAR_DEFINE_BOOL(ac6_vk_upscale, true, "AC6/Vulkan",
                     "false: sin reescalar");
 REXCVAR_DEFINE_BOOL(ac6_vk_compose_test, false, "AC6/Testing",
                     "E1 (diagnóstico): el último pase lee la imagen con un shader propio (Load, sin muestreador)");
+REXCVAR_DEFINE_BOOL(ac6_movies_60, true, "AC6",
+                   "Interpola los videos del disco de 30 a 60 FPS");
+REXCVAR_DECLARE(bool, ac6_cutscene_log);
 
 namespace ac6::vk {
 plume::RenderDevice* PlumeDevice();
@@ -166,8 +170,10 @@ struct Slot {
   std::vector<std::unique_ptr<plume::RenderBuffer>> staging;
   // E5: grabación de video / volcado de cuadros (ac6_tap): copia de la imagen del juego de este cuadro.
   std::unique_ptr<plume::RenderBuffer> tap;
+  std::vector<uint8_t> tap_rgbx;
   uint64_t tap_bytes = 0;
-  bool tap_pending = false, tap_rgba8 = false;
+  bool tap_pending = false;
+  plume::RenderFormat tap_format = plume::RenderFormat::UNKNOWN;
   uint32_t tap_w = 0, tap_h = 0;
   int64_t tap_time = 0;
 };
@@ -239,6 +245,25 @@ void FreeRetired(bool all) {
   });
 }
 
+void Float16ToRgbx(const uint8_t* src, size_t pixels, std::vector<uint8_t>& dst) {
+  dst.resize(pixels * 4);
+  const auto to_byte = [](uint16_t value) -> uint8_t {
+    if (value & 0x8000) return 0;
+    if (value >= 0x3C00) return 255;
+    const uint32_t exponent = value >> 10;
+    if (!exponent) return 0;  // Un subnormal FP16 redondea a cero en 8 bits.
+    const uint32_t mantissa = (value & 1023) + 1024;
+    const uint32_t shift = 25 - exponent;
+    return uint8_t((mantissa * 255 + (1u << (shift - 1))) >> shift);
+  };
+  for (size_t i = 0; i < pixels; ++i) {
+    uint16_t rgb[3];
+    std::memcpy(rgb, src + i * 8, sizeof(rgb));
+    for (size_t c = 0; c < 3; ++c) dst[i * 4 + c] = to_byte(rgb[c]);
+    dst[i * 4 + 3] = 255;
+  }
+}
+
 void WaitSlot(Slot& s) {
   if (!s.submit) return;
   g.queue->waitForCommandFence(s.fence.get());
@@ -248,7 +273,13 @@ void WaitSlot(Slot& s) {
   if (s.tap_pending) {
     s.tap_pending = false;
     if (const auto* p = static_cast<const uint8_t*>(s.tap->map())) {
-      rex::ui::ac6_tap::Push(p, s.tap_w, s.tap_h, s.tap_w * 4, s.tap_rgba8, s.tap_time);
+      bool rgba8 = s.tap_format == plume::RenderFormat::R8G8B8A8_UNORM;
+      if (s.tap_format == plume::RenderFormat::R16G16B16A16_FLOAT) {
+        Float16ToRgbx(p, size_t(s.tap_w) * s.tap_h, s.tap_rgbx);
+        p = s.tap_rgbx.data();
+        rgba8 = true;
+      }
+      rex::ui::ac6_tap::Push(p, s.tap_w, s.tap_h, s.tap_w * 4, rgba8, s.tap_time);
       s.tap->unmap();
     }
   }
@@ -1141,6 +1172,114 @@ struct UpResult {
   Intermediate* generated = nullptr;
 };
 
+struct MovieInterpolation {
+  bool tried = false, ready = false;
+  uint64_t history_token = 0;
+  Intermediate history, motion, midpoint;
+  std::unique_ptr<plume::RenderPipelineLayout> layout;
+  std::unique_ptr<plume::RenderPipeline> motion_pipeline, midpoint_pipeline;
+  std::unique_ptr<plume::RenderDescriptorSet> motion_set[kSlots], midpoint_set[kSlots];
+  uint64_t generated = 0, offered = 0;
+  std::chrono::steady_clock::time_point last_log{};
+} g_movie;
+
+bool InitMovieInterpolation() {
+  if (g_movie.tried) return g_movie.ready;
+  g_movie.tried = true;
+  if (!InitUp()) return false;
+  using T = plume::RenderDescriptorRangeType;
+  const plume::RenderDescriptorRange ranges[] = {
+      {T::TEXTURE, 0, 1}, {T::TEXTURE, 1, 1}, {T::TEXTURE, 2, 1},
+      {T::SAMPLER, 3, 1, &g.linear_clamp_ptr}};
+  const plume::RenderDescriptorSetDesc set(ranges, 4);
+  const plume::RenderPushConstantRange push(0, 0, 0, 16, plume::RenderShaderStageFlag::PIXEL);
+  g_movie.layout = g.device->createPipelineLayout(plume::RenderPipelineLayoutDesc(&push, 1, &set, 1, false, true));
+  const std::string motion_source = std::string("#define AC6_MOVIE_MOTION\n") + kMovieInterpolationHlsl;
+  auto motion_ps = Hlsl(motion_source.c_str(), true);
+  auto midpoint_ps = Hlsl(kMovieInterpolationHlsl, true);
+  if (!g_movie.layout || !motion_ps || !midpoint_ps) return false;
+  plume::RenderGraphicsPipelineDesc desc;
+  desc.pipelineLayout = g_movie.layout.get();
+  desc.vertexShader = g_up.full_vs.get();
+  desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+  desc.cullMode = plume::RenderCullMode::NONE;
+  desc.renderTargetCount = 1;
+  desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+  desc.renderTargetFormat[0] = kUpscaledFormat;
+  desc.pixelShader = motion_ps.get();
+  g_movie.motion_pipeline = g.device->createGraphicsPipeline(desc);
+  desc.renderTargetFormat[0] = kIntermediateFormat;
+  desc.pixelShader = midpoint_ps.get();
+  g_movie.midpoint_pipeline = g.device->createGraphicsPipeline(desc);
+  if (!g_movie.motion_pipeline || !g_movie.midpoint_pipeline) return false;
+  for (uint32_t i = 0; i < kSlots; ++i) {
+    g_movie.motion_set[i] = g.device->createDescriptorSet(set);
+    g_movie.midpoint_set[i] = g.device->createDescriptorSet(set);
+    if (!g_movie.motion_set[i] || !g_movie.midpoint_set[i]) return false;
+  }
+  g_movie.ready = true;
+  return true;
+}
+
+Intermediate* InterpolateMovie(plume::RenderCommandList& list, Slot& slot, Intermediate& current,
+                               uint64_t token, bool generate) {
+  ++g_movie.offered;
+  if (!InitMovieInterpolation()) return nullptr;
+  auto& previous = g_movie.history;
+  const bool continuous = g_movie.history_token && token == g_movie.history_token + 1 &&
+                          previous.w == current.w && previous.h == current.h && previous.format == current.format;
+  if (!EnsureTarget(previous, current.w, current.h, current.format)) {
+    g_movie.history_token = 0;
+    return nullptr;
+  }
+  Intermediate* midpoint = nullptr;
+  if (continuous && generate) {
+    const uint32_t fw = (current.w + 23) / 24, fh = (current.h + 23) / 24;
+    auto* motion = EnsureTarget(g_movie.motion, fw, fh, kUpscaledFormat);
+    midpoint = EnsureTarget(g_movie.midpoint, current.w, current.h, kIntermediateFormat);
+    if (motion && midpoint) {
+      const float push[] = {float(current.w), float(current.h), float(fw), float(fh)};
+      const uint32_t index = uint32_t(&slot - g.slots);
+      const auto pass = [&](Intermediate& out, plume::RenderPipeline* pipeline,
+                            plume::RenderDescriptorSet* set, Intermediate& field) {
+        set->setTexture(0, previous.texture.get(), plume::RenderTextureLayout::SHADER_READ, previous.view.get());
+        set->setTexture(1, current.texture.get(), plume::RenderTextureLayout::SHADER_READ, current.view.get());
+        set->setTexture(2, field.texture.get(), plume::RenderTextureLayout::SHADER_READ, field.view.get());
+        list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                      plume::RenderTextureBarrier(out.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
+        list.setFramebuffer(out.fb.get());
+        list.setViewports(plume::RenderViewport(0, 0, float(out.w), float(out.h)));
+        list.setScissors(plume::RenderRect(0, 0, int32_t(out.w), int32_t(out.h)));
+        list.setPipeline(pipeline);
+        list.setGraphicsPipelineLayout(g_movie.layout.get());
+        list.setGraphicsDescriptorSet(set, 0);
+        list.setGraphicsPushConstants(0, push, 0, sizeof(push));
+        list.drawInstanced(3, 1, 0, 0);
+        list.setFramebuffer(nullptr);
+        list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                      plume::RenderTextureBarrier(out.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+      };
+      pass(*motion, g_movie.motion_pipeline.get(), g_movie.motion_set[index].get(), current);
+      pass(*midpoint, g_movie.midpoint_pipeline.get(), g_movie.midpoint_set[index].get(), *motion);
+      ++g_movie.generated;
+    } else {
+      midpoint = nullptr;
+    }
+  }
+  list.barriers(plume::RenderBarrierStage::COPY,
+                plume::RenderTextureBarrier(current.texture.get(), plume::RenderTextureLayout::COPY_SOURCE));
+  list.barriers(plume::RenderBarrierStage::COPY,
+                plume::RenderTextureBarrier(previous.texture.get(), plume::RenderTextureLayout::COPY_DEST));
+  list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(previous.texture.get()),
+                         plume::RenderTextureCopyLocation::Subresource(current.texture.get()));
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(current.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(previous.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+  g_movie.history_token = token;
+  return midpoint;
+}
+
 // La interfaz y la gamma encima de una escena reescalada (`scene`, en SHADER_READ) hacia `out`.
 void Overlay(plume::RenderCommandList& list, plume::RenderDescriptorSet* set, Intermediate* out, const TemporalPlan& p,
              uint32_t slot, bool hud) {
@@ -1560,7 +1699,11 @@ bool Paint(const Frame& frame, uint64_t* out_value, uint64_t* out_semaphore) {
   chain = input;
   TemporalPlan plan;
   if (TakePlan(token, plan)) {
-    const UpResult up = RunUpscale(list, s, src, plan, input);
+    UpResult up = plan.mode == kNone ? UpResult{input, nullptr} : RunUpscale(list, s, src, plan, input);
+    if (plan.movie) {
+      if (!up.real) up.real = input;
+      up.generated = InterpolateMovie(list, s, *up.real, token, want_generated);
+    }
     g_up.last_token = up.real ? token : 0;
     g_up.last_real = up.real;
     g_up.last_generated = up.generated;
@@ -1578,9 +1721,10 @@ bool Paint(const Frame& frame, uint64_t* out_value, uint64_t* out_semaphore) {
   // interfaz del presentador; una vez por cuadro entregado (el intermedio de la generación también cuenta).
   if (rex::ui::ac6_tap::enabled.load(std::memory_order_relaxed) && frame.token != g.tap_last_token) {
     g.tap_last_token = frame.token;
-    const bool rgba8 = chain->format == plume::RenderFormat::R8G8B8A8_UNORM;
-    if (rgba8 || chain->format == plume::RenderFormat::R10G10B10A2_UNORM) {
-      const uint64_t bytes = uint64_t(chain->w) * chain->h * 4;
+    const bool float16 = chain->format == plume::RenderFormat::R16G16B16A16_FLOAT;
+    if (float16 || chain->format == plume::RenderFormat::R8G8B8A8_UNORM ||
+        chain->format == plume::RenderFormat::R10G10B10A2_UNORM) {
+      const uint64_t bytes = uint64_t(chain->w) * chain->h * (float16 ? 8 : 4);
       if (s.tap_bytes < bytes) {
         s.tap.reset();
         s.tap = g.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(bytes));
@@ -1595,7 +1739,7 @@ bool Paint(const Frame& frame, uint64_t* out_value, uint64_t* out_semaphore) {
         list.barriers(plume::RenderBarrierStage::GRAPHICS,
                       plume::RenderTextureBarrier(chain->texture.get(), plume::RenderTextureLayout::SHADER_READ));
         s.tap_pending = true;
-        s.tap_rgba8 = rgba8;
+        s.tap_format = chain->format;
         s.tap_w = chain->w;
         s.tap_h = chain->h;
         s.tap_time = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -1777,7 +1921,18 @@ bool Paint(const Frame& frame, uint64_t* out_value, uint64_t* out_semaphore) {
       }
     }
   }
-  if (want_generated && chain == g_up.last_generated) g_presented_generated.fetch_add(1, std::memory_order_relaxed);
+  if (want_generated && chain && chain == g_up.last_generated && chain != &g_movie.midpoint)
+    g_presented_generated.fetch_add(1, std::memory_order_relaxed);
+  if (g_movie.offered && REXCVAR_GET(ac6_cutscene_log)) {
+    const auto now = std::chrono::steady_clock::now();
+    if (g_movie.last_log == std::chrono::steady_clock::time_point{}) g_movie.last_log = now;
+    if (now - g_movie.last_log >= std::chrono::seconds(5)) {
+      REXLOG_WARN("Cinemática a 60 FPS: {} cuadros originales y {} intermedios enviados a Vulkan",
+                  g_movie.offered, g_movie.generated);
+      g_movie.offered = g_movie.generated = 0;
+      g_movie.last_log = now;
+    }
+  }
   if (g_up.fg_generated) {
     // Generación de cuadros: cuántos intermedios se generaron y cuántos llegaron a pantalla (cada 10 s).
     static auto last = std::chrono::steady_clock::now();
@@ -1820,14 +1975,14 @@ bool Capture(uint64_t token, uint32_t& width, uint32_t& height, std::vector<uint
   // E2: si ese cuadro ya se reescaló, se captura el resultado (tamaño de salida, con interfaz y gamma).
   Intermediate* upscaled = token == g_up.last_token ? g_up.last_real : nullptr;
   const uint32_t w = upscaled ? upscaled->w : src.width, h = upscaled ? upscaled->h : src.height;
-  const bool ten_bits = upscaled ? true : src.ten_bits;
-  const uint32_t bpp = 4;
+  using F = plume::RenderFormat;
+  const F f = upscaled ? upscaled->format : (src.ten_bits ? F::R10G10B10A2_UNORM : F::R8G8B8A8_UNORM);
+  const uint32_t bpp = f == F::R16G16B16A16_FLOAT ? 8 : 4;
   auto buffer = g.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(uint64_t(w) * h * bpp));
   auto list = g.queue->createCommandList();
   auto fence = g.device->createCommandFence();
   if (!buffer || !list || !fence) return false;
   list->begin();
-  const plume::RenderFormat f = ten_bits ? plume::RenderFormat::R10G10B10A2_UNORM : plume::RenderFormat::R8G8B8A8_UNORM;
   if (upscaled) {
     list->barriers(plume::RenderBarrierStage::COPY,
                    plume::RenderTextureBarrier(upscaled->texture.get(), plume::RenderTextureLayout::COPY_SOURCE));
@@ -1869,11 +2024,16 @@ bool Capture(uint64_t token, uint32_t& width, uint32_t& height, std::vector<uint
   if (!data) return false;
   width = w;
   height = h;
+  if (f == F::R16G16B16A16_FLOAT) {
+    Float16ToRgbx(data, size_t(w) * h, rgbx);
+    buffer->unmap();
+    return true;
+  }
   rgbx.resize(size_t(width) * height * 4);
   for (size_t i = 0; i < size_t(width) * height; ++i) {
     uint32_t p;
     std::memcpy(&p, data + i * 4, 4);
-    if (ten_bits) {
+    if (f == F::R10G10B10A2_UNORM) {
       // R10G10B10A2 -> 8 bits, como Packed10bpcRGBTo8bpcBytes.
       auto c = [](uint32_t v) { return uint8_t((v * 255 + 511) / 1023); };
       rgbx[i * 4 + 0] = c(p & 1023);
@@ -1944,6 +2104,7 @@ void Shutdown() {
   upscalers::Shutdown();
   REXLOG_WARN("AC6 cierre: DLSS/XeSS cerrados");
   g_up = Up{};
+  g_movie = MovieInterpolation{};
   for (Intermediate& m : g.intermediate) m = Intermediate{};
   g.input = Intermediate{};
   for (Slot& s : g.slots) s = Slot{};

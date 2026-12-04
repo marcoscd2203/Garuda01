@@ -116,7 +116,7 @@ bool CopyTo(plume::VulkanDevice* dev, plume::RenderCommandList* list, plume::Ren
 }  // namespace
 
 bool Copy(plume::RenderDevice* device, plume::RenderCommandList* list, plume::RenderTexture* source,
-          uint32_t width, uint32_t height, bool ten_bits, FsrFrame* fsr, bool gamma) {
+          uint32_t width, uint32_t height, bool ten_bits, FsrFrame* fsr, bool gamma, bool disc_movie) {
   std::lock_guard lock(g_mutex);
   const bool native = g_native.load(std::memory_order_relaxed);
   if (!native || g_failed) return false;
@@ -128,6 +128,7 @@ bool Copy(plume::RenderDevice* device, plume::RenderCommandList* list, plume::Re
   }
   if (!CopyTo(dev, list, source, g_images[g_next], width, height, ten_bits ? 1 : 0)) return false;
   g_current_fsr = FsrShared{};
+  g_current_fsr.disc_movie = disc_movie;
   if (fsr && fsr->wanted) {
     g_current_fsr.valid = true;
     g_current_fsr.jitter_x = fsr->jitter_x;

@@ -886,8 +886,9 @@ bool PrepareGammaPass(Renderer& r) {
 }
 
 // Aplica la gamma del juego a la imagen que se va a presentar. nullptr: no se aplica.
-plume::RenderTexture* ApplyGamma(Renderer& r, Renderer::Resolved& src) {
-  if (!REXCVAR_GET(ac6_vk_gamma) || rex::graphics::ac6fsr::Active())
+plume::RenderTexture* ApplyGamma(Renderer& r, Renderer::Resolved& src, bool disc_movie) {
+  // En las películas, NIS recibe RGB con gamma aunque el escalador elegido sea temporal.
+  if (!REXCVAR_GET(ac6_vk_gamma) || (!disc_movie && rex::graphics::ac6fsr::Active()))
     return nullptr;
   if (!src.descriptor || !src.texture || !PrepareGammaPass(r)) return nullptr;
   auto& g = r.gamma;

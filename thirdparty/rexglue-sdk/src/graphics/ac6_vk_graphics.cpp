@@ -30,6 +30,7 @@
 
 REXCVAR_DECLARE(bool, ac6_fsr3_log);
 REXCVAR_DECLARE(bool, ac6_frame_generation_only);
+REXCVAR_DECLARE(bool, ac6_movies_60);
 
 namespace rex::graphics {
 namespace {
@@ -154,10 +155,39 @@ void Ac6VkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
   uint32_t fsr_width = 0, fsr_height = 0;
   bool fsr = ac6fsr::PlanOutput(guest_width, guest_height, fsr_width, fsr_height);
   bool e2 = false, e2_generate = false;
+  using Clock = std::chrono::steady_clock;
+  const auto now = Clock::now();
+  static Clock::time_point last_movie{};
+  static uint64_t last_movie_token = 0;
+  static unsigned movie_intervals = 0;
+  static double movie_interval = 1000.0 / 30.0;
+  const bool movie = own && fsr_frame.disc_movie && REXCVAR_GET(ac6_movies_60) && cv::Ready();
+  const double movie_gap = std::chrono::duration<double, std::milli>(now - last_movie).count();
+  const bool movie_pair = movie && last_movie_token && token == last_movie_token + 1 &&
+                          movie_gap >= 25.0 && movie_gap <= 50.0;
+  if (movie_pair) {
+    if (!movie_intervals) movie_interval = movie_gap;
+    else movie_interval += (movie_gap - movie_interval) * 0.12;
+    movie_intervals = std::min(movie_intervals + 1, 3u);
+  } else {
+    movie_intervals = 0;
+  }
+  last_movie = now;
+  last_movie_token = movie ? token : 0;
+  const bool movie_generate = movie_intervals >= 2;
+  cv::TemporalPlan plan;
   {
-    const uint32_t mode = ac6fsr::VulkanMode();
+    // The disc movie and its subtitles form a complete 2D frame. Spatial scaling avoids temporal trails.
+    const uint32_t configured_mode = ac6fsr::VulkanMode();
+    const bool spatial_movie = fsr_frame.disc_movie && configured_mode != cv::kNone;
+    const uint32_t mode = spatial_movie ? cv::kNis : configured_mode;
+    if (spatial_movie && (uint64_t(fsr_width) > 2ull * guest_width || uint64_t(fsr_height) > 2ull * guest_height)) {
+      fsr_width = 2 * guest_width;
+      fsr_height = 2 * guest_height;
+    }
     const bool can = fsr && own && mode != cv::kNone && cv::Ready() && cv::TemporalAvailable(mode) &&
-                     (mode != cv::kNis || gamma_done);
+                     (mode != cv::kNis || gamma_done) &&
+                     (!spatial_movie || fsr_width > guest_width || fsr_height > guest_height);
     {
       static uint32_t last_reason = ~0u;
       const uint32_t reason = !fsr ? 1 : !own ? 2 : mode == cv::kNone ? 4 : !cv::Ready() ? 5
@@ -169,15 +199,15 @@ void Ac6VkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
       }
     }
     if (can) {
-      cv::TemporalPlan plan;
       e2 = ac6fsr::PlanVulkan(guest_width, guest_height, fsr_width, fsr_height, fsr_frame.depth,
-                              fsr_frame.ids, ten_bits, plan);
-      if (e2) {
-        e2_generate = plan.generate && !plan.reset;
-        cv::SetTemporalPlan(token, std::move(plan));
-      }
+                              fsr_frame.ids, ten_bits, spatial_movie, plan);
+      e2_generate = e2 && plan.generate && !plan.reset;
     }
     if (!e2) fsr = false;
+  }
+  if (e2 || movie) {
+    plan.movie = movie;
+    cv::SetTemporalPlan(token, std::move(plan));
   }
 
   // Generación de cuadros: primero el intermedio y, medio intervalo después, el real.
@@ -188,7 +218,7 @@ void Ac6VkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
         [&](ui::Presenter::GuestOutputRefreshContext& context) -> bool {
           if (!own) return false;  // sin imagen del renderer: se queda la anterior
           context.SetIs8bpc(!ten_bits);
-          const bool generated = e2 && e2_generate && !second;
+          const bool generated = (movie_generate || e2_generate) && !second;
           if (generated) ac6reflex::present_id.fetch_sub(ac6reflex::kIdsPerFrame / 2);
           ui::Presenter::Ac6SetRefreshVulkanToken(generated ? token | cv::kGeneratedFrameBit : token);
           return true;
@@ -197,19 +227,21 @@ void Ac6VkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
   const uint64_t frame_number = ac6reflex::swap_frame.fetch_add(1);
   ac6reflex::present_id.store(ac6reflex::RealId(frame_number));
   const bool refreshed = refresh();
-  const bool two_frames = e2_generate;
+  const bool two_frames = movie_generate || e2_generate;
   ac6reflex::frame_generation.store(two_frames, std::memory_order_relaxed);
   if (refreshed && two_frames) {
-    using Clock = std::chrono::steady_clock;
     static Clock::time_point s_last{};
     static double s_interval = 16.67;
     const auto now = Clock::now();
-    const double gap = std::chrono::duration<double, std::milli>(now - s_last).count();
-    if (s_last.time_since_epoch().count() && gap < 60.0) s_interval += (gap - s_interval) * 0.1;
-    s_last = now;
+    if (!movie_generate) {
+      const double gap = std::chrono::duration<double, std::milli>(now - s_last).count();
+      if (s_last.time_since_epoch().count() && gap < 60.0) s_interval += (gap - s_interval) * 0.1;
+      s_last = now;
+    }
     GraphicsSystem::NotifyGuestPresent();  // el juego no espera por el reparto
+    const double interval = movie_generate ? std::clamp(movie_interval, 28.0, 38.0) : s_interval;
     const auto due = now + std::chrono::duration_cast<Clock::duration>(
-                               std::chrono::duration<double, std::milli>(std::clamp(s_interval * 0.5, 2.0, 25.0)));
+                               std::chrono::duration<double, std::milli>(std::clamp(interval * 0.5, 2.0, 25.0)));
     for (auto t = now; t < due; t = Clock::now()) {
       const auto left = std::chrono::duration_cast<std::chrono::microseconds>(due - t);
       if (left > std::chrono::microseconds(600))
@@ -218,7 +250,7 @@ void Ac6VkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
         std::this_thread::yield();
     }
     second = true;
-    if (!REXCVAR_GET(ac6_frame_generation_only)) {
+    if (movie_generate || !REXCVAR_GET(ac6_frame_generation_only)) {
       ac6reflex::present_id.store(ac6reflex::RealId(frame_number));
       refresh();
     }

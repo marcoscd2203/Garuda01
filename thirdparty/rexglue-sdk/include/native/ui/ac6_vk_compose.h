@@ -83,6 +83,7 @@ struct TemporalPlan {
   bool pwl = false;  // gamma: PWL (10 bits) o tabla (8 bits), como el front buffer
   // E3: generación de cuadros (solo FSR): además del cuadro real, el intermedio entre el anterior y este.
   bool generate = false;
+  bool movie = false;  // interpolación espacial de dos cuadros completos del video
   uint64_t frame = 0;  // número de cuadro del CP (si no es el siguiente al anterior, la generación empieza de nuevo)
 };
 // Hilo del CP: plan del cuadro. TemporalAvailable: la composición sabe hacer ese modo en esta PC.
