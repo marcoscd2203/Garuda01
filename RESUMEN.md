@@ -3,6 +3,11 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 09/12/2026 — Rama proyecto subida a GitHub
+
+- Push de `proyecto` (5e7497de..0c485a5d, 6 commits del 09/12: limpieza de PENDIENTES, mudanza desde desarrollo,
+  Gracemeria, instaladores, conexiones y hook). Las dos ramas quedan iguales a GitHub.
+
 ## 09/12/2026 — Conexiones de la sesión comprobadas
 
 - Local bien; GitHub bien (`gh` 2.106.1 con sesión de `marcoscd2203`; `vulkan-propio` igual que GitHub, `proyecto`
