@@ -4,7 +4,7 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## Estado al 04/12/2026
+## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
 - **Cinemáticas sin tirones de 5 s (04/12):** las escrituras del registro de problemas y de rendimiento
   (`ac6_issue_log.cpp`) pasan a un hilo escritor con cola. Antes se hacían en el hilo del juego cada 5 s y producían
@@ -19,7 +19,14 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   `AC6Recomp-desarrollo` es otra historia, la del port D3D12, y no se sube ahí. Se compiló desde el commit y se
   crearon `E:\AC6\instaladores\Garuda01-Setup-20261204-sin-datos.exe` (395 MB) y
   `Garuda01-20261204-portable-sin-datos.zip` (391 MB). El setup se probó con `--prueba` (código 0). Falta crear la
-  release en GitHub. `gh` no está instalado y el push usa el administrador de credenciales de Windows.
+  release en GitHub. `gh` no está instalado y el push usa el administrador de credenciales de Windows. El repo del
+  proyecto da «dubious ownership»: usar `git -c safe.directory=E:/AC6/AC6Recomp-vulkan`; no hay identidad de git
+  configurada (se usa la del último commit).
+- **Instalado (04/12):** `Garuda-Vulkan\juego` Garuda.exe `A4FD858472BB`. En `juego\`, `herramientas-compilador` es
+  un enlace (junction) a las del proyecto, que crea `instalar.ps1`.
+- **Imagen borrosa del usuario (recomendación, no es trabajo):** usa `present_effect = fsr3` con
+  `ac6_upscale_quality = native` (FSR como AA temporal a 1080p, suaviza). Mejor DLSS con escala manual x2
+  (supermuestreo 1440p -> 1080p) o subir la nitidez.
 
 - **Videos del disco a 60 FPS (03/12):** `ac6_movies_60` genera un cuadro intermedio entre cada par de imágenes
   consecutivas cuando el reproductor va a ~30 FPS. Dos pases Vulkan estiman movimiento por bloques y reconstruyen
@@ -57,18 +64,12 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   `d3d12-separado`, `juego\` y `__pycache__`. Conserva lo citado en los PENDIENTES. `pruebas\` solo tiene carpetas
   (notas en `pruebas\notas`). Mapa de todo en `E:\AC6\LEEME.md`. No se movieron carpetas: más de 30 scripts usan
   sus rutas fijas.
-- **Git al día (03/12):** `Source` `f7cb51fc`; proyecto (rama `proyecto`) `a3b842c1` (PENDIENTES y limpiar.ps1) y
-  `ac2a4c34` (scripts del 02/12: shaders desde la ISO, remasterización, semilla de CMake, arte de Steam). Nada sin
-  commit. **Falta:** push de las dos ramas a GitHub. El repo del proyecto da «dubious ownership»: usar
-  `git -c safe.directory=E:/AC6/AC6Recomp-vulkan`; no hay identidad de git configurada (se usa la del último commit).
 - **ISO en el asistente del setup (02/12):** el cuadro de la ISO empieza vacío (ya no se busca sola al abrir). Botón
   «Buscar en la PC» (`Iso.SearchAll`): todos los discos internos y USB por niveles a la vez (antes las carpetas del
   usuario), en segundo plano con la carpeta en curso, «Detener» para parar; solo abre los .iso de más de 1 GB.
   Probado: encuentra la ISO de `E:\AC6` en 0,0 s (50 carpetas; disco por disco tardaba 19 s), se detiene al
-  instante, rellena el cuadro y habilita «Siguiente». En git: f7cb51fc (03/12; antes sin commit). Corregido (03/12):
-  cambiar de página durante la búsqueda la detiene y ya no pisa el estado de la otra página (probado por reflexión).
-  El instalador se llama `Ace Combat 6 Port Setup.exe` (renombrado a
-  mano; `crear-setup.ps1` sigue sacando `Garuda01-Setup-<fecha>-sin-datos.exe`).
+  instante, rellena el cuadro y habilita «Siguiente». Cambiar de página durante la búsqueda la detiene y ya no pisa
+  el estado de la otra página (probado por reflexión).
 - **Steam (02/12):** el juego se añade a la biblioteca de Steam como juego que no es de Steam, con su página:
   portada 600x900, cápsula 920x430, cabecera 3840x1240, logo y icono hechos con el arte del launcher
   (`herramientas/arte-steam.py` -> `Source/packaging/ac6/steam`, van dentro del launcher). `Steam.cs`: lee y escribe
@@ -193,8 +194,6 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   ~3,8 ms (vértices 1,1-1,5, grabación 1,1-1,3, resto 0,7-1,0: ~85 resolves y 23 copias por cuadro). Probado el cambio
   de orden de bytes de los vértices con AVX2: sin mejora medible (el compilador ya lo vectorizaba), deshecho.
   Lo siguiente con margen: los resolves/copias por cuadro y el recorrido de índices de los búferes dinámicos (9 MB).
-- **Pruebas:** `probar.ps1 -Mision 1` se quedó dos veces en los menús (13:10 y 13:15, 02/12; a las 12:59 sí entró);
-  `-Ruta hangar` y `-Ruta mision1` van bien. Sin mirar la causa.
 
 ## Estado anterior (02/12/2026, 00:05)
 
@@ -269,7 +268,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   no había cámara (referencias 0, objetos 0) ni reinicio: se acumulaba con movimiento nulo y todo lo que se mueve
   dejaba estela. Ahora sin cámara en un cuadro con draws de escena no hay historial (`ac6_fsr_reset_without_camera`,
   por defecto sí; sin historial tampoco hay jitter). Vuelo con FSR igual que antes (96 referencias, 0 reinicios).
-  Mejor arreglo pendiente: la cámara exacta de la escena (ver «Falta»). Cinemática con FSR (30/11,
+  Desde el 02/12 la cámara exacta cubre estos casos (ver arriba). Cinemática con FSR (30/11,
   `pruebas/notas/cine-nueva-fsr.log`): 59,3 FPS de media, 1 reinicio por cuadro (sin historial, como se buscaba).
 - **Matriz de escaladores (30/11, `pruebas/matriz-escalas`, misión 1, escala interna x1/x2/x3):** en vuelo todos
   a 57,9-59,8 FPS (bilinear, FSR 3, DLSS, XeSS, NIS), sin cierres. x3 con XeSS 53,6 FPS (mín 37, tirones de hasta
@@ -298,13 +297,6 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   junto al launcher de versiones anteriores), el zip la lleva en `Garuda01/juego/herramientas-compilador/`, el
   launcher la busca primero en `juego\` (sigue aceptando la de junto al launcher) e `instalar.ps1` pone el enlace en
   `juego\` y quita el antiguo.
-- **Instalado (02/12, 00:05):** `Garuda-Vulkan\juego` Garuda.exe 7A7436A5EC12 (sin los APC FEFEFEFE; antes
-  3060E49E09D0, cierre sin la espera del audio; antes 3827762A3DDA, sin el interbloqueo de los menús; antes 8F6372FD90E3, guion de pruebas con `^`; antes
-  BD9514DD7767, traductor v23: sin franja ni dientes de sierra, destinos alternos de resolve, mando propio en pruebas). Antes (30/11): 8BBECC7FAB4B (DPI, cinemáticas sin fantasmas) y
-  `Garuda-Vulkan\AC6 Vulkan.exe` (03:07, busca las herramientas en `juego\`); en `juego\`, `herramientas-compilador`
-  es un enlace (junction) a las del proyecto, que crea `instalar.ps1` (el enlace viejo junto al launcher, quitado).
-  Setup y zip rehechos (`Garuda01-Setup-20261130-sin-datos.exe` 387 MB, zip 382 MB; sustituyen a los del 30/11 de
-  la release `v2026.11.30`, que no se han vuelto a subir); setup probado con `--prueba`: kit en `juego\`.
 - **Revisión de la disposición del launcher:** `AC6 Vulkan.exe --revisar <carpeta> [ancho x alto]` abre cada página
   con las opciones avanzadas desplegadas, la guarda entera como PNG y escribe `solapes.txt` (controles que se pisan o
   se salen de su contenedor). 0 problemas a 900x560, 1060x720, 1400x900 y 1920x1040 (28/11). Arreglado: los
@@ -364,14 +356,12 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   `Garuda01` con el launcher, `juego\herramientas-compilador` y LEEME.txt). Ambos probados el 28/11 (setup con
   `--prueba`, zip descomprimido + `--fijar-iso`). Zip probado desde cero en «E:\AC6\prueba con espacios»:
   `--compilar` código 0 en 1.460 s (compilación + contenido) y el Garuda.exe arranca. El setup falla con rutas de más de 260 caracteres (.NET 4).
-- **Setup «Ace Combat 6 Port Setup» (03/12):** `E:\AC6\instaladores\Ace Combat 6 Port Setup.exe` (395 MB, sin
-  datos del juego), hecho con el commit f7cb51fc (e13da3e0 + búsqueda de la ISO; la release v2026.12.02 no la lleva).
-  Probado el 03/12 con `--prueba` (código 0, 11 s). `crear-setup.ps1 -Nombre '<nombre>'` elige el
-  nombre del archivo (vacío = el de siempre). Probado con `--prueba` en `E:\T\sp` (código 0, 68 s: launcher, kit en
-  `juego\`, desinstalador, icono; carpeta de prueba borrada el 03/12). Capturas de las 6 páginas (es/en) sin
-  instalar: guion que carga el exe por reflexión y llama a `SetupForm.Show(n)`. Detalle: en inglés la carpeta por
-  defecto sigue siendo «Juegos\Garuda01» (se calcula con el idioma de Windows antes de elegir idioma). Sin publicar.
-- **Release en GitHub:** **`v2026.12.02`** (02/12, commit e13da3e0, la última: «Steam, compilación en ~10 min y ajustes
+- **Setup, detalles (03/12):** `crear-setup.ps1 -Nombre '<nombre>'` elige el nombre del archivo (vacío =
+  `Garuda01-Setup-<fecha>-sin-datos.exe`). Capturas de las 6 páginas (es/en) sin instalar: guion que carga el exe por
+  reflexión y llama a `SetupForm.Show(n)`. En inglés la carpeta por defecto sigue siendo «Juegos\Garuda01» (se
+  calcula con el idioma de Windows antes de elegir idioma).
+- **Release en GitHub:** **`v2026.12.02`** (02/12, commit e13da3e0, la última publicada; no lleva la búsqueda de la
+  ISO, los videos a 60 FPS ni el reloj de cinemáticas: «Steam, compilación en ~10 min y ajustes
   automáticos») con `Garuda01-Setup-20261202-sin-datos.exe` (395 MB) y `Garuda01-20261202-portable-sin-datos.zip`
   (391 MB), subidos y comprobados (tamaños iguales a los locales). Notas en español e inglés como las anteriores, con el
   changelog desde v2026.11.30 (Steam, primer arranque, compilación 18 -> 10,5 min, ajustes automáticos, runtime de
@@ -407,17 +397,18 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Falta
 
+- **Release del 04/12 en GitHub:** subir `Garuda01-Setup-20261204-sin-datos.exe` y
+  `Garuda01-20261204-portable-sin-datos.zip` (commit `e83383ee`) con sus notas (ver «Release en GitHub»).
+- **`probar.ps1 -Mision 1` se queda en los menús** a veces (13:10 y 13:15, 02/12; a las 12:59 sí entró);
+  `-Ruta hangar` y `-Ruta mision1` van bien. Sin mirar la causa.
 - **FPS por encima de 60 (01/12, launcher recompilado):** vuelo de la misión 1 a 119,9 FPS de media (`--ac6_fps_target=120 --ac6_max_sim_fps=120`, peor cuadro 21,6 ms), menús a 60. El «flight stopped» a los ~35 s era el avión de prueba estrellándose (ver arriba), no un fallo. Launcher (`AC6 Vulkan.exe`, 01/12 20:50) con 30/60/75/90/120/144 y automático (techo 240); `--revisar` sin solapes a 900x560 y 1920x1040. Falta: probarlo en un monitor de más de 60 Hz (el del usuario está a 60 Hz; admite 75).
 - **Pruebas con el mando propio (01/12):** con guion (`ac6_pad_script`) el juego solo ve el mando virtual: se
   descarta el estado del mando físico, no se abre el menú F4 con LS+RS, no se aplican las opciones del mando, los
   jugadores 2-4 salen desconectados y no entra el teclado (`ac6_autotest.cpp`, `ac6_kbm_input.cpp`). Compilado.
-- **Imagen borrosa del usuario:** usa `present_effect = fsr3` con `ac6_upscale_quality = native` (FSR como AA
-  temporal a 1080p, suaviza). Recomendar DLSS con escala manual x2 (supermuestreo 1440p -> 1080p) o subir la nitidez.
-
 - **GitHub:** el remoto `github` de `Source` ya apunta a `marcoscd2203/Garuda01` (29/11); los de
   `AC6Recomp-desarrollo` y `AC6Recomp-desarrollo/Source` siguen en `shana2203/GarudaRecomp` (GitHub redirige).
-- **mingw:** comprobar en cada cambio grande que el launcher compila desde el zip (llvm-mingw); el 29/11 se probó con
-  el motor D3D12 quitado y el renderer partido (ver abajo).
+- **mingw:** comprobar en cada cambio grande que el launcher compila desde el zip (llvm-mingw); la última prueba
+  completa fue el 29/11, con el motor D3D12 quitado y el renderer partido (ver «Compilar sin internet»).
 - **Instalador:** probarlo en otra PC sin Visual Studio ni Python (descarga real de MsKit con el recorte; compilación
   completa desde cero). Sin firma de código: SmartScreen avisará.
 - **Imagen de carga con el juego real:** solo probada con un exe falso; ver con el juego que la ventana del juego no
@@ -437,7 +428,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 ## Decisiones vigentes
 
 - Pruebas sin ventana, sin sonido y sin modo de eficiencia (`herramientas/probar.ps1`, con `--hidden`); en vuelo,
-  piloto automático del juego (LB+RB); solo para composición y reescaladores, `-FueraDePantalla -ComoUsuario`; con
+  tirones del stick de `-Autopiloto` (LB+RB no nivela con el mando de prueba); solo para composición y reescaladores, `-FueraDePantalla -ComoUsuario`; con
   varios `-Extra`, llamar con `&` y un array.
 - Nunca escribir en `D:/Documentos/ac6recomp`. Nunca instalar en `E:/AC6/AC6Recomp`.
 - Nada del juego en git ni en el instalador: se genera desde la ISO del jugador.
