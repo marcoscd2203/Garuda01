@@ -3,6 +3,11 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 09/12/2026 — Regla de pruebas reforzada
+
+- Pruebas siempre en plano, sin mostrar ventana ni sonido; `-FueraDePantalla` solo si el usuario lo pide. Anotado en
+  la memoria y en «Decisiones vigentes» de `PENDIENTES.md`.
+
 ## 09/12/2026 — Análisis de lo que le falta al port
 
 - Revisadas 48 pruebas desde el 02/12 (`registros/problemas.csv`). Una de las veces que «se quedó en los menús»

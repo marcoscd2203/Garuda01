@@ -447,9 +447,11 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Decisiones vigentes
 
-- Pruebas sin ventana, sin sonido y sin modo de eficiencia (`herramientas/probar.ps1`, con `--hidden`); en vuelo,
-  tirones del stick de `-Autopiloto` (LB+RB no nivela con el mando de prueba); solo para composición y reescaladores, `-FueraDePantalla -ComoUsuario`; con
-  varios `-Extra`, llamar con `&` y un array.
+- Pruebas **siempre** en plano: sin mostrar ventana, sin sonido y sin modo de eficiencia (`herramientas/probar.ps1`,
+  con `--hidden`; nunca `-Visible` ni `-Minimizada`). Vale para el juego, el launcher, el setup y cualquier prueba
+  (regla del usuario, repetida el 09/12). `-FueraDePantalla -ComoUsuario` (capturas de composición y reescaladores)
+  solo si el usuario lo pide para esa prueba, y sin sonido. En vuelo, tirones del stick de `-Autopiloto` (LB+RB no
+  nivela con el mando de prueba); con varios `-Extra`, llamar con `&` y un array.
 - Nunca escribir en `D:/Documentos/ac6recomp`. Nunca instalar en `E:/AC6/AC6Recomp`.
 - Nada del juego en git ni en el instalador: se genera desde la ISO del jugador.
 - Al terminar cada trabajo: actualizar este archivo (estado y lo que falta, quitando lo hecho) y la entrada con
