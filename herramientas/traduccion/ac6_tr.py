@@ -13,7 +13,7 @@ Uso (desde herramientas\\traduccion):
     python ac6_tr.py comprobar [--disco DIR]       # fichas, glifos y anchos
     python ac6_tr.py construir [--disco DIR] [--salida ARCHIVO]
 
-Rutas por defecto (relativas a AC6Recomp-desarrollo):
+Rutas por defecto (relativas a la raíz del proyecto, dos carpetas por encima de este archivo):
     extraido\\disco            DATA.TBL, DATA00.PAC, DATA01.PAC (de la ISO con xiso.py)
     extraido\\glifos.pkl       biblioteca de glifos (se crea sola)
     localizacion\\es-419       fuente\\textos-en.json (generado) y traduccion\\*.json (propio)

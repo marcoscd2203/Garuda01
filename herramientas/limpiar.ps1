@@ -4,7 +4,7 @@
     limpiar.ps1 -Borrar    # lo borra y ordena pruebas\
   Conserva: Source, extraido, kit, pack-*, historial (respaldo-conversacion, bundle de GitHub, PENDIENTES-historial),
   lo citado en los PENDIENTES, registros/pruebas de las últimas -Dias, las 2 últimas versiones de respaldos y
-  problemas.csv. No toca el port D3D12 congelado ni Gracemeria.
+  problemas.csv. No toca Gracemeria.
 #>
 param([switch]$Borrar, [int]$Dias = 1)
 $ErrorActionPreference = 'Stop'
@@ -12,7 +12,7 @@ $V = 'E:\AC6\AC6Recomp-vulkan'
 if ($Borrar -and (Get-Process Garuda, ninja, clang++ -ErrorAction SilentlyContinue)) { throw 'Hay una prueba o compilación en marcha' }
 
 $corte = (Get-Date).Date.AddDays(-$Dias)
-$pend = (Get-Content -Raw "$V\PENDIENTES.md", 'E:\AC6\AC6Recomp-desarrollo\PENDIENTES.md') -join "`n"
+$pend = (Get-Content -Raw "$V\PENDIENTES.md", "$V\RESUMEN.md") -join "`n"
 function Citado($i) { $pend -match [regex]::Escape($i.Name) }
 function Viejo($i) { $i.LastWriteTime -lt $corte -and -not (Citado $i) }
 function Hijos($p, $f = '*') { if (Test-Path -LiteralPath $p) { @(Get-ChildItem -LiteralPath $p -Force -Filter $f) } else { @() } }

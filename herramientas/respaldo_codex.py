@@ -36,7 +36,8 @@ def update_backup(chat, backup, project):
         if len(entries) >= len(sessions.get(session_id, [])):
             sessions[session_id] = entries
 
-    sources = [project.parent / "AGENTS.md", project / "PENDIENTES.md"]
+    sources = [project.parent / "AGENTS.md", project / "PENDIENTES.md", project / "RESUMEN.md"]
+    sources = [path for path in sources if path.exists()]
     sources.extend(sorted((backup.parent / "memoria").glob("*.md")))
     memory = {
         "type": "memoria_proyecto",

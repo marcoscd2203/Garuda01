@@ -15,8 +15,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   la escena desde el menú y al salir de ella. Esa es la única mejora posible que queda. Compilación `A4FD858472BB`
   instalada. Registro: `registros/prueba-20261204-101236`.
 - **Git y paquetes (04/12):** el trabajo pendiente de Codex (videos a 60 FPS, reloj de cinemáticas, composición)
-  quedó en `e83383ee`. `vulkan-propio` y `proyecto` están subidas a `marcoscd2203/Garuda01`. La rama `proyecto` de
-  `AC6Recomp-desarrollo` es otra historia, la del port D3D12, y no se sube ahí. Se compiló desde el commit y se
+  quedó en `e83383ee`. `vulkan-propio` y `proyecto` están subidas a `marcoscd2203/Garuda01`. Se compiló desde el commit y se
   crearon `E:\AC6\instaladores\Garuda01-Setup-20261204-sin-datos.exe` (395 MB) y
   `Garuda01-20261204-portable-sin-datos.zip` (391 MB). El setup se probó con `--prueba` (código 0). Falta crear la
   release en GitHub. `gh` no está instalado y el push usa el administrador de credenciales de Windows. El repo del
@@ -405,8 +404,6 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 - **Pruebas con el mando propio (01/12):** con guion (`ac6_pad_script`) el juego solo ve el mando virtual: se
   descarta el estado del mando físico, no se abre el menú F4 con LS+RS, no se aplican las opciones del mando, los
   jugadores 2-4 salen desconectados y no entra el teclado (`ac6_autotest.cpp`, `ac6_kbm_input.cpp`). Compilado.
-- **GitHub:** el remoto `github` de `Source` ya apunta a `marcoscd2203/Garuda01` (29/11); los de
-  `AC6Recomp-desarrollo` y `AC6Recomp-desarrollo/Source` siguen en `shana2203/GarudaRecomp` (GitHub redirige).
 - **mingw:** comprobar en cada cambio grande que el launcher compila desde el zip (llvm-mingw); la última prueba
   completa fue el 29/11, con el motor D3D12 quitado y el renderer partido (ver «Compilar sin internet»).
 - **Instalador:** probarlo en otra PC sin Visual Studio ni Python (descarga real de MsKit con el recorte; compilación
@@ -432,5 +429,9 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   varios `-Extra`, llamar con `&` y un array.
 - Nunca escribir en `D:/Documentos/ac6recomp`. Nunca instalar en `E:/AC6/AC6Recomp`.
 - Nada del juego en git ni en el instalador: se genera desde la ISO del jugador.
-- Al terminar cada trabajo: actualizar este archivo (estado y lo que falta, quitando lo hecho) y el resumen de
-  `AC6Recomp-desarrollo/PENDIENTES.md`, y ejecutar `herramientas/respaldar.ps1` desde `AC6Recomp-desarrollo`.
+- Al terminar cada trabajo: actualizar este archivo (estado y lo que falta, quitando lo hecho) y la entrada con
+  fecha de `RESUMEN.md`, hacer commit de los dos y ejecutar `herramientas/respaldar.ps1`.
+- `AC6Recomp-desarrollo` (port D3D12 congelado) se borró el 09/12/2026: su historial git, con los cambios que
+  estaban sin commit (rama `sin-commit-20261209`), está en `respaldos/desarrollo-proyecto-20261209.bundle` y
+  `respaldos/desarrollo-source-20261209.bundle`. El resumen general pasó a `RESUMEN.md` y el respaldo de
+  conversaciones a `respaldo-conversacion/`.

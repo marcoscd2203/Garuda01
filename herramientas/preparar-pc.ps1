@@ -1,17 +1,18 @@
 <#
-  Prepara GarudaRecomp en una PC nueva, desde el repositorio y la ISO del juego.
+  Prepara Garuda01 (AC6Recomp-vulkan) en una PC nueva, desde el repositorio y la ISO del juego.
 
-    git clone -b proyecto https://github.com/shana2203/GarudaRecomp.git AC6Recomp-desarrollo
-    cd AC6Recomp-desarrollo
+    git clone -b proyecto https://github.com/marcoscd2203/Garuda01.git AC6Recomp-vulkan
+    cd AC6Recomp-vulkan
     herramientas\preparar-pc.ps1 -Iso 'E:\AC6\Ace Combat 6 - Fires of Liberation (USA, Japan) (En,Fr,De,Es,It).iso'
 
-  1. Trae el código (rama «desarrollo») a Source y el submódulo FidelityFX.
+  1. Trae el código (rama «vulkan-propio») a Source y el submódulo FidelityFX.
   2. Instala los módulos de Python que usan las herramientas (numpy, pillow, xxhash).
   3. Genera desde la ISO todo el contenido del juego que el repositorio no lleva
      (herramientas\contenido\generar.py: xex, datos del disco, texturas HD, traducción y pack).
-  4. Compila (herramientas\compilar.ps1) y, con -Instalar, instala en ..\AC6Recomp.
-  Requisitos: git, Python 3, Visual Studio Build Tools (C++), LLVM, CMake y Ninja
-  (el configurador «Configurar AC6» los instala con winget si faltan).
+  4. Compila (herramientas\compilar.ps1) y, con -Instalar, instala con herramientas\instalar.ps1
+     (en E:\AC6\Garuda-Vulkan\juego).
+  Requisitos: git, Python 3 y lo que pida compilar.ps1 (clang, CMake y Ninja).
+  Para jugar sin preparar nada a mano está el setup (Garuda01-Setup-<fecha>-sin-datos.exe).
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Iso,
@@ -24,8 +25,8 @@ if (-not (Test-Path -LiteralPath $Iso)) { throw "No existe la ISO: $Iso" }
 
 $source = Join-Path $raiz 'Source'
 if (-not (Test-Path (Join-Path $source 'CMakeLists.txt'))) {
-    '== Código (rama desarrollo)'
-    git clone -b desarrollo https://github.com/shana2203/GarudaRecomp.git $source
+    '== Código (rama vulkan-propio)'
+    git clone -b vulkan-propio https://github.com/marcoscd2203/Garuda01.git $source
     if ($LASTEXITCODE) { throw 'Falló git clone' }
 }
 '== Submódulo FidelityFX'

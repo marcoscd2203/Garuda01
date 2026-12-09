@@ -1,6 +1,7 @@
-# Respaldo del trabajo al terminar cada tarea (lo llama publicar_version.ps1):
+# Respaldo del trabajo al terminar cada tarea (desde AC6Recomp-vulkan; antes en AC6Recomp-desarrollo, borrada el 09/12/2026):
 #   respaldo-conversacion\conversacion-<sesion>.jsonl      la conversación con Claude más reciente
 #   respaldo-conversacion\pendientes\PENDIENTES-<fecha>.md y PENDIENTES.md (la última)
+#   respaldo-conversacion\pendientes\RESUMEN-<fecha>.md    y RESUMEN.md (el resumen general con fechas)
 #   respaldo-conversacion\memoria\                         la memoria de Claude del proyecto
 # Uso: respaldar.ps1
 $ErrorActionPreference = 'Stop'
@@ -28,11 +29,13 @@ if ($conv) {
     'Conversación: {0} ({1:N1} MB)' -f $out, ($conv.Length / 1MB)
 } else { 'Aviso: no se encontró la conversación en ' + $proj }
 
-$pend = Join-Path $dev 'PENDIENTES.md'
-if (Test-Path $pend) {
-    Copy-Item $pend (Join-Path $dst "pendientes\PENDIENTES-$stamp.md") -Force
-    Copy-Item $pend (Join-Path $dst 'PENDIENTES.md') -Force
-    'Pendientes: respaldo-conversacion\pendientes\PENDIENTES-{0}.md' -f $stamp
+foreach ($nombre in 'PENDIENTES', 'RESUMEN') {
+    $pend = Join-Path $dev "$nombre.md"
+    if (Test-Path $pend) {
+        Copy-Item $pend (Join-Path $dst "pendientes\$nombre-$stamp.md") -Force
+        Copy-Item $pend (Join-Path $dst "$nombre.md") -Force
+        '{0}: respaldo-conversacion\pendientes\{0}-{1}.md' -f $nombre, $stamp
+    }
 }
 
 $mem = Join-Path $proj 'memory'
