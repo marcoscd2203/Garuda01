@@ -404,7 +404,9 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 - **Conexiones (09/12):** local, GitHub (`gh` con sesión iniciada) y Remote Control funcionan. `proyecto` va 4
   commits por delante de GitHub (sin push; `vulkan-propio` está igual). Las sesiones en la nube no están
   disponibles porque `E:\AC6` no es un repo git; para una, nombrar `marcoscd2203/Garuda01`. Se comprueba al
-  empezar cada sesión.
+  empezar cada sesión con un hook SessionStart (`E:\AC6\.claude\settings.local.json`) que ejecuta
+  `herramientas/comprobar-conexiones.ps1` (local y GitHub, ~7 s; `-Texto` para verlo a mano). Remote Control lo
+  mira Claude.
 - **Release nueva en GitHub:** subir `Ace Combat 6 Port Setup.exe` y `Garuda01-20261209-portable-sin-datos.zip`
   (commit `e83383ee`) con sus notas (ver «Release en GitHub»).
 - **`probar.ps1 -Mision 1` se queda en los menús** a veces (13:10 y 13:15, 02/12; a las 12:59 sí entró);

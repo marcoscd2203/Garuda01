@@ -7,7 +7,8 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
 - Local bien; GitHub bien (`gh` 2.106.1 con sesión de `marcoscd2203`; `vulkan-propio` igual que GitHub, `proyecto`
   4 commits por delante, sin subir); Remote Control encendido. Sesiones en la nube no disponibles (`E:\AC6` no es un
-  repo git). La comprobación queda en la memoria para cada sesión nueva.
+  repo git). La comprobación queda en la memoria y en un hook SessionStart (`E:\AC6\.claude\settings.local.json` →
+  `herramientas/comprobar-conexiones.ps1`) para cada sesión nueva.
 
 ## 09/12/2026 — Un solo instalador: «Ace Combat 6 Port Setup.exe»
 
