@@ -4,7 +4,7 @@
     limpiar.ps1 -Borrar    # lo borra y ordena pruebas\
   Conserva: Source, extraido, kit, pack-*, historial (respaldo-conversacion, bundle de GitHub, PENDIENTES-historial),
   lo citado en los PENDIENTES, registros/pruebas de las últimas -Dias, las 2 últimas versiones de respaldos y
-  problemas.csv. No toca Gracemeria.
+  problemas.csv.
 #>
 param([switch]$Borrar, [int]$Dias = 1)
 $ErrorActionPreference = 'Stop'

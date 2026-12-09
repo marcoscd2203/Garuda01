@@ -434,4 +434,5 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 - `AC6Recomp-desarrollo` (port D3D12 congelado) se borró el 09/12/2026: su historial git, con los cambios que
   estaban sin commit (rama `sin-commit-20261209`), está en `respaldos/desarrollo-proyecto-20261209.bundle` y
   `respaldos/desarrollo-source-20261209.bundle`. El resumen general pasó a `RESUMEN.md` y el respaldo de
-  conversaciones a `respaldo-conversacion/`.
+  conversaciones a `respaldo-conversacion/`. `E:\AC6\Gracemeria` (GracemeriaRecomp 1.1.2 y capturas de
+  comparación) también se borró ese día: para volver a comparar, bajar su release.

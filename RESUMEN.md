@@ -14,6 +14,9 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
   `remaster` las regenera el compilador.
 - `preparar-pc.ps1` clona ahora `marcoscd2203/Garuda01` (`proyecto` y `vulkan-propio`). Ajustados `AGENTS.md`,
   `LEEME.md`, `limpiar.ps1` y la memoria.
+- Borrada también `E:\AC6\Gracemeria` (GracemeriaRecomp 1.1.2, su zip y 55 capturas de comparación). La ISO sigue
+  intacta (su `ac6.iso` era un enlace duro). En `E:\AC6` quedan la ISO, `AC6Recomp-vulkan`, `Garuda-Vulkan` e
+  `instaladores`.
 
 ## 09/12/2026 — PENDIENTES de Vulkan revisado
 
