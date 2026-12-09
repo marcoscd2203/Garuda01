@@ -3,6 +3,12 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 09/12/2026 — Un solo instalador: «Ace Combat 6 Port Setup.exe»
+
+- Setup y zip rehechos desde `e83383ee` (videos a 60 FPS, reloj de cinemáticas, registro en hilo aparte):
+  `Ace Combat 6 Port Setup.exe` (395 MB) y `Garuda01-20261209-portable-sin-datos.zip` (391 MB). Setup probado con
+  `--prueba` (código 0). Borrados el setup del 04/12 y los zips del 02/12 y 04/12. Falta la release en GitHub.
+
 ## 09/12/2026 — AC6Recomp-desarrollo borrada
 
 - El resumen general pasó a `AC6Recomp-vulkan/RESUMEN.md` y el respaldo de conversaciones a

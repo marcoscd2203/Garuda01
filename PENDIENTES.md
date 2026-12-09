@@ -15,10 +15,14 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   la escena desde el menú y al salir de ella. Esa es la única mejora posible que queda. Compilación `A4FD858472BB`
   instalada. Registro: `registros/prueba-20261204-101236`.
 - **Git y paquetes (04/12):** el trabajo pendiente de Codex (videos a 60 FPS, reloj de cinemáticas, composición)
-  quedó en `e83383ee`. `vulkan-propio` y `proyecto` están subidas a `marcoscd2203/Garuda01`. Se compiló desde el commit y se
-  crearon `E:\AC6\instaladores\Garuda01-Setup-20261204-sin-datos.exe` (395 MB) y
-  `Garuda01-20261204-portable-sin-datos.zip` (391 MB). El setup se probó con `--prueba` (código 0). Falta crear la
-  release en GitHub. `gh` no está instalado y el push usa el administrador de credenciales de Windows. El repo del
+  quedó en `e83383ee`. `vulkan-propio` y `proyecto` están subidas a `marcoscd2203/Garuda01`.
+- **Instaladores (09/12, decisión del usuario: un solo setup, llamado «Ace Combat 6 Port Setup»):** rehechos con
+  `crear-setup.ps1 -Nombre 'Ace Combat 6 Port Setup' -Zip` desde `e83383ee` (código sin cambios pendientes):
+  `E:\AC6\instaladores\Ace Combat 6 Port Setup.exe` (395 MB) y `Garuda01-20261209-portable-sin-datos.zip`
+  (391 MB). Probado con `--prueba` en `E:\T\sp` (código 0, 89 s: launcher, desinstalador y kit en `juego\`;
+  carpeta borrada). El launcher lleva `src/vk/shaders/ac6_movie_interpolation.h` (videos a 60 FPS) y es igual byte
+  a byte que el del zip. Borrados `Garuda01-Setup-20261204-sin-datos.exe` y los zips del 02/12 y 04/12. Falta
+  crear la release en GitHub. `gh` no está instalado y el push usa el administrador de credenciales de Windows. El repo del
   proyecto da «dubious ownership»: usar `git -c safe.directory=E:/AC6/AC6Recomp-vulkan`; no hay identidad de git
   configurada (se usa la del último commit).
 - **Instalado (04/12):** `Garuda-Vulkan\juego` Garuda.exe `A4FD858472BB`. En `juego\`, `herramientas-compilador` es
@@ -356,7 +360,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   `--prueba`, zip descomprimido + `--fijar-iso`). Zip probado desde cero en «E:\AC6\prueba con espacios»:
   `--compilar` código 0 en 1.460 s (compilación + contenido) y el Garuda.exe arranca. El setup falla con rutas de más de 260 caracteres (.NET 4).
 - **Setup, detalles (03/12):** `crear-setup.ps1 -Nombre '<nombre>'` elige el nombre del archivo (vacío =
-  `Garuda01-Setup-<fecha>-sin-datos.exe`). Capturas de las 6 páginas (es/en) sin instalar: guion que carga el exe por
+  `Garuda01-Setup-<fecha>-sin-datos.exe`; el usuario quiere `-Nombre 'Ace Combat 6 Port Setup'`). Capturas de las 6 páginas (es/en) sin instalar: guion que carga el exe por
   reflexión y llama a `SetupForm.Show(n)`. En inglés la carpeta por defecto sigue siendo «Juegos\Garuda01» (se
   calcula con el idioma de Windows antes de elegir idioma).
 - **Release en GitHub:** **`v2026.12.02`** (02/12, commit e13da3e0, la última publicada; no lleva la búsqueda de la
@@ -396,8 +400,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Falta
 
-- **Release del 04/12 en GitHub:** subir `Garuda01-Setup-20261204-sin-datos.exe` y
-  `Garuda01-20261204-portable-sin-datos.zip` (commit `e83383ee`) con sus notas (ver «Release en GitHub»).
+- **Release nueva en GitHub:** subir `Ace Combat 6 Port Setup.exe` y `Garuda01-20261209-portable-sin-datos.zip`
+  (commit `e83383ee`) con sus notas (ver «Release en GitHub»).
 - **`probar.ps1 -Mision 1` se queda en los menús** a veces (13:10 y 13:15, 02/12; a las 12:59 sí entró);
   `-Ruta hangar` y `-Ruta mision1` van bien. Sin mirar la causa.
 - **FPS por encima de 60 (01/12, launcher recompilado):** vuelo de la misión 1 a 119,9 FPS de media (`--ac6_fps_target=120 --ac6_max_sim_fps=120`, peor cuadro 21,6 ms), menús a 60. El «flight stopped» a los ~35 s era el avión de prueba estrellándose (ver arriba), no un fallo. Launcher (`AC6 Vulkan.exe`, 01/12 20:50) con 30/60/75/90/120/144 y automático (techo 240); `--revisar` sin solapes a 900x560 y 1920x1040. Falta: probarlo en un monitor de más de 60 Hz (el del usuario está a 60 Hz; admite 75).
