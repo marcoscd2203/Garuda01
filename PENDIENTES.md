@@ -22,7 +22,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   (391 MB). Probado con `--prueba` en `E:\T\sp` (código 0, 89 s: launcher, desinstalador y kit en `juego\`;
   carpeta borrada). El launcher lleva `src/vk/shaders/ac6_movie_interpolation.h` (videos a 60 FPS) y es igual byte
   a byte que el del zip. Borrados `Garuda01-Setup-20261204-sin-datos.exe` y los zips del 02/12 y 04/12. Falta
-  crear la release en GitHub. `gh` no está instalado y el push usa el administrador de credenciales de Windows. El repo del
+  crear la release en GitHub. El repo del
   proyecto da «dubious ownership»: usar `git -c safe.directory=E:/AC6/AC6Recomp-vulkan`; no hay identidad de git
   configurada (se usa la del último commit).
 - **Instalado (04/12):** `Garuda-Vulkan\juego` Garuda.exe `A4FD858472BB`. En `juego\`, `herramientas-compilador` es
@@ -371,9 +371,10 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   VC++, cámara exacta, XeSS con generación, franja del terreno, página Rendimiento, cuelgue de menús, cierre, APC).
   `v2026.11.30` sigue publicada sin archivos (queda superada; borrarla si se quiere). Anteriores: `v2026.11.29.2`,
   `v2026.11.29`, `v2026.11.28.2`, `v2026.11.28` (https://github.com/marcoscd2203/Garuda01/releases).
-  Cómo publicar: `crear-setup.ps1 -Zip`; `git push` con `-c credential.https://github.com.helper=
-  -c credential.https://github.com.helper=manager` (`gh` no está instalado); release por la API con la credencial del
-  Git Credential Manager (`target_commitish` con el SHA completo; el corto da «Validation Failed»).
+  Cómo publicar: `crear-setup.ps1 -Nombre 'Ace Combat 6 Port Setup' -Zip`; `gh` 2.106.1 ya está instalado y con
+  sesión de `marcoscd2203` (09/12): `gh release create`. Antes se usaba `git push` con `-c credential.https://github.com.helper=
+  -c credential.https://github.com.helper=manager` y la API con la credencial del Git Credential Manager
+  (`target_commitish` con el SHA completo; el corto da «Validation Failed»).
 - **README (29/11):** descripción del port en español al principio (además de la inglesa) y nombres del setup, del zip
   y del launcher (`Garuda01.exe`) al día, también en `INSTALACION.md`. La descripción del repositorio ya está en español.
 - **Guía de instalación (29/11):** `Source/INSTALACION.md` (español e inglés: requisitos, setup, zip, primera
@@ -400,6 +401,10 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Falta
 
+- **Conexiones (09/12):** local, GitHub (`gh` con sesión iniciada) y Remote Control funcionan. `proyecto` va 4
+  commits por delante de GitHub (sin push; `vulkan-propio` está igual). Las sesiones en la nube no están
+  disponibles porque `E:\AC6` no es un repo git; para una, nombrar `marcoscd2203/Garuda01`. Se comprueba al
+  empezar cada sesión.
 - **Release nueva en GitHub:** subir `Ace Combat 6 Port Setup.exe` y `Garuda01-20261209-portable-sin-datos.zip`
   (commit `e83383ee`) con sus notas (ver «Release en GitHub»).
 - **`probar.ps1 -Mision 1` se queda en los menús** a veces (13:10 y 13:15, 02/12; a las 12:59 sí entró);

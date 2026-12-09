@@ -3,6 +3,12 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 09/12/2026 — Conexiones de la sesión comprobadas
+
+- Local bien; GitHub bien (`gh` 2.106.1 con sesión de `marcoscd2203`; `vulkan-propio` igual que GitHub, `proyecto`
+  4 commits por delante, sin subir); Remote Control encendido. Sesiones en la nube no disponibles (`E:\AC6` no es un
+  repo git). La comprobación queda en la memoria para cada sesión nueva.
+
 ## 09/12/2026 — Un solo instalador: «Ace Combat 6 Port Setup.exe»
 
 - Setup y zip rehechos desde `e83383ee` (videos a 60 FPS, reloj de cinemáticas, registro en hilo aparte):
