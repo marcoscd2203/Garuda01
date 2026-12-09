@@ -3,6 +3,13 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 09/12/2026 — Análisis de lo que le falta al port
+
+- Revisadas 48 pruebas desde el 02/12 (`registros/problemas.csv`). Una de las veces que «se quedó en los menús»
+  era en realidad un cierre por error (puntero nulo del juego en `rex_sub_822BC250`) 2 s después de empezar el
+  vuelo de la misión 1. Ideas de mejora anotadas en `PENDIENTES.md` (mandos SDL, registro con menos ruido, HDR,
+  FOV, color del HUD, cargas).
+
 ## 09/12/2026 — Rama proyecto subida a GitHub
 
 - Push de `proyecto` (5e7497de..0c485a5d, 6 commits del 09/12: limpieza de PENDIENTES, mudanza desde desarrollo,

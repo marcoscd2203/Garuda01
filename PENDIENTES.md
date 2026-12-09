@@ -409,8 +409,20 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   mira Claude.
 - **Release nueva en GitHub:** subir `Ace Combat 6 Port Setup.exe` y `Garuda01-20261209-portable-sin-datos.zip`
   (commit `e83383ee`) con sus notas (ver «Release en GitHub»).
-- **`probar.ps1 -Mision 1` se queda en los menús** a veces (13:10 y 13:15, 02/12; a las 12:59 sí entró);
-  `-Ruta hangar` y `-Ruta mision1` van bien. Sin mirar la causa.
+- **Cierre por error al empezar la misión 1 (visto el 09/12 en `registros/prueba-20261202-131516`):** no era un
+  atasco: el vuelo empezó a los 103 s y unos 2 s después el juego se cerró con ACCESS_VIOLATION en
+  `rex_sub_822BC250+0x41D` (hilo del juego `XThread0A64`, lee la dirección del juego 0x6C: puntero nulo + 0x6C;
+  pila del juego 822BC2E8 <- 822AC008 <- 822AE668 <- 822B9218 <- 822B2EE4 <- 822B32B8 <- 821D4F80 <- 821F8044).
+  Compilación del commit f00e4690 (APC FEFEFEFE), RAM del sistema al 88 % (2,8 GB libres). 1 de las 48 pruebas
+  desde el 02/12; sin repetir después. Hipótesis sin comprobar: relación con el cambio de APC de f00e4690.
+- **`probar.ps1 -Mision 1` se queda en los menús** a veces: 13:10 y 13:13 del 02/12 (`prueba-20261202-131042` y
+  `-131340`, cierre normal sin vuelo); a las 12:59 sí entró. `-Ruta hangar` y `-Ruta mision1` van bien. Sin mirar.
+- **Ideas de mejora (análisis del 09/12, sin empezar):** incluir `gamecontrollerdb.txt` de SDL (todas las pruebas
+  avisan de que falta: mandos que no son XInput pueden no tener asignación); bajar a «información» los mensajes
+  informativos que se registran como error o aviso (`problemas.csv` ya pesa 31 MB y esconde los fallos reales);
+  revisar «interfaz aparte: cuadro descartado» (26 de 48 pruebas) y «generación de cuadros: sin profundidad de la
+  escena» (5); salida HDR (no existe); FOV y color del HUD (candidatas del 23/11, no hechas); ocultar las cargas
+  (todos los cuadros de más de 50 ms son fuera del vuelo: 0 en vuelo).
 - **FPS por encima de 60 (01/12, launcher recompilado):** vuelo de la misión 1 a 119,9 FPS de media (`--ac6_fps_target=120 --ac6_max_sim_fps=120`, peor cuadro 21,6 ms), menús a 60. El «flight stopped» a los ~35 s era el avión de prueba estrellándose (ver arriba), no un fallo. Launcher (`AC6 Vulkan.exe`, 01/12 20:50) con 30/60/75/90/120/144 y automático (techo 240); `--revisar` sin solapes a 900x560 y 1920x1040. Falta: probarlo en un monitor de más de 60 Hz (el del usuario está a 60 Hz; admite 75).
 - **Pruebas con el mando propio (01/12):** con guion (`ac6_pad_script`) el juego solo ve el mando virtual: se
   descarta el estado del mando físico, no se abre el menú F4 con LS+RS, no se aplican las opciones del mando, los
