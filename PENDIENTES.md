@@ -6,6 +6,18 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
+- **CPU en reposo y disco en vuelo (10/12, instalado `081043009C39`; setup y zip rehechos):**
+  - Vuelo medido (misión 1, 100 s): 60 FPS fijos, p99 18,4 ms, GPU 4,8 ms y grabación 5,5 ms por cuadro; el
+    proceso usa ~1,5 núcleos.
+  - Cola de temporizadores (`native/core/timer_queue.cpp`): esperaba con la espera giratoria de disruptorplus y,
+    con el temporizador de 1 ms del reloj del kernel (`KeTimeStampBundle`), hacía yield en bucle: 0,071
+    núcleos siempre, sin hacer nada. Ahora duerme con un temporizador de alta resolución hasta el próximo
+    vencimiento (1 ms como mucho) y mira lo publicado sin esperar: 0,003 núcleos. FPS iguales.
+  - Precarga del disco: en vuelo (pantalla de juego, `SetDiscPreloadPaused` desde `GameMenuTick`) se para. En
+    el HDD seguía leyendo la ISO (7,8 GB) al empezar la misión y las lecturas del juego en vuelo llegaban a
+    60-130 ms (tirones sueltos de 70-85 ms). Con la pausa, 0 tirones en vuelo en 2 pruebas.
+  - Sin tocar: el arranque (700-1400 ms antes del título: CPU del juego cargando 70 MB) y un cuadro de ~60 ms
+    en el título (el juego pasa unos cuadros a 30 Hz a propósito).
 - **Tirón al empezar la misión, reducido (10/12, instalado `750D9971B078`; setup y zip rehechos):**
   - El lote que trae las ~150 texturas nuevas (~135 MB) tardaba ~200 ms en el hilo de grabación: huella 15,
     quitar el tiling 75 y crear imagen y vista 95 (casi todo en UNA imagen de 4096x4096: VMA pedía al driver un
