@@ -1,0 +1,53 @@
+Ace Combat 6 Port (Garuda01) — créditos y licencias
+
+Port nativo de Ace Combat 6: Fires of Liberation (Xbox 360, USA). Proyecto de fans, sin fines
+comerciales. No se distribuyen datos del juego: el launcher genera todo desde la ISO del jugador.
+Ace Combat 6 y sus marcas pertenecen a Bandai Namco Entertainment.
+
+Las licencias completas están en esta carpeta («licencias»); las de las bibliotecas que se
+compilan dentro de Garuda.exe, en «licencias\terceros».
+
+BASE DEL PORT
+- AC6_recomp, de sal063 — https://github.com/sal063/AC6_recomp
+  Licencia BSD-3-Clause (AC6_recomp-LICENSE.txt).
+- ReXGlue SDK (rama ac6recomp-fixes de rapidsamphire/rexglue-sdk), derivado de Xenia
+  (rexglue-sdk-LICENSE.txt).
+- La organización, las herramientas y las mejoras propias siguen el modelo del port de
+  Ace Combat 5 (proyecto Blaze, que a su vez parte del trabajo de sal063).
+
+RENDERER VULKAN PROPIO
+- plume (https://github.com/renderbag/plume), commit 230c502, licencia MIT. Copyright (c) 2024
+  renderbag and contributors. Cambio: con AC6_PLUME_SHARED_LOADERS usa el volk y el VMA del SDK
+  rexglue y carga vkCreateWin32SurfaceKHR él mismo (plume-LICENSE.txt).
+- XenosRecomp (https://github.com/hedge-dev/XenosRecomp), commit 70a084c, licencia MIT. Copyright
+  (c) 2025 hedge-dev and contributors. Se compila su traductor (shader_recompiler.cpp) como
+  biblioteca, con una cabecera común propia (src/vk/xenos_pch.h) (XenosRecomp-LICENSE.txt).
+
+REESCALADO Y GENERACIÓN DE CUADROS (binarios de sus fabricantes, sin modificar)
+- NVIDIA DLSS (nvngx_dlss.dll): este juego usa NVIDIA DLSS. NVIDIA, el logotipo de NVIDIA,
+  GeForce RTX y DLSS son marcas comerciales o marcas registradas de NVIDIA Corporation.
+  Licencia: DLSS-LICENSE.txt (NVIDIA RTX SDKs License).
+- AMD FidelityFX Super Resolution 3.1 y generación de cuadros (amd_fidelityfx_*_vk.dll).
+  Copyright (C) Advanced Micro Devices, Inc. Licencia y avisos: FSR-LICENSE.md.
+- Intel Xe Super Sampling (XeSS) (libxess.dll). Copyright (C) Intel Corporation.
+  Licencia: XeSS-LICENSE.txt (Intel Simplified Software License).
+
+CONDICIONES PARA EL USUARIO DE ESTOS BINARIOS
+Las bibliotecas de NVIDIA, AMD e Intel se entregan solo para usarlas con este juego y siguen
+sujetas a sus licencias. Al usarlas aceptas, entre otras condiciones de esas licencias, que:
+- no se permite aplicarles ingeniería inversa, descompilarlas ni desensamblarlas;
+- no se pueden modificar ni distribuir por separado, como producto independiente;
+- no se pueden quitar sus avisos de copyright ni de marcas;
+- se entregan «tal cual», sin garantías de ningún tipo de sus fabricantes ni de este proyecto.
+
+OTROS COMPONENTES
+- DirectX Shader Compiler (dxcompiler.dll), de Microsoft — https://github.com/microsoft/DirectXShaderCompiler
+  (licencia University of Illinois/NCSA, tomado del Vulkan SDK de LunarG).
+- Runtime de Microsoft Visual C++ 2015-2022 (msvcp140*.dll, vcruntime140*.dll), redistribuible de
+  Microsoft, junto al juego para que arranque sin instalar nada.
+- Asignaciones de mandos de SDL_GameControllerDB (gamecontrollerdb.txt), licencia zlib
+  (SDL_GameControllerDB-LICENSE.txt).
+- Bibliotecas compiladas dentro de Garuda.exe (licencias en «terceros»): SDL3 (zlib), FFmpeg
+  (libavcodec y libavutil, LGPL 2.1; el código completo va con el launcher y se compila en tu PC),
+  fmt, spdlog, toml++, CLI11, inja, utfcpp, xxHash, snappy, SIMDe, o1heap, aes_128, Dear ImGui, volk,
+  Vulkan Headers, Vulkan Memory Allocator, glslang, SPIRV-Headers y SPIRV-Tools.

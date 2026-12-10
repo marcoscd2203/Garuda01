@@ -1,4 +1,4 @@
-﻿// AC6Recomp -- pestañas de Configurar AC6.exe que siguen a las de Blaze (AC5):
+// AC6Recomp -- pestañas de Configurar AC6.exe que siguen a las de Blaze (AC5):
 // Controles (teclas y mando), Munición y dinero, Mods, y lo que se
 // añade a Juego (carpeta de partidas, audio, compilación). C# 5.
 using System;
@@ -213,6 +213,21 @@ partial class ConfigForm
                                        L.T("Al terminar borra todo lo que no hace falta para jugar.")
                                      : L.T("Esta copia no tiene el código fuente al lado (") + Edition.Dev + ").");
         RefreshBuild();
+
+        // La licencia de DLSS pide nombrar el SDK y las marcas de NVIDIA en los créditos y en «acerca de».
+        Header(t, L.T("Créditos y licencias"));
+        var credits = new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text =
+            L.T("Port de fans, sin fines comerciales, basado en AC6_recomp (sal063) y ReXGlue SDK (derivado de Xenia), con plume y XenosRecomp. Ace Combat 6 y sus marcas pertenecen a Bandai Namco Entertainment.") + "\n\n" +
+            L.T("Este juego usa NVIDIA DLSS. NVIDIA, el logotipo de NVIDIA, GeForce RTX y DLSS son marcas comerciales o marcas registradas de NVIDIA Corporation. También usa AMD FidelityFX Super Resolution 3.1 e Intel XeSS.") };
+        Row(t, L.T("Créditos"), credits, null);
+        var lic = Theme.MakeButton(L.T("Ver licencias"), false, 150);
+        lic.Click += delegate
+        {
+            string dir = Path.Combine(Builder.Root, "licencias");
+            if (Directory.Exists(dir)) Process.Start("explorer.exe", "\"" + dir + "\"");
+            else MessageBox.Show(this, L.T("Las licencias se copian al compilar e instalar el juego."), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+        Row(t, "", lic, L.T("Las licencias completas, incluidas las condiciones de uso de DLSS, FSR y XeSS, están en la carpeta «licencias» del juego."));
     }
 
     const string ShortcutName = "Ace Combat 6 - Garuda01";   // el mismo que el instalador (Product.LinkName)

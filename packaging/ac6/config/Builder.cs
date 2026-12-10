@@ -1,4 +1,4 @@
-﻿﻿// Compilador por PC de AC6Recomp (basado en el de AC5Recomp / Blaze).
+﻿// Compilador por PC de AC6Recomp (basado en el de AC5Recomp / Blaze).
 //
 // "Compilar para esta PC" (pestaña Compilación de Configurar AC6) compila Garuda.exe para el
 // procesador de este equipo (-march=native) desde el código del port, en una carpeta de
@@ -1156,6 +1156,43 @@ class BuildJob
     }
 
     // Lo que el motor Vulkan necesita junto al exe: traductor DXC, FSR y la semilla de pipelines.
+    // Licencias y créditos junto al juego: las del port, las de sus bases y las de las bibliotecas que se compilan
+    // dentro de Garuda.exe (licencias\terceros). Las DLL de NVIDIA, AMD, Intel y SDL las copia InstallVulkan.
+    static void CopyLicenses(string lic)
+    {
+        string src = Builder.Src, tp = Path.Combine(src, "thirdparty"), rx = Path.Combine(tp, "rexglue-sdk", "thirdparty");
+        Directory.CreateDirectory(lic);
+        var fixedOnes = new[] {
+            new[] { Path.Combine(src, "packaging", "ac6", "licencias", "ATTRIBUTION.txt"), "ATTRIBUTION.txt" },
+            new[] { Path.Combine(src, "LICENSE"), "AC6_recomp-LICENSE.txt" },
+            new[] { Path.Combine(tp, "rexglue-sdk", "LICENSE"), "rexglue-sdk-LICENSE.txt" },
+            new[] { Path.Combine(tp, "plume", "LICENSE"), "plume-LICENSE.txt" },
+            new[] { Path.Combine(tp, "xenosrecomp", "LICENSE.md"), "XenosRecomp-LICENSE.txt" },
+        };
+        foreach (var p in fixedOnes)
+            if (File.Exists(p[0])) CopyIfNew(p[0], Path.Combine(lic, p[1]));
+        if (!Directory.Exists(rx)) return;
+        string terceros = Path.Combine(lic, "terceros");
+        Directory.CreateDirectory(terceros);
+        foreach (string dir in Directory.GetDirectories(rx))
+        {
+            string name = Path.GetFileName(dir);
+            if (name == "catch2") continue;  // solo las pruebas del SDK (no va en el juego)
+            foreach (string f in Directory.GetFiles(dir))
+            {
+                string n = Path.GetFileName(f);
+                if (!System.Text.RegularExpressions.Regex.IsMatch(n, @"^(LICENSE|COPYING)(\.[\w.]+)?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    continue;
+                // FFmpeg se compila sin partes GPL (CONFIG_GPL 0): solo su LGPL.
+                if (name == "FFmpeg" && n.IndexOf("LGPL", StringComparison.OrdinalIgnoreCase) < 0 && n.IndexOf("GPL", StringComparison.OrdinalIgnoreCase) >= 0)
+                    continue;
+                // fmt-LICENSE.txt, volk-LICENSE.md, FFmpeg-COPYING.LGPLv2.1.txt...
+                bool text = n.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".md", StringComparison.OrdinalIgnoreCase);
+                CopyIfNew(f, Path.Combine(terceros, name + "-" + n + (text ? "" : ".txt")));
+            }
+        }
+    }
+
     void InstallVulkan(string buildDir)
     {
         string dxc = Builder.DxcPath(), dst = Path.Combine(Builder.Root, "dxcompiler.dll");
@@ -1197,6 +1234,7 @@ class BuildJob
             CopyIfNew(Path.Combine(sdl, "SDL_GameControllerDB-LICENSE.txt"),
                       Path.Combine(lic, "SDL_GameControllerDB-LICENSE.txt"));
         }
+        CopyLicenses(lic);
         string seed = Path.Combine(Builder.Src, "packaging", "ac6", "vk-pipelines.bin");
         string semillas = Path.Combine(Builder.Root, "cache-seed");
         if (File.Exists(seed))

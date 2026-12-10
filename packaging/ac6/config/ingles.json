@@ -639,5 +639,11 @@
  "Buscando en ": "Searching in ",
  "Búsqueda detenida. Elige la ISO con «Elegir…».": "Search stopped. Choose the ISO with “Choose…”.",
  "No hay ninguna ISO de Ace Combat 6 en esta PC (discos internos y USB). Elígela con «Elegir…».": "There is no Ace Combat 6 ISO on this PC (internal and USB drives). Choose it with “Choose…”.",
- "Busca tu ISO de Ace Combat 6 con «Buscar en la PC» o elígela con «Elegir…».": "Find your Ace Combat 6 ISO with “Search this PC” or choose it with “Choose…”."
+ "Busca tu ISO de Ace Combat 6 con «Buscar en la PC» o elígela con «Elegir…».": "Find your Ace Combat 6 ISO with “Search this PC” or choose it with “Choose…”.",
+ "Créditos y licencias": "Credits and licenses",
+ "Port de fans, sin fines comerciales, basado en AC6_recomp (sal063) y ReXGlue SDK (derivado de Xenia), con plume y XenosRecomp. Ace Combat 6 y sus marcas pertenecen a Bandai Namco Entertainment.": "Non-commercial fan port based on AC6_recomp (sal063) and ReXGlue SDK (derived from Xenia), with plume and XenosRecomp. Ace Combat 6 and its trademarks belong to Bandai Namco Entertainment.",
+ "Este juego usa NVIDIA DLSS. NVIDIA, el logotipo de NVIDIA, GeForce RTX y DLSS son marcas comerciales o marcas registradas de NVIDIA Corporation. También usa AMD FidelityFX Super Resolution 3.1 e Intel XeSS.": "This game uses NVIDIA DLSS. NVIDIA, the NVIDIA logo, GeForce RTX and DLSS are trademarks or registered trademarks of NVIDIA Corporation. It also uses AMD FidelityFX Super Resolution 3.1 and Intel XeSS.",
+ "Ver licencias": "View licenses",
+ "Las licencias se copian al compilar e instalar el juego.": "The licenses are copied when the game is built and installed.",
+ "Las licencias completas, incluidas las condiciones de uso de DLSS, FSR y XeSS, están en la carpeta «licencias» del juego.": "The full licenses, including the terms of use of DLSS, FSR and XeSS, are in the game's \"licencias\" folder."
 }
