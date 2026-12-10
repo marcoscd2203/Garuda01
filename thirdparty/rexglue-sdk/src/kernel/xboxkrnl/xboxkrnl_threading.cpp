@@ -31,6 +31,34 @@
 #include <rex/thread/atomic.h>
 #include <rex/thread/mutex.h>
 
+#include <chrono>
+#include <rex/cvar.h>
+
+REXCVAR_DEFINE_INT32(ac6_wait_log_ms, 0, "AC6/Testing",
+                     "Diagnóstico: registra las esperas del juego más largas que esto, en ms, con la dirección que "
+                     "las pide (0 = no)");
+
+namespace rex::kernel::xboxkrnl {
+// Mide una espera del juego (diagnóstico de tirones: ac6_wait_log_ms).
+struct WaitProbe {
+  const char* what;
+  uint32_t object;
+  uint32_t lr = 0;
+  std::chrono::steady_clock::time_point t0;
+  bool on;
+  WaitProbe(const char* w, uint32_t o) : what(w), object(o), on(REXCVAR_GET(ac6_wait_log_ms) > 0) {
+    if (!on) return;
+    t0 = std::chrono::steady_clock::now();
+    if (runtime::ThreadState::Get()) lr = uint32_t(runtime::current_ppc_context()->lr);
+  }
+  ~WaitProbe() {
+    if (!on) return;
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (ms >= REXCVAR_GET(ac6_wait_log_ms))
+      REXLOG_WARN("AC6 espera: {} {:08X} {:.1f} ms desde {:08X}", what, object, ms, lr);
+  }
+};
+}  // namespace rex::kernel::xboxkrnl
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
 using rex::runtime::current_ppc_context;
@@ -465,6 +493,7 @@ ppc_u32_result_t KeQueryPerformanceFrequency_entry() {
 
 ppc_u32_result_t KeDelayExecutionThread_entry(ppc_u32_t processor_mode, ppc_u32_t alertable,
                                               ppc_pu64_t interval_ptr) {
+  WaitProbe probe("pausa", 0);
   XThread* thread = XThread::GetCurrentThread();
 
   if (alertable) {
@@ -926,6 +955,7 @@ ppc_u32_result_t NtCancelTimer_entry(ppc_u32_t timer_handle, ppc_pu32_t current_
 
 uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason, uint32_t processor_mode,
                                  uint32_t alertable, uint64_t* timeout_ptr) {
+  WaitProbe probe(wait_reason == 8 ? "sección crítica" : "objeto", REX_KERNEL_MEMORY()->HostToGuestVirtual(object_ptr));
   auto object = XObject::GetNativeObject<XObject>(REX_KERNEL_STATE(), object_ptr);
 
   if (!object) {
@@ -960,6 +990,7 @@ ppc_u32_result_t KeWaitForSingleObject_entry(ppc_pvoid_t object_ptr, ppc_u32_t w
 
 ppc_u32_result_t NtWaitForSingleObjectEx_entry(ppc_u32_t object_handle, ppc_u32_t wait_mode,
                                                ppc_u32_t alertable, ppc_pu64_t timeout_ptr) {
+  WaitProbe probe("handle", object_handle);
   X_STATUS result = X_STATUS_SUCCESS;
 
   auto object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(object_handle);
@@ -981,6 +1012,7 @@ ppc_u32_result_t KeWaitForMultipleObjects_entry(ppc_u32_t count, ppc_pu32_t obje
                                                 ppc_u32_t processor_mode, ppc_u32_t alertable,
                                                 ppc_pu64_t timeout_ptr,
                                                 ppc_pvoid_t wait_block_array_ptr) {
+  WaitProbe probe("varios", objects_ptr[0]);
   assert_true(wait_type <= 1);
   const bool is_ac6_movie_worker_wait = IsAc6MovieWorkerWait(count, objects_ptr);
 
@@ -1041,6 +1073,7 @@ uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, rex::be<uint32_t>* handles
 ppc_u32_result_t NtWaitForMultipleObjectsEx_entry(ppc_u32_t count, ppc_pu32_t handles,
                                                   ppc_u32_t wait_type, ppc_u32_t wait_mode,
                                                   ppc_u32_t alertable, ppc_pu64_t timeout_ptr) {
+  WaitProbe probe("varios handles", handles[0]);
   uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
   return xeNtWaitForMultipleObjectsEx(count, handles, wait_type, wait_mode, alertable,
                                       timeout_ptr ? &timeout : nullptr);
@@ -1091,8 +1124,20 @@ uint32_t xeKeKfAcquireSpinLock(PPCContext* ctx, X_KSPINLOCK* lock, bool change_i
   uint32_t old_irql = change_irql ? xeKfRaiseIrql(ctx, IRQL_DISPATCH) : 0;
   uint32_t pcr_addr = static_cast<uint32_t>(ctx->r13.u64);
   assert_true(lock->prcb_of_owner != rex::byte_swap(pcr_addr));  // deadlock detection
+  if (rex::thread::atomic_cas(0u, rex::byte_swap(pcr_addr), &lock->prcb_of_owner.value))
+    return old_irql;
+  // AC6Recomp: diagnóstico (ac6_wait_log_ms) de los giros largos en spinlocks del juego.
+  const auto ac6_t0 = std::chrono::steady_clock::now();
+  const uint32_t ac6_owner = rex::byte_swap(static_cast<uint32_t>(lock->prcb_of_owner.value));
   while (!rex::thread::atomic_cas(0u, rex::byte_swap(pcr_addr), &lock->prcb_of_owner.value)) {
     rex::thread::MaybeYield();
+  }
+  if (const int32_t lim = REXCVAR_GET(ac6_wait_log_ms); lim > 0) {
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ac6_t0).count();
+    if (ms >= lim / 4.0)
+      REXLOG_WARN("AC6 espera: spinlock {:08X} {:.1f} ms desde {:08X}, dueño PCR {:08X}, yo {:08X}",
+                  uint32_t(reinterpret_cast<uint8_t*>(lock) - ctx->kernel_state->memory()->virtual_membase()),
+                  ms, uint32_t(ctx->lr), ac6_owner, pcr_addr);
   }
   return old_irql;
 }

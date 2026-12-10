@@ -151,26 +151,44 @@ X_STATUS ObjectTable::RetainHandle(X_HANDLE handle) {
 }
 
 X_STATUS ObjectTable::ReleaseHandle(X_HANDLE handle) {
-  auto global_lock = global_critical_region_.Acquire();
+  XObject* released = nullptr;
+  X_STATUS status;
+  {
+    auto global_lock = global_critical_region_.Acquire();
 
-  ObjectTableEntry* entry = LookupTable(handle);
-  if (!entry) {
-    return X_STATUS_INVALID_HANDLE;
-  }
+    ObjectTableEntry* entry = LookupTable(handle);
+    if (!entry) {
+      return X_STATUS_INVALID_HANDLE;
+    }
 
-  if (--entry->handle_ref_count == 0) {
+    if (--entry->handle_ref_count != 0) {
+      // FIXME: Return a status code telling the caller it wasn't released
+      // (but not a failure code)
+      return X_STATUS_SUCCESS;
+    }
     // No more references. Remove it from the table.
-    return RemoveHandle(handle);
+    status = RemoveHandleLocked(handle, &released);
   }
-
-  // FIXME: Return a status code telling the caller it wasn't released
-  // (but not a failure code)
-  return X_STATUS_SUCCESS;
+  // AC6Recomp: la última referencia se suelta fuera del candado global. Al destruirse, un
+  // archivo de partida hace Flush al disco y renombra (30-300 ms en un HDD); dentro del
+  // candado eso congelaba la interrupción de vblank y todos los hilos del juego (tirones de
+  // 50-300 ms al cambiar de pantalla en los menús, cuando el juego guarda).
+  if (released) released->Release();
+  return status;
 }
 
 X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
-  X_STATUS result = X_STATUS_SUCCESS;
+  XObject* released = nullptr;
+  X_STATUS status;
+  {
+    auto global_lock = global_critical_region_.Acquire();
+    status = RemoveHandleLocked(handle, &released);
+  }
+  if (released) released->Release();  // fuera del candado global (ver ReleaseHandle)
+  return status;
+}
 
+X_STATUS ObjectTable::RemoveHandleLocked(X_HANDLE handle, XObject** released) {
   handle = TranslateHandle(handle);
   if (!handle) {
     return X_STATUS_INVALID_HANDLE;
@@ -181,7 +199,6 @@ X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
     return X_STATUS_INVALID_HANDLE;
   }
 
-  auto global_lock = global_critical_region_.Acquire();
   if (entry->object) {
     auto object = entry->object;
     entry->object = nullptr;
@@ -200,8 +217,9 @@ X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
     if (!object->name().empty()) {
       RemoveNameMapping(object->name());
     }
-    // Release now that the object has been removed from the table.
-    object->Release();
+    // Release now that the object has been removed from the table (the caller does it,
+    // outside the global lock).
+    *released = object;
   }
 
   return X_STATUS_SUCCESS;

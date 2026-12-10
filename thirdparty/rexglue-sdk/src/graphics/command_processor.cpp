@@ -32,6 +32,8 @@
 #include <rex/graphics/command_processor.h>
 #include <rex/graphics/flags.h>
 #include <rex/graphics/gpu_progress.h>
+#include <chrono>
+REXCVAR_DECLARE(int32_t, ac6_wait_log_ms);
 #include <rex/graphics/graphics_system.h>
 #include <rex/graphics/pipeline/texture/info.h>
 #include <rex/graphics/sampler_info.h>
@@ -1252,8 +1254,13 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
 
   bool is_memory = (wait_info & 0x10) != 0;
 
+  // AC6Recomp: diagnóstico (ac6_wait_log_ms) de las esperas largas del procesador de órdenes.
+  const bool ac6_log = REXCVAR_GET(ac6_wait_log_ms) > 0;
+  const auto ac6_t0 = ac6_log ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  uint32_t ac6_loops = 0, ac6_last = 0;
   bool matched = false;
   do {
+    ++ac6_loops;
     uint32_t value = 0;
     if (is_memory) {
       value =
@@ -1267,6 +1274,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
         value = ReadRegisterValue(poll_reg_addr);
       }
     }
+    ac6_last = value;
     switch (wait_info & 0x7) {
       case 0x0:  // Never.
         matched = false;
@@ -1316,6 +1324,12 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
     }
   } while (!matched);
 
+  if (const int32_t lim = REXCVAR_GET(ac6_wait_log_ms); ac6_log && lim > 0) {
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ac6_t0).count();
+    if (ms >= lim / 4.0)
+      REXLOG_WARN("AC6 GPU espera: {} {:08X} {} {:08X} máscara {:08X} (último {:08X}), wait {:X}, {} vueltas, {:.1f} ms",
+                  is_memory ? "memoria" : "registro", poll_reg_addr, wait_info & 7, ref, mask, ac6_last, wait, ac6_loops, ms);
+  }
   return true;
 }
 

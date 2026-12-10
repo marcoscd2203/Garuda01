@@ -1,3 +1,7 @@
+#include <chrono>
+#include <rex/cvar.h>
+#include <rex/logging.h>
+REXCVAR_DECLARE(int32_t, ac6_wait_log_ms);
 /**
  * @file        system/function_dispatcher.cpp
  * @brief       Guest function dispatch coordinator for recompiled code
@@ -22,6 +26,46 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/thread_state.h>
 
+#include <thread>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
+namespace {
+// AC6Recomp: diagnóstico. Registra la pila del hilo que retiene el candado global (dirección
+// relativa al exe; se resuelve con llvm-symbolizer y el .pdb).
+void Ac6DumpGlobalLockOwner() {
+#if defined(_WIN32)
+  auto& m = rex::thread::global_critical_region::mutex();
+  const long tid = reinterpret_cast<const ::_Mtx_internal_imp_t*>(&m)->_Thread_id;
+  if (tid <= 0 || DWORD(tid) == GetCurrentThreadId()) return;
+  HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, DWORD(tid));
+  if (!h) return;
+  std::string frames;
+  if (SuspendThread(h) != DWORD(-1)) {
+    CONTEXT c{};
+    c.ContextFlags = CONTEXT_FULL;
+    if (GetThreadContext(h, &c)) {
+      const uint64_t base = uint64_t(GetModuleHandleW(nullptr));
+      for (int i = 0; i < 28 && c.Rip; ++i) {
+        frames += fmt::format(" {:X}", c.Rip >= base && c.Rip < base + 0x10000000 ? c.Rip - base : c.Rip);
+        DWORD64 image = 0;
+        PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &image, nullptr);
+        if (!fn) { c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp); c.Rsp += 8; continue; }
+        void* handler_data = nullptr;
+        DWORD64 frame = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c.Rip, fn, &c, &handler_data, &frame, nullptr);
+      }
+    }
+    ResumeThread(h);
+  }
+  CloseHandle(h);
+  REXLOG_WARN("AC6 candado global retenido por t{}:{}", tid, frames);
+#endif
+}
+}  // namespace
 namespace rex::runtime {
 
 namespace {
@@ -132,7 +176,25 @@ uint64_t FunctionDispatcher::ExecuteInterrupt(ThreadState* thread_state, uint32_
   SCOPE_profile_cpu_f("cpu");
 
   // Hold the global lock during interrupt dispatch.
-  auto global_lock = global_critical_region_.Acquire();
+  // AC6Recomp: diagnóstico (ac6_wait_log_ms) de lo que espera la interrupción por el candado global.
+  const auto ac6_t0 = std::chrono::steady_clock::now();
+  auto global_lock = global_critical_region_.AcquireDeferred();
+  if (REXCVAR_GET(ac6_wait_log_ms) > 0) {
+    bool dumped = false;
+    while (!global_lock.try_lock()) {
+      if (!dumped && std::chrono::steady_clock::now() - ac6_t0 > std::chrono::milliseconds(20)) {
+        dumped = true;
+        Ac6DumpGlobalLockOwner();
+      }
+      std::this_thread::yield();
+    }
+  } else {
+    global_lock.lock();
+  }
+  if (const int32_t lim = REXCVAR_GET(ac6_wait_log_ms); lim > 0) {
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ac6_t0).count();
+    if (ms >= lim / 4.0) REXLOG_WARN("AC6 espera: candado global para la interrupción {:08X}: {:.1f} ms", address, ms);
+  }
 
   auto* ctx = thread_state->context();
   assert_true(arg_count <= 5);

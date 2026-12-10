@@ -36,6 +36,31 @@
 extern void Ac6OnPacReadCompleted(std::string_view path, uint32_t guest_buffer,
                                   uint64_t file_offset, uint32_t bytes_read);
 
+#include <chrono>
+#include <rex/cvar.h>
+REXCVAR_DECLARE(int32_t, ac6_wait_log_ms);
+
+namespace rex::kernel::xboxkrnl {
+// Mide una operación de archivo del juego (diagnóstico de tirones: ac6_wait_log_ms).
+struct IoProbe {
+  const char* what;
+  uint32_t handle;
+  std::chrono::steady_clock::time_point t0;
+  bool on;
+  IoProbe(const char* w, uint32_t h) : what(w), handle(h), on(REXCVAR_GET(ac6_wait_log_ms) > 0) {
+    if (on) t0 = std::chrono::steady_clock::now();
+  }
+  ~IoProbe() {
+    if (!on) return;
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (ms >= REXCVAR_GET(ac6_wait_log_ms) / 4.0) {
+      std::string path;
+      if (auto f = REX_KERNEL_OBJECTS()->LookupObject<system::XFile>(handle)) path = f->path();
+      REXLOG_WARN("AC6 archivo: {} {:.1f} ms {}", what, ms, path);
+    }
+  }
+};
+}  // namespace rex::kernel::xboxkrnl
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
 
@@ -218,6 +243,7 @@ ppc_u32_result_t NtCreateFile_entry(ppc_pu32_t handle_out, ppc_u32_t desired_acc
                                     ppc_pu64_t allocation_size_ptr, ppc_u32_t file_attributes,
                                     ppc_u32_t share_access, ppc_u32_t creation_disposition,
                                     ppc_u32_t create_options) {
+  IoProbe probe("abrir", 0);
   // note used. maybe later
   // uint64_t allocation_size = 0;  // is this correct???
   // if (allocation_size_ptr) {
@@ -310,6 +336,7 @@ ppc_u32_result_t NtReadFile_entry(ppc_u32_t file_handle, ppc_u32_t event_handle,
                                   ppc_pvoid_t apc_routine_ptr, ppc_pvoid_t apc_context,
                                   ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, ppc_pvoid_t buffer,
                                   ppc_u32_t buffer_length, ppc_pu64_t byte_offset_ptr) {
+  IoProbe probe("leer", file_handle);
   uint64_t byte_offset = byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : 0;
   const bool apc_requested = (static_cast<uint32_t>(apc_routine_ptr) & ~1u) != 0;
   REXKRNL_IMPORT_TRACE(
@@ -536,6 +563,7 @@ ppc_u32_result_t NtWriteFile_entry(ppc_u32_t file_handle, ppc_u32_t event_handle
                                    ppc_fn_t apc_routine, ppc_pvoid_t apc_context,
                                    ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, ppc_pvoid_t buffer,
                                    ppc_u32_t buffer_length, ppc_pu64_t byte_offset_ptr) {
+  IoProbe probe("escribir", file_handle);
   X_STATUS result = X_STATUS_SUCCESS;
 
   // Grab event to signal.
@@ -655,6 +683,7 @@ ppc_u32_result_t NtRemoveIoCompletion_entry(ppc_u32_t handle, ppc_pu32_t key_con
 ppc_u32_result_t NtQueryFullAttributesFile_entry(
     ppc_ptr_t<X_OBJECT_ATTRIBUTES> obj_attribs,
     ppc_ptr_t<X_FILE_NETWORK_OPEN_INFORMATION> file_info) {
+  IoProbe probe("atributos", 0);
   auto object_name = REX_KERNEL_MEMORY()->TranslateVirtual<X_ANSI_STRING*>(obj_attribs->name_ptr);
   auto path_str = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name);
   REXKRNL_IMPORT_TRACE("NtQueryFullAttributesFile", "path={}", path_str);
@@ -701,6 +730,7 @@ ppc_u32_result_t NtQueryDirectoryFile_entry(ppc_u32_t file_handle, ppc_u32_t eve
                                             ppc_ptr_t<X_FILE_DIRECTORY_INFORMATION> file_info_ptr,
                                             ppc_u32_t length, ppc_ptr_t<X_ANSI_STRING> file_name,
                                             ppc_u32_t restart_scan) {
+  IoProbe probe("directorio", file_handle);
   if (length < 72) {
     return X_STATUS_INFO_LENGTH_MISMATCH;
   }
@@ -740,6 +770,7 @@ ppc_u32_result_t NtQueryDirectoryFile_entry(ppc_u32_t file_handle, ppc_u32_t eve
 
 ppc_u32_result_t NtFlushBuffersFile_entry(ppc_u32_t file_handle,
                                           ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block_ptr) {
+  IoProbe probe("vaciar", file_handle);
   auto result = X_STATUS_SUCCESS;
 
   if (io_status_block_ptr) {

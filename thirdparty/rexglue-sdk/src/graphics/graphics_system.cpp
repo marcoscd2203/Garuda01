@@ -12,6 +12,8 @@
 #include <rex/graphics/graphics_system.h>
 #include <rex/graphics/stall_stats.h>
 #include <rex/graphics/gpu_progress.h>
+#include <chrono>
+REXCVAR_DECLARE(int32_t, ac6_wait_log_ms);
 
 #include <algorithm>
 #include <cctype>
@@ -248,7 +250,20 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
             last_frame_time = current_time - interval_ticks;
           }
           while (current_time - last_frame_time >= interval_ticks) {
+            // AC6Recomp: diagnóstico (ac6_wait_log_ms) de vblanks que llegan tarde o tardan.
+            const int32_t ac6_lim = REXCVAR_GET(ac6_wait_log_ms);
+            const auto ac6_t0 = std::chrono::steady_clock::now();
+            static thread_local std::chrono::steady_clock::time_point ac6_prev{};
+            if (ac6_lim > 0 && ac6_prev.time_since_epoch().count()) {
+              const double gap = std::chrono::duration<double, std::milli>(ac6_t0 - ac6_prev).count();
+              if (gap >= ac6_lim) REXLOG_WARN("AC6 vblank: {:.1f} ms desde el anterior", gap);
+            }
+            ac6_prev = ac6_t0;
             MarkVblank();
+            if (ac6_lim > 0) {
+              const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ac6_t0).count();
+              if (ms >= ac6_lim / 4.0) REXLOG_WARN("AC6 vblank: la interrupción del juego tardó {:.1f} ms", ms);
+            }
             last_frame_time += interval_ticks;
           }
           // AC6Recomp: sleep exactly until the next vblank. A plain Sleep(1) rounds up to the

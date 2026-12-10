@@ -30,6 +30,9 @@ class ObjectTable {
   X_STATUS RetainHandle(X_HANDLE handle);
   X_STATUS ReleaseHandle(X_HANDLE handle);
   X_STATUS RemoveHandle(X_HANDLE handle);
+  // AC6Recomp: quita la entrada con el candado global ya tomado y devuelve en *released el
+  // objeto que el llamador debe soltar (Release) fuera del candado.
+  X_STATUS RemoveHandleLocked(X_HANDLE handle, XObject** released);
 
   // Restores a XObject reference with a handle. Mainly for internal use - do
   // not use.
