@@ -500,7 +500,11 @@ void ThreadMain() {
     const int64_t wait0 = g_r->wait_us, ret0 = g_r->retire_us;
     int64_t worst_us = 0, worst_at = 0;
     CmdType worst = CmdType::kSwap;
-    auto before = t0;
+    const uint64_t pre0 = g_r->tex_prehashed;
+    PrefetchTextures(*g_r, local, local_payload.data());
+    auto before = std::chrono::steady_clock::now();
+    const int64_t prefetch_us = std::chrono::duration_cast<std::chrono::microseconds>(before - t0).count();
+    g_r->tex_us[0] += std::chrono::duration_cast<std::chrono::microseconds>(before - t0).count();  // cuenta como huella
     for (const Cmd& c : local) {
       Process(*g_r, c, local_payload.data());
       ++g_processed;
@@ -523,9 +527,10 @@ void ThreadMain() {
                   (g_r->tex_uploaded_bytes - up0) / 1048576.0, g_r->pipelines_created - pipe0,
                   (g_r->pipeline_us - pus0) / 1000.0, (g_r->wait_us - wait0) / 1000.0, (g_r->retire_us - ret0) / 1000.0);
       REXLOG_WARN("AC6 VK lote lento, texturas: huella {:.1f} ms, remasterización {:.1f}, reserva {:.1f}, destilado {:.1f}, "
-                  "copia {:.1f}, creación {:.1f}", (g_r->tex_us[0] - tus0[0]) / 1000.0, (g_r->tex_us[1] - tus0[1]) / 1000.0,
+                  "copia {:.1f}, creación {:.1f}; huellas adelantadas {} en {:.1f} ms", (g_r->tex_us[0] - tus0[0]) / 1000.0, (g_r->tex_us[1] - tus0[1]) / 1000.0,
                   (g_r->tex_us[2] - tus0[2]) / 1000.0, (g_r->tex_us[3] - tus0[3]) / 1000.0,
-                  (g_r->tex_us[4] - tus0[4]) / 1000.0, (g_r->tex_us[5] - tus0[5]) / 1000.0);
+                  (g_r->tex_us[4] - tus0[4]) / 1000.0, (g_r->tex_us[5] - tus0[5]) / 1000.0,
+                  g_r->tex_prehashed - pre0, prefetch_us / 1000.0);
     }
     { std::lock_guard lock(g_done_mutex); }
     g_done_cv.notify_all();

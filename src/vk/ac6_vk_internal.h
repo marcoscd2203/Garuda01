@@ -538,6 +538,13 @@ struct Renderer {
   std::array<std::unique_ptr<plume::RenderTexture>, kTexDims> dummy;
   std::array<std::unique_ptr<plume::RenderTextureView>, kTexDims> dummy_view;
   std::unordered_map<uint64_t, GuestTexture> textures;
+  // Huellas de texturas nuevas calculadas en paralelo antes de grabar el lote (PrefetchTextures), por clave.
+  struct PreHash {
+    uint64_t hash;
+    uint32_t base_address, base_size, mip_address, mip_size;
+  };
+  std::unordered_map<uint64_t, PreHash> tex_prehash;
+  uint64_t tex_prehashed = 0;
   Checker checker;
   std::vector<RetiredTexture> retired_textures;
   bool dummies_ready = false;
@@ -1019,6 +1026,8 @@ void TraceRect(Renderer& r, bool done);
 uint32_t DxgiOf(plume::RenderFormat f);
 std::pair<StagingChunk*, uint64_t> AllocStaging(Renderer& r, uint64_t bytes);
 uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t dim);
+// Antes de grabar un lote: huellas en paralelo de las texturas que aún no existen (entrada a una misión).
+void PrefetchTextures(Renderer& r, const std::vector<Cmd>& cmds, const uint32_t* payload);
 void PrepareTextures(Renderer& r);
 
 // Paso 14: los draws se graban de verdad (se puede apagar para aislar fallos).

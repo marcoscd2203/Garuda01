@@ -387,8 +387,19 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     r.tex_us[i] += std::chrono::duration_cast<std::chrono::microseconds>(now - at).count();
     at = now;
   };
-  uint64_t hash = base_size ? XXH3_64bits(guest, base_size) : 0;
-  if (mip_size) hash = XXH3_64bits_withSeed(guest_mips, mip_size, hash);
+  uint64_t hash = 0;
+  bool prehashed = false;
+  if (const auto pre = r.tex_prehash.find(key); pre != r.tex_prehash.end()) {
+    const Renderer::PreHash& p = pre->second;
+    prehashed = !t.texture && p.base_address == base_address && p.base_size == base_size &&
+                p.mip_address == shape.mip_address && p.mip_size == mip_size;
+    hash = p.hash;
+    r.tex_prehash.erase(pre);
+  }
+  if (!prehashed) {
+    hash = base_size ? XXH3_64bits(guest, base_size) : 0;
+    if (mip_size) hash = XXH3_64bits_withSeed(guest_mips, mip_size, hash);
+  }
   r.tex_hashed_bytes += base_size + mip_size;
   t.recheck = false;
   t.sample = sample;
@@ -527,6 +538,76 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   ++r.tex_created;
   tex_lap(5);
   return t.descriptor;
+}
+
+// Al entrar en una misión, un lote trae ~150 texturas nuevas (~140 MB) y sus huellas (las de la remasterización,
+// que no se pueden trocear) se calculaban una tras otra en este hilo: ~15 ms. Aquí se juntan las texturas que
+// aún no existen y se calculan en paralelo; GetTexture las toma si la textura sigue en el mismo sitio.
+void PrefetchTextures(Renderer& r, const std::vector<Cmd>& cmds, const uint32_t* payload) {
+  using namespace rex::graphics;
+  constexpr uint32_t kMinJobs = 8;
+  struct Job {
+    uint64_t key;
+    const uint8_t* base;
+    const uint8_t* mips;
+    Renderer::PreHash pre;
+  };
+  std::vector<Job> jobs;
+  std::unordered_set<uint64_t> seen;
+  uint64_t total = 0;
+  r.tex_prehash.clear();
+  if (!payload) return;
+  for (const Cmd& c : cmds) {
+    if (c.type != CmdType::kDraw || c.payload == kNoPayload) continue;
+    const uint32_t* s = payload + c.payload;
+    for (const uint32_t object : {s[kStateVertexShader], s[kStatePixelShader]}) {
+      if (!object) continue;
+      auto it = r.shader_cache.find(object);
+      if (it == r.shader_cache.end()) {  // como FindShader, pero sin esperar traducciones
+        auto t = shaders::FindObject(object, 0);
+        if (!t) continue;
+        it = r.shader_cache.emplace(object, std::move(t)).first;
+      }
+      if (!it->second || !it->second->ok) continue;
+      for (const shaders::TextureUse& u : it->second->textures) {
+        if (u.slot >= 32 || u.dimension == 0) continue;
+        const uint32_t dim = u.dimension - 1;
+        uint32_t w[6];
+        for (uint32_t i = 0; i < 6; ++i) w[i] = __builtin_bswap32(s[kStateFetch + 6 * u.slot + i]);
+        xenos::xe_gpu_texture_fetch_t f;
+        std::memcpy(&f, w, sizeof(f));
+        if (f.type != xenos::FetchConstantType::kTexture || (!f.base_address && !f.mip_address)) continue;
+        if (dim == 0 && r.resolved.count((uint32_t(f.base_address) << 12) & 0x1FFFFFFFu)) continue;
+        if (!TextureFormatOf(uint32_t(f.format)) || !FormatInfo::Get(uint32_t(f.format))) continue;
+        const uint32_t key_words[5] = {f.dword_0 & 0xFFC003FCu, f.dword_1, f.dword_2, (f.dword_3 >> 1) & 0xFFF,
+                                       (f.dword_5 & 0xFFFFFE00u) | dim | (uint32_t(f.mip_max_level) << 2)};
+        const uint64_t key = XXH3_64bits(key_words, sizeof(key_words));
+        if (!seen.insert(key).second) continue;
+        if (const auto t = r.textures.find(key); t != r.textures.end() && t->second.texture) continue;
+        const TextureShape shape = ShapeOf(f, dim);
+        const uint32_t base_size = shape.base_address ? shape.layout.base.level_data_extent_bytes : 0;
+        const uint32_t mip_size = shape.mip_address ? shape.layout.mips_total_extent_bytes : 0;
+        if (base_size > (64u << 20) || uint64_t(shape.base_address) + base_size > kPhysicalMemorySize ||
+            uint64_t(shape.mip_address) + mip_size > kPhysicalMemorySize || (!base_size && !mip_size))
+          continue;
+        jobs.push_back({key, g_memory->physical_membase() + shape.base_address,
+                        g_memory->physical_membase() + shape.mip_address,
+                        {0, shape.base_address, base_size, shape.mip_address, mip_size}});
+        total += base_size + mip_size;
+      }
+    }
+  }
+  if (jobs.size() < kMinJobs) return;  // lo normal en vuelo: nada que adelantar
+  ParallelBands(uint32_t(jobs.size()), 1, total, [&](uint32_t a, uint32_t b) {
+    for (uint32_t i = a; i < b; ++i) {
+      Job& j = jobs[i];
+      uint64_t h = j.pre.base_size ? XXH3_64bits(j.base, j.pre.base_size) : 0;
+      if (j.pre.mip_size) h = XXH3_64bits_withSeed(j.mips, j.pre.mip_size, h);
+      j.pre.hash = h;
+    }
+  });
+  for (const Job& j : jobs) r.tex_prehash.emplace(j.key, j.pre);
+  r.tex_prehashed += jobs.size();
 }
 
 // Paso 13: índices de textura y sampler de las ranuras que usan el VS y el PS del draw.
