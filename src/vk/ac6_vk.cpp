@@ -18,6 +18,8 @@
 REXCVAR_DECLARE(int32_t, ac6_vk_texture_reserve_mb);
 
 
+REXCVAR_DEFINE_BOOL(ac6_vk_async_vertices, true, "AC6/Vulkan",
+                    "Copy the game's dynamic vertices to the frame ring on a helper thread");
 REXCVAR_DEFINE_DOUBLE(ac6_vk_trace_at, 0.0, "AC6/Vulkan",
                       "Segundo de la prueba en que se saca la traza de un cuadro (0: en vuelo)");
 REXCVAR_DEFINE_DOUBLE(ac6_vk_dump_seconds, 0.0, "AC6/Vulkan",
@@ -507,9 +509,10 @@ void ThreadMain() {
     auto before = std::chrono::steady_clock::now();
     const int64_t prefetch_us = std::chrono::duration_cast<std::chrono::microseconds>(before - t0).count();
     g_r->tex_us[0] += std::chrono::duration_cast<std::chrono::microseconds>(before - t0).count();  // cuenta como huella
+    uint64_t done_here = 0;  // se cuentan cuando sus copias de vértices estén hechas
     for (const Cmd& c : local) {
       Process(*g_r, c, local_payload.data());
-      ++g_processed;
+      ++done_here;
       const auto after = std::chrono::steady_clock::now();
       const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(after - before).count();
       before = after;
@@ -534,6 +537,10 @@ void ThreadMain() {
                   (g_r->tex_us[4] - tus0[4]) / 1000.0, (g_r->tex_us[5] - tus0[5]) / 1000.0,
                   g_r->tex_prehashed - pre0, g_r->tex_prepared - prep0, prefetch_us / 1000.0);
     }
+    // El procesador de órdenes no da el lote por hecho (y el juego no reescribe sus vértices)
+    // hasta que el hilo de copias haya leído todo lo que se le encargó.
+    g_r->copier.Wait();
+    g_processed += done_here;
     { std::lock_guard lock(g_done_mutex); }
     g_done_cv.notify_all();
     const uint64_t busy = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -569,6 +576,7 @@ void Destroy(Renderer& r) {
   r.dumps.clear();
   r.modules.clear();
   r.layout.reset();
+  r.copier.Wait();  // nada escribiendo en los anillos que se liberan
   r.vertex_buffers.clear();
   r.retired.clear();
   r.staging.clear();
@@ -708,6 +716,7 @@ std::optional<uint64_t> HashImage(Renderer& r, Image& img) {
                                 buffer.get(), img.format, img.width, img.height, 1, img.width),
                             plume::RenderTextureCopyLocation::Subresource(src));
   s.list->end();
+  r.copier.Wait();
   const plume::RenderCommandList* lists[] = {s.list.get()};
   r.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, s.fence.get());
   r.queue->waitForCommandFence(s.fence.get());
@@ -876,6 +885,7 @@ std::unique_ptr<Renderer> CreateRenderer() {
   if (r->device) {
     r->queue = r->device->createCommandQueue(plume::RenderCommandListType::DIRECT);
     r->gpu_upload = REXCVAR_GET(ac6_vk_vram_vertices) && plume::ac6HasResizableBar(r->device.get());
+    r->copy_vertices_async = REXCVAR_GET(ac6_vk_async_vertices);
     LoadPipelineCache(*r);
   }
   if (!r->queue) {

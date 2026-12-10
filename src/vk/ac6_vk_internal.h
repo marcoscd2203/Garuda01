@@ -474,9 +474,54 @@ class Checker {
   std::jthread thread_;
 };
 
-struct Renderer {
-  std::unique_ptr<plume::RenderInterface> iface;
+// Copias de vértices dinámicos al anillo del cuadro en otro hilo (~11 MB por cuadro en vuelo, 0,7 ms
+// que el hilo de grabación se ahorra). La grabación las entrega por tandas y, antes de enviar algo a
+// la GPU, espera a que estén todas (Wait). Solo para orígenes en la memoria del juego.
+class VertexCopier {
+ public:
+  struct Job {
+    uint8_t* dst;
+    const uint8_t* src;
+    uint32_t bytes, endian;
+  };
+  void Push(const Job& j) {
+    local_.push_back(j);
+    local_bytes_ += j.bytes;
+    if (local_bytes_ >= (512u << 10)) Flush();
+  }
+  void Flush() {
+    if (local_.empty()) return;
+    {
+      std::lock_guard lock(mutex_);
+      queue_.insert(queue_.end(), local_.begin(), local_.end());
+      ++pushed_;
+    }
+    local_.clear();
+    local_bytes_ = 0;
+    if (!thread_.joinable()) thread_ = std::jthread([this](std::stop_token st) { Run(st); });
+    ready_.notify_one();
+  }
+  // Antes de enviar a la GPU (o de tocar memoria del juego ya encolada): todo copiado.
+  void Wait() {
+    Flush();
+    std::unique_lock lock(mutex_);
+    done_cv_.wait(lock, [&] { return done_ == pushed_; });
+  }
+
+ private:
+  void Run(std::stop_token st);
+  std::vector<Job> local_, queue_;
+  uint32_t local_bytes_ = 0;
+  uint64_t pushed_ = 0, done_ = 0;
+  std::mutex mutex_;
+  std::condition_variable_any ready_;
+  std::condition_variable done_cv_;
+  std::jthread thread_;
+};
+
+struct Renderer {  std::unique_ptr<plume::RenderInterface> iface;
   std::unique_ptr<plume::RenderDevice> device;
+  bool copy_vertices_async = true;  // ac6_vk_async_vertices
   bool gpu_upload = false;  // Resizable BAR: vértices persistentes en la memoria de la tarjeta
   std::unique_ptr<plume::RenderCommandQueue> queue;
   plume::RenderFormat d24s8 = plume::RenderFormat::D24_UNORM_S8_UINT;
@@ -556,6 +601,7 @@ struct Renderer {
   uint64_t tex_prepared = 0;  // texturas nuevas preparadas enteras en paralelo (PrefetchTextures)
   uint64_t tex_prehashed = 0;
   Checker checker;
+  VertexCopier copier;  // al final de lo que usa el anillo: se para antes
   std::vector<RetiredTexture> retired_textures;
   bool dummies_ready = false;
   // Paso 14: pipelines y draws.
@@ -968,6 +1014,25 @@ void EndFrame(Renderer& r);
 void ClearImage(Renderer& r, Image& img, const Cmd& c, bool clear_depth, bool clear_stencil);
 
 void CopySwapped(uint8_t* dst, const uint8_t* src, size_t bytes, uint32_t endian);
+inline void VertexCopier::Run(std::stop_token st) {
+  std::vector<Job> work;
+  while (!st.stop_requested()) {
+    uint64_t batches;
+    {
+      std::unique_lock lock(mutex_);
+      if (!ready_.wait(lock, st, [&] { return !queue_.empty(); })) return;
+      work.swap(queue_);
+      batches = pushed_;
+    }
+    for (const Job& j : work) CopySwapped(j.dst, j.src, j.bytes, j.endian);
+    work.clear();
+    {
+      std::lock_guard lock(mutex_);
+      if (queue_.empty()) done_ = batches;
+    }
+    done_cv_.notify_all();
+  }
+}
 std::optional<plume::RenderFormat> TextureFormatOf(uint32_t format);
 plume::RenderSwizzle SwizzleOf(uint32_t s);
 uint32_t GetSampler(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetch_t& f);
@@ -1127,7 +1192,8 @@ constexpr uint64_t kProfEvery = 16;
 void RecordDraw(Renderer& r, const Cmd& c);
 std::optional<plume::RenderFormat> VertexFormatOf(uint32_t format);
 void CopySwapped(uint8_t* dst, const uint8_t* src, size_t bytes, uint32_t endian);
-uint32_t RingVertices(Renderer& r, const uint8_t* guest, uint32_t size, uint32_t endian);
+// async: el origen es memoria del juego y la copia puede hacerla el hilo de copias.
+uint32_t RingVertices(Renderer& r, const uint8_t* guest, uint32_t size, uint32_t endian, bool async = false);
 VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32_t endian,
                             const std::function<std::pair<uint32_t, uint32_t>(bool)>& used_fn);
 std::pair<uint32_t, uint32_t> NeededVertices(Renderer& r, const Cmd& c);

@@ -665,6 +665,7 @@ void EndFrame(Renderer& r) {
   r.crumbs.End(s.list.get(), r.slot);
   debug::EndLabel(s.list.get());
   s.list->end();
+  r.copier.Wait();  // vértices del cuadro copiados antes de que la GPU los lea
   const plume::RenderCommandList* lists[] = {s.list.get()};
   r.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, s.fence.get());
   s.submitted = true;

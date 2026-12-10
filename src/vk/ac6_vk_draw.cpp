@@ -856,14 +856,15 @@ void CopySwapped(uint8_t* dst, const uint8_t* src, size_t bytes, uint32_t endian
 
 // Paso 12: búfer de vértices de una constante de fetch (cacheado entre cuadros).
 // Copia en el anillo del cuadro; devuelve el desplazamiento o ~0u si no cabe.
-uint32_t RingVertices(Renderer& r, const uint8_t* guest, uint32_t size, uint32_t endian) {
+uint32_t RingVertices(Renderer& r, const uint8_t* guest, uint32_t size, uint32_t endian, bool async) {
   FrameSlot& fs = r.slots[r.slot];
   const uint32_t at = (fs.vertices_used + 255) & ~255u;
   if (!fs.vertices_map || size > kVertexRingMax || at + uint64_t(size) > kVertexRing) {
     ++r.vb_ring_overflows;
     return ~0u;
   }
-  CopySwapped(fs.vertices_map + at, guest, size, endian);
+  if (async && r.copy_vertices_async) r.copier.Push({fs.vertices_map + at, guest, size, endian});
+  else CopySwapped(fs.vertices_map + at, guest, size, endian);
   fs.vertices_used = at + size;
   r.vb_ring_bytes += size;
   return at;
@@ -903,7 +904,7 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
     if (vb.ring_frame == r.frame_number && vb.last_from == from && vb.last_to == to && vb.ring_hash == address &&
         (vb.last_draw == r.state_draws || to - from > 65536))
       return {fs.vertices.get(), vb.ring_offset, to, int64_t(from)};
-    const uint32_t at = RingVertices(r, pbase + address + from, to - from, endian);
+    const uint32_t at = RingVertices(r, pbase + address + from, to - from, endian, true);
     if (at != ~0u) {
       vb.ring_frame = r.frame_number;
       vb.ring_hash = address;
@@ -949,7 +950,7 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
     FrameSlot& fs = r.slots[r.slot];
     if (vb.dyn_frame == r.frame_number && vb.dyn_hash == hash)
       return {fs.vertices.get(), uint64_t(vb.dyn_offset) + offset, size};
-    const uint32_t at = RingVertices(r, guest, region, endian);
+    const uint32_t at = RingVertices(r, guest, region, endian, true);
     if (at != ~0u) {
       vb.dyn_frame = r.frame_number;
       vb.dyn_hash = hash;
@@ -1151,6 +1152,7 @@ void PrepareVertices(Renderer& r, const Cmd& c) {
         const uint32_t step = in.stride * 4, isize = r.state[kStateIndex32] ? 4 : 2;
         const int64_t at = int64_t(address) + (c.flags ? int64_t(c.base_vertex) : int64_t(c.c)) * step;
         const uint64_t index_at = uint64_t(r.state[kStateIndexAddress]) + uint64_t(c.c) * isize;
+        r.copier.Wait();  // cambia memoria del juego que puede haber copias pendientes de leer
         if (at >= 0 && at < kPhysicalMemorySize && (!c.flags || index_at + c.b * isize <= kPhysicalMemorySize))
           ac6::WidescreenShrinkMarkerQuads(g_memory->physical_membase() + at, step, 0,
                                            c.flags ? g_memory->physical_membase() + index_at : nullptr, isize == 4,
