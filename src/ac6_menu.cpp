@@ -18,12 +18,15 @@
 #include "ac6_session_log.h"
 #include "ac6_sysmon.h"
 #include "render_hooks.h"
+#include "ac6_autotest.h"
+#include "ac6_backend_fixes/ac6_widescreen.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
+#include <rex/ppc.h>
 #include <rex/memory/utils.h>
 #include <rex/ui/keybinds.h>
 
@@ -62,7 +65,7 @@ REXCVAR_DEFINE_BOOL(ac6_end_quits, true, "AC6",
 REXCVAR_DEFINE_BOOL(ac6_pad_quit_combo, true, "AC6",
                     "Mando: BACK (Select) mantenido 3 s cierra el juego");
 REXCVAR_DEFINE_BOOL(ac6_menu_in_game, true, "AC6",
-                    "En los menús del juego (inicio, campaña, misión, pausa): «BACK  Opciones del port» abajo a la "
+                    "En los menús del juego (inicio, campaña, informe y hangar): «BACK  Opciones del port» arriba a la "
                     "derecha; BACK abre este menú");
 REXCVAR_DECLARE(bool, ac6_kbm_enabled);
 REXCVAR_DEFINE_STRING(ac6_pc_profile, "", "AC6",
@@ -631,8 +634,8 @@ const std::vector<Item>& Items() {
       {"La tecla Fin (End) cierra el juego siempre, también con teclado y ratón.",
        "The End key always quits the game, also with keyboard and mouse."});
     b("ac6_menu_in_game", {"Opciones del port en los menús del juego", "Port options in the game menus"},
-      {"En el inicio, los menús de campaña y de misión y la pausa, BACK (Select) abre este menú.",
-       "On the title screen, campaign and mission menus and the pause menu, BACK (Select) opens this menu."});
+      {"«OPCIONES DEL PORT» en el menú principal, y BACK (Select) en los menús del juego (campaña, informe, hangar) abre este menú.",
+       "«PORT OPTIONS» on the main menu; BACK (Select) opens this menu on the game menus (campaign, briefing, hangar)."});
     b("ac6_pad_quit_combo", {"BACK (Select) mantenido cierra el juego", "Holding BACK (Select) quits the game"},
       {"Mantén BACK (Select) 3 segundos para cerrar el juego.",
        "Hold BACK (Select) for 3 seconds to quit the game."});
@@ -1629,29 +1632,16 @@ void OnPadPoll(uint8_t* s) {
   prev = b;
   // BACK (Select) mantenido 3 s: cerrar el juego. El juego sigue viendo BACK (pulsación normal).
   const bool quit_combo = (b & kBack) != 0 && !g_visible.load();
-  // Menús del juego: una pulsación corta de BACK abre el menú del port (el juego no la ve allí).
-  const bool menu_screen = REXCVAR_GET(ac6_menu_in_game) && !ac6::WorldRenderActiveRecently() &&
-                           !ac6::CinematicPlaying();
-  g_in_game_menu.store(menu_screen, std::memory_order_relaxed);
   {
     static std::chrono::steady_clock::time_point since;
-    static bool held = false, from_menu = false;
-    const auto now = std::chrono::steady_clock::now();
-    if (quit_combo) {
-      if (!held) since = now, from_menu = menu_screen;
+    static bool held = false;
+    if (quit_combo && REXCVAR_GET(ac6_pad_quit_combo)) {
+      const auto now = std::chrono::steady_clock::now();
+      if (!held) since = now;
       held = true;
-      if (REXCVAR_GET(ac6_pad_quit_combo) && now - since >= std::chrono::milliseconds(3000))
-        QuitGame("BACK mantenido 3 s");
+      if (now - since >= std::chrono::milliseconds(3000)) QuitGame("BACK mantenido 3 s");
     } else {
-      if (held && from_menu && !g_visible.load() && now - since < std::chrono::milliseconds(700)) {
-        g_visible.store(true);
-        g_swallow_until_release.store(true);
-      }
       held = false;
-    }
-    if (held && from_menu) {
-      uint16_t game = rex::memory::load_and_swap<uint16_t>(s + 4) & uint16_t(~kBack);
-      rex::memory::store_and_swap<uint16_t>(s + 4, game);
     }
   }
   if (combo && !prev_combo) {
@@ -1748,7 +1738,76 @@ void DrawRecording(ImGuiIO& io) {
   list->AddText(at, IM_COL32(255, 255, 255, 255), text);
 }
 
-// Indicación de botón en los menús del juego, al estilo de las suyas (abajo a la derecha).
+// Pantallas del juego (vtable de su tarea de modo): el menú principal y la de contenido descargable, a la
+// que lleva la entrada «BAZAR XBOX LIVE» (en el port, «OPCIONES DEL PORT»).
+constexpr uint32_t kMainMenuScreen = 0x82064E4C;
+constexpr uint32_t kDownloadsScreen = 0x82064EFC;
+
+void GameMenuTick(uint8_t* s) {
+  const uint32_t now_screen = ac6::CurrentScreenId();
+  const bool scripted = ac6::autotest::PadScriptActive();
+  // Pantallas de menú del juego (inicio, campaña, informe, hangar...): todas menos las de la misión en
+  // marcha (vuelo, cinemáticas del motor y pausa) y las cinemáticas de video.
+  const bool front = REXCVAR_GET(ac6_menu_in_game) && now_screen && !ac6::IsGameplayScreen(now_screen) &&
+                     !ac6::CinematicPlaying();
+  g_in_game_menu.store(front, std::memory_order_relaxed);
+  {
+    // Pulsación corta de BACK: abre el menú del port. El juego no ve BACK en esas pantallas; mantenerlo 3 s
+    // sigue cerrando el juego (OnPadPoll).
+    static std::chrono::steady_clock::time_point since;
+    static bool held = false, from_menu = false;
+    const auto now = std::chrono::steady_clock::now();
+    const uint16_t pad = rex::memory::load_and_swap<uint16_t>(s + 4);
+    if ((pad & kBack) && !g_visible.load()) {
+      if (!held) since = now, from_menu = front;
+      held = true;
+    } else if (held) {
+      if (from_menu && !g_visible.load() && now - since < std::chrono::milliseconds(700)) {
+        REXLOG_WARN("AC6 menú: BACK abre el menú del port (pantalla {:08X})", now_screen);
+        OpenFromGameMenu();
+      }
+      held = false;
+    }
+    if (held && from_menu) rex::memory::store_and_swap<uint16_t>(s + 4, uint16_t(pad & ~kBack));
+  }
+  // Con el mando de las pruebas el menú no recibe botones (B lo cierra) y el juego no los ve mientras está abierto.
+  if (scripted && g_visible.load()) {
+    if (rex::memory::load_and_swap<uint16_t>(s + 4) & 0x2000) g_visible.store(false);
+    std::memset(s + 4, 0, 12);
+  }
+  static uint32_t last_screen = 0;
+  static bool from_entry = false;  // el menú se abrió desde la entrada del menú principal
+  static int press_a = 0;          // cuadros de A para que el juego vuelva al menú principal
+  const uint32_t screen = now_screen;
+  if (screen && screen != last_screen) {
+    REXLOG_WARN("AC6 menú: pantalla {:08X}", screen);
+    if (last_screen == kMainMenuScreen && screen == kDownloadsScreen && REXCVAR_GET(ac6_menu_in_game)) {
+      REXLOG_WARN("AC6 menú: «Opciones del port» elegido en el menú principal");
+      OpenFromGameMenu();
+      from_entry = true;
+    }
+    last_screen = screen;
+  }
+  const uint16_t b = rex::memory::load_and_swap<uint16_t>(s + 4);
+  if (from_entry && !g_visible.load()) {
+    from_entry = false;
+    press_a = screen == kDownloadsScreen ? 8 : 0;
+  }
+  if (press_a > 0) {
+    --press_a;
+    const uint16_t game = press_a >= 4 ? uint16_t((b & ~0x2000) | kA) : uint16_t(b & ~(kA | 0x2000));
+    rex::memory::store_and_swap<uint16_t>(s + 4, game);
+  }
+}
+
+bool OnMainMenuScreen() { return ac6::CurrentScreenId() == kMainMenuScreen; }
+
+void OpenFromGameMenu() {
+  g_visible.store(true);
+  g_swallow_until_release.store(true);
+}
+
+// Indicación de botón en los menús del juego, arriba a la derecha.
 void DrawMenuHint(ImGuiIO& io) {
   if (g_visible.load() || !g_in_game_menu.load(std::memory_order_relaxed) || REXCVAR_GET(ac6_kbm_enabled)) return;
   const float s = std::max(0.6f, io.DisplaySize.y / 1080.0f);
@@ -1761,7 +1820,7 @@ void DrawMenuHint(ImGuiIO& io) {
   const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
   const float pad = 8.0f * s, gap = 12.0f * s;
   const float w = pad + ks.x + pad * 2 + gap + ts.x + pad, h = ts.y + pad * 1.5f;
-  const ImVec2 at(io.DisplaySize.x - w - 48.0f * s, io.DisplaySize.y - h - 40.0f * s);
+  const ImVec2 at(io.DisplaySize.x - w - 48.0f * s, 36.0f * s);  // arriba a la derecha: abajo está la barra de botones del juego
   list->AddRectFilled(at, ImVec2(at.x + w, at.y + h), IM_COL32(0, 0, 0, 140), 6.0f * s);
   const ImVec2 k0(at.x + pad, at.y + (h - ks.y) * 0.5f - 2.0f * s);
   list->AddRectFilled(k0, ImVec2(k0.x + ks.x + pad * 2, k0.y + ks.y + 4.0f * s), IM_COL32(235, 235, 235, 230), 4.0f * s);
@@ -2123,3 +2182,26 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
 }
 
 }  // namespace ac6::menu
+
+// Pantalla de contenido descargable: su botón X (evento 141) abriría la tienda de Xbox LIVE; abre este menú.
+PPC_EXTERN_FUNC(__imp__rex_sub_821AF7C0);
+PPC_FUNC_IMPL(rex_sub_821AF7C0) {
+  PPC_FUNC_PROLOGUE();
+  if (ctx.r4.s32 == 141 && REXCVAR_GET(ac6_menu_in_game)) {
+    ac6::menu::OpenFromGameMenu();
+    return;
+  }
+  __imp__rex_sub_821AF7C0(ctx, base);
+}
+
+// Condiciones de los guiones de menú del juego (variables 100-116; valor en *r5). La 105 es «sesión de
+// Xbox LIVE» y apaga «ONLINE» y «BAZAR XBOX LIVE» en el menú principal. Allí vale 1 para que se pueda
+// elegir «OPCIONES DEL PORT»; ONLINE queda seleccionable, pero el juego no hace nada al pulsarla.
+PPC_EXTERN_FUNC(__imp__rex_sub_821AE590);
+PPC_FUNC_IMPL(rex_sub_821AE590) {
+  PPC_FUNC_PROLOGUE();
+  const int32_t id = ctx.r4.s32;
+  const uint32_t out = ctx.r5.u32;
+  __imp__rex_sub_821AE590(ctx, base);
+  if (id == 105 && out && REXCVAR_GET(ac6_menu_in_game) && ac6::menu::OnMainMenuScreen()) PPC_STORE_U32(out, 1);
+}

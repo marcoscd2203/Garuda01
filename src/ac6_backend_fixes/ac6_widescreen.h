@@ -10,6 +10,10 @@ namespace ac6 {
 
 // The mode task stays active throughout a campaign mission, including pause.
 bool IsCampaignMissionMode(rex::memory::Memory* memory);
+// Pantalla actual del juego (vtable de la tarea de modo; 0 si no se sabe). Sin memoria del juego aún: 0.
+uint32_t CurrentScreenId();
+// La pantalla es la de una misión en marcha (campaña, tutorial, repetición...).
+bool IsGameplayScreen(uint32_t screen);
 
 // AC6 enhancement: arbitrary aspect ratio (ultrawide), in-mission only.
 // Called once at start-up; applies the

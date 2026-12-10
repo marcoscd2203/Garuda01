@@ -18,6 +18,11 @@ void SetupFonts(ImFontAtlas* atlas);
 // menú con LS + RS y, con el menú abierto, se queda el mando: el juego lo recibe
 // en reposo. Se llama desde el gancho de XInputGetState.
 void OnPadPoll(uint8_t* xinput_state);
+// Abre el menú del port desde un menú del propio juego («OPCIONES DEL PORT» del menú principal).
+void OpenFromGameMenu();
+// En cada sondeo del jugador 1 (después del guion de prueba): pantallas de menú del juego.
+void GameMenuTick(uint8_t* xinput_state);
+bool OnMainMenuScreen();
 
 // Idioma de los textos propios del port (ac6_menu_language).
 bool MenuInEnglish();

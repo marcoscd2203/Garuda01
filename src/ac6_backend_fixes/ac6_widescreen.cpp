@@ -750,6 +750,13 @@ DWORD WINAPI FovThread(LPVOID) {
 
 namespace ac6 {
 
+bool IsGameplayScreen(uint32_t screen) { return IsWideModeTask(screen); }
+
+uint32_t CurrentScreenId() {
+  rex::memory::Memory* memory = g_ws_memory.load(std::memory_order_acquire);
+  return memory ? ReadCurrentScreenId(memory) : 0;
+}
+
 bool IsCampaignMissionMode(rex::memory::Memory* memory) {
   return memory && ReadCurrentScreenId(memory) == kCampaignMissionVtable;
 }

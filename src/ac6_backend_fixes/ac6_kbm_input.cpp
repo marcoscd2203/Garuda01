@@ -1264,6 +1264,10 @@ PPC_FUNC_IMPL(rex_sub_82390CE0) {
     ac6::autotest::ApplyPadScript(base, state_ptr, ret);
     ctx.r3.u64 = ret;
   }
+  // AC6Recomp: «OPCIONES DEL PORT» en los menús del juego (también con el mando de las pruebas).
+  if (user == 0 && state_ptr != 0 && ctx.r3.u32 == 0) {
+    ac6::menu::GameMenuTick(base + state_ptr);
+  }
 
   // Pad-less operation: when no controller is connected (0x48F), present a
   // neutral synthetic pad on slot 0; the injection below then supplies the
