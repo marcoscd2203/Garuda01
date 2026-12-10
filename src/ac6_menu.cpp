@@ -17,11 +17,13 @@
 #include "ac6_quick.h"
 #include "ac6_session_log.h"
 #include "ac6_sysmon.h"
+#include "render_hooks.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <rex/cvar.h>
 #include <rex/logging.h>
+#include <rex/memory.h>
 #include <rex/memory/utils.h>
 #include <rex/ui/keybinds.h>
 
@@ -59,6 +61,9 @@ REXCVAR_DEFINE_BOOL(ac6_end_quits, true, "AC6",
                     "menú F4 abierto)");
 REXCVAR_DEFINE_BOOL(ac6_pad_quit_combo, true, "AC6",
                     "Mando: BACK (Select) mantenido 3 s cierra el juego");
+REXCVAR_DEFINE_BOOL(ac6_menu_in_game, true, "AC6",
+                    "En los menús del juego (inicio, campaña, misión, pausa): «BACK  Opciones del port» abajo a la "
+                    "derecha; BACK abre este menú");
 REXCVAR_DECLARE(bool, ac6_kbm_enabled);
 REXCVAR_DEFINE_STRING(ac6_pc_profile, "", "AC6",
                       "Perfil gráfico que eligió la medición al compilar el juego para esta PC (consola, rendimiento, "
@@ -78,6 +83,8 @@ std::atomic<uint32_t> g_pad_seq{0};
 std::atomic<uint16_t> g_pad_buttons{0};
 std::atomic<int32_t> g_pad_lx{0}, g_pad_ly{0};
 std::atomic<bool> g_swallow_until_release{false};
+// Pantallas de menú del juego (sin mundo 3D en marcha ni cinemática): BACK abre el menú del port.
+std::atomic<bool> g_in_game_menu{false};
 
 ImFont* g_font = nullptr;
 std::filesystem::path g_config_path;
@@ -623,6 +630,9 @@ const std::vector<Item>& Items() {
     b("ac6_end_quits", {"Fin cierra el juego", "End quits the game"},
       {"La tecla Fin (End) cierra el juego siempre, también con teclado y ratón.",
        "The End key always quits the game, also with keyboard and mouse."});
+    b("ac6_menu_in_game", {"Opciones del port en los menús del juego", "Port options in the game menus"},
+      {"En el inicio, los menús de campaña y de misión y la pausa, BACK (Select) abre este menú.",
+       "On the title screen, campaign and mission menus and the pause menu, BACK (Select) opens this menu."});
     b("ac6_pad_quit_combo", {"BACK (Select) mantenido cierra el juego", "Holding BACK (Select) quits the game"},
       {"Mantén BACK (Select) 3 segundos para cerrar el juego.",
        "Hold BACK (Select) for 3 seconds to quit the game."});
@@ -1619,16 +1629,29 @@ void OnPadPoll(uint8_t* s) {
   prev = b;
   // BACK (Select) mantenido 3 s: cerrar el juego. El juego sigue viendo BACK (pulsación normal).
   const bool quit_combo = (b & kBack) != 0 && !g_visible.load();
+  // Menús del juego: una pulsación corta de BACK abre el menú del port (el juego no la ve allí).
+  const bool menu_screen = REXCVAR_GET(ac6_menu_in_game) && !ac6::WorldRenderActiveRecently() &&
+                           !ac6::CinematicPlaying();
+  g_in_game_menu.store(menu_screen, std::memory_order_relaxed);
   {
     static std::chrono::steady_clock::time_point since;
-    static bool held = false;
-    if (quit_combo && REXCVAR_GET(ac6_pad_quit_combo)) {
-      const auto now = std::chrono::steady_clock::now();
-      if (!held) since = now;
+    static bool held = false, from_menu = false;
+    const auto now = std::chrono::steady_clock::now();
+    if (quit_combo) {
+      if (!held) since = now, from_menu = menu_screen;
       held = true;
-      if (now - since >= std::chrono::milliseconds(3000)) QuitGame("BACK mantenido 3 s");
+      if (REXCVAR_GET(ac6_pad_quit_combo) && now - since >= std::chrono::milliseconds(3000))
+        QuitGame("BACK mantenido 3 s");
     } else {
+      if (held && from_menu && !g_visible.load() && now - since < std::chrono::milliseconds(700)) {
+        g_visible.store(true);
+        g_swallow_until_release.store(true);
+      }
       held = false;
+    }
+    if (held && from_menu) {
+      uint16_t game = rex::memory::load_and_swap<uint16_t>(s + 4) & uint16_t(~kBack);
+      rex::memory::store_and_swap<uint16_t>(s + 4, game);
     }
   }
   if (combo && !prev_combo) {
@@ -1687,7 +1710,8 @@ SettingsMenu::~SettingsMenu() {
 }
 
 bool SettingsMenu::IsVisible() const {
-  return g_visible.load() || !ac6::quick::Toast().empty() || !ac6::media::Toast().empty() ||
+  return g_visible.load() || (g_in_game_menu.load(std::memory_order_relaxed) && REXCVAR_GET(ac6_menu_in_game)) ||
+         !ac6::quick::Toast().empty() || !ac6::media::Toast().empty() ||
          ac6::media::RecordingSeconds() >= 0.0;
 }
 
@@ -1724,9 +1748,32 @@ void DrawRecording(ImGuiIO& io) {
   list->AddText(at, IM_COL32(255, 255, 255, 255), text);
 }
 
+// Indicación de botón en los menús del juego, al estilo de las suyas (abajo a la derecha).
+void DrawMenuHint(ImGuiIO& io) {
+  if (g_visible.load() || !g_in_game_menu.load(std::memory_order_relaxed) || REXCVAR_GET(ac6_kbm_enabled)) return;
+  const float s = std::max(0.6f, io.DisplaySize.y / 1080.0f);
+  ImDrawList* list = ImGui::GetForegroundDrawList();
+  ImFont* font = g_font ? g_font : ImGui::GetFont();
+  const float size = 24.0f * s;
+  const char* key = "BACK";
+  const char* text = ReadMenuInEnglish() ? "Port options" : "Opciones del port";
+  const ImVec2 ks = font->CalcTextSizeA(size * 0.8f, FLT_MAX, 0.0f, key);
+  const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+  const float pad = 8.0f * s, gap = 12.0f * s;
+  const float w = pad + ks.x + pad * 2 + gap + ts.x + pad, h = ts.y + pad * 1.5f;
+  const ImVec2 at(io.DisplaySize.x - w - 48.0f * s, io.DisplaySize.y - h - 40.0f * s);
+  list->AddRectFilled(at, ImVec2(at.x + w, at.y + h), IM_COL32(0, 0, 0, 140), 6.0f * s);
+  const ImVec2 k0(at.x + pad, at.y + (h - ks.y) * 0.5f - 2.0f * s);
+  list->AddRectFilled(k0, ImVec2(k0.x + ks.x + pad * 2, k0.y + ks.y + 4.0f * s), IM_COL32(235, 235, 235, 230), 4.0f * s);
+  list->AddText(font, size * 0.8f, ImVec2(k0.x + pad, k0.y + 2.0f * s), IM_COL32(20, 20, 20, 255), key);
+  list->AddText(font, size, ImVec2(k0.x + ks.x + pad * 2 + gap, at.y + (h - ts.y) * 0.5f),
+                IM_COL32(255, 255, 255, 235), text);
+}
+
 void SettingsMenu::OnDraw(ImGuiIO& io) {
   DrawQuickToast(io);
   DrawRecording(io);
+  DrawMenuHint(io);
   static bool test_open = false;
   if (REXCVAR_GET(ac6_menu_test_open) != test_open) {
     test_open = REXCVAR_GET(ac6_menu_test_open);

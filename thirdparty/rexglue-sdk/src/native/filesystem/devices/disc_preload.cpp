@@ -42,8 +42,26 @@ REXCVAR_DEFINE_INT32(ac6_disc_preload_reserve_mb, 3072, "AC6/Rendimiento",
 namespace rex::filesystem {
 namespace {
 
+std::mutex g_extra_mutex;
+std::vector<std::filesystem::path> g_extra_dirs;  // carpetas que añade el port (DLC)
+
 constexpr size_t kBlockShift = 22;  // bloques de 4 MB
 constexpr size_t kBlock = size_t(1) << kBlockShift;
+// Cada lectura de la precarga es de 1 MB (~10 ms en un disco mecánico) y espera a que el juego lleve
+// este tiempo sin leer: así no se pone delante de sus lecturas (antes, 4 MB = ~42 ms de espera para cada una).
+constexpr size_t kChunk = size_t(1) << 20;
+constexpr auto kYield = std::chrono::milliseconds(150);
+std::atomic<int64_t> g_last_game_read{0};
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void YieldToGame() {
+  for (int i = 0; i < 100 && NowMs() - g_last_game_read.load(std::memory_order_relaxed) < kYield.count(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+}
 
 struct State {
   std::mutex mutex;
@@ -132,15 +150,18 @@ void Run(std::filesystem::path iso, size_t size) {
     if (done[b]) return true;
     done[b] = 1;
     if (AvailableBytes() < reserve + kBlock) return false;
-    LARGE_INTEGER at;
-    at.QuadPart = LONGLONG(b) << kBlockShift;
-    if (!SetFilePointerEx(file, at, nullptr, FILE_BEGIN)) return true;
-    DWORD got = 0;
-    const DWORD want = DWORD(std::min<uint64_t>(kBlock, size - (uint64_t(b) << kBlockShift)));
-    if (ReadFile(file, buffer.data(), want, &got, nullptr)) {
-      ++read_blocks;
+    const uint64_t begin = uint64_t(b) << kBlockShift;
+    const uint64_t end = std::min<uint64_t>(begin + kBlock, size);
+    for (uint64_t pos = begin; pos < end; pos += kChunk) {
+      YieldToGame();
+      LARGE_INTEGER at;
+      at.QuadPart = LONGLONG(pos);
+      if (!SetFilePointerEx(file, at, nullptr, FILE_BEGIN)) break;
+      DWORD got = 0;
+      if (!ReadFile(file, buffer.data(), DWORD(std::min<uint64_t>(kChunk, end - pos)), &got, nullptr) || !got) break;
       read_bytes += got;
     }
+    ++read_blocks;
     const auto now = std::chrono::steady_clock::now();
     if (now - last_save > std::chrono::seconds(30)) {
       SaveList(previous);
@@ -162,15 +183,27 @@ void Run(std::filesystem::path iso, size_t size) {
                              OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
       if (f == INVALID_HANDLE_VALUE) continue;
       DWORD got = 0;
-      while (ReadFile(f, buffer.data(), DWORD(buffer.size()), &got, nullptr) && got) file_bytes += got;
+      YieldToGame();
+      while (ReadFile(f, buffer.data(), DWORD(kChunk), &got, nullptr) && got) {
+        file_bytes += got;
+        YieldToGame();
+      }
       CloseHandle(f);
       ++files;
     }
     return true;
   };
   const std::filesystem::path exe = ExeDir();
-  stopped = !warm_dir(exe / "traduccion") || !warm_dir(exe / "cache" / "vk-shaders") ||
-            !warm_dir(exe / "cache-seed");
+  // Paquetes descargables: el juego los consulta al pulsar START y al cargar la partida.
+  std::vector<std::filesystem::path> extra;
+  {
+    std::lock_guard lock(g_extra_mutex);
+    extra = g_extra_dirs;
+  }
+  stopped = !warm_dir(exe / "traduccion");
+  for (const auto& dir : extra)
+    if (!stopped) stopped = !warm_dir(dir);
+  if (!stopped) stopped = !warm_dir(exe / "cache" / "vk-shaders") || !warm_dir(exe / "cache-seed");
   size_t hot = 0;
   for (uint32_t b : previous) {
     if (stopped || !read(b)) { stopped = true; break; }
@@ -212,9 +245,15 @@ void StartDiscPreload(const std::filesystem::path& iso, size_t size) {
 #endif
 }
 
+void AddDiscPreloadDir(const std::filesystem::path& dir) {
+  std::lock_guard lock(g_extra_mutex);
+  g_extra_dirs.push_back(dir);
+}
+
 void NoteDiscRead(size_t offset, size_t length) {
   State& s = S();
   if (!s.started.load(std::memory_order_relaxed) || !length) return;
+  g_last_game_read.store(NowMs(), std::memory_order_relaxed);
   const size_t first = offset >> kBlockShift, last = (offset + length - 1) >> kBlockShift;
   std::lock_guard lock(s.mutex);
   for (size_t b = first; b <= last && b < s.touched.size(); ++b) {

@@ -25,6 +25,7 @@ REXCVAR_DECLARE(std::string, ac6_fix_hoisted_fetch_gradients_hashes);
 REXCVAR_DECLARE(bool, param_gen_integer_guest_position);
 REXCVAR_DECLARE(bool, param_gen_host_subpixel_restore);
 REXCVAR_DECLARE(std::string, log_level);
+REXCVAR_DECLARE(std::string, dlc_dir);
 REXCVAR_DECLARE(bool, ac6_d3d_trace);
 REXCVAR_DECLARE(bool, ac6_backend_debug_swap);
 REXCVAR_DECLARE(bool, ac6_backend_log_signatures);
@@ -68,6 +69,7 @@ REXCVAR_DEFINE_BOOL(ac6_fix_water_line, true, "AC6/Fixes",
 #include <iostream>
 
 #include "ac6recomp_app.h"
+#include <rex/filesystem/devices/disc_preload.h>
 
 // Early boot log to catch crashes before the SDK logger is ready
 std::ofstream g_boot_log;
@@ -248,6 +250,9 @@ void LogAc6ConfigPresetSummary() {
     ac6::issues::Init();
     Ac6RaiseTimerResolution();
     ac6::translation::Init();
+    // Paquetes DLC: el juego los consulta al pulsar START y al cargar la partida (precarga del disco).
+    if (!REXCVAR_GET(dlc_dir).empty())
+        rex::filesystem::AddDiscPreloadDir(std::filesystem::u8path(REXCVAR_GET(dlc_dir)));
     REXLOG_ERROR("AC6 config: graphics mode={} capture={}", REXCVAR_GET(ac6_graphics_mode),
                  REXCVAR_GET(ac6_render_capture) ? "true" : "false");
     REXLOG_ERROR("AC6 fixes: scaling={} deswizzle={} dof={} water_line={} perf_mode={} "
