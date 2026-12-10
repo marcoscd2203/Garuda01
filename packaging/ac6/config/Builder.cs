@@ -1188,6 +1188,15 @@ class BuildJob
             Directory.CreateDirectory(lic);
             CopyIfNew(fsr, Path.Combine(lic, "FSR-LICENSE.md"));
         }
+        // Asignaciones de mandos de SDL (SDL_GameControllerDB, zlib): mandos que no son XInput.
+        string sdl = Path.Combine(Builder.Src, "packaging", "ac6", "sdl");
+        if (File.Exists(Path.Combine(sdl, "gamecontrollerdb.txt")))
+        {
+            CopyIfNew(Path.Combine(sdl, "gamecontrollerdb.txt"), Path.Combine(Builder.Root, "gamecontrollerdb.txt"));
+            Directory.CreateDirectory(lic);
+            CopyIfNew(Path.Combine(sdl, "SDL_GameControllerDB-LICENSE.txt"),
+                      Path.Combine(lic, "SDL_GameControllerDB-LICENSE.txt"));
+        }
         string seed = Path.Combine(Builder.Src, "packaging", "ac6", "vk-pipelines.bin");
         string semillas = Path.Combine(Builder.Root, "cache-seed");
         if (File.Exists(seed))
