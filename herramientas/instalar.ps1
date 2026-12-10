@@ -1,4 +1,4 @@
-﻿<#
+<#
   Instala la última compilación en la carpeta del juego (E:\AC6\Garuda-Vulkan\juego por defecto).
     herramientas\instalar.ps1
     herramientas\instalar.ps1 -Destino 'E:\AC6\AC6Recomp' -Preset win-amd64-relwithdebinfo
@@ -113,8 +113,24 @@ if (Test-Path (Join-Path $sdl 'gamecontrollerdb.txt')) {
     Copy-Item (Join-Path $sdl 'gamecontrollerdb.txt') $Destino -Force
     Copy-Item (Join-Path $sdl 'SDL_GameControllerDB-LICENSE.txt') $lic -Force
 }
-$attr = Join-Path $raiz 'documentos\ATTRIBUTION.txt'
-if (Test-Path $attr) { Copy-Item $attr $lic -Force }
+Copy-Item (Join-Path $source 'packaging\ac6\licencias\ATTRIBUTION.txt') $lic -Force
+# Bibliotecas compiladas dentro de Garuda.exe (igual que CopyLicenses en Builder.cs del launcher).
+$terceros = Join-Path $lic 'terceros'
+New-Item -ItemType Directory -Force $terceros | Out-Null
+foreach ($d in Get-ChildItem (Join-Path $source 'thirdparty\rexglue-sdk\thirdparty') -Directory) {
+    if ($d.Name -eq 'catch2') { continue }
+    foreach ($f in Get-ChildItem $d.FullName -File | Where-Object { $_.Name -match '^(LICENSE|COPYING)(\.[\w.]+)?$' }) {
+        if ($d.Name -eq 'FFmpeg' -and $f.Name -notmatch 'LGPL' -and $f.Name -match 'GPL') { continue }
+        $ext = if ($f.Name -match '\.(txt|md)$') { '' } else { '.txt' }
+        Copy-Item $f.FullName (Join-Path $terceros "$($d.Name)-$($f.Name)$ext") -Force
+    }
+}
+# DLL de terceros junto al juego (las copia la compilación): sus licencias.
+$sdk = Join-Path $raiz 'paquete\sdk'
+foreach ($p in @(@('DLSS\LICENSE.txt', 'DLSS-LICENSE.txt'), @('XeSS\LICENSE.txt', 'XeSS-LICENSE.txt'), @('FSR\license.md', 'FSR-LICENSE.md'))) {
+    $o = Join-Path $sdk $p[0]
+    if (Test-Path $o) { Copy-Item $o (Join-Path $lic $p[1]) -Force }
+}
 
 # Configuración: crear o completar sin pisar lo que el usuario ya tenga.
 $toml = Join-Path $Destino 'ac6recomp.toml'
