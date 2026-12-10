@@ -7,7 +7,8 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
 - El cuadro largo del arranque es del juego (carga del disco, tapado por la imagen de carga). Al entrar en la
   misión, las huellas de las texturas nuevas se calculan en paralelo antes de grabar el lote (188, de 16,6 a
-  10,6 ms); el lote sigue en ~58 ms por destilado, creación y subida. Commit `921a40c6`, instalado`n  `993CADDAE834`; setup y zip rehechos y probados.
+  10,6 ms); el lote sigue en ~58 ms por destilado, creación y subida. Commit `921a40c6`, instalado
+  `993CADDAE834`; setup y zip rehechos y probados.
 
 ## 10/12/2026 — HUD nítido en el fundido de la misión, transiciones a 30 FPS explicadas, setup rehecho
 
