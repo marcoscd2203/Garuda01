@@ -1603,3 +1603,4 @@ egistros/prueba-20261121-204636.
 - 25/11/2026: la versión Vulkan es la definitiva; su compilador es autónomo. Virus retirado.
 - 25/11/2026 (superado): virus Mofksys en el PC (afecta a AC6Recomp); no compilar ni ejecutar hasta que el usuario limpie. Detalle en AC6Recomp-vulkan\PENDIENTES.md.
 - 25/11/2026: en el entorno Vulkan, exposición estable (luminancia 1x1), luces sin parpadeo, bloques 1 y 2, F4 y configurador simplificados; instalado en Garuda-Vulkan. Detalle en AC6Recomp-vulkan\PENDIENTES.md.
+- 10/12/2026 (entorno Vulkan): cinemáticas del motor a su ritmo tras las cargas (iban a ~7x y montaban subtítulos), precarga en segundo plano del disco (ISO, traducción y shaders) para disco mecánico y SSD, imagen de carga del launcher centrada; setup y zip rehechos. Detalle en E:\AC6\AC6Recomp-vulkan\PENDIENTES.md.

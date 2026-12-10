@@ -6,6 +6,31 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
+- **Cinemáticas, menús y disco (10/12, commit `72a2b2a9`, instalado `36F81E26C592`; setup y zip rehechos):**
+  - Escena del motor de la misión 1 (partida nueva) a ~7x y subtítulos montados (misión 2): tras una carga de
+    más de 2 s el atraso del reloj superaba 60 pasos y el límite de `ac6_cutscene.cpp` se reaplicaba cada cuadro
+    después de contar lo emitido, así que nunca bajaba (216 cuadros/s de línea de tiempo). Ahora un cuadro de más
+    de 0,25 s es pausa (como en la consola) y el atraso máximo es de 6 pasos. Medido: 30,00 cuadros/s a 60
+    llamadas/s toda la escena (`registros/prueba-20261210-042226`).
+  - Video del disco de la apertura: va a x1,000 de su cadencia (29,97) durante 80 s medidos; no estaba acelerado.
+    El registro lo mide con `ac6_cutscene_log` («s de video en s reales»).
+  - Menús y audio con el juego en disco mecánico (E: es un HDD): los tirones coincidían con el proceso sin CPU y
+    lecturas de disco. Arreglos: el paquete de traducción (260 MB) se copia a memoria al arrancar (antes cada
+    lectura iba al disco bajo un candado); las lecturas de la ISO se piden en bloque con 1 MB por delante (aviso
+    «lectura lenta de la imagen» si pasan de 25 ms); y `disc_preload.cpp` precarga en segundo plano, con E/S de
+    prioridad baja, traducción, caché de shaders (5.730 archivos), bloques de la ISO en el orden de partidas
+    anteriores (`cache/precarga-disco.txt`; la primera vez `precarga-disco-inicial.txt`, que llevan el setup y el
+    zip), texturas remasterizadas y el resto de la ISO (7,3 GB en ~78 s en el HDD). Se detiene si quedan menos de
+    3 GB libres (`ac6_disc_preload_reserve_mb`); `ac6_disc_preload=false` la apaga.
+  - Tirones de más de 50 ms en la partida nueva: de 69 (18,3 s) a 36 (5,3 s) solo con traducción en memoria;
+    misión 1 con todo: vuelo estable sin cuadros de más de 25 ms (`registros/prueba-20261210-043535`).
+  - Quedan draws o borrados sueltos de 80-270 ms en el hilo de grabación de Vulkan al entrar en pantallas nuevas
+    (tipos 1 y 11 de «lote lento»): por investigar con `perfilar.ps1` en los menús.
+  - Launcher: la imagen de carga se calculaba con el área de trabajo en píxeles escalados (125 %) y se pintaba en
+    píxeles reales: salía pequeña y arriba a la izquierda. Ahora usa el área del monitor real, centrada, al 45 %.
+- **Pendientes pedidos el 10/12:** (5) forzar 60 FPS en las transiciones que el juego pide a 30: necesita una
+  prueba con imagen (`-FueraDePantalla`) que el usuario debe aprobar; (6) precargar las texturas de la misión en
+  la pantalla de carga (la parte del disco ya la cubre la precarga; falta la subida a la GPU, ~32 ms).
 - **Campo de visión ajustable (10/12, commit `2f64cabe`, instalado `60872379A6C5`):**
   - Cada cámara viva guarda su FOV vertical (rad) justo antes del aspecto; la proyección lo sigue (medido:
     0,6633 -> 0,9948 al multiplicarlo por 1,5) y el juego solo lo reescribe al cambiar de vista o zoom.

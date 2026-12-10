@@ -175,6 +175,8 @@ Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($Exe)) -Filter '*.dll' -
 # Asignaciones de mandos de SDL, como en la instalación.
 $gcdb = Join-Path $raiz 'Source\packaging\ac6\sdl\gamecontrollerdb.txt'
 if (Test-Path $gcdb) { Copy-Item -LiteralPath $gcdb -Destination $bin -Force }
+$precarga = Join-Path $raiz 'Source\packaging\ac6\precarga-disco-inicial.txt'   # como en la instalación
+if (Test-Path $precarga) { Copy-Item -LiteralPath $precarga -Destination $bin -Force }
 $seedDir = Join-Path ([IO.Path]::GetDirectoryName($Exe)) 'cache-seed'   # pack de shaders y pipelines
 if (Test-Path -LiteralPath $seedDir) { Copy-Item -LiteralPath $seedDir -Destination $bin -Recurse -Force }
 $pdb = [IO.Path]::ChangeExtension($Exe, '.pdb')   # para perfilar.ps1
