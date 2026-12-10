@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 #include <rex/cvar.h>
+
+REXCVAR_DECLARE(bool, ac6_hdr);
 #include <rex/graphics/ac6_reflex.h>
 #include <algorithm>
 #include <bit>
@@ -116,6 +118,9 @@ struct Ac6VkSwapchain::Impl {
   struct Slot {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
+    // HDR10 (ac6_hdr): la composición convierte aquí la imagen a PQ y se presenta esta.
+    VkImage hdr_image = VK_NULL_HANDLE;
+    VkDeviceMemory hdr_memory = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     VkSemaphore acquired = VK_NULL_HANDLE;
@@ -142,6 +147,9 @@ struct Ac6VkSwapchain::Impl {
   void ReleaseImages();
   void ReleaseSwapchain();
   bool CreateNativeSlot(Slot& s);
+  bool MakeImage(VkFormat format, VkImageUsageFlags usage, VkImage& image, VkDeviceMemory& memory);
+  bool hdr_wanted = false;  // ac6_hdr al arrancar
+  bool hdr_on = false;      // el swapchain actual es HDR10 (ST.2084)
   bool ClearNativeSlots();
   VkPresentModeKHR Pick(const std::string& sync, bool tearing);
   bool CreateSwapchain(VkPresentModeKHR wanted);
@@ -376,8 +384,10 @@ void Ac6VkSwapchain::Impl::ReleaseImages() {
   for (Slot& s : slots) {
     if (s.image) DestroyImage(device, s.image, nullptr);
     if (s.memory) FreeMemory(device, s.memory, nullptr);
-    s.image = VK_NULL_HANDLE;
-    s.memory = VK_NULL_HANDLE;
+    if (s.hdr_image) DestroyImage(device, s.hdr_image, nullptr);
+    if (s.hdr_memory) FreeMemory(device, s.hdr_memory, nullptr);
+    s.image = s.hdr_image = VK_NULL_HANDLE;
+    s.memory = s.hdr_memory = VK_NULL_HANDLE;
   }
 }
 
@@ -421,18 +431,19 @@ void Ac6VkSwapchain::Impl::Destroy() {
 }
 
 // Búfer propio en memoria de la tarjeta; la composición pinta en él y aquí se copia al swapchain.
-bool Ac6VkSwapchain::Impl::CreateNativeSlot(Slot& s) {
+bool Ac6VkSwapchain::Impl::MakeImage(VkFormat format, VkImageUsageFlags usage, VkImage& image,
+                                     VkDeviceMemory& memory) {
   VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   info.imageType = VK_IMAGE_TYPE_2D;
-  info.format = VK_FORMAT_B8G8R8A8_UNORM;
+  info.format = format;
   info.extent = {width, height, 1};
   info.mipLevels = 1;
   info.arrayLayers = 1;
   info.samples = VK_SAMPLE_COUNT_1_BIT;
-  info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-  if (CreateImage(device, &info, nullptr, &s.image) != VK_SUCCESS) return false;
+  info.usage = usage;
+  if (CreateImage(device, &info, nullptr, &image) != VK_SUCCESS) return false;
   VkMemoryRequirements req;
-  GetImageMemoryRequirements(device, s.image, &req);
+  GetImageMemoryRequirements(device, image, &req);
   VkPhysicalDeviceMemoryProperties mp{};
   GetPhysicalDeviceMemoryProperties(physical, &mp);
   uint32_t type = UINT32_MAX;
@@ -442,14 +453,26 @@ bool Ac6VkSwapchain::Impl::CreateNativeSlot(Slot& s) {
       type = i;
   if (type == UINT32_MAX) return false;
   VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
-  dedicated.image = s.image;
+  dedicated.image = image;
   VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &dedicated};
   alloc.allocationSize = req.size;
   alloc.memoryTypeIndex = type;
-  return AllocateMemory(device, &alloc, nullptr, &s.memory) == VK_SUCCESS &&
-         BindImageMemory(device, s.image, s.memory, 0) == VK_SUCCESS;
+  return AllocateMemory(device, &alloc, nullptr, &memory) == VK_SUCCESS &&
+         BindImageMemory(device, image, memory, 0) == VK_SUCCESS;
 }
 
+// Búfer propio en memoria de la tarjeta; la composición pinta en él y aquí se copia al swapchain. Con HDR, además
+// la imagen de 10 bits a la que la composición la convierte (y el búfer SDR se lee como textura).
+bool Ac6VkSwapchain::Impl::CreateNativeSlot(Slot& s) {
+  const VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                  (hdr_wanted ? VK_IMAGE_USAGE_SAMPLED_BIT : 0);
+  if (!MakeImage(VK_FORMAT_B8G8R8A8_UNORM, usage, s.image, s.memory)) return false;
+  return !hdr_wanted ||
+         MakeImage(VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                   s.hdr_image, s.hdr_memory);
+}
 // Los búferes nuevos, en negro y en GENERAL (lo que espera la composición y la copia al swapchain).
 bool Ac6VkSwapchain::Impl::ClearNativeSlots() {
   Slot& first = slots[0];
@@ -459,18 +482,23 @@ bool Ac6VkSwapchain::Impl::ClearNativeSlots() {
   begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   BeginCommandBuffer(first.cmd, &begin);
   const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  std::vector<VkImage> clear_images;
   for (Slot& s : slots) {
+    clear_images.push_back(s.image);
+    if (s.hdr_image) clear_images.push_back(s.hdr_image);
+  }
+  for (VkImage image : clear_images) {
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.subresourceRange = range;
-    b.image = s.image;
+    b.image = image;
     b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     CmdPipelineBarrier(first.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
                        0, nullptr, 1, &b);
     const VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};
-    CmdClearColorImage(first.cmd, s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+    CmdClearColorImage(first.cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
     b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -512,6 +540,14 @@ bool Ac6VkSwapchain::Impl::CreateSwapchain(VkPresentModeKHR wanted) {
   GetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &n, formats.data());
   // UNORM: la imagen ya está en sRGB y no hay que convertirla.
   const VkSurfaceFormatKHR* pick = nullptr;
+  // HDR10: 10 bits con PQ (ST.2084) y primarios BT.2020; si la pantalla no lo ofrece, SDR.
+  if (hdr_wanted)
+    for (VkFormat f : {VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2R10G10B10_UNORM_PACK32})
+      for (const auto& have : formats)
+        if (!pick && have.format == f && have.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT) pick = &have;
+  const bool hdr = pick != nullptr;
+  if (hdr_wanted && hdr != hdr_on || (hdr_wanted && !swapchain))
+    REXLOG_WARN("AC6 presentación Vulkan: HDR10 {}", hdr ? "activo (ST.2084, BT.2020)" : "no disponible en esta pantalla; SDR");
   for (VkFormat f : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM})
     for (const auto& have : formats)
       if (!pick && have.format == f && have.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
@@ -546,6 +582,7 @@ bool Ac6VkSwapchain::Impl::CreateSwapchain(VkPresentModeKHR wanted) {
     return false;
   }
   swapchain = created;
+  hdr_on = hdr;
   const bool log = mode != wanted || extent.width != size.width || extent.height != size.height;
   extent = size;
   mode = wanted;
@@ -583,9 +620,13 @@ Ac6VkSwapchain::~Ac6VkSwapchain() {
   if (!(impl_->shared && g_shared_dead)) impl_->Destroy();
 }
 uint64_t Ac6VkSwapchain::vk_buffer(uint32_t i) const { return uint64_t(impl_->slots[i].image); }
+uint64_t Ac6VkSwapchain::vk_hdr_buffer(uint32_t i) const {
+  return impl_->hdr_on ? uint64_t(impl_->slots[i].hdr_image) : 0;
+}
 
 std::unique_ptr<Ac6VkSwapchain> Ac6VkSwapchain::Create(HWND hwnd) {
   auto impl = std::make_unique<Impl>();
+  impl->hdr_wanted = REXCVAR_GET(ac6_hdr);
   const bool ok = impl->InitShared(hwnd);
   std::unique_ptr<Ac6VkSwapchain> out(new Ac6VkSwapchain(std::move(impl)));
   if (!ok) {
@@ -711,7 +752,8 @@ bool Ac6VkSwapchain::Present(const std::string& sync,
     x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     x.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
   }
-  b[0].image = s.image;
+  const VkImage source = r.hdr_on && s.hdr_image ? s.hdr_image : s.image;
+  b[0].image = source;
   b[0].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
   b[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
   b[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
@@ -726,7 +768,7 @@ bool Ac6VkSwapchain::Present(const std::string& sync,
   blit.srcOffsets[1] = {int32_t(r.width), int32_t(r.height), 1};
   blit.dstOffsets[1] = {int32_t(r.extent.width), int32_t(r.extent.height), 1};
   const bool same = r.width == r.extent.width && r.height == r.extent.height;
-  r.CmdBlitImage(s.cmd, s.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r.images[image],
+  r.CmdBlitImage(s.cmd, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r.images[image],
                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
                  same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
   b[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;

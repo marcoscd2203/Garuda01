@@ -167,6 +167,7 @@ Presenter::PaintResult Ac6VkPresenter::PaintAndPresentImpl(bool execute_ui_drawe
   cv::SetSwapchainActive(true);
   cv::Frame frame;
   frame.vk_back_buffer = swapchain_->vk_buffer(index);
+  frame.vk_hdr_buffer = swapchain_->vk_hdr_buffer(index);
   frame.width = width_;
   frame.height = height_;
   frame.token = have_output ? properties.ac6_vk_token : 0;

@@ -57,6 +57,7 @@ struct UiDraw {
 };
 
 struct Frame {
+  uint64_t vk_hdr_buffer = 0;   // VkImage A2B10G10R10 para HDR10 (0 = SDR): la composición le pasa el búfer en PQ
   uint64_t vk_back_buffer = 0;  // VkImage B8G8R8A8 del dispositivo de plume (búfer de Ac6VkSwapchain)
   uint32_t width = 0, height = 0;
   uint64_t token = 0;  // cuadro del renderer (present::AcquireNative); 0 = sin imagen del juego (negro + interfaz)

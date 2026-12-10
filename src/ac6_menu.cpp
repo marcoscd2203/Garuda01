@@ -328,6 +328,18 @@ const std::vector<Item>& Items() {
     b("present_letterbox", {"Barras negras fuera de misión", "Letterbox outside missions"},
       {"Conserva el 16:9 en menús, hangar y vídeos (sin deformar la imagen).",
        "Keeps 16:9 in menus, hangar and videos (no stretching)."});
+    sec(kPantalla, {"HDR", "HDR"});
+    b("ac6_hdr", {"Salida HDR10", "HDR10 output"},
+      {"Necesita una pantalla HDR y el HDR de Windows activado. Las luces fuertes se expanden hasta el brillo máximo.",
+       "Needs an HDR display with Windows HDR turned on. Bright highlights are expanded up to the peak brightness."},
+      true);
+    n("ac6_hdr_paper_white", {"Brillo del blanco (nits)", "Paper white (nits)"},
+      {"Brillo de la imagen normal del juego en HDR.", "Brightness of the game's normal image in HDR."},
+      Kind::kDouble, 80.0, 500.0, "%.0f");
+    n("ac6_hdr_peak", {"Brillo máximo (nits)", "Peak brightness (nits)"},
+      {"El de tu pantalla. Igual que el blanco = sin expansión de luces.",
+       "Your display's. Same as paper white = no highlight expansion."},
+      Kind::kDouble, 200.0, 4000.0, "%.0f");
 
     // ------------------------------------------------ Gráficos
     sec(kGraficos, {"RESOLUCIÓN Y ESCALADO", "RESOLUTION AND UPSCALING"});

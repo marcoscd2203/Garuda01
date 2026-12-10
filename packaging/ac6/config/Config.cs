@@ -842,10 +842,10 @@ partial class ConfigForm : Form
     CheckBox ckDither, ckTerrain, ckFullFx, ckEffectFix, ckRemaster;
     CheckBox ckFixScale, ckFixSwz, ckFixDof, ckFixWater, ckFixTrails, ckFixFlare, ckFixFlicker;
     // pantalla
-    ComboBox cbWindow, cbFps, cbLatency, cbExposure, cbFov;
+    ComboBox cbWindow, cbFps, cbLatency, cbExposure, cbFov, cbHdrPaper, cbHdrPeak;
     static readonly double[] ExposureSpeeds = { 1.0, 0.5, 0.25 };
     NumericUpDown nuW, nuH, nuCursor;
-    CheckBox ckWide, ckWideCine, ckLetterbox, ckUnlock, ckDynVblank, ckCine60, ckCineClamp, ckVsync, ckTearing;
+    CheckBox ckHdr, ckWide, ckWideCine, ckLetterbox, ckUnlock, ckDynVblank, ckCine60, ckCineClamp, ckVsync, ckTearing;
     // controles
     CheckBox ckKbm, ckPadless, ckInvX, ckInvY, ckEscQuit, ckEndQuit, ckPadQuit;
     TrackBar tbSensX, tbSensY;
@@ -863,6 +863,8 @@ partial class ConfigForm : Form
     static readonly string[] DiscLangs = { "", "", "", "spanish", "french", "german", "italian" };
     static readonly double[] FpsTargets = { 60, 0, 30, 75, 90, 120, 144 };
     static readonly double[] FovScales = { 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 0.9 };
+    static readonly double[] HdrPapers = { 200, 100, 150, 250, 300, 400 };
+    static readonly double[] HdrPeaks = { 1000, 400, 600, 800, 1500, 2000, 4000 };
 
     public ConfigForm(string root)
     {
@@ -1863,6 +1865,13 @@ partial class ConfigForm : Form
         Row(t, "", ckWide, L.T("Ensancha el campo de visión en 21:9 y 32:9. Menús y hangar siguen en 16:9."));
         cbFov = Combo(L.T("Original"), "+10 %", "+20 %", "+30 %", "+40 %", "+50 %", "-10 %");
         Row(t, L.T("Campo de visión"), cbFov, L.T("Amplía la vista en las misiones. Las cinemáticas, los menús y el hangar no cambian."));
+        Header(t, "HDR");
+        ckHdr = Check(L.T("Salida HDR10"));
+        Row(t, "", ckHdr, L.T("Necesita una pantalla HDR y el HDR de Windows activado. Las luces fuertes del juego se expanden hasta el brillo máximo."));
+        cbHdrPaper = Combo("200 nits", "100 nits", "150 nits", "250 nits", "300 nits", "400 nits");
+        Row(t, L.T("Brillo del blanco"), cbHdrPaper, L.T("Brillo de la imagen normal del juego. 200 es lo habitual; súbelo si se ve apagada."));
+        cbHdrPeak = Combo("1000 nits", "400 nits", "600 nits", "800 nits", "1500 nits", "2000 nits", "4000 nits");
+        Row(t, L.T("Brillo máximo de la pantalla"), cbHdrPeak, L.T("El de tu pantalla (sale en sus datos o en la Calibración HDR de Windows)."));
         Header(t, L.T("Fluidez"));
         ckUnlock = Check(L.T("Desbloquear FPS en vuelo"));
         Row(t, "", ckUnlock, L.T("Vuela por encima de los 30 FPS de la consola."));
@@ -2006,7 +2015,7 @@ partial class ConfigForm : Form
         ckTerrain.Checked = true; ckFullFx.Checked = false; ckEffectFix.Checked = false; ckRemaster.Checked = true;
         foreach (var c in new[] { ckFixScale, ckFixSwz, ckFixDof, ckFixWater, ckFixTrails, ckFixFlare, ckFixFlicker }) c.Checked = true;
         cbWindow.SelectedIndex = 1; nuW.Value = s.Width; nuH.Value = s.Height;
-        ckWide.Checked = false; cbFov.SelectedIndex = 0; ckWideCine.Checked = true; ckLetterbox.Checked = true;
+        ckWide.Checked = false; cbFov.SelectedIndex = 0; ckHdr.Checked = false; cbHdrPaper.SelectedIndex = 0; cbHdrPeak.SelectedIndex = 0; ckWideCine.Checked = true; ckLetterbox.Checked = true;
         ckUnlock.Checked = true; cbFps.SelectedIndex = 0; ckDynVblank.Checked = true; ckCine60.Checked = true; ckCineClamp.Checked = true;
         ckVsync.Checked = true; ckTearing.Checked = true; cbLatency.SelectedIndex = 0; cbSync.SelectedIndex = 1;
         nuCursor.Value = 3;
@@ -2103,6 +2112,9 @@ partial class ConfigForm : Form
         ckUnlock.Checked = cfg.GetBool("ac6_unlock_fps", true);
         cbFps.SelectedIndex = IndexOf(FpsTargets, cfg.GetDouble("ac6_fps_target", 60), 0);
         cbFov.SelectedIndex = IndexOf(FovScales, Math.Round(cfg.GetDouble("ac6_fov_scale", 1.0), 2), 0);
+        ckHdr.Checked = cfg.GetBool("ac6_hdr", false);
+        cbHdrPaper.SelectedIndex = IndexOf(HdrPapers, Math.Round(cfg.GetDouble("ac6_hdr_paper_white", 200)), 0);
+        cbHdrPeak.SelectedIndex = IndexOf(HdrPeaks, Math.Round(cfg.GetDouble("ac6_hdr_peak", 1000)), 0);
         ckDynVblank.Checked = cfg.GetBool("ac6_dynamic_vblank", true);
         ckCine60.Checked = cfg.GetBool("ac6_cutscene_60", true);
         ckCineClamp.Checked = cfg.GetBool("ac6_cutscene_clamp", true);
@@ -2205,6 +2217,9 @@ partial class ConfigForm : Form
             if (simulationCeiling != ceiling) cfg.SetDouble("ac6_max_sim_fps", ceiling);
             cfg.SetDouble("ac6_fps_target", fpsTarget);
         cfg.SetDouble("ac6_fov_scale", FovScales[Math.Max(0, cbFov.SelectedIndex)]);
+        cfg.SetBool("ac6_hdr", ckHdr.Checked);
+        cfg.SetDouble("ac6_hdr_paper_white", HdrPapers[Math.Max(0, cbHdrPaper.SelectedIndex)]);
+        cfg.SetDouble("ac6_hdr_peak", HdrPeaks[Math.Max(0, cbHdrPeak.SelectedIndex)]);
             cfg.SetBool("ac6_dynamic_vblank", ckDynVblank.Checked);
             cfg.SetDouble("ac6_exposure_speed", ExposureSpeeds[cbExposure.SelectedIndex]);
             cfg.SetBool("ac6_cutscene_60", ckCine60.Checked);

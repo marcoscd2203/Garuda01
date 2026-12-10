@@ -52,6 +52,13 @@ REXCVAR_DEFINE_BOOL(ac6_vk_compose, true, "AC6/Vulkan",
 REXCVAR_DEFINE_BOOL(ac6_vk_upscale, true, "AC6/Vulkan",
                     "E2-E4: FSR 3.1 (y su generación de cuadros), DLSS, XeSS y NIS en la composición Vulkan. "
                     "false: sin reescalar");
+REXCVAR_DEFINE_BOOL(ac6_hdr, false, "AC6/Vulkan",
+                    "Salida HDR10 (PQ, BT.2020) si la pantalla la admite (Windows con HDR activado). Requiere reiniciar");
+REXCVAR_DEFINE_DOUBLE(ac6_hdr_paper_white, 200.0, "AC6/Vulkan",
+                      "HDR: brillo del blanco de la imagen del juego, en nits (80-500)");
+REXCVAR_DEFINE_DOUBLE(ac6_hdr_peak, 1000.0, "AC6/Vulkan",
+                      "HDR: brillo máximo de la pantalla, en nits; las luces más fuertes se expanden hasta él (igual al "
+                      "blanco = sin expansión)");
 REXCVAR_DEFINE_BOOL(ac6_vk_compose_test, false, "AC6/Testing",
                     "E1 (diagnóstico): el último pase lee la imagen con un shader propio (Load, sin muestreador)");
 REXCVAR_DEFINE_BOOL(ac6_movies_60, true, "AC6",
@@ -167,6 +174,7 @@ struct Slot {
   uint64_t vertex_bytes = 0;
   void* vertex_map = nullptr;
   std::unique_ptr<plume::RenderDescriptorSet> vertex_set;
+  std::unique_ptr<plume::RenderDescriptorSet> hdr_set;
   std::vector<std::unique_ptr<plume::RenderBuffer>> staging;
   // E5: grabación de video / volcado de cuadros (ac6_tap): copia de la imagen del juego de este cuadro.
   std::unique_ptr<plume::RenderBuffer> tap;
@@ -195,6 +203,10 @@ struct State {
   std::unique_ptr<plume::RenderPipelineLayout> effect_layout[kEffectCount];
   std::unique_ptr<plume::RenderPipeline> effect_pipeline[kEffectCount][2];  // [0] búfer trasero, [1] intermedio
   std::unique_ptr<plume::RenderShader> test_ps;
+  // HDR10: el búfer SDR terminado se convierte a PQ en la imagen HDR del swapchain.
+  std::unique_ptr<plume::RenderShader> hdr_ps;
+  std::unique_ptr<plume::RenderPipelineLayout> hdr_layout;
+  std::unique_ptr<plume::RenderPipeline> hdr_pipeline;
   std::unique_ptr<plume::RenderPipeline> test_pipeline;
   // Interfaz.
   std::unique_ptr<plume::RenderShader> ui_vs, ui_ps;
@@ -424,6 +436,45 @@ bool InitImpl() {
     d.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
     g.test_pipeline = g.device->createGraphicsPipeline(d);
   }
+  // HDR10: sRGB (gamma 2.2, como la pantalla para la que se hizo el juego) -> lineal -> luces expandidas hasta
+  // el pico -> BT.2020 -> PQ.
+  g.hdr_ps = Hlsl(
+      "[[vk::binding(0, 0)]] Texture2D<float4> g_T : register(t0, space0);\n"
+      "struct P { [[vk::offset(16)]] float paper; float peak; float2 size; }; [[vk::push_constant]] P g_P;\n"
+      "float3 Pq(float3 l) {\n"
+      "  const float m1 = 0.1593017578125, m2 = 78.84375, c1 = 0.8359375, c2 = 18.8515625, c3 = 18.6875;\n"
+      "  float3 y = pow(saturate(l), m1);\n"
+      "  return pow((c1 + c2 * y) / (1.0 + c3 * y), m2);\n"
+      "}\n"
+      "float4 main(float4 pos : SV_Position) : SV_Target {\n"
+      "  float3 c = pow(saturate(g_T.Load(int3(int2(pos.xy), 0)).rgb), 2.2);\n"
+      "  float l = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
+      "  float t = saturate((l - 0.75) / 0.25);\n"
+      "  float nits = l * g_P.paper + max(g_P.peak - g_P.paper, 0.0) * t * t * t;\n"
+      "  c *= l > 1e-5 ? nits / l : g_P.paper;\n"
+      "  float3 r = float3(dot(c, float3(0.6274, 0.3293, 0.0433)), dot(c, float3(0.0691, 0.9195, 0.0114)),\n"
+      "                    dot(c, float3(0.0164, 0.0880, 0.8956)));\n"
+      "  return float4(Pq(r / 10000.0), 1.0);\n"
+      "}\n",
+      true);
+  if (g.hdr_ps) {
+    const plume::RenderPushConstantRange push[2] = {
+        plume::RenderPushConstantRange(0, 0, 0, 16, plume::RenderShaderStageFlag::VERTEX),
+        plume::RenderPushConstantRange(1, 0, 16, 16, plume::RenderShaderStageFlag::PIXEL)};
+    g.hdr_layout = g.device->createPipelineLayout(plume::RenderPipelineLayoutDesc(push, 2, &effect_set, 1, false, true));
+    plume::RenderGraphicsPipelineDesc d;
+    d.pipelineLayout = g.hdr_layout.get();
+    d.vertexShader = g.rect_vs.get();
+    d.pixelShader = g.hdr_ps.get();
+    d.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_STRIP;
+    d.cullMode = plume::RenderCullMode::NONE;
+    d.renderTargetCount = 1;
+    d.renderTargetFormat[0] = plume::RenderFormat::R10G10B10A2_UNORM;
+    d.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+    if (g.hdr_layout) g.hdr_pipeline = g.device->createGraphicsPipeline(d);
+    for (uint32_t i = 0; g.hdr_pipeline && i < kSlots; ++i) g.slots[i].hdr_set = g.device->createDescriptorSet(effect_set);
+  }
+  if (REXCVAR_GET(ac6_hdr) && !g.hdr_pipeline) Fail("no se pudo crear el pase HDR");
   // Interfaz.
   g.ui_vs = Hlsl(kUiVs, false);
   g.ui_ps = Hlsl(kUiPs, true);
@@ -481,7 +532,7 @@ bool InitImpl() {
 }
 
 // Búfer de Ac6VkSwapchain en el mismo dispositivo; la imagen es suya.
-BackBuffer* WrapBackBuffer(VkImage image, uint32_t w, uint32_t h) {
+BackBuffer* WrapBackBuffer(VkImage image, uint32_t w, uint32_t h, bool hdr = false) {
   for (BackBuffer& b : g.back_buffers)
     if (b.key == uint64_t(image) && b.w == w && b.h == h) return &b;
   auto* dev = static_cast<plume::VulkanDevice*>(g.device);
@@ -492,10 +543,12 @@ BackBuffer* WrapBackBuffer(VkImage image, uint32_t w, uint32_t h) {
   b.h = h;
   b.image = image;
   b.texture = std::make_unique<plume::VulkanTexture>(dev, image);
-  b.texture->desc = plume::RenderTextureDesc::ColorTarget(w, h, kBackFormat);
-  b.texture->imageFormat = VK_FORMAT_B8G8R8A8_UNORM;
+  const VkFormat vk_format = hdr ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 : VK_FORMAT_B8G8R8A8_UNORM;
+  b.texture->desc =
+      plume::RenderTextureDesc::ColorTarget(w, h, hdr ? plume::RenderFormat::R10G10B10A2_UNORM : kBackFormat);
+  b.texture->imageFormat = vk_format;
   b.texture->fillSubresourceRange();
-  b.texture->createImageView(VK_FORMAT_B8G8R8A8_UNORM);
+  b.texture->createImageView(vk_format);
   const plume::RenderTexture* t = b.texture.get();
   b.fb = g.device->createFramebuffer(plume::RenderFramebufferDesc(&t, 1));
   if (!b.fb) return nullptr;
@@ -1859,6 +1912,32 @@ bool Paint(const Frame& frame, uint64_t* out_value, uint64_t* out_semaphore) {
     }
   }
   list.setFramebuffer(nullptr);
+  BackBuffer* hdr = frame.vk_hdr_buffer && g.hdr_pipeline && s.hdr_set
+                        ? WrapBackBuffer(VkImage(frame.vk_hdr_buffer), frame.width, frame.height, true)
+                        : nullptr;
+  if (hdr) {
+    const plume::RenderTextureBarrier to_read[2] = {
+        plume::RenderTextureBarrier(bb->texture.get(), plume::RenderTextureLayout::SHADER_READ),
+        plume::RenderTextureBarrier(hdr->texture.get(), plume::RenderTextureLayout::COLOR_WRITE)};
+    list.barriers(plume::RenderBarrierStage::GRAPHICS, to_read, 2);
+    s.hdr_set->setTexture(0, bb->texture.get(), plume::RenderTextureLayout::SHADER_READ);
+    list.setFramebuffer(hdr->fb.get());
+    list.setViewports(plume::RenderViewport(0, 0, float(frame.width), float(frame.height)));
+    list.setScissors(plume::RenderRect(0, 0, int32_t(frame.width), int32_t(frame.height)));
+    list.setPipeline(g.hdr_pipeline.get());
+    list.setGraphicsPipelineLayout(g.hdr_layout.get());
+    list.setGraphicsDescriptorSet(s.hdr_set.get(), 0);
+    const float rect[4] = {-1.0f, -1.0f, 2.0f, 2.0f};
+    const double paper = std::clamp(double(REXCVAR_GET(ac6_hdr_paper_white)), 80.0, 500.0);
+    const float hdr_push[4] = {float(paper), float(std::clamp(double(REXCVAR_GET(ac6_hdr_peak)), paper, 10000.0)),
+                               float(frame.width), float(frame.height)};
+    list.setGraphicsPushConstants(0, rect, 0, 16);
+    list.setGraphicsPushConstants(1, hdr_push, 0, 16);
+    list.drawInstanced(4, 1, 0, 0);
+    list.setFramebuffer(nullptr);
+    list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                  plume::RenderTextureBarrier(hdr->texture.get(), plume::RenderTextureLayout::GENERAL));
+  }
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(bb->texture.get(), plume::RenderTextureLayout::GENERAL));
   list.end();
@@ -2125,6 +2204,9 @@ void Shutdown() {
   }
   g.test_pipeline.reset();
   g.test_ps.reset();
+  g.hdr_pipeline.reset();
+  g.hdr_layout.reset();
+  g.hdr_ps.reset();
   g.rect_vs.reset();
   g.linear_clamp.reset();
   g.queue.reset();

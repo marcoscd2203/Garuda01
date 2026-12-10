@@ -80,6 +80,7 @@ namespace plume {
     };
 
     static const std::unordered_set<std::string> OptionalInstanceExtensions = {
+        VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME,  // AC6Recomp: salida HDR10 (ST.2084)
         VK_EXT_DEBUG_UTILS_EXTENSION_NAME,  // AC6Recomp: nombres y etiquetas para RenderDoc y la validación
 #   if defined(__APPLE__)
         // Tells the system Vulkan loader to enumerate portability drivers, if supported.

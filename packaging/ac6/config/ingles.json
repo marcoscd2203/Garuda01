@@ -1,4 +1,10 @@
 {
+ "Salida HDR10": "HDR10 output",
+ "Necesita una pantalla HDR y el HDR de Windows activado. Las luces fuertes del juego se expanden hasta el brillo máximo.": "Needs an HDR display with Windows HDR turned on. The game's bright highlights are expanded up to the peak brightness.",
+ "Brillo del blanco": "Paper white",
+ "Brillo de la imagen normal del juego. 200 es lo habitual; súbelo si se ve apagada.": "Brightness of the game's normal image. 200 is typical; raise it if it looks dim.",
+ "Brillo máximo de la pantalla": "Display peak brightness",
+ "El de tu pantalla (sale en sus datos o en la Calibración HDR de Windows).": "Your display's (in its specs or in the Windows HDR Calibration app).",
  "Campo de visión": "Field of view",
  "Amplía la vista en las misiones. Las cinemáticas, los menús y el hangar no cambian.": "Widens the view in missions. Cutscenes, menus and the hangar are unchanged.",
  "Acceso directo al juego": "Game shortcut",

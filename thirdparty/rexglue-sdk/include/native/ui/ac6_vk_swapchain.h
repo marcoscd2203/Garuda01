@@ -28,6 +28,8 @@ class Ac6VkSwapchain {
   bool Resize(uint32_t width, uint32_t height);
   // VkImage B8G8R8A8 del búfer i (en GENERAL entre cuadros).
   uint64_t vk_buffer(uint32_t i) const;
+  // Imagen HDR10 (A2B10G10R10, PQ) del búfer i si el swapchain es HDR; 0 si no.
+  uint64_t vk_hdr_buffer(uint32_t i) const;
   // Búfer en el que pintar; espera a que Vulkan haya terminado de copiarlo y limita los cuadros en cola.
   uint32_t BeginFrame(uint32_t max_latency);
   // Presenta el búfer actual. lost: se perdió el dispositivo. vk_semaphore/vk_value: barrera de la composición
