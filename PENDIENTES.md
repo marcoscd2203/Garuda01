@@ -6,6 +6,24 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
+- **Opciones del port en los menús del juego (10/12, instalado `DA52544D7FAE`; setup y zip rehechos):**
+  - Menú principal: «BAZAR XBOX LIVE» pasa a ser «OPCIONES DEL PORT» (traducción `menus-001.json`, t00238 y
+    t00244; en inglés sigue diciendo «XBOX LIVE MARKETPLACE»). El juego la apagaba con la condición 105 de sus
+    guiones (sesión de Xbox LIVE, `rex_sub_821AE590`); en el menú principal (pantalla `82064E4C`) ahora vale 1. Al
+    elegirla el juego abre su pantalla de descargas (`82064EFC`): ahí se abre el menú del port y, al cerrarlo, el
+    port pulsa A para volver. Efecto secundario: «EN LÍNEA» también se puede elegir, pero el juego no hace nada.
+    El botón X de esa pantalla (evento 141, la tienda; `rex_sub_821AF7C0`) también abre el menú.
+  - Informe (`8206360C`), hangar (`8206341C`), campaña y demás menús: «BACK  Opciones del port» arriba a la
+    derecha (abajo está la barra de botones del juego); una pulsación corta de BACK abre el menú y el juego no la
+    ve. En misión (vuelo, cinemáticas del motor, pausa) no aparece. `ac6_menu_in_game=false` lo quita todo.
+  - Respaldo antes de este cambio: etiqueta git `antes-menu-integrado` (Source) y
+    `respaldos\juego-antes-menu-integrado-20261210` (Garuda.exe, launcher, configuración y traducción anteriores).
+  - Probado oculto con capturas internas (`--ac6_vk_dump_seconds`): `registros/prueba-20261210-053101` (menú en
+    español) y `prueba-20261210-053559` (misión 1: BACK en informe y hangar, nada en vuelo).
+  - La precarga del disco ahora lee de a 1 MB y espera a que el juego lleve 150 ms sin leer (antes, 4 MB que
+    retrasaban ~42 ms cada lectura del juego) y precarga también la carpeta de DLC: lecturas lentas de la ISO en
+    la misión 1, de ~30 a 4.
+  - `probar.ps1`: con guion no se llama a `OnPadPoll`; lo de los menús del juego va en `GameMenuTick`, que sí corre.
 - **Cinemáticas, menús y disco (10/12, commit `72a2b2a9`, instalado `36F81E26C592`; setup y zip rehechos):**
   - Escena del motor de la misión 1 (partida nueva) a ~7x y subtítulos montados (misión 2): tras una carga de
     más de 2 s el atraso del reloj superaba 60 pasos y el límite de `ac6_cutscene.cpp` se reaplicaba cada cuadro
