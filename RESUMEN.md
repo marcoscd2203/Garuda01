@@ -3,6 +3,11 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 10/12/2026 — Salida HDR10
+
+- `ac6_hdr`: HDR10 (PQ, BT.2020) con brillo del blanco y del máximo, en el menú y el launcher. Sin probar en una
+  pantalla HDR. Commit `3c331c46`, instalado `2B18DF9AA5C7`; setup y zip rehechos y probados.
+
 ## 10/12/2026 — Campo de visión ajustable y licencias
 
 - FOV en misión ajustable (`ac6_fov_scale`, menú y launcher); la panorámica vuelve a arrancar en Vulkan.

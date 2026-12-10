@@ -21,7 +21,12 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   créditos con la mención de NVIDIA DLSS en el launcher. Faltan: texto de licencia de DXC (descargarlo con
   permiso), logo de DLSS en el arranque, y que el paquete fuente no lleve cabeceras ni `nvsdk_ngx_d.lib`
   (bajarlas de NVIDIA al compilar).
-- **HDR (pendiente):** sin empezar.
+- **Salida HDR10 (10/12, commit `3c331c46`, instalado `2B18DF9AA5C7`):**
+  - `ac6_hdr` (reinicio): el swapchain pide A2B10G10R10 con ST.2084 (extensión `VK_EXT_swapchain_colorspace`); si
+    no lo hay, SDR. La composición pinta en SDR como siempre y un pase final convierte a una imagen de 10 bits por
+    búfer: gamma 2.2 -> lineal, luces por encima del 75 % expandidas hasta `ac6_hdr_peak`, BT.709 -> BT.2020, PQ.
+    `ac6_hdr_paper_white` (200) y `ac6_hdr_peak` (1000) en el menú y el launcher.
+  - Sin verificar en pantalla: oculto no se crea el swapchain. Hay que probarlo con el HDR de Windows activado.
 - **HUD aparte en el fundido al empezar la misión (10/12, commit `04d81bfa`, instalado `23C2A4C51FF0`):**
   - Con FSR 3/DLSS/XeSS, en el fundido de entrada a la misión (~0,7 s) el juego hace el resolve de la
     interfaz, dibuja encima un rectángulo a pantalla completa con mezcla alfa (ps `BE7BFE40`, textura
