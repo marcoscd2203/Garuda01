@@ -1,4 +1,4 @@
-<#
+﻿<#
   Instala la última compilación en la carpeta del juego (E:\AC6\Garuda-Vulkan\juego por defecto).
     herramientas\instalar.ps1
     herramientas\instalar.ps1 -Destino 'E:\AC6\AC6Recomp' -Preset win-amd64-relwithdebinfo
@@ -159,4 +159,9 @@ if (Test-Path -LiteralPath $legacy) {
     Move-Item -LiteralPath $legacy -Destination $migration
     "Ejecutable anterior archivado en $migration"
 }
+# El launcher (AC6 Vulkan.exe) va en la carpeta de arriba y lleva las opciones nuevas: se rehace también.
+$lanzador = Split-Path $Destino -Parent
+& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\Source\packaging\ac6\config\build-config.ps1') -Vulkan -Destino $lanzador | Out-Null
+if ($LASTEXITCODE) { throw "No se pudo compilar el launcher en $lanzador" }
 "Instalado en $Destino (Garuda.exe {0:n1} MB, SHA-256 $sha…)" -f ($exe.Length / 1MB)
+"Launcher: $lanzador\AC6 Vulkan.exe"
