@@ -23,9 +23,19 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   `render_hooks.cpp`), así que se respeta, igual que en la Xbox. Ahora hay un registro informativo
   («intervalo de presentación del juego») al cambiar. Forzar el intervalo 1 ahí podría acelerar animaciones de
   los fundidos: pide comprobarlo con imagen (`-FueraDePantalla`, solo si el usuario lo aprueba).
-- **Ideas de rendimiento (10/12, propuestas al usuario):** el arranque tiene cuadros de 0,7-1,9 s con ~700 ms de
-  CPU del hilo de render, y el primer segundo de vuelo un lote de 147 texturas (133 MB, 85 ms: creación 44 ms,
-  destilado 19 ms). Repartirlo en segundo plano o precargar en la pantalla de carga quitaría esos tirones.
+- **Arranque y entrada a la misión (10/12, commit `921a40c6`, instalado `993CADDAE834`):**
+  - Arranque: el cuadro de ~0,7-0,8 s es del propio juego (su hilo de render gasta ~780 ms de CPU leyendo ~5.500
+    bloques del disco con la pantalla en negro) y lo tapa la imagen de carga de 3 s del launcher. No se toca.
+  - Entrada a la misión 1: tres cuadros lentos. 107 ms del propio juego (primer cuadro de la misión, su CPU), ~58 ms
+    del lote de 149 texturas nuevas (138 MB) y ~32 ms de GPU subiéndolas.
+  - `PrefetchTextures` (`ac6_vk_textures.cpp`), antes de grabar cada lote: junta las texturas que aún no existen
+    (shaders de `shader_cache` o `shaders::FindObject(obj, 0)`, sin esperar) y calcula sus huellas en paralelo
+    (las de la remasterización: no se pueden trocear); `GetTexture` las reutiliza. 188 adelantadas; huella de
+    16,6 a 10,6 ms. El aviso de lote lento lo dice («huellas adelantadas N en X ms»).
+  - Lo que queda del lote: destilado ~20 ms (ya en paralelo por filas y limitado por la memoria), creación
+    ~12-14 ms y subida a la GPU ~32 ms. Precargar en la pantalla de carga pide saber qué texturas usará la misión
+    antes del primer draw (p. ej. una lista guardada por misión de la partida anterior): no hecho.
+  - Registro `registros/prueba-20261210-010234` (vuelo estable a 60 FPS, sin avisos nuevos).
 
 - **Mejoras rápidas (10/12, commit `8b78ff83`, instalado `19618D515F30`):**
   - El registro de problemas ignora las estadísticas por cuadro y los mensajes de estado: «pase preparado»,
@@ -55,15 +65,15 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   de 17-21 ms, con un caso de 29 ms. Las bajadas a ~58,5 FPS (unos 8 presentes de ~34 ms) solo aparecen al cargar
   la escena desde el menú y al salir de ella: es el juego, que pide 30 FPS en esas transiciones (ver arriba, 10/12). Compilación `A4FD858472BB`
   instalada. Registro: `registros/prueba-20261204-101236`.
-- **Git (10/12):** `vulkan-propio` (`04d81bfa`) y `proyecto` subidas a `marcoscd2203/Garuda01`. El repo del
+- **Git (10/12):** `vulkan-propio` (`921a40c6`) y `proyecto` subidas a `marcoscd2203/Garuda01`. El repo del
   proyecto da «dubious ownership»: usar `git -c safe.directory=E:/AC6/AC6Recomp-vulkan`; no hay identidad de git
   configurada (se usa la del último commit, `AC6 <ac6@local>`).
 - **Instaladores (10/12, decisión del usuario del 09/12: un solo setup, «Ace Combat 6 Port Setup»):** rehechos con
-  `crear-setup.ps1 -Nombre 'Ace Combat 6 Port Setup' -Zip` desde `04d81bfa`: `E:\AC6\instaladores\Ace Combat 6
+  `crear-setup.ps1 -Nombre 'Ace Combat 6 Port Setup' -Zip` desde `921a40c6`: `E:\AC6\instaladores\Ace Combat 6
   Port Setup.exe` (395 MB) y `Garuda01-20261210-portable-sin-datos.zip` (391 MB); borrado el zip del 09/12. El
   código dentro del launcher (recurso `AC6.Fuente`) lleva `gamecontrollerdb.txt` y el arreglo del HUD. Probado con
   `--prueba` en `E:\T\sp` (código 0, 79 s; carpeta borrada). Falta crear la release en GitHub.
-- **Instalado (10/12):** `Garuda-Vulkan\juego` Garuda.exe `23C2A4C51FF0`. En `juego\`, `herramientas-compilador` es
+- **Instalado (10/12):** `Garuda-Vulkan\juego` Garuda.exe `993CADDAE834`. En `juego\`, `herramientas-compilador` es
   un enlace (junction) a las del proyecto, que crea `instalar.ps1`.
 - **Imagen borrosa del usuario (recomendación, no es trabajo):** usa `present_effect = fsr3` con
   `ac6_upscale_quality = native` (FSR como AA temporal a 1080p, suaviza). Mejor DLSS con escala manual x2
