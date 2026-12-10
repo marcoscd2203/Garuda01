@@ -455,8 +455,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   empezar cada sesión con un hook SessionStart (`E:\AC6\.claude\settings.local.json`) que ejecuta
   `herramientas/comprobar-conexiones.ps1` (local y GitHub, ~7 s; `-Texto` para verlo a mano). Remote Control lo
   mira Claude.
-- **Release nueva en GitHub:** subir `Ace Combat 6 Port Setup.exe` y `Garuda01-20261209-portable-sin-datos.zip`
-  (commit `e83383ee`) con sus notas (ver «Release en GitHub»).
+- **Release nueva en GitHub:** subir `Ace Combat 6 Port Setup.exe` y `Garuda01-20261210-portable-sin-datos.zip`
+  (commit `921a40c6`) con sus notas (ver «Release en GitHub»).
 - **Cierre por error al empezar la misión 1 (visto el 09/12 en `registros/prueba-20261202-131516`):** no era un
   atasco: el vuelo empezó a los 103 s y unos 2 s después el juego se cerró con ACCESS_VIOLATION en
   `rex_sub_822BC250+0x41D` (hilo del juego `XThread0A64`, lee la dirección del juego 0x6C: puntero nulo + 0x6C;
