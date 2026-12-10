@@ -14,8 +14,13 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   - Misión 1: de ~40 mensajes distintos a 6, todos reales. Vuelo a 60 FPS sin tirones. Registro:
     `registros/prueba-20261210-001626`.
   - SDL busca `gamecontrollerdb.txt` junto al exe (antes, en el directorio de trabajo). Si falta, deja un mensaje de
-    información: SDL usa su base interna. El archivo sigue sin incluir: hay que bajarlo de
-    `mdqinc/SDL_GameControllerDB` (zlib) con permiso del usuario y meterlo en el instalador.
+    información: SDL usa su base interna.
+  - El archivo va incluido desde el 10/12. Se bajó de `mdqinc/SDL_GameControllerDB` (rama master, 616.963 bytes,
+    licencia zlib) con permiso del usuario. Está en `Source/packaging/ac6/sdl/`, junto a su licencia.
+  - Lo copian junto al exe `instalar.ps1`, `probar.ps1` y el launcher (`InstallVulkan` en `Builder.cs`, que también
+    lleva la licencia a `licencias\`). El launcher compila con csc, pero el setup no se ha rehecho. Al arrancar se
+    cargan 583 asignaciones (`registros/prueba-20261210-0021*`, con `--log_level=info`).
+  - Para actualizarlo, bajar de nuevo los dos archivos.
   - Revisados los dos avisos repetidos, ninguno es un fallo:
     - «interfaz aparte: cuadro descartado (draw tras el resolve)»: sale solo fuera del vuelo (hangar, menús y
       cinemáticas, 0 veces en vuelo). Ese cuadro el HUD se reescala con la escena en lugar de aparte. Queda como
@@ -435,8 +440,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   desde el 02/12; sin repetir después. Hipótesis sin comprobar: relación con el cambio de APC de f00e4690.
 - **`probar.ps1 -Mision 1` se queda en los menús** a veces: 13:10 y 13:13 del 02/12 (`prueba-20261202-131042` y
   `-131340`, cierre normal sin vuelo); a las 12:59 sí entró. `-Ruta hangar` y `-Ruta mision1` van bien. Sin mirar.
-- **Ideas de mejora (análisis del 09/12):** las rápidas están hechas el 10/12 (ver arriba), salvo incluir el archivo
-  `gamecontrollerdb.txt`. Quedan: salida HDR (no existe); FOV y color del HUD (candidatas del 23/11); ocultar las
+- **Ideas de mejora (análisis del 09/12):** las rápidas están hechas el 10/12 (ver arriba). Quedan: salida HDR (no existe); FOV y color del HUD (candidatas del 23/11); ocultar las
   cargas (todos los cuadros de más de 50 ms son fuera del vuelo: 0 en vuelo); HUD aparte en el hangar.
 - **FPS por encima de 60 (01/12, launcher recompilado):** vuelo de la misión 1 a 119,9 FPS de media (`--ac6_fps_target=120 --ac6_max_sim_fps=120`, peor cuadro 21,6 ms), menús a 60. El «flight stopped» a los ~35 s era el avión de prueba estrellándose (ver arriba), no un fallo. Launcher (`AC6 Vulkan.exe`, 01/12 20:50) con 30/60/75/90/120/144 y automático (techo 240); `--revisar` sin solapes a 900x560 y 1920x1040. Falta: probarlo en un monitor de más de 60 Hz (el del usuario está a 60 Hz; admite 75).
 - **Pruebas con el mando propio (01/12):** con guion (`ac6_pad_script`) el juego solo ve el mando virtual: se

@@ -107,6 +107,12 @@ Copy-Item (Join-Path $source 'LICENSE') (Join-Path $lic 'AC6_recomp-LICENSE.txt'
 Copy-Item (Join-Path $source 'thirdparty\rexglue-sdk\LICENSE') (Join-Path $lic 'rexglue-sdk-LICENSE.txt') -Force
 Copy-Item (Join-Path $source 'thirdparty\plume\LICENSE') (Join-Path $lic 'plume-LICENSE.txt') -Force
 Copy-Item (Join-Path $source 'thirdparty\xenosrecomp\LICENSE.md') (Join-Path $lic 'XenosRecomp-LICENSE.txt') -Force
+# Asignaciones de mandos de SDL (mandos que no son XInput).
+$sdl = Join-Path $source 'packaging\ac6\sdl'
+if (Test-Path (Join-Path $sdl 'gamecontrollerdb.txt')) {
+    Copy-Item (Join-Path $sdl 'gamecontrollerdb.txt') $Destino -Force
+    Copy-Item (Join-Path $sdl 'SDL_GameControllerDB-LICENSE.txt') $lic -Force
+}
 $attr = Join-Path $raiz 'documentos\ATTRIBUTION.txt'
 if (Test-Path $attr) { Copy-Item $attr $lic -Force }
 
