@@ -6,7 +6,20 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
-- **Opciones del port en los menús del juego (10/12, instalado `DA52544D7FAE`; setup y zip rehechos):**
+- **Tirones al cambiar de pantalla en los menús, resueltos (10/12, instalado `EAC3C5136A78`; setup y zip rehechos):**
+  - Causa: al cerrar un archivo de partida (escritura atómica), `HostPathFile::Destroy` hace `Flush` al disco y
+    renombra; eso tarda 30-300 ms en un HDD y ocurría dentro del candado global del kernel
+    (`ObjectTable::RemoveHandle`). La interrupción de vblank del juego (`821E63F0`) toma ese mismo candado, así que
+    todo el juego se paraba. El juego guarda en cada cambio de pantalla, por eso salían ahí (peor: 189 ms al
+    entrar en el menú principal). No era la precarga del disco ni el registro.
+  - Arreglo: `ObjectTable::RemoveHandle/ReleaseHandle` (`RemoveHandleLocked`) quitan la entrada con el candado y
+    sueltan el objeto fuera de él. El hilo que guarda sigue esperando su disco, pero el resto ya no.
+  - Resultado (ruta título → menú principal → campaña → informe → hangar → misión 1, 13-14 pantallas): 0
+    tirones en los menús (antes 8-12 de 50-300 ms). Solo quedan el arranque (antes del título) y el inicio de
+    la misión (100-460 ms: carga del juego y ráfaga de ~146 texturas / 133 MB; pendiente aparte).
+  - Diagnóstico que se queda, apagado por defecto: `--ac6_wait_log_ms=N` registra esperas largas (kernel,
+    archivos, spinlocks, `WAIT_REG_MEM`, vblank) y, si la interrupción espera el candado global más de 20 ms, la
+    pila del hilo que lo tiene (resolver con llvm-symbolizer y el .pdb, base 0x140000000).- **Opciones del port en los menús del juego (10/12, instalado `DA52544D7FAE`; setup y zip rehechos):**
   - Menú principal: «BAZAR XBOX LIVE» pasa a ser «OPCIONES DEL PORT» (traducción `menus-001.json`, t00238 y
     t00244; en inglés sigue diciendo «XBOX LIVE MARKETPLACE»). El juego la apagaba con la condición 105 de sus
     guiones (sesión de Xbox LIVE, `rex_sub_821AE590`); en el menú principal (pantalla `82064E4C`) ahora vale 1. Al
