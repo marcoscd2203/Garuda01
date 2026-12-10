@@ -3,6 +3,13 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 10/12/2026 — Mejoras rápidas: registro de problemas limpio y mandos SDL
+
+- El registro de problemas ya no recoge estadísticas ni mensajes de estado (misión 1: de ~40 mensajes distintos a 6,
+  todos reales). SDL busca `gamecontrollerdb.txt` junto al exe; falta bajar el archivo (con permiso). Los avisos
+  «interfaz aparte» y «sin profundidad de la escena» no son fallos (fuera del vuelo y menús). Commit `8b78ff83`,
+  instalado `19618D515F30`.
+
 ## 09/12/2026 — Regla de pruebas reforzada
 
 - Pruebas siempre en plano, sin mostrar ventana ni sonido; `-FueraDePantalla` solo si el usuario lo pide. Anotado en

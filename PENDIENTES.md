@@ -6,6 +6,24 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
+- **Mejoras rápidas (10/12, commit `8b78ff83`, instalado `19618D515F30`):**
+  - El registro de problemas ignora las estadísticas por cuadro y los mensajes de estado: «pase preparado»,
+    «presentador Vulkan», «Cinemática …», el plan de la generación de cuadros, etc. (`Ignored()` en
+    `ac6_issue_log.cpp`, con los textos exactos para no tapar errores con el mismo prefijo). Siguen como aviso o
+    error en `ac6recomp.log` porque las pruebas usan `log_level=warn` y los scripts los leen de ahí.
+  - Misión 1: de ~40 mensajes distintos a 6, todos reales. Vuelo a 60 FPS sin tirones. Registro:
+    `registros/prueba-20261210-001626`.
+  - SDL busca `gamecontrollerdb.txt` junto al exe (antes, en el directorio de trabajo). Si falta, deja un mensaje de
+    información: SDL usa su base interna. El archivo sigue sin incluir: hay que bajarlo de
+    `mdqinc/SDL_GameControllerDB` (zlib) con permiso del usuario y meterlo en el instalador.
+  - Revisados los dos avisos repetidos, ninguno es un fallo:
+    - «interfaz aparte: cuadro descartado (draw tras el resolve)»: sale solo fuera del vuelo (hangar, menús y
+      cinemáticas, 0 veces en vuelo). Ese cuadro el HUD se reescala con la escena en lugar de aparte. Queda como
+      aviso porque baja la nitidez del HUD fuera del vuelo; arreglarlo pide ver qué dibuja el juego después del
+      resolve en el hangar.
+    - «generación de cuadros: sin profundidad de la escena»: es el estado en los menús (no hay escena 3D) y pasa a
+      «se genera» al entrar en una. Ahora se ignora.
+
 - **Cinemáticas sin tirones de 5 s (04/12):** las escrituras del registro de problemas y de rendimiento
   (`ac6_issue_log.cpp`) pasan a un hilo escritor con cola. Antes se hacían en el hilo del juego cada 5 s y producían
   un cuadro de 30-50 ms. Prueba con presentación real, `-FueraDePantalla` y salida 2560×1440 DLSS sobre 5 escenas
@@ -417,12 +435,9 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   desde el 02/12; sin repetir después. Hipótesis sin comprobar: relación con el cambio de APC de f00e4690.
 - **`probar.ps1 -Mision 1` se queda en los menús** a veces: 13:10 y 13:13 del 02/12 (`prueba-20261202-131042` y
   `-131340`, cierre normal sin vuelo); a las 12:59 sí entró. `-Ruta hangar` y `-Ruta mision1` van bien. Sin mirar.
-- **Ideas de mejora (análisis del 09/12, sin empezar):** incluir `gamecontrollerdb.txt` de SDL (todas las pruebas
-  avisan de que falta: mandos que no son XInput pueden no tener asignación); bajar a «información» los mensajes
-  informativos que se registran como error o aviso (`problemas.csv` ya pesa 31 MB y esconde los fallos reales);
-  revisar «interfaz aparte: cuadro descartado» (26 de 48 pruebas) y «generación de cuadros: sin profundidad de la
-  escena» (5); salida HDR (no existe); FOV y color del HUD (candidatas del 23/11, no hechas); ocultar las cargas
-  (todos los cuadros de más de 50 ms son fuera del vuelo: 0 en vuelo).
+- **Ideas de mejora (análisis del 09/12):** las rápidas están hechas el 10/12 (ver arriba), salvo incluir el archivo
+  `gamecontrollerdb.txt`. Quedan: salida HDR (no existe); FOV y color del HUD (candidatas del 23/11); ocultar las
+  cargas (todos los cuadros de más de 50 ms son fuera del vuelo: 0 en vuelo); HUD aparte en el hangar.
 - **FPS por encima de 60 (01/12, launcher recompilado):** vuelo de la misión 1 a 119,9 FPS de media (`--ac6_fps_target=120 --ac6_max_sim_fps=120`, peor cuadro 21,6 ms), menús a 60. El «flight stopped» a los ~35 s era el avión de prueba estrellándose (ver arriba), no un fallo. Launcher (`AC6 Vulkan.exe`, 01/12 20:50) con 30/60/75/90/120/144 y automático (techo 240); `--revisar` sin solapes a 900x560 y 1920x1040. Falta: probarlo en un monitor de más de 60 Hz (el del usuario está a 60 Hz; admite 75).
 - **Pruebas con el mando propio (01/12):** con guion (`ac6_pad_script`) el juego solo ve el mando virtual: se
   descarta el estado del mando físico, no se abre el menú F4 con LS+RS, no se aplican las opciones del mando, los
