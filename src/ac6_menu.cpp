@@ -28,6 +28,7 @@
 #include <rex/memory.h>
 #include <rex/ppc.h>
 #include <rex/memory/utils.h>
+#include <rex/filesystem/devices/disc_preload.h>
 #include <rex/ui/keybinds.h>
 
 #include <algorithm>
@@ -1751,6 +1752,8 @@ void GameMenuTick(uint8_t* s) {
   const bool front = REXCVAR_GET(ac6_menu_in_game) && now_screen && !ac6::IsGameplayScreen(now_screen) &&
                      !ac6::CinematicPlaying();
   g_in_game_menu.store(front, std::memory_order_relaxed);
+  // En vuelo (pantalla de la misión en marcha), la precarga del disco no lee: el disco es del juego.
+  rex::filesystem::SetDiscPreloadPaused(now_screen && ac6::IsGameplayScreen(now_screen));
   {
     // Pulsación corta de BACK: abre el menú del port. El juego no ve BACK en esas pantallas; mantenerlo 3 s
     // sigue cerrando el juego (OnPadPoll).

@@ -58,7 +58,12 @@ int64_t NowMs() {
              std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+std::atomic<bool> g_paused{false};
+
 void YieldToGame() {
+  // En vuelo, el juego lee del disco a ratos mientras juega: una lectura de la precarga delante (con el cabezal de
+  // un disco mecánico en otro sitio) le costaba 60-130 ms y un tirón. Se espera a que deje de volar.
+  while (g_paused.load(std::memory_order_relaxed)) std::this_thread::sleep_for(std::chrono::milliseconds(100));
   for (int i = 0; i < 100 && NowMs() - g_last_game_read.load(std::memory_order_relaxed) < kYield.count(); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(25));
 }
@@ -230,6 +235,8 @@ void Run(std::filesystem::path iso, size_t size) {
 #endif
 
 }  // namespace
+
+void SetDiscPreloadPaused(bool paused) { g_paused.store(paused, std::memory_order_relaxed); }
 
 void StartDiscPreload(const std::filesystem::path& iso, size_t size) {
   State& s = S();

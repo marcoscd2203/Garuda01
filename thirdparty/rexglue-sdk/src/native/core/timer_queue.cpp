@@ -57,10 +57,19 @@ class TimerQueue {
 
     while (!stop_token.stop_requested()) {
       {
-        // Consume new wait items and add them to sorted wait queue
-        dp::sequence_t available = claim_strategy_.wait_until_published(
-            next_sequence, next_sequence - 1,
-            wait_queue_.empty() ? clock::time_point::max() : wait_queue_.front()->due_);
+        // AC6Recomp: el hilo duerme hasta el próximo vencimiento (1 ms como mucho, para ver pronto los temporizadores
+        // nuevos) con un temporizador de alta resolución. Antes esperaba con la espera giratoria de disruptorplus,
+        // que con el temporizador de 1 ms del reloj del kernel (KeTimeStampBundle) hacía yield en bucle: ~7 % de un
+        // núcleo sin hacer nada, siempre.
+        {
+          const auto now = clock::now();
+          auto until = now + std::chrono::milliseconds(1);
+          if (!wait_queue_.empty()) until = std::min(until, wait_queue_.front()->due_);
+          if (until > now)
+            HighResolutionSleep(std::chrono::duration_cast<std::chrono::microseconds>(until - now));
+        }
+        // Consume new wait items and add them to sorted wait queue (sin esperar: lo ya publicado)
+        dp::sequence_t available = claim_strategy_.last_published_after(next_sequence - 1);
 
         // Check for timeout
         if (available != next_sequence - 1) {
