@@ -6,7 +6,20 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
-- **Tirones al cambiar de pantalla en los menús, resueltos (10/12, instalado `EAC3C5136A78`; setup y zip rehechos):**
+- **Tirón al empezar la misión, reducido (10/12, instalado `750D9971B078`; setup y zip rehechos):**
+  - El lote que trae las ~150 texturas nuevas (~135 MB) tardaba ~200 ms en el hilo de grabación: huella 15,
+    quitar el tiling 75 y crear imagen y vista 95 (casi todo en UNA imagen de 4096x4096: VMA pedía al driver un
+    bloque nuevo de 256 MB, ~80 ms).
+  - `PrefetchTextures` (ac6_vk_textures.cpp) prepara ahora enteras las texturas nuevas del lote: reserva su sitio
+    en la subida, calcula la huella y quita el tiling en paralelo (las grandes primero) directamente en la subida,
+    y crea imagen y vista en su hilo (en paralelo, VMA se atasca en su candado: 4,6 s sumados). `GetTexture` solo
+    graba la copia (`PreHash` lleva la subida y la imagen; se descarta si no sirve). No se preparan las de
+    profundidad ni las que pueden tocar la remasterización, un mod o el volcado. Cvar `ac6_vk_texture_prepare`.
+  - `ac6_vk_texture_reserve_mb` (512 por defecto): pool de VMA con 2 bloques reservados en el arranque (2,7 ms)
+    para las texturas del juego; crear las 150 imágenes cuesta 0,5 ms.
+  - Resultado (misión 1, 3 pruebas): lote 203 -> 73-80 ms; el cuadro que esperaba la grabación, 260-460 -> 83
+    ms. Queda el cuadro anterior (~110 ms), que es CPU del propio juego preparando la misión. Imagen en vuelo
+    correcta (capturas internas a los 100-120 s).- **Tirones al cambiar de pantalla en los menús, resueltos (10/12, instalado `EAC3C5136A78`; setup y zip rehechos):**
   - Causa: al cerrar un archivo de partida (escritura atómica), `HostPathFile::Destroy` hace `Flush` al disco y
     renombra; eso tarda 30-300 ms en un HDD y ocurría dentro del candado global del kernel
     (`ObjectTable::RemoveHandle`). La interrupción de vblank del juego (`821E63F0`) toma ese mismo candado, así que
