@@ -229,7 +229,8 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
     r.ids.draws = 0;
     r.ids.numbers.clear();
     r.hud.image = nullptr;
-    r.hud.valid = r.hud.closed = false;
+    r.hud.valid = r.hud.closed = r.hud.cleared = false;
+    r.hud.reopened = 0;
     r.fsr_frame = g_replaces && rex::graphics::ac6fsr::Active() && rex::graphics::ac6fsr::PrehudEnabled();
     r.ids.keys = g_replaces && rex::graphics::ac6fsr::Active() ? rex::graphics::ac6fsr::DynamicKeys() : nullptr;
     r.jitter_on = g_replaces && rex::graphics::ac6fsr::NextExternalJitter(r.jitter_x, r.jitter_y);

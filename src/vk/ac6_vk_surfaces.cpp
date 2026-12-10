@@ -684,6 +684,7 @@ void EndFrame(Renderer& r) {
 }
 
 void ClearImage(Renderer& r, Image& img, const Cmd& c, bool clear_depth, bool clear_stencil) {
+  if (&img == r.hud.image && r.hud.closed) r.hud.cleared = true;
   // Rectángulos del juego (en píxeles de la superficie) a la escala de la imagen.
   std::array<plume::RenderRect, kMaxClearRects> rects;
   uint32_t n = 0;

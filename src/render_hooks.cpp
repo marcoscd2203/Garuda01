@@ -208,6 +208,12 @@ bool ac6FlipIntervalHook() {
 }
 
 bool ac6PresentIntervalHook(PPCRegister& r10) {
+    static uint32_t last_interval = ~0u;
+    if (r10.u32 != last_interval) {
+        REXLOG_INFO("AC6 intervalo de presentación del juego: {} (desbloqueo {})", r10.u32,
+                    AreTimingHooksActive() ? "activo" : "inactivo");
+        last_interval = r10.u32;
+    }
     if (!AreTimingHooksActive()) {
         return false;
     }

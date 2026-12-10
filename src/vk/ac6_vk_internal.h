@@ -673,6 +673,10 @@ struct Renderer {
     const Image* image = nullptr;  // superficie de la interfaz (nullptr: aún no ha empezado)
     bool valid = false, closed = false;
     uint32_t front = 0;            // destino del resolve final
+    // Reabierta tras un resolve (fundido encima, p. ej. al empezar la misión): destino del resolve anterior,
+    // que vale si no llega otro. `cleared`: la superficie se borró tras el resolve (no se puede reabrir).
+    uint32_t reopened = 0;
+    bool cleared = false;
     uint32_t draws = 0, failed_logs = 0;
     const char* why = nullptr;     // último motivo para descartarla
     uint32_t why_blend = 0, why_depth = 0;

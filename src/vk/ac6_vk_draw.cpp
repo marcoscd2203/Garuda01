@@ -153,7 +153,8 @@ double HudScale() {
 void BeginHud(Renderer& r, Image& color) {
   auto& h = r.hud;
   h.image = nullptr;
-  h.valid = h.closed = false;
+  h.valid = h.closed = h.cleared = false;
+  h.reopened = 0;
   h.draws = 0;
   h.pending.clear();
   const uint32_t w = uint32_t(std::lround(1280 * HudScale())), hh = uint32_t(std::lround(720 * HudScale()));
@@ -733,10 +734,24 @@ void RecordDraw(Renderer& r, const Cmd& c) {
       uint32_t hud_blend = 0;
       const char* why = nullptr;
       const bool z = (depth_control & 1) || ((depth_control & 2) && ((depth_control >> 4) & 7) != 7);
-      if (r.hud.closed) why = "draw tras el resolve";
-      else if (depth && (z || (depth_control & 4))) why = "profundidad";
-      else if (!HudBlend(blend, hud_blend)) why = "mezcla";
-      else if ((color_mask & 7) != 7 && (color_mask & 7)) why = "máscara";
+      if (r.hud.closed) {
+        // Draws encima de la imagen ya resuelta (el fundido al empezar la misión): la capa sigue si no leen
+        // ese resolve ni se borró la superficie. Si llega otro resolve, ese es el final; si no, valen el
+        // anterior y la capa hasta él (PrepareFsr). El resolve ya vació los pendientes en la capa.
+        bool reads_front = false;
+        if (!no_ps)
+          for (const auto& u : ps->textures)
+            reads_front |= (r.state[kStateFetch + 6 * u.slot + 1] & 0x1FFFF000u) == r.hud.front;
+        if (r.hud.cleared) why = "draw tras el resolve con borrado";
+        else if (reads_front) why = "draw que lee el resolve";
+        else {
+          r.hud.closed = false;
+          r.hud.reopened = r.hud.front;
+        }
+      }
+      if (!why && depth && (z || (depth_control & 4))) why = "profundidad";
+      else if (!why && !HudBlend(blend, hud_blend)) why = "mezcla";
+      else if (!why && (color_mask & 7) != 7 && (color_mask & 7)) why = "máscara";
       if (why) {
         r.hud.valid = false;
         r.hud.why = why;
@@ -1413,6 +1428,12 @@ void FlushIds(Renderer& r) {
 
 void PrepareFsr(Renderer& r, uint32_t front, uint32_t width, uint32_t height) {
   if (PassTimes()) PassMark(r, "preparar FSR");
+  // Reabierta y sin otro resolve: se presenta el anterior; lo dibujado después no llegó a la imagen.
+  if (r.hud.reopened && !r.hud.closed && r.hud.reopened == front) {
+    r.hud.pending.clear();
+    r.hud.closed = true;
+    r.hud.front = front;
+  }
   FlushHud(r);
   FlushIds(r);
   r.fsr.wanted = g_replaces && rex::graphics::ac6fsr::Active();
@@ -1431,7 +1452,12 @@ void PrepareFsr(Renderer& r, uint32_t front, uint32_t width, uint32_t height) {
   r.fsr.prehud = find(r.fsr_color[0] != front ? r.fsr_color[0] : r.fsr_color[1]);
   r.fsr.hud = nullptr;
   auto& h = r.hud;
+  const uint32_t reopened = h.reopened;
   if (h.valid && h.image && h.closed && h.front == front && h.scene_w == width && h.scene_h == height) {
+    static uint32_t reopened_logs = 0;
+    if (reopened && reopened_logs++ < 4)
+      REXLOG_INFO("AC6 VK interfaz aparte: draws tras el resolve {:08X}, presentado {:08X} ({})", reopened, front,
+                  reopened == front ? "sin otro resolve" : "con otro resolve");
     r.fsr.prehud = h.scene.get();
     r.fsr.ten_bits = h.scene_format == plume::RenderFormat::R10G10B10A2_UNORM;
     r.fsr.hud = h.layer.get();
@@ -1445,7 +1471,8 @@ void PrepareFsr(Renderer& r, uint32_t front, uint32_t width, uint32_t height) {
                 h.why_depth);
   h.why = nullptr;
   h.image = nullptr;
-  h.valid = h.closed = false;
+  h.valid = h.closed = h.cleared = false;
+  h.reopened = 0;
   r.fsr.ids = nullptr;
   if (r.ids.used && r.ids.w == width && r.ids.h == height) {
     r.fsr.ids = r.ids.color.get();
