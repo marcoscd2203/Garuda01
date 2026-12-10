@@ -41,7 +41,12 @@ using Clock = std::chrono::steady_clock;
 
 constexpr double kDemoHz = 30.0;
 constexpr double kSamplesPerTick = double(rex::audio::kAudioFrameSampleRate) / kDemoHz;
-constexpr double kMaxDebt = 60.0;
+// Atraso máximo que se recupera (pasos de 30 Hz, ~200 ms). Lo que pase de ahí se descarta.
+constexpr double kMaxDebt = 6.0;
+// Un cuadro más largo que esto es una carga del propio juego (1,5-2,5 s al empezar las escenas): en la
+// consola la escena también se para, así que cuenta como pausa y no como atraso. Antes se acumulaba hasta
+// 60 pasos y la escena iba a ~7x, con los subtítulos disparándose seguidos uno encima del otro.
+constexpr double kHitchSeconds = 0.25;
 
 struct DemoClock {
   Clock::time_point last{};
@@ -133,7 +138,9 @@ void Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*
   auto& clock = g_demo;
   const bool fresh = clock.manager != manager || clock.site != id || clock.interpolate != interpolate;
   const double nominal = interpolate ? std::min(1.0, kDemoHz / ac6::ResolvePacingTargetFps()) : 1.0;
-  const double dt = fresh ? nominal / kDemoHz : Elapsed(now, clock.last);
+  const double wall_dt = fresh ? nominal / kDemoHz : Elapsed(now, clock.last);
+  const bool hitch = wall_dt > kHitchSeconds;
+  const double dt = hitch ? nominal / kDemoHz : wall_dt;
   if (fresh) {
     clock = {};
     clock.manager = manager;
@@ -142,10 +149,16 @@ void Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*
     if (REXCVAR_GET(ac6_cutscene_log)) REXLOG_WARN("Cinemática {:08X}: inicio (interpolación {})", id, interpolate);
   }
   clock.last = now;
-  clock.elapsed += std::min(dt * kDemoHz, kMaxDebt);
+  clock.elapsed += dt * kDemoHz;
+  // Tras una carga el audio siguió consumiendo: se vuelve a anclar en vez de perseguirlo.
+  if (hitch) clock.audio_origin = 0;
   const uint64_t samples = resync ? AudioSamples(ctx) : 0;
   FollowAudio(clock, samples, std::min(dt, 0.1));
-  const double due = clock.elapsed + clock.phase - clock.issued;
+  double due = clock.elapsed + clock.phase - clock.issued;
+  if (due > kMaxDebt + 1.0) {
+    clock.elapsed = clock.issued - clock.phase + kMaxDebt + 1.0;
+    due = kMaxDebt + 1.0;
+  }
   const double measured = std::min(1.0, dt * kDemoHz);
   const double steady = std::abs(measured - nominal) <= 0.045 ? nominal : measured;
   g_step = interpolate ? std::clamp(steady + std::clamp((due - steady) * 0.10, -0.10, 0.10), 0.0, 1.0) : 1.0;
@@ -172,7 +185,6 @@ void Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*
   g_eval = false;
   g_frame_step = first_step + extra;
   clock.issued += g_frame_step;
-  if (due > kMaxDebt) clock.elapsed = clock.issued - clock.phase + kMaxDebt;
   if (REXCVAR_GET(ac6_cutscene_log)) {
     clock.log_seconds += dt;
     clock.log_ticks += g_advanced;
@@ -237,6 +249,21 @@ PPC_FUNC_IMPL(rex_sub_821D9140) {
       const uint64_t frame = ac6::GetFrameStats().frame_count + 1;
       if (!previous || frame > previous + 1) REXLOG_WARN("Cinemática del disco: reproducción");
       previous = frame;
+      // Velocidad: cuadros decodificados frente al tiempo real (debe ir 1:1 con su cadencia).
+      const uint32_t decoder = Load32(base, player + 64);
+      const uint32_t rate = Load32(base, decoder + 20), divisor = Load32(base, decoder + 24);
+      const uint32_t current = Load32(base, decoder + 16);
+      static thread_local Clock::time_point t0{}, last{}, seen{};
+      static thread_local uint32_t f0 = 0;
+      const auto now = Clock::now();
+      if (t0 == Clock::time_point{} || current < f0 || Elapsed(now, seen) > 1.0) t0 = last = now, f0 = current;
+      seen = now;
+      if (rate && divisor && Elapsed(now, last) >= 5.0) {
+        const double video = double(current - f0) * divisor / rate, wall = Elapsed(now, t0);
+        REXLOG_WARN("Cinemática del disco: {:.2f} s de video en {:.2f} s reales (x{:.3f}; {:.2f} cuadros/s de origen)",
+                    video, wall, video / wall, double(rate) / divisor);
+        last = now;
+      }
     }
   }
   __imp__rex_sub_821D9140(ctx, base);
@@ -262,6 +289,19 @@ PPC_FUNC_IMPL(sub_8232A7C0) {
         const double subtitle = std::bit_cast<float>(Load32(base, ctx.r3.u32 + 108));
         ctx.f1.f64 = float(offset + position - subtitle);
         if (REXCVAR_GET(ac6_cutscene_log)) {
+          // Velocidad: posición del video frente al tiempo real desde que empezó (debe ir 1:1).
+          static thread_local Clock::time_point t0{};
+          static thread_local double p0 = 0.0, last_report = 0.0;
+          const auto now = Clock::now();
+          if (t0 == Clock::time_point{} || position < p0 || Elapsed(now, t0) > position - p0 + 30.0) {
+            t0 = now, p0 = position, last_report = 0.0;
+          }
+          const double wall = Elapsed(now, t0);
+          if (wall - last_report >= 5.0) {
+            REXLOG_WARN("Cinemática del disco: {:.2f} s de video en {:.2f} s reales (x{:.3f}), {} cuadros/s",
+                        position - p0, wall, (position - p0) / wall, rate / double(divisor ? divisor : 1));
+            last_report = wall;
+          }
           static thread_local double last_position = -5.0;
           if (position < last_position || position >= last_position + 5.0 || std::abs(ctx.f1.f64) > 0.075) {
             REXLOG_WARN("Cinemática del disco: posición {:.3f} s, ajuste de subtítulo {:+.3f} s", position, ctx.f1.f64);

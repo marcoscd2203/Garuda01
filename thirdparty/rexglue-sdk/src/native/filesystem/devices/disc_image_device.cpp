@@ -13,6 +13,7 @@
 
 #include <rex/filesystem/devices/disc_image_device.h>
 #include <rex/filesystem/devices/disc_image_entry.h>
+#include <rex/filesystem/devices/disc_preload.h>
 
 #include <cstring>
 #include <vector>
@@ -68,6 +69,7 @@ bool DiscImageDevice::Initialize() {
     return false;
   }
 
+  StartDiscPreload(host_path_, mmap_->size());
   return true;
 }
 

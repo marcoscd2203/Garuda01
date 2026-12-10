@@ -569,7 +569,7 @@ static class Launcher
 
 // ---------------------------------------------------------------- imagen de carga
 // Arte en una ventana sin bordes, centrada y encima de todo, durante 3 s mientras el juego abre su ventana. Un clic
-// la cierra antes. Ocupa el 40 % del ancho de la pantalla (sin pasar del tamaño del arte) y se pinta en píxeles reales:
+// la cierra antes. Ocupa el 45 % del ancho de la pantalla (sin pasar del tamaño del arte) y se pinta en píxeles reales:
 // el launcher no declara DPI y, con el escalado de Windows (125 %), la imagen salía estirada y borrosa.
 static class Splash
 {
@@ -577,6 +577,24 @@ static class Splash
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     static readonly IntPtr PerMonitorV2 = new IntPtr(-4);   // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+
+    // Área de trabajo del monitor principal en píxeles del contexto de DPI del hilo (el de la ventana).
+    static Rectangle AreaReal()
+    {
+        try
+        {
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+            if (GetMonitorInfo(MonitorFromPoint(new POINT(), 1 /* MONITOR_DEFAULTTOPRIMARY */), ref mi))
+                return Rectangle.FromLTRB(mi.rcWork.Left, mi.rcWork.Top, mi.rcWork.Right, mi.rcWork.Bottom);
+        }
+        catch { }
+        return Screen.PrimaryScreen.WorkingArea;
+    }
 
     sealed class Ventana : Form
     {
@@ -601,8 +619,10 @@ static class Splash
         // Píxeles reales solo para esta ventana (Windows 10 1607 o posterior; antes, como siempre).
         IntPtr antes = IntPtr.Zero;
         try { antes = SetThreadDpiAwarenessContext(PerMonitorV2); } catch { }
-        var area = Screen.PrimaryScreen.WorkingArea;
-        double k = Math.Min(1.0, Math.Min(area.Width * 0.40 / img.Width, area.Height * 0.60 / img.Height));
+        // El área de trabajo se pide ya con el contexto de píxeles reales: Screen.WorkingArea viene en píxeles
+        // escalados (1536x816 a 125 %) y la imagen salía más pequeña y desplazada hacia arriba a la izquierda.
+        var area = AreaReal();
+        double k = Math.Min(1.0, Math.Min(area.Width * 0.45 / img.Width, area.Height * 0.60 / img.Height));
         var tam = new Size((int)Math.Round(img.Width * k), (int)Math.Round(img.Height * k));
         var r = new Rectangle(Point.Empty, tam);
         var donde = new Rectangle(area.X + (area.Width - tam.Width) / 2, area.Y + (area.Height - tam.Height) / 2,

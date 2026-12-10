@@ -21,7 +21,10 @@
 #include <rex/system/xfile.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -61,6 +64,11 @@ struct State {
   uint64_t data_offset = 0;  // en el archivo del paquete
   std::FILE* pak = nullptr;
   std::filesystem::path pak_path;
+  // Los datos del paquete enteros en memoria. Se leen en segundo plano al arrancar; hasta entonces se
+  // sirven del archivo. Antes cada lectura iba al disco bajo el candado: con el juego en un disco mecánico,
+  // las del menú y las del audio se esperaban entre sí (tirones de 70-150 ms y cortes de sonido).
+  std::vector<uint8_t> ram;
+  std::atomic<bool> ram_ready{false};
 };
 
 State& S() {
@@ -160,6 +168,10 @@ size_t ReadVirtual(State& s, uint8_t* dst, size_t len, uint64_t off) {
   const uint64_t rel = off - s.base;
   if (rel >= s.data_size) return 0;
   const size_t n = static_cast<size_t>(std::min<uint64_t>(len, s.data_size - rel));
+  if (s.ram_ready.load(std::memory_order_acquire)) {
+    std::memcpy(dst, s.ram.data() + rel, n);
+    return n;
+  }
 #if defined(_WIN32)
   _fseeki64(s.pak, static_cast<int64_t>(s.data_offset + rel), SEEK_SET);
 #else
@@ -239,6 +251,41 @@ void Init() {
   if (!LoadPackage(s)) return;
   s.enabled = true;
   rex::system::SetXFileReadOverride(&ReadOverride);
+  // Copia en memoria con su propio archivo, en bloques grandes y sin el candado.
+  std::thread([path = s.pak_path, offset = s.data_offset, size = s.data_size] {
+    State& st = S();
+#if defined(_WIN32)
+    // E/S de baja prioridad: no compite con las lecturas del arranque del juego.
+    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+#endif
+    std::vector<uint8_t> ram;
+    try {
+      ram.resize(static_cast<size_t>(size));
+    } catch (...) {
+      REXLOG_WARN("AC6 idioma: sin memoria para el paquete ({:.0f} MB); se lee del disco", size / 1048576.0);
+      return;
+    }
+    std::ifstream in(path, std::ios::binary);
+    in.seekg(static_cast<std::streamoff>(offset));
+    const auto start = std::chrono::steady_clock::now();
+    constexpr size_t kChunk = size_t(8) << 20;
+    for (size_t done = 0; done < ram.size() && in;) {
+      const size_t n = std::min(kChunk, ram.size() - done);
+      in.read(reinterpret_cast<char*>(ram.data() + done), static_cast<std::streamsize>(n));
+      done += static_cast<size_t>(in.gcount());
+      if (done < ram.size() && !in) {
+        REXLOG_WARN("AC6 idioma: no se pudo copiar el paquete a memoria; se lee del disco");
+        return;
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(st.mutex);
+      st.ram = std::move(ram);
+      st.ram_ready.store(true, std::memory_order_release);
+    }
+    REXLOG_INFO("AC6 idioma: paquete en memoria ({:.0f} MB en {:.0f} ms)", size / 1048576.0,
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+  }).detach();
 }
 
 bool Active() {

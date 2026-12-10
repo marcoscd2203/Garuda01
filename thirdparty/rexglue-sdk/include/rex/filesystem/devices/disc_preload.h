@@ -1,0 +1,13 @@
+#pragma once
+
+#include <cstddef>
+#include <filesystem>
+
+namespace rex::filesystem {
+
+// AC6Recomp: lee la imagen del disco en segundo plano para dejarla en la caché del sistema (disc_preload.cpp).
+void StartDiscPreload(const std::filesystem::path& iso, size_t size);
+// Anota qué parte de la imagen ha leído el juego (orden de la precarga de la próxima sesión).
+void NoteDiscRead(size_t offset, size_t length);
+
+}  // namespace rex::filesystem

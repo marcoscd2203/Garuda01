@@ -40,6 +40,9 @@ class DiscImageFile : public File {
 
  private:
   DiscImageEntry* entry_;
+  // AC6Recomp: rango (en la imagen) de la última lectura anticipada de este archivo.
+  size_t prefetched_from_ = 0;
+  size_t prefetched_until_ = 0;
 };
 
 }  // namespace rex::filesystem

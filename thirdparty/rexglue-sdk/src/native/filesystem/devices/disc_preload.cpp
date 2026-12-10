@@ -1,0 +1,228 @@
+// AC6Recomp: precarga de la imagen del disco.
+//
+// La ISO está mapeada en memoria y el juego la lee a trozos según los necesita. En un disco mecánico cada
+// trozo que no está en la caché de Windows es una búsqueda (10-20 ms), y las del menú, el audio y los videos se
+// cruzan: tirones y cortes de sonido. Este hilo la lee entera en segundo plano, con E/S de prioridad baja
+// (las lecturas del juego van siempre antes), y la deja en la caché del sistema: desde ahí el mapeo la sirve
+// sin tocar el disco. Primero van los bloques que el juego pidió en partidas anteriores (en el orden en que los
+// pidió, guardado en cache/precarga-disco.txt junto al exe) y luego el resto. Si queda poca memoria libre se
+// detiene. En un SSD termina en unos segundos.
+
+#include <rex/filesystem/devices/disc_preload.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+#include <rex/cvar.h>
+#include <rex/logging.h>
+
+REXCVAR_DEFINE_BOOL(ac6_disc_preload, true, "AC6/Rendimiento",
+                    "Lee la imagen del disco en segundo plano al arrancar para que el juego no espere al disco");
+REXCVAR_DEFINE_INT32(ac6_disc_preload_reserve_mb, 3072, "AC6/Rendimiento",
+                     "Memoria libre que la precarga del disco deja sin tocar (MB)");
+
+namespace rex::filesystem {
+namespace {
+
+constexpr size_t kBlockShift = 22;  // bloques de 4 MB
+constexpr size_t kBlock = size_t(1) << kBlockShift;
+
+struct State {
+  std::mutex mutex;
+  std::vector<uint8_t> touched;     // bloques que el juego ya ha leído en esta sesión
+  std::vector<uint32_t> order;      // orden de la primera lectura de cada bloque
+  std::atomic<bool> dirty{false};
+  std::atomic<bool> started{false};
+};
+
+State& S() {
+  static State s;
+  return s;
+}
+
+std::filesystem::path ExeDir() {
+#if defined(_WIN32)
+  wchar_t buffer[MAX_PATH * 2] = {};
+  const DWORD len = GetModuleFileNameW(nullptr, buffer, DWORD(std::size(buffer)));
+  if (len > 0 && len < std::size(buffer)) return std::filesystem::path(buffer).parent_path();
+#endif
+  std::error_code ec;
+  return std::filesystem::current_path(ec);
+}
+
+std::filesystem::path ListPath() { return ExeDir() / "cache" / "precarga-disco.txt"; }
+
+std::vector<uint32_t> LoadList(size_t blocks) {
+  std::vector<uint32_t> list;
+  std::ifstream in(ListPath());
+  // Primera partida: la lista que trae el port (orden de lectura del menú y la campaña en sus pruebas).
+  if (!in) in = std::ifstream(ExeDir() / "precarga-disco-inicial.txt");
+  uint64_t b = 0;
+  while (in >> b)
+    if (b < blocks) list.push_back(uint32_t(b));
+  return list;
+}
+
+// Lista nueva: lo leído en esta sesión en su orden y detrás lo de antes que no se ha vuelto a pedir.
+void SaveList(const std::vector<uint32_t>& previous) {
+  State& s = S();
+  if (!s.dirty.exchange(false)) return;
+  std::vector<uint32_t> list;
+  std::vector<uint8_t> seen;
+  {
+    std::lock_guard lock(s.mutex);
+    list = s.order;
+    seen = s.touched;
+  }
+  for (uint32_t b : previous)
+    if (b < seen.size() && !seen[b]) list.push_back(b), seen[b] = 1;
+  std::error_code ec;
+  const auto path = ListPath();
+  std::filesystem::create_directories(path.parent_path(), ec);
+  const auto tmp = path.string() + ".tmp";
+  {
+    std::ofstream out(tmp, std::ios::trunc);
+    for (uint32_t b : list) out << b << '\n';
+    if (!out) return;
+  }
+  std::filesystem::rename(tmp, path, ec);
+}
+
+#if defined(_WIN32)
+uint64_t AvailableBytes() {
+  MEMORYSTATUSEX m{};
+  m.dwLength = sizeof(m);
+  return GlobalMemoryStatusEx(&m) ? m.ullAvailPhys : 0;
+}
+
+void Run(std::filesystem::path iso, size_t size) {
+  SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+  const size_t blocks = (size + kBlock - 1) >> kBlockShift;
+  const std::vector<uint32_t> previous = LoadList(blocks);
+  HANDLE file = CreateFileW(iso.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                            FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return;
+  std::vector<uint8_t> buffer(kBlock);
+  std::vector<uint8_t> done(blocks, 0);
+  const uint64_t reserve = uint64_t(std::max(512, REXCVAR_GET(ac6_disc_preload_reserve_mb))) << 20;
+  const auto start = std::chrono::steady_clock::now();
+  auto last_save = start;
+  size_t read_blocks = 0;
+  uint64_t read_bytes = 0;
+  bool stopped = false;
+  auto read = [&](uint32_t b) {
+    if (done[b]) return true;
+    done[b] = 1;
+    if (AvailableBytes() < reserve + kBlock) return false;
+    LARGE_INTEGER at;
+    at.QuadPart = LONGLONG(b) << kBlockShift;
+    if (!SetFilePointerEx(file, at, nullptr, FILE_BEGIN)) return true;
+    DWORD got = 0;
+    const DWORD want = DWORD(std::min<uint64_t>(kBlock, size - (uint64_t(b) << kBlockShift)));
+    if (ReadFile(file, buffer.data(), want, &got, nullptr)) {
+      ++read_blocks;
+      read_bytes += got;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_save > std::chrono::seconds(30)) {
+      SaveList(previous);
+      last_save = now;
+    }
+    return true;
+  };
+  // Archivos del port junto al exe que el juego lee al usar algo por primera vez (miles de archivos pequeños:
+  // en un disco mecánico cada uno es una búsqueda).
+  uint64_t file_bytes = 0;
+  size_t files = 0;
+  auto warm_dir = [&](const std::filesystem::path& dir) {
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(dir, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+      if (!it->is_regular_file(ec)) continue;
+      if (AvailableBytes() < reserve + kBlock) return false;
+      HANDLE f = CreateFileW(it->path().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+      if (f == INVALID_HANDLE_VALUE) continue;
+      DWORD got = 0;
+      while (ReadFile(f, buffer.data(), DWORD(buffer.size()), &got, nullptr) && got) file_bytes += got;
+      CloseHandle(f);
+      ++files;
+    }
+    return true;
+  };
+  const std::filesystem::path exe = ExeDir();
+  stopped = !warm_dir(exe / "traduccion") || !warm_dir(exe / "cache" / "vk-shaders") ||
+            !warm_dir(exe / "cache-seed");
+  size_t hot = 0;
+  for (uint32_t b : previous) {
+    if (stopped || !read(b)) { stopped = true; break; }
+    ++hot;
+  }
+  if (!stopped) stopped = !warm_dir(exe / "remaster");
+  for (uint32_t b = 0; !stopped && b < blocks; ++b)
+    if (!read(b)) stopped = true;
+  CloseHandle(file);
+  REXLOG_INFO("AC6 disco: {} archivos del port precargados ({:.0f} MB)", files, file_bytes / 1048576.0);
+  const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  if (stopped)
+    REXLOG_WARN("AC6 disco: precarga detenida por falta de memoria libre ({:.0f} de {:.0f} MB en {:.1f} s)",
+                read_bytes / 1048576.0, size / 1048576.0, secs);
+  else
+    REXLOG_INFO("AC6 disco: imagen precargada, {:.0f} MB en {:.1f} s ({:.0f} MB/s; {} bloques de partidas anteriores primero)",
+                read_bytes / 1048576.0, secs, read_bytes / 1048576.0 / std::max(secs, 0.001), hot);
+  // Sigue guardando lo que el juego pida durante la partida.
+  for (;;) {
+    std::this_thread::sleep_for(std::chrono::seconds(30));
+    SaveList(previous);
+  }
+}
+#endif
+
+}  // namespace
+
+void StartDiscPreload(const std::filesystem::path& iso, size_t size) {
+  State& s = S();
+  if (!REXCVAR_GET(ac6_disc_preload) || !size || s.started.exchange(true)) return;
+  {
+    std::lock_guard lock(s.mutex);
+    s.touched.assign((size + kBlock - 1) >> kBlockShift, 0);
+  }
+#if defined(_WIN32)
+  std::thread(Run, iso, size).detach();
+#else
+  (void)iso;
+#endif
+}
+
+void NoteDiscRead(size_t offset, size_t length) {
+  State& s = S();
+  if (!s.started.load(std::memory_order_relaxed) || !length) return;
+  const size_t first = offset >> kBlockShift, last = (offset + length - 1) >> kBlockShift;
+  std::lock_guard lock(s.mutex);
+  for (size_t b = first; b <= last && b < s.touched.size(); ++b) {
+    if (s.touched[b]) continue;
+    s.touched[b] = 1;
+    s.order.push_back(uint32_t(b));
+    s.dirty.store(true, std::memory_order_relaxed);
+  }
+}
+
+}  // namespace rex::filesystem

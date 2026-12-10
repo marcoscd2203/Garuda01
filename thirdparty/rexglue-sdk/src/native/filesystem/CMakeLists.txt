@@ -8,6 +8,7 @@ add_library(rexfilesystem STATIC
     devices/disc_image_device.cpp
     devices/disc_image_entry.cpp
     devices/disc_image_file.cpp
+    devices/disc_preload.cpp
     devices/host_path_device.cpp
     devices/host_path_entry.cpp
     devices/host_path_file.cpp

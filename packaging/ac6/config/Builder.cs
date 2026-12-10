@@ -1234,6 +1234,10 @@ class BuildJob
             CopyIfNew(Path.Combine(sdl, "SDL_GameControllerDB-LICENSE.txt"),
                       Path.Combine(lic, "SDL_GameControllerDB-LICENSE.txt"));
         }
+        // Orden de lectura de la ISO para la precarga en segundo plano de la primera partida (luego el juego
+        // guarda el suyo en cache\precarga-disco.txt).
+        string precarga = Path.Combine(Builder.Src, "packaging", "ac6", "precarga-disco-inicial.txt");
+        if (File.Exists(precarga)) CopyIfNew(precarga, Path.Combine(Builder.Root, "precarga-disco-inicial.txt"));
         CopyLicenses(lic);
         string seed = Path.Combine(Builder.Src, "packaging", "ac6", "vk-pipelines.bin");
         string semillas = Path.Combine(Builder.Root, "cache-seed");
