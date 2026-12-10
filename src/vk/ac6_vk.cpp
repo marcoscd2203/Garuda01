@@ -15,6 +15,8 @@
 
 #include "ac6_vk_internal.h"
 
+REXCVAR_DECLARE(int32_t, ac6_vk_texture_reserve_mb);
+
 
 REXCVAR_DEFINE_DOUBLE(ac6_vk_trace_at, 0.0, "AC6/Vulkan",
                       "Segundo de la prueba en que se saca la traza de un cuadro (0: en vuelo)");
@@ -500,7 +502,7 @@ void ThreadMain() {
     const int64_t wait0 = g_r->wait_us, ret0 = g_r->retire_us;
     int64_t worst_us = 0, worst_at = 0;
     CmdType worst = CmdType::kSwap;
-    const uint64_t pre0 = g_r->tex_prehashed;
+    const uint64_t pre0 = g_r->tex_prehashed, prep0 = g_r->tex_prepared;
     PrefetchTextures(*g_r, local, local_payload.data());
     auto before = std::chrono::steady_clock::now();
     const int64_t prefetch_us = std::chrono::duration_cast<std::chrono::microseconds>(before - t0).count();
@@ -527,10 +529,10 @@ void ThreadMain() {
                   (g_r->tex_uploaded_bytes - up0) / 1048576.0, g_r->pipelines_created - pipe0,
                   (g_r->pipeline_us - pus0) / 1000.0, (g_r->wait_us - wait0) / 1000.0, (g_r->retire_us - ret0) / 1000.0);
       REXLOG_WARN("AC6 VK lote lento, texturas: huella {:.1f} ms, remasterización {:.1f}, reserva {:.1f}, destilado {:.1f}, "
-                  "copia {:.1f}, creación {:.1f}; huellas adelantadas {} en {:.1f} ms", (g_r->tex_us[0] - tus0[0]) / 1000.0, (g_r->tex_us[1] - tus0[1]) / 1000.0,
+                  "copia {:.1f}, creación {:.1f}; huellas adelantadas {} y texturas preparadas {} en {:.1f} ms", (g_r->tex_us[0] - tus0[0]) / 1000.0, (g_r->tex_us[1] - tus0[1]) / 1000.0,
                   (g_r->tex_us[2] - tus0[2]) / 1000.0, (g_r->tex_us[3] - tus0[3]) / 1000.0,
                   (g_r->tex_us[4] - tus0[4]) / 1000.0, (g_r->tex_us[5] - tus0[5]) / 1000.0,
-                  g_r->tex_prehashed - pre0, prefetch_us / 1000.0);
+                  g_r->tex_prehashed - pre0, g_r->tex_prepared - prep0, prefetch_us / 1000.0);
     }
     { std::lock_guard lock(g_done_mutex); }
     g_done_cv.notify_all();
@@ -578,6 +580,7 @@ void Destroy(Renderer& r) {
   r.samplers.clear();
   for (auto& s : r.sets) s.reset();
   for (FrameSlot& s : r.slots) s = FrameSlot{};
+  r.texture_pool.reset();  // después de todas sus texturas
   r.queue.reset();
   r.device.reset();
   r.iface.reset();
@@ -906,7 +909,17 @@ std::unique_ptr<Renderer> CreateRenderer() {
       r->sets[d]->setTexture(0, r->dummy[d].get(), plume::RenderTextureLayout::SHADER_READ, r->dummy_view[d].get());
       for (uint32_t i = kTextureDescriptors - 1; i >= 1; --i) r->free_descriptors[d].push_back(i);
     }
-    if (ok) {
+    if (ok && REXCVAR_GET(ac6_vk_texture_reserve_mb) > 0) {
+      // Los bloques mínimos se reservan ahora, en el arranque (256 MB cada uno, el tamaño de bloque de VMA).
+      plume::RenderPoolDesc pd;
+      pd.heapType = plume::RenderHeapType::DEFAULT;
+      pd.minBlockCount = uint32_t((REXCVAR_GET(ac6_vk_texture_reserve_mb) + 255) / 256);
+      const auto p0 = std::chrono::steady_clock::now();
+      r->texture_pool = r->device->createPool(pd);
+      REXLOG_WARN("AC6 VK: {} MB de memoria de vídeo reservados para texturas en {:.1f} ms{}", pd.minBlockCount * 256,
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - p0).count(),
+                  r->texture_pool ? "" : " (falló: sin reserva)");
+    }    if (ok) {
       plume::RenderSamplerDesc sd;
       r->samplers.push_back(r->device->createSampler(sd));
       if (r->samplers[0]) r->sets[kTexDims]->setSampler(0, r->samplers[0].get());

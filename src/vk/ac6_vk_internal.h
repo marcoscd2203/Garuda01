@@ -537,13 +537,23 @@ struct Renderer {
   std::array<std::vector<uint32_t>, kTexDims> free_descriptors;
   std::array<std::unique_ptr<plume::RenderTexture>, kTexDims> dummy;
   std::array<std::unique_ptr<plume::RenderTextureView>, kTexDims> dummy_view;
+  // Memoria de vídeo ya reservada para las texturas del juego (ac6_vk_texture_reserve_mb): sin ella, la textura que
+  // no cabe en los bloques de VMA espera a que el driver reserve y limpie uno nuevo (~80 ms en el inicio de misión).
+  std::unique_ptr<plume::RenderPool> texture_pool;
   std::unordered_map<uint64_t, GuestTexture> textures;
   // Huellas de texturas nuevas calculadas en paralelo antes de grabar el lote (PrefetchTextures), por clave.
   struct PreHash {
     uint64_t hash;
     uint32_t base_address, base_size, mip_address, mip_size;
+    // Si se preparó entera: niveles ya sin tiling en `staging` (desde `staging_at`, reservado en el cuadro
+    // `staging_frame`) e imagen y vista ya creadas; GetTexture solo graba la copia.
+    plume::RenderBuffer* staging = nullptr;
+    uint64_t staging_at = 0, staging_bytes = 0, staging_frame = 0;
+    std::unique_ptr<plume::RenderTexture> texture;
+    std::unique_ptr<plume::RenderTextureView> view;
   };
   std::unordered_map<uint64_t, PreHash> tex_prehash;
+  uint64_t tex_prepared = 0;  // texturas nuevas preparadas enteras en paralelo (PrefetchTextures)
   uint64_t tex_prehashed = 0;
   Checker checker;
   std::vector<RetiredTexture> retired_textures;

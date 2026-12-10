@@ -2,6 +2,11 @@
 // preparación para cada draw. Tipos y estado compartido en ac6_vk_internal.h. Código propio.
 #include "ac6_vk_internal.h"
 
+REXCVAR_DEFINE_INT32(ac6_vk_texture_reserve_mb, 512, "AC6/Vulkan",
+                     "Video memory reserved at startup for the game's textures, in MB (0 = none; avoids hitches when it grows)");
+REXCVAR_DEFINE_BOOL(ac6_vk_texture_prepare, true, "AC6/Vulkan",
+                    "Prepare a batch's new textures in parallel (untile and create) before recording it");
+
 namespace ac6::vk::detail {
 
 // Paso 13: formato de Vulkan de una textura de Xenos (tras intercambiar bytes; los componentes
@@ -279,6 +284,77 @@ std::pair<StagingChunk*, uint64_t> AllocStaging(Renderer& r, uint64_t bytes) {
   return {best, at};
 }
 
+namespace {
+// Formato del anfitrión de una constante de fetch (X con signo: el formato con signo correspondiente).
+std::optional<plume::RenderFormat> HostTextureFormat(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f) {
+  auto vk_format = TextureFormatOf(uint32_t(f.format));
+  if (vk_format && (f.dword_0 & 0xC) == 0x4) {
+    using F = plume::RenderFormat;
+    switch (*vk_format) {
+      case F::R8_UNORM: vk_format = F::R8_SNORM; break;
+      case F::R8G8_UNORM: vk_format = F::R8G8_SNORM; break;
+      case F::R8G8B8A8_UNORM: vk_format = F::R8G8B8A8_SNORM; break;
+      case F::R16_UNORM: vk_format = F::R16_SNORM; break;
+      case F::R16G16_UNORM: vk_format = F::R16G16_SNORM; break;
+      case F::R16G16B16A16_UNORM: vk_format = F::R16G16B16A16_SNORM; break;
+      case F::BC4_UNORM: vk_format = F::BC4_SNORM; break;
+      case F::BC5_UNORM: vk_format = F::BC5_SNORM; break;
+      default: break;
+    }
+  }
+  return vk_format;
+}
+
+// Posición de cada nivel en la subida (todos seguidos, alineados a 16) y total de bytes.
+uint64_t LevelOffsets(const TextureShape& shape, const rex::graphics::FormatInfo& info, uint32_t out_width,
+                      uint32_t out_height, std::array<uint64_t, 16>& offsets) {
+  const uint32_t bpb = info.bytes_per_block();
+  uint64_t bytes = 0;
+  for (uint32_t l = 0; l < shape.levels; ++l) {
+    offsets[l] = bytes;
+    const uint32_t lw = std::max(out_width >> l, 1u), lh = std::max(out_height >> l, 1u);
+    const uint64_t slice = uint64_t((lw + info.block_width - 1) / info.block_width) *
+                           ((lh + info.block_height - 1) / info.block_height) * bpb;
+    bytes += slice * shape.layers * std::max(shape.depth >> l, 1u);
+    bytes = (bytes + 15) & ~15ull;
+  }
+  return bytes;
+}
+
+// Imagen y vista de Vulkan de una textura del juego (se puede llamar desde varios hilos a la vez).
+bool CreateGuestImage(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t dim,
+                      const TextureShape& shape, plume::RenderFormat vk_format, uint32_t out_width,
+                      uint32_t out_height, std::unique_ptr<plume::RenderTexture>& texture,
+                      std::unique_ptr<plume::RenderTextureView>& view) {
+  const bool cube = dim == 2;
+  auto desc = dim == 1 ? plume::RenderTextureDesc::Texture3D(shape.width, shape.height, shape.depth, shape.levels, vk_format)
+                       : plume::RenderTextureDesc::Texture2D(out_width, out_height, shape.levels, vk_format);
+  desc.arraySize = shape.layers;
+  if (cube) desc.flags = plume::RenderTextureFlag::CUBE;
+  // En el pool reservado; si no cabe o el tipo de memoria no sirve, como siempre.
+  if (r.texture_pool) texture = r.texture_pool->createTexture(desc);
+  if (!texture) texture = r.device->createTexture(desc);
+  if (!texture) return false;
+  plume::RenderTextureViewDesc vd = cube ? plume::RenderTextureViewDesc::TextureCube(vk_format)
+                                    : dim == 1 ? plume::RenderTextureViewDesc::Texture3D(vk_format)
+                                         : plume::RenderTextureViewDesc::Texture2D(vk_format);
+  const uint32_t sw = (f.dword_3 >> 1) & 0xFFF;
+  vd.componentMapping = plume::RenderComponentMapping(SwizzleOf(sw), SwizzleOf(sw >> 3), SwizzleOf(sw >> 6),
+                                                      SwizzleOf(sw >> 9));
+  view = texture->createTextureView(vd);
+  return view != nullptr;
+}
+
+// ¿Puede una textura nueva prepararse entera fuera de GetTexture? No si puede tocarle la remasterización, un mod
+// o el volcado (dependen de la huella y del orden), ni si es de profundidad (se convierte tras quitar el tiling).
+bool CanPrepareTexture(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t dim, const TextureShape& shape) {
+  if (uint32_t(f.format) == 22 || uint32_t(f.format) == 23) return false;
+  if (dim == 0 && shape.layers == 1 && (remaster::Active() || remaster::ReplaceActive() || remaster::DumpActive()))
+    return false;
+  return true;
+}
+}  // namespace
+
 // Paso 13: textura de una constante de fetch (cacheada por su descripción y comprobada con XXH3
 // una vez por cuadro). Devuelve el índice de descriptor (0: textura negra).
 uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t dim) {
@@ -319,21 +395,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
       }
     }
   }
-  auto vk_format = TextureFormatOf(uint32_t(f.format));
-  if (vk_format && (f.dword_0 & 0xC) == 0x4) {  // X con signo: formato con signo del anfitrión
-    using F = plume::RenderFormat;
-    switch (*vk_format) {
-      case F::R8_UNORM: vk_format = F::R8_SNORM; break;
-      case F::R8G8_UNORM: vk_format = F::R8G8_SNORM; break;
-      case F::R8G8B8A8_UNORM: vk_format = F::R8G8B8A8_SNORM; break;
-      case F::R16_UNORM: vk_format = F::R16_SNORM; break;
-      case F::R16G16_UNORM: vk_format = F::R16G16_SNORM; break;
-      case F::R16G16B16A16_UNORM: vk_format = F::R16G16B16A16_SNORM; break;
-      case F::BC4_UNORM: vk_format = F::BC4_SNORM; break;
-      case F::BC5_UNORM: vk_format = F::BC5_SNORM; break;
-      default: break;
-    }
-  }
+  const auto vk_format = HostTextureFormat(f);
   const FormatInfo* info = FormatInfo::Get(uint32_t(f.format));
   if (!vk_format || !info ) {
     static std::unordered_set<uint32_t> s_logged;
@@ -389,13 +451,63 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   };
   uint64_t hash = 0;
   bool prehashed = false;
+  Renderer::PreHash prepared{};
   if (const auto pre = r.tex_prehash.find(key); pre != r.tex_prehash.end()) {
-    const Renderer::PreHash& p = pre->second;
+    Renderer::PreHash& p = pre->second;
     prehashed = !t.texture && p.base_address == base_address && p.base_size == base_size &&
                 p.mip_address == shape.mip_address && p.mip_size == mip_size;
     hash = p.hash;
+    if (prehashed) prepared = std::move(p);
     r.tex_prehash.erase(pre);
   }
+  // Preparada entera en PrefetchTextures: niveles ya en la subida e imagen ya creada. Vale si el trozo de subida
+  // sigue reservado (no han pasado kFrameSlots cuadros desde que se reservó) y queda descriptor libre.
+  if (prehashed && prepared.texture && r.frame_number < prepared.staging_frame + kFrameSlots &&
+      !r.free_descriptors[dim].empty()) {
+    for (StagingChunk& c : r.staging)
+      if (c.buffer.get() == prepared.staging) {
+        c.frame = std::max(c.frame, r.frame_number);  // la copia se graba en este cuadro
+        t.recheck = false;
+        t.sample = sample;
+        t.changed_frame = r.frame_number;
+        t.texture = std::move(prepared.texture);
+        t.view = std::move(prepared.view);
+        tex_lap(0);
+        const uint32_t bpb = info->bytes_per_block();
+        std::array<uint64_t, 16> offsets{};
+        LevelOffsets(shape, *info, width, height, offsets);
+        plume::RenderCommandList& list = r.List();
+        list.barriers(plume::RenderBarrierStage::COPY,
+                      plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::COPY_DEST));
+        for (uint32_t l = 0; l < shape.levels; ++l) {
+          const uint32_t lw = std::max(width >> l, 1u), lh = std::max(height >> l, 1u), ld = std::max(shape.depth >> l, 1u);
+          const uint32_t bw = (lw + info->block_width - 1) / info->block_width;
+          const uint32_t bh = (lh + info->block_height - 1) / info->block_height;
+          for (uint32_t layer = 0; layer < layers; ++layer)
+            list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(t.texture.get(), l, layer),
+                                   plume::RenderTextureCopyLocation::PlacedFootprint(
+                                       prepared.staging, *vk_format, lw, lh, ld, bw * info->block_width,
+                                       prepared.staging_at + offsets[l] + uint64_t(layer) * bw * bh * bpb));
+        }
+        list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                      plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+        t.dim = dim;
+        t.descriptor = r.free_descriptors[dim].back();
+        r.free_descriptors[dim].pop_back();
+        r.sets[dim]->setTexture(t.descriptor, t.texture.get(), plume::RenderTextureLayout::SHADER_READ, t.view.get());
+        t.hash = hash;
+        t.base_address = base_address;
+        t.base_bytes = base_size;
+        r.tex_hashed_bytes += base_size + mip_size;
+        r.tex_uploaded_bytes += prepared.staging_bytes;
+        ++r.tex_created;
+        ++r.tex_prepared;
+        tex_lap(5);
+        return t.descriptor;
+      }
+  }
+  prepared.view.reset();  // no sirvió: se hace aquí como siempre (la vista antes que su imagen)
+  prepared.texture.reset();
   if (!prehashed) {
     hash = base_size ? XXH3_64bits(guest, base_size) : 0;
     if (mip_size) hash = XXH3_64bits_withSeed(guest_mips, mip_size, hash);
@@ -496,22 +608,12 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     std::memcpy(map + from, r.untile_scratch.data() + from, to - from);
   });
   tex_lap(4);
-  auto desc = dim == 1 ? plume::RenderTextureDesc::Texture3D(width, height, shape.depth, shape.levels, *vk_format)
-                       : plume::RenderTextureDesc::Texture2D(out_width, out_height, shape.levels, *vk_format);
-  desc.arraySize = layers;
-  if (cube) desc.flags = plume::RenderTextureFlag::CUBE;
-  t.texture = r.device->createTexture(desc);
-  if (!t.texture) {
+  if (!CreateGuestImage(r, f, dim, shape, *vk_format, out_width, out_height, t.texture, t.view)) {
+    t.view.reset();
+    t.texture.reset();
     ++r.tex_bad;
     return 0;
   }
-  plume::RenderTextureViewDesc vd = cube ? plume::RenderTextureViewDesc::TextureCube(*vk_format)
-                                    : dim == 1 ? plume::RenderTextureViewDesc::Texture3D(*vk_format)
-                                         : plume::RenderTextureViewDesc::Texture2D(*vk_format);
-  const uint32_t sw = (f.dword_3 >> 1) & 0xFFF;
-  vd.componentMapping = plume::RenderComponentMapping(SwizzleOf(sw), SwizzleOf(sw >> 3), SwizzleOf(sw >> 6),
-                                                      SwizzleOf(sw >> 9));
-  t.view = t.texture->createTextureView(vd);
   plume::RenderCommandList& list = r.List();
   list.barriers(plume::RenderBarrierStage::COPY,
                 plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::COPY_DEST));
@@ -540,9 +642,11 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   return t.descriptor;
 }
 
-// Al entrar en una misión, un lote trae ~150 texturas nuevas (~140 MB) y sus huellas (las de la remasterización,
-// que no se pueden trocear) se calculaban una tras otra en este hilo: ~15 ms. Aquí se juntan las texturas que
-// aún no existen y se calculan en paralelo; GetTexture las toma si la textura sigue en el mismo sitio.
+// Al entrar en una misión, un lote trae ~150 texturas nuevas (~140 MB). Una tras otra en el hilo de grabación
+// costaban ~200 ms (huella ~15, quitar el tiling ~75, crear imagen y vista ~95). Aquí se juntan las texturas del
+// lote que aún no existen y se preparan en paralelo, una por hilo: huella, niveles sin tiling directamente en la
+// memoria de subida y su imagen y vista de Vulkan (VMA y el dispositivo admiten varios hilos). GetTexture las toma
+// si la textura sigue en el mismo sitio y con la misma huella; si no, se descartan.
 void PrefetchTextures(Renderer& r, const std::vector<Cmd>& cmds, const uint32_t* payload) {
   using namespace rex::graphics;
   constexpr uint32_t kMinJobs = 8;
@@ -551,6 +655,13 @@ void PrefetchTextures(Renderer& r, const std::vector<Cmd>& cmds, const uint32_t*
     const uint8_t* base;
     const uint8_t* mips;
     Renderer::PreHash pre;
+    xenos::xe_gpu_texture_fetch_t f;
+    uint32_t dim;
+    TextureShape shape;
+    plume::RenderFormat format;
+    const FormatInfo* info;
+    uint8_t* map = nullptr;  // destino en la subida (nulo: solo la huella)
+    std::array<uint64_t, 16> offsets{};
   };
   std::vector<Job> jobs;
   std::unordered_set<uint64_t> seen;
@@ -578,7 +689,9 @@ void PrefetchTextures(Renderer& r, const std::vector<Cmd>& cmds, const uint32_t*
         std::memcpy(&f, w, sizeof(f));
         if (f.type != xenos::FetchConstantType::kTexture || (!f.base_address && !f.mip_address)) continue;
         if (dim == 0 && r.resolved.count((uint32_t(f.base_address) << 12) & 0x1FFFFFFFu)) continue;
-        if (!TextureFormatOf(uint32_t(f.format)) || !FormatInfo::Get(uint32_t(f.format))) continue;
+        const auto format = HostTextureFormat(f);
+        const FormatInfo* info = FormatInfo::Get(uint32_t(f.format));
+        if (!format || !info) continue;
         const uint32_t key_words[5] = {f.dword_0 & 0xFFC003FCu, f.dword_1, f.dword_2, (f.dword_3 >> 1) & 0xFFF,
                                        (f.dword_5 & 0xFFFFFE00u) | dim | (uint32_t(f.mip_max_level) << 2)};
         const uint64_t key = XXH3_64bits(key_words, sizeof(key_words));
@@ -590,26 +703,62 @@ void PrefetchTextures(Renderer& r, const std::vector<Cmd>& cmds, const uint32_t*
         if (base_size > (64u << 20) || uint64_t(shape.base_address) + base_size > kPhysicalMemorySize ||
             uint64_t(shape.mip_address) + mip_size > kPhysicalMemorySize || (!base_size && !mip_size))
           continue;
-        jobs.push_back({key, g_memory->physical_membase() + shape.base_address,
-                        g_memory->physical_membase() + shape.mip_address,
-                        {0, shape.base_address, base_size, shape.mip_address, mip_size}});
+        Job& j = jobs.emplace_back();
+        j.key = key;
+        j.base = g_memory->physical_membase() + shape.base_address;
+        j.mips = g_memory->physical_membase() + shape.mip_address;
+        j.pre.base_address = shape.base_address;
+        j.pre.base_size = base_size;
+        j.pre.mip_address = shape.mip_address;
+        j.pre.mip_size = mip_size;
+        j.f = f;
+        j.dim = dim;
+        j.shape = shape;
+        j.format = *format;
+        j.info = info;
         total += base_size + mip_size;
       }
     }
   }
   if (jobs.size() < kMinJobs) return;  // lo normal en vuelo: nada que adelantar
-  ParallelBands(uint32_t(jobs.size()), 1, total, [&](uint32_t a, uint32_t b) {
+  // Las grandes primero: que la última en repartirse no sea una de 16 MB (los hilos acaban a la vez).
+  std::sort(jobs.begin(), jobs.end(), [](const Job& x, const Job& y) {
+    return x.pre.base_size + x.pre.mip_size > y.pre.base_size + y.pre.mip_size;
+  });
+  // Sitio en la subida para las que se pueden preparar enteras (aquí, en este hilo: AllocStaging no es paralelo).
+  for (Job& j : jobs) {
+    if (!REXCVAR_GET(ac6_vk_texture_prepare) || !CanPrepareTexture(j.f, j.dim, j.shape)) continue;
+    const uint64_t bytes = LevelOffsets(j.shape, *j.info, j.shape.width, j.shape.height, j.offsets);
+    const auto [chunk, at] = AllocStaging(r, bytes);
+    if (!chunk) continue;
+    j.map = chunk->map + at;
+    j.pre.staging = chunk->buffer.get();
+    j.pre.staging_at = at;
+    j.pre.staging_bytes = bytes;
+    j.pre.staging_frame = r.frame_number;
+  }
+  // Imágenes y vistas, en este hilo: desde varios a la vez, VMA se atasca en su candado. Con la memoria reservada
+  // (ac6_vk_texture_reserve_mb) cuestan ~0,5 ms todas juntas.
+  for (Job& j : jobs) {
+    if (!j.map) continue;
+    if (!CreateGuestImage(r, j.f, j.dim, j.shape, j.format, j.shape.width, j.shape.height, j.pre.texture, j.pre.view)) {
+      j.pre.view.reset();
+      j.pre.texture.reset();
+    }
+  }  ParallelBands(uint32_t(jobs.size()), 1, total, [&](uint32_t a, uint32_t b) {
     for (uint32_t i = a; i < b; ++i) {
       Job& j = jobs[i];
       uint64_t h = j.pre.base_size ? XXH3_64bits(j.base, j.pre.base_size) : 0;
       if (j.pre.mip_size) h = XXH3_64bits_withSeed(j.mips, j.pre.mip_size, h);
       j.pre.hash = h;
+      if (!j.map) continue;
+      for (uint32_t l = 0; l < j.shape.levels; ++l)
+        if (l || j.pre.base_size) UntileLevel(j.f, j.shape, j.dim, l, *j.info, j.map + j.offsets[l]);
     }
   });
-  for (const Job& j : jobs) r.tex_prehash.emplace(j.key, j.pre);
+  for (Job& j : jobs) r.tex_prehash.emplace(j.key, std::move(j.pre));
   r.tex_prehashed += jobs.size();
 }
-
 // Paso 13: índices de textura y sampler de las ranuras que usan el VS y el PS del draw.
 void PrepareTextures(Renderer& r) {
   r.draw_tex.fill(0);
