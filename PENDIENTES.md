@@ -6,6 +6,13 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
+- **Menús medidos (10/12, sin cambios de código):** título, menú principal, campaña, informe y hangar a 60 FPS (p99
+  18,3 ms), proceso 0,2 núcleos, GPU 1,1 ms y grabación 0,3 ms por cuadro; 0 tirones al cambiar de pantalla. Abrir
+  y recorrer el menú del port (BACK en el menú principal): peor cuadro 19 ms. Arranque (~670 ms antes del título,
+  igual con y sin precarga del disco; los 1-2 s eran pruebas seguidas): CPU del juego, sobre todo su descompresor
+  de PAC (`rex_sub_822CD758`, 315 ms; ver `ac6_pac_decoder_probe.h`) y un `memset` de 142 ms (primer uso de la
+  memoria). Decidido: no se toca (cambiar el descompresor por uno nativo es grande y arriesgado para un tirón
+  antes del título). En el título, un cuadro de ~60 ms: el juego pasa unos cuadros a 30 Hz.
 - **CPU en reposo y disco en vuelo (10/12, instalado `081043009C39`; setup y zip rehechos):**
   - Vuelo medido (misión 1, 100 s): 60 FPS fijos, p99 18,4 ms, GPU 4,8 ms y grabación 5,5 ms por cuadro; el
     proceso usa ~1,5 núcleos.
