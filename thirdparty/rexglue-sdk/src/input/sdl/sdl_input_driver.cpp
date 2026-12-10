@@ -20,6 +20,7 @@
 #include <rex/input/sdl/sdl_input_driver.h>
 #include <rex/logging.h>
 #include <rex/ui/virtual_key.h>
+#include <native/filesystem.h>
 
 REXCVAR_DEFINE_STRING(hid_mappings_file, "gamecontrollerdb.txt", "Input",
                       "Path to SDL gamecontroller mappings file");
@@ -108,16 +109,22 @@ void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
 
       // Load custom controller mappings if available
       if (!REXCVAR_GET(hid_mappings_file).empty()) {
-        std::filesystem::path mappings_path(REXCVAR_GET(hid_mappings_file));
+        // Una ruta relativa se busca junto al exe (el directorio de trabajo puede ser otro).
+        std::filesystem::path mappings_path = rex::to_path(REXCVAR_GET(hid_mappings_file));
+        if (mappings_path.is_relative()) {
+          const auto beside_exe = rex::filesystem::GetExecutableFolder() / mappings_path;
+          if (std::filesystem::exists(beside_exe)) mappings_path = beside_exe;
+        }
         if (!std::filesystem::exists(mappings_path)) {
-          REXLOG_WARN("SDL GameControllerDB: file '{}' does not exist.",
+          // Sin el archivo quedan las asignaciones que SDL trae dentro: no es un problema.
+          REXLOG_INFO("SDL GameControllerDB: file '{}' does not exist; using SDL's built-in mappings.",
                       REXCVAR_GET(hid_mappings_file));
         } else {
           auto mappings_result =
-              SDL_AddGamepadMappingsFromFile(REXCVAR_GET(hid_mappings_file).c_str());
+              SDL_AddGamepadMappingsFromFile(rex::path_to_utf8(mappings_path).c_str());
           if (mappings_result < 0) {
             REXLOG_ERROR("SDL GameControllerDB: error loading file '{}': {}.",
-                         REXCVAR_GET(hid_mappings_file), mappings_result);
+                         rex::path_to_utf8(mappings_path), mappings_result);
           } else {
             REXLOG_INFO("SDL GameControllerDB: loaded {} mappings.", mappings_result);
           }

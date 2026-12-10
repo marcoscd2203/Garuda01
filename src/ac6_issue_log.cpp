@@ -94,6 +94,24 @@ bool Ignored(const std::string& msg) {
   static const char* kNoise[] = {
       "AC6 perf:", "AC6 autotest:", "AC6 issues:", "AC6 config:", "AC6 fixes:", "AC6 fix payloads:",
       "DLC scan", "DLC:", "XamUserGetSigninState",
+      // Estado y estadísticas que se registran como aviso o error para que salgan en el registro
+      // con log_level=warn (las pruebas y sus scripts los leen de ahí), pero no son problemas.
+      "AC6 VK grabación por tramos", "AC6 VK estado por draw", "AC6 VK ganchos por cuadro",
+      "AC6 VK hilo por partes", "AC6 VK PM4 paquetes", "AC6 VK sombra:", "AC6 VK vértices dinámicos",
+      "objetos creados,", "AC6 VK shaders: pack con", "hilos de traducción; DXC",
+      "AC6 VK pipelines: ", "AC6 VK resolve de profundidad: pase preparado", "AC6 VK gamma: pase preparado",
+      "AC6 VK gamma: rampa", "AC6 VK composición: lista", "AC6 VK composición: primer cuadro",
+      "AC6 VK jitter:", "AC6 VK: caché de pipelines", "AC6 VK: dispositivo plume listo; marcas de GPU sí; validación apagada: 0 errores, 0 avisos",
+      "AC6 VK: renderer propio", "AC6 VK: segundo cartel del destello", "AC6 VK presentar: imágenes y barrera",
+      "AC6 VK presentar: sin D", "AC6 CP: procesador de órdenes", "AC6 CP: la imagen del renderer llega sin la gamma",
+      "AC6 motor: Vulkan", "AC6 motor gráfico activo", "AC6 presentación: presentador Vulkan",
+      "AC6 presentación: Vulkan, ", "AC6 presentación: swapchain en el dispositivo", "AC6 temporizador: 1 ms activo",
+      "AC6 Reflex: boost (0)", "AC6 Reflex: on (0)", "AC6 Reflex: off (0)", "AC6 Reflex: espera", "AC6 idioma: español neutro",
+      "AC6 idioma: user_language", "AC6 reescalado activo", "AC6 reescalado Vulkan: versión",
+      "AC6 FSR (Vulkan): derivadas", "AC6 DLSS (Vulkan): NGX listo", "extensiones de instancia",
+      "extensiones de dispositivo", "[AC6 full-res effects]", "AC6 hangar: vista", "AC6 distancia de dibujado:",
+      "Cinemática ", "AC6 generación de cuadros (plan):", "AC6 generación de cuadros (composición):",
+      "AC6 generación de cuadros activa", "intermedios generados y", "AC6 generación de cuadros: en pausa",
   };
   for (const char* n : kNoise) {
     if (msg.find(n) != std::string::npos) return true;
