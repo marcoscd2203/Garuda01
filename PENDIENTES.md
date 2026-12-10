@@ -6,6 +6,13 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
+- **Vértices dinámicos en vuelo, medidos y descartados (10/12, sin cambios de código):** 1,5-1,8 ms por cuadro
+  del hilo de grabación para ~11 MB por cuadro (un búfer de 5 MB una vez, otro de 3,6 MB en 230 draws, y otros más
+  pequeños). Cronometrado por dentro: recorrer índices 0,03 ms, copiar al anillo 0,70-0,75 ms (~15 GB/s) y el resto,
+  ~0,8 ms, es el trabajo de cada uno de los ~1100 draws. Probado y deshecho por no mejorar nada medible: copia con
+  intercambio de bytes en AVX2 (pshufb de 32 bytes), recorrido de índices en AVX2, y la copia de los de ≥1 MB
+  repartida entre núcleos (sigue en 0,70 ms: el límite es escribir en la memoria que lee la GPU, no la CPU). Con
+  60 FPS fijos y el hilo a 5,5 ms de 16,7, no merece más.
 - **Menús medidos (10/12, sin cambios de código):** título, menú principal, campaña, informe y hangar a 60 FPS (p99
   18,3 ms), proceso 0,2 núcleos, GPU 1,1 ms y grabación 0,3 ms por cuadro; 0 tirones al cambiar de pantalla. Abrir
   y recorrer el menú del port (BACK en el menú principal): peor cuadro 19 ms. Arranque (~670 ms antes del título,
