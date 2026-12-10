@@ -6,6 +6,27 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
+- **HUD aparte en el fundido al empezar la misión (10/12, commit `04d81bfa`, instalado `23C2A4C51FF0`):**
+  - Con FSR 3/DLSS/XeSS, en el fundido de entrada a la misión (~0,7 s) el juego hace el resolve de la
+    interfaz, dibuja encima un rectángulo a pantalla completa con mezcla alfa (ps `BE7BFE40`, textura
+    `18B11000`) y vuelve a hacer el resolve. Antes ese cuadro se descartaba y el HUD se reescalaba con la escena.
+  - Ahora, si un draw posterior al resolve no lee ese resolve y la superficie no se borró (`hud.cleared`, lo
+    marca `ClearImage`), la capa se reabre (`hud.reopened`). El resolve siguiente pasa a ser el final; si no
+    llega, `PrepareFsr` presenta el anterior sin esos draws.
+  - Prueba con DLSS: 0 descartes (antes 8 en cada prueba); se ve «con otro resolve». Registros
+    `registros/prueba-20261210-003454` y `registros/prueba-20261210-004220` (estándar, 2 min de vuelo, sin
+    regresión: 1 % más lento 18,2 ms en vuelo estable; los únicos tirones, en el primer segundo de vuelo). La
+    `-003811` salió con tirones también en menús por carga externa del PC.
+- **Bajadas a ~58,5 FPS al entrar y salir de cinemáticas y menús (10/12, diagnosticado, sin cambiar):** es el
+  propio juego, que pide intervalo de presentación 2 (30 FPS) durante las transiciones de carga (p. ej. 29,1-30,8 s
+  y 99,6 s en la misión 1). Fuera del vuelo el desbloqueo está apagado a propósito (`AreTimingHooksActive` en
+  `render_hooks.cpp`), así que se respeta, igual que en la Xbox. Ahora hay un registro informativo
+  («intervalo de presentación del juego») al cambiar. Forzar el intervalo 1 ahí podría acelerar animaciones de
+  los fundidos: pide comprobarlo con imagen (`-FueraDePantalla`, solo si el usuario lo aprueba).
+- **Ideas de rendimiento (10/12, propuestas al usuario):** el arranque tiene cuadros de 0,7-1,9 s con ~700 ms de
+  CPU del hilo de render, y el primer segundo de vuelo un lote de 147 texturas (133 MB, 85 ms: creación 44 ms,
+  destilado 19 ms). Repartirlo en segundo plano o precargar en la pantalla de carga quitaría esos tirones.
+
 - **Mejoras rápidas (10/12, commit `8b78ff83`, instalado `19618D515F30`):**
   - El registro de problemas ignora las estadísticas por cuadro y los mensajes de estado: «pase preparado»,
     «presentador Vulkan», «Cinemática …», el plan de la generación de cuadros, etc. (`Ignored()` en
@@ -22,10 +43,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
     cargan 583 asignaciones (`registros/prueba-20261210-0021*`, con `--log_level=info`).
   - Para actualizarlo, bajar de nuevo los dos archivos.
   - Revisados los dos avisos repetidos, ninguno es un fallo:
-    - «interfaz aparte: cuadro descartado (draw tras el resolve)»: sale solo fuera del vuelo (hangar, menús y
-      cinemáticas, 0 veces en vuelo). Ese cuadro el HUD se reescala con la escena en lugar de aparte. Queda como
-      aviso porque baja la nitidez del HUD fuera del vuelo; arreglarlo pide ver qué dibuja el juego después del
-      resolve en el hangar.
+    - «interfaz aparte: cuadro descartado (draw tras el resolve)»: resuelto el 10/12 (ver arriba).
     - «generación de cuadros: sin profundidad de la escena»: es el estado en los menús (no hay escena 3D) y pasa a
       «se genera» al entrar en una. Ahora se ignora.
 
@@ -35,20 +53,17 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   de la galería: 60,0 llamadas/s y 30,00 cuadros/s de línea de tiempo en las 85 muestras. Atraso entre −0,01 y
   +0,01 pasos, sin pasos extra y sin ajustes de subtítulo de más de 75 ms. El peor cuadro dentro de las escenas fue
   de 17-21 ms, con un caso de 29 ms. Las bajadas a ~58,5 FPS (unos 8 presentes de ~34 ms) solo aparecen al cargar
-  la escena desde el menú y al salir de ella. Esa es la única mejora posible que queda. Compilación `A4FD858472BB`
+  la escena desde el menú y al salir de ella: es el juego, que pide 30 FPS en esas transiciones (ver arriba, 10/12). Compilación `A4FD858472BB`
   instalada. Registro: `registros/prueba-20261204-101236`.
-- **Git y paquetes (04/12):** el trabajo pendiente de Codex (videos a 60 FPS, reloj de cinemáticas, composición)
-  quedó en `e83383ee`. `vulkan-propio` y `proyecto` están subidas a `marcoscd2203/Garuda01`.
-- **Instaladores (09/12, decisión del usuario: un solo setup, llamado «Ace Combat 6 Port Setup»):** rehechos con
-  `crear-setup.ps1 -Nombre 'Ace Combat 6 Port Setup' -Zip` desde `e83383ee` (código sin cambios pendientes):
-  `E:\AC6\instaladores\Ace Combat 6 Port Setup.exe` (395 MB) y `Garuda01-20261209-portable-sin-datos.zip`
-  (391 MB). Probado con `--prueba` en `E:\T\sp` (código 0, 89 s: launcher, desinstalador y kit en `juego\`;
-  carpeta borrada). El launcher lleva `src/vk/shaders/ac6_movie_interpolation.h` (videos a 60 FPS) y es igual byte
-  a byte que el del zip. Borrados `Garuda01-Setup-20261204-sin-datos.exe` y los zips del 02/12 y 04/12. Falta
-  crear la release en GitHub. El repo del
+- **Git (10/12):** `vulkan-propio` (`04d81bfa`) y `proyecto` subidas a `marcoscd2203/Garuda01`. El repo del
   proyecto da «dubious ownership»: usar `git -c safe.directory=E:/AC6/AC6Recomp-vulkan`; no hay identidad de git
-  configurada (se usa la del último commit).
-- **Instalado (04/12):** `Garuda-Vulkan\juego` Garuda.exe `A4FD858472BB`. En `juego\`, `herramientas-compilador` es
+  configurada (se usa la del último commit, `AC6 <ac6@local>`).
+- **Instaladores (10/12, decisión del usuario del 09/12: un solo setup, «Ace Combat 6 Port Setup»):** rehechos con
+  `crear-setup.ps1 -Nombre 'Ace Combat 6 Port Setup' -Zip` desde `04d81bfa`: `E:\AC6\instaladores\Ace Combat 6
+  Port Setup.exe` (395 MB) y `Garuda01-20261210-portable-sin-datos.zip` (391 MB); borrado el zip del 09/12. El
+  código dentro del launcher (recurso `AC6.Fuente`) lleva `gamecontrollerdb.txt` y el arreglo del HUD. Probado con
+  `--prueba` en `E:\T\sp` (código 0, 79 s; carpeta borrada). Falta crear la release en GitHub.
+- **Instalado (10/12):** `Garuda-Vulkan\juego` Garuda.exe `23C2A4C51FF0`. En `juego\`, `herramientas-compilador` es
   un enlace (junction) a las del proyecto, que crea `instalar.ps1`.
 - **Imagen borrosa del usuario (recomendación, no es trabajo):** usa `present_effect = fsr3` con
   `ac6_upscale_quality = native` (FSR como AA temporal a 1080p, suaviza). Mejor DLSS con escala manual x2

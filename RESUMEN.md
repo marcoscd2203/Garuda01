@@ -3,6 +3,14 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 10/12/2026 — HUD nítido en el fundido de la misión, transiciones a 30 FPS explicadas, setup rehecho
+
+- Ramas `proyecto` y `vulkan-propio` subidas a GitHub. Con FSR 3/DLSS/XeSS el HUD ya no se descarta cuando el
+  juego dibuja un fundido encima tras el resolve (entrada a la misión): la capa se reabre y vale el resolve
+  siguiente. Las bajadas a ~58,5 FPS en transiciones son el juego pidiendo 30 FPS (intervalo 2), como en la Xbox;
+  no se cambia. Commit `04d81bfa`, instalado `23C2A4C51FF0`. Setup «Ace Combat 6 Port Setup.exe» y zip del 10/12
+  rehechos y probados. Falta la release de GitHub.
+
 ## 10/12/2026 — Mejoras rápidas: registro de problemas limpio y mandos SDL
 
 - El registro de problemas ya no recoge estadísticas ni mensajes de estado (misión 1: de ~40 mensajes distintos a 6,
