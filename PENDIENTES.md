@@ -6,6 +6,19 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
+- **Copia de vértices dinámicos en otro hilo (10/12, instalado `3821AADAB5D7`; setup y zip rehechos):**
+  - `VertexCopier` (`ac6_vk_internal.h`): `RingVertices` con origen en la memoria del juego ya no copia; reserva
+    el sitio en el anillo y encola la copia (por tandas de 512 KB). Un hilo las hace. Se espera a que estén todas
+    (`copier.Wait()`) antes de enviar el cuadro (`EndFrame`), antes del envío de depuración, al cerrar, antes
+    de estrechar los marcadores (escribe en la memoria del juego) y al final de cada lote de órdenes, antes de
+    sumar `g_processed`: el procesador de órdenes no da nada por hecho (ni el juego reescribe sus vértices)
+    con copias pendientes. Los vértices en línea (`inline_data`) se siguen copiando en el acto.
+  - Medido en vuelo (2+2 pruebas, 12 informes): hilo de grabación 5,34 → 5,12 ms por cuadro; el paso de vértices
+    1,60 → 0,88 ms (parte se va en esperar al final del lote). 60 FPS, 0 tirones en vuelo, imagen igual; menús
+    igual. cvar `ac6_vk_async_vertices` (true) para apagarlo.
+  - Descartado antes de hacerlo: copiar solo los trozos cambiados (cambia ~36 % del búfer de 5 MB por cuadro,
+    pero detectarlo obliga a leerlo entero: ~0,15 ms como mucho) y que la GPU lea la memoria del juego
+    directamente (la leería uno o dos cuadros tarde, con el juego ya reescribiéndola).
 - **Vértices dinámicos en vuelo, medidos y descartados (10/12, sin cambios de código):** 1,5-1,8 ms por cuadro
   del hilo de grabación para ~11 MB por cuadro (un búfer de 5 MB una vez, otro de 3,6 MB en 230 draws, y otros más
   pequeños). Cronometrado por dentro: recorrer índices 0,03 ms, copiar al anillo 0,70-0,75 ms (~15 GB/s) y el resto,
