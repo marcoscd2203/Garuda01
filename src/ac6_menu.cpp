@@ -321,6 +321,10 @@ const std::vector<Item>& Items() {
     b("ac6_widescreen_cinematics", {"Panorámica también en cinemáticas", "Widescreen cutscenes"},
       {"Las cinemáticas del motor usan también la vista ancha.",
        "Engine cutscenes also use the wide view."});
+    n("ac6_fov_scale", {"Campo de visión en misión", "Field of view in missions"},
+      {"Multiplica el campo de visión del juego en las misiones (1,00x = original). Las cinemáticas no cambian.",
+       "Multiplies the game's field of view in missions (1.00x = original). Cutscenes are unchanged."},
+      Kind::kDouble, 0.7, 1.6, "%.2fx");
     b("present_letterbox", {"Barras negras fuera de misión", "Letterbox outside missions"},
       {"Conserva el 16:9 en menús, hangar y vídeos (sin deformar la imagen).",
        "Keeps 16:9 in menus, hangar and videos (no stretching)."});

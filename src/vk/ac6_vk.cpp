@@ -969,6 +969,9 @@ plume::RenderDevice* PlumeDevice() { return g_r && g_r->device ? g_r->device.get
 void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
   ProbeBase();
   g_memory = memory;
+  // Panorámica (ac6_widescreen): antes la arrancaba el motor D3D12 (quitado el 29/11/2026) y desde entonces no se
+  // llamaba. Sin la opción, su hilo solo mira el modo de juego cada 250 ms.
+  ac6::WidescreenInit(memory);
   const std::string replay = REXCVAR_GET(ac6_vk_replay);
   if (!replay.empty()) {
     // El juego aún no ha arrancado: se reproduce la captura y se sale.

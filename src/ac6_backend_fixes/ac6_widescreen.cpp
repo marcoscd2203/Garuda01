@@ -58,6 +58,8 @@ REXCVAR_DEFINE_DOUBLE(ac6_widescreen_test_aspect, 0.0, "AC6/Enhancements",
 REXCVAR_DEFINE_BOOL(ac6_widescreen, false, "AC6/Enhancements",
                     "Ultrawide support (hor+), in missions only. The aspect follows "
                     "the window size; menus and the front end stay vanilla 16:9.");
+REXCVAR_DEFINE_DOUBLE(ac6_fov_scale, 1.0, "AC6/Enhancements",
+                      "Campo de visión en misión: multiplica el del juego (1 = original; 0.7 a 1.6). Las cinemáticas no cambian");
 REXCVAR_DEFINE_BOOL(ac6_widescreen_cinematics, true, "AC6/Enhancements",
                     "With ultrawide on, render in-engine cinematics wide too. They "
                     "are staged for 16:9, so widening can expose set edges.");
@@ -116,6 +118,7 @@ std::atomic<rex::memory::Memory*> g_ws_memory{nullptr};
 // Bits of the UI X-shrink factor (16:9 / target aspect), published by the
 // patcher thread for the per-draw ortho patch; 0 = UI patching disabled.
 std::atomic<uint32_t> g_ui_shrink_bits{0};
+std::atomic<uint32_t> g_wide_bits_now{0};  // Aspecto ancho aplicado a las cámaras (0 = ninguno), para encontrarlas.
 // Whether the current scene should render/present wide: the mode task is the
 // mission, or an in-engine cinematic is playing with
 // ac6_widescreen_cinematics on. Published by the patcher thread's poll.
@@ -597,6 +600,7 @@ DWORD WINAPI WidescreenThread(LPVOID) {
           (applied_wide_bits && applied_wide_bits != to_bits) ? applied_wide_bits : 0;
       WidescreenSweep(memory, native_bits, stale, to_bits, target);
       applied_wide_bits = to_bits;
+      g_wide_bits_now.store(to_bits, std::memory_order_relaxed);
       g_prev_target_bits = to_bits;
     } else if (applied_wide_bits) {
       // Out of every wide scene (or the target became native, e.g. a live
@@ -610,6 +614,135 @@ DWORD WINAPI WidescreenThread(LPVOID) {
       }
     }
   }
+  return 0;
+}
+
+// Campo de visión ajustable (ac6_fov_scale). Cada cámara viva guarda su FOV vertical (radianes) justo antes del
+// aspecto, y el juego construye la proyección con él en cada cuadro: medido el 10/12/2026 en la misión 1, el FOV
+// de la proyección pasó de 0,6633 a 0,9948 al multiplicar el campo por 1,5, y el juego no lo reescribe mientras
+// no cambia de vista o de zoom. Este hilo lo multiplica solo en misión y fuera de las cinemáticas; si el juego
+// escribe otro valor (cambio de vista, zoom), ese pasa a ser la nueva base. Al salir, deja el valor original.
+std::atomic<bool> g_fov_stop{false};
+HANDLE g_fov_thread = nullptr;
+
+struct FovCamera {
+  uint32_t* field;  // FOV (big-endian); field[1] es el aspecto.
+  uint32_t base_bits, ours_bits;
+};
+
+float FloatOfBE(uint32_t be) {
+  const uint32_t w = _byteswap_ulong(be);
+  float f;
+  std::memcpy(&f, &w, 4);
+  return f;
+}
+
+uint32_t BEOfFloat(float f) {
+  uint32_t w;
+  std::memcpy(&w, &f, 4);
+  return _byteswap_ulong(w);
+}
+
+// ¿Sigue siendo una cámara? (aspecto conocido y planos cercano y lejano razonables; la memoria puede reutilizarse).
+bool StillCamera(const uint32_t* field, uint32_t native_bits, uint32_t wide_bits) {
+  uint32_t aspect, near_be, far_be;
+  if (!SafeReadU32(field + 1, &aspect) || !SafeReadU32(field + 2, &near_be) || !SafeReadU32(field + 3, &far_be))
+    return false;
+  if (aspect != native_bits && (!wide_bits || aspect != wide_bits)) return false;
+  const float near_plane = FloatOfBE(near_be), far_plane = FloatOfBE(far_be);
+  return near_plane > 0.005f && near_plane < 10.0f && far_plane > 1000.0f && far_plane < 200000.0f;
+}
+
+void FindCameras(rex::memory::Memory* memory, uint32_t native_bits, uint32_t wide_bits,
+                 std::vector<FovCamera>& cams) {
+  uint32_t idx[64];
+  for (uint64_t guest = 0xA0000000ull; guest < kGuestScanEnd;) {
+    uint8_t* host = memory->TranslateVirtual(uint32_t(guest));
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(host, &mbi, sizeof(mbi)) || !mbi.RegionSize) break;
+    const uint64_t skip = uint64_t(host - static_cast<uint8_t*>(mbi.BaseAddress));
+    const uint64_t len = std::min(uint64_t(mbi.RegionSize) - skip, kGuestScanEnd - guest);
+    if (!len) break;
+    if (mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+        (mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE))) {
+      const size_t found = std::min<size_t>(
+          WideScanRegionRaw(reinterpret_cast<const uint32_t*>(host), size_t(len / 4), native_bits, wide_bits, idx, 64),
+          64);
+      for (size_t h = 0; h < found; ++h) {
+        uint32_t* field = reinterpret_cast<uint32_t*>(host + uint64_t(idx[h]) * 4) - 1;
+        if (std::none_of(cams.begin(), cams.end(), [&](const FovCamera& k) { return k.field == field; }))
+          cams.push_back({field, 0, 0});
+      }
+    }
+    guest += len;
+  }
+}
+
+void RestoreFov(std::vector<FovCamera>& cams, uint32_t native_bits, uint32_t wide_bits) {
+  for (const FovCamera& k : cams) {
+    uint32_t cur;
+    if (k.ours_bits && StillCamera(k.field, native_bits, wide_bits) && SafeReadU32(k.field, &cur) &&
+        cur == k.ours_bits)
+      SafeWriteU32(k.field, k.base_bits);
+  }
+  cams.clear();
+}
+
+DWORD WINAPI FovThread(LPVOID) {
+  const uint32_t native_bits = HostBitsOf(kNativeAspect);
+  std::vector<FovCamera> cams;
+  uint32_t tick = 0;
+  bool active = false;
+  double applied_scale = 1.0;
+  while (!g_fov_stop.load(std::memory_order_acquire)) {
+    Sleep(active ? 4 : 250);
+    ++tick;
+    rex::memory::Memory* memory = g_ws_memory.load(std::memory_order_acquire);
+    if (!memory) continue;
+    const double scale = std::clamp(double(REXCVAR_GET(ac6_fov_scale)), 0.7, 1.6);
+    const uint32_t wide_bits = g_wide_bits_now.load(std::memory_order_relaxed);
+    // El modo de juego se lee cada 250 ms (cada ~60 vueltas con el hilo activo).
+    if (!active || tick % 60 == 0) {
+      const bool want = std::fabs(scale - 1.0) > 1e-3 && IsWideModeTask(ReadCurrentScreenId(memory)) &&
+                        !ac6::CinematicPlaying();
+      if (want != active) {
+        if (!want) RestoreFov(cams, native_bits, wide_bits);
+        REXLOG_INFO("AC6 campo de visión: {}", want ? fmt::format("x{:.2f} en la misión", scale) : "original");
+        active = want;
+        tick = 0;
+      }
+      if (!active) continue;
+    }
+    // Cámaras nuevas: al empezar y cada 2 s.
+    if (tick % 500 == 0) FindCameras(memory, native_bits, wide_bits, cams);
+    const bool rescale = std::fabs(scale - applied_scale) > 1e-6;
+    applied_scale = scale;
+    for (size_t n = 0; n < cams.size();) {
+      FovCamera& k = cams[n];
+      uint32_t cur;
+      if (!StillCamera(k.field, native_bits, wide_bits) || !SafeReadU32(k.field, &cur)) {
+        cams[n] = cams.back();
+        cams.pop_back();
+        continue;
+      }
+      if (cur != k.ours_bits || rescale) {
+        if (cur != k.ours_bits) k.base_bits = cur;  // Valor nuevo del juego: nueva base.
+        const float base = FloatOfBE(k.base_bits);
+        if (base > 0.05f && base < 2.0f) {
+          k.ours_bits = BEOfFloat(std::min(base * float(scale), 1.95f));
+          SafeWriteU32(k.field, k.ours_bits);
+          static uint32_t logs = 0;
+          if (logs < 24) {
+            ++logs;
+            REXLOG_INFO("AC6 campo de visión: cámara {:08X}, {:.4f} -> {:.4f} rad", memory->HostToGuestVirtual(k.field),
+                        base, FloatOfBE(k.ours_bits));
+          }
+        }
+      }
+      ++n;
+    }
+  }
+  // Al cerrar no se restaura: la memoria del juego ya puede no existir.
   return 0;
 }
 
@@ -644,13 +777,20 @@ void WidescreenInit(rex::memory::Memory* memory) {
                    REXCVAR_GET(present_letterbox) ? 1 : 0);
     }
     g_ws_thread = CreateThread(nullptr, 0, WidescreenThread, nullptr, 0, nullptr);
+    g_fov_thread = CreateThread(nullptr, 0, FovThread, nullptr, 0, nullptr);
   });
 }
 
 // Antes de liberar la memoria del juego: el hilo la recorre.
 void WidescreenShutdown() {
   g_ws_stop.store(true, std::memory_order_release);
+  g_fov_stop.store(true, std::memory_order_release);
   g_ws_memory.store(nullptr, std::memory_order_release);
+  if (g_fov_thread) {
+    WaitForSingleObject(g_fov_thread, 2000);
+    CloseHandle(g_fov_thread);
+    g_fov_thread = nullptr;
+  }
   if (!g_ws_thread) return;
   WaitForSingleObject(g_ws_thread, 5000);
   CloseHandle(g_ws_thread);
