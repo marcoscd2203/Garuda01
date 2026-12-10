@@ -3,6 +3,13 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 10/12/2026 — Campo de visión ajustable y licencias
+
+- FOV en misión ajustable (`ac6_fov_scale`, menú y launcher); la panorámica vuelve a arrancar en Vulkan.
+  Commit `2f64cabe`, instalado `60872379A6C5`.
+- Todas las licencias junto al juego y créditos de DLSS/FSR/XeSS en el launcher (`1987ccca`).
+- Color del HUD: viene de los vértices o texturas, no de constantes; pendiente. HDR sin empezar.
+
 ## 10/12/2026 — Huellas de texturas en paralelo al entrar en la misión
 
 - El cuadro largo del arranque es del juego (carga del disco, tapado por la imagen de carga). Al entrar en la

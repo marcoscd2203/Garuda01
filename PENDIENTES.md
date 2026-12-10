@@ -6,6 +6,22 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
+- **Campo de visión ajustable (10/12, commit `2f64cabe`, instalado `60872379A6C5`):**
+  - Cada cámara viva guarda su FOV vertical (rad) justo antes del aspecto; la proyección lo sigue (medido:
+    0,6633 -> 0,9948 al multiplicarlo por 1,5) y el juego solo lo reescribe al cambiar de vista o zoom.
+  - `ac6_fov_scale` (0,7-1,6): un hilo lo aplica cada 4 ms en misión y fuera de cinemáticas; lo que escriba el
+    juego pasa a ser la base; al salir deja el original. Menú del juego (deslizador) y launcher (Original,
+    +10 %...+50 %, -10 %). Prueba con 1,3: cámaras 0,6632 -> 0,8622; vuelo a 60 FPS.
+  - `WidescreenInit` no se llamaba desde que se quitó D3D12: `ac6_widescreen` no hacía nada en Vulkan. Ahora lo
+    arranca `ac6_vk::Initialize` (prueba con 2,37: parchea cámaras e interfaz; falta verlo en pantalla).
+- **Color del HUD (pendiente):** las constantes del PS de los draws de la interfaz son todas 0; el verde viene
+  del color de los vértices o de las texturas. Haría falta reescribir los vértices de esos draws (como
+  `WidescreenShrinkMarkerQuads`) o un PS propio para ellos.
+- **Licencias (10/12, commits `1987ccca` y `b1919154`):** todas junto al juego (`licencias\` y `terceros\`),
+  créditos con la mención de NVIDIA DLSS en el launcher. Faltan: texto de licencia de DXC (descargarlo con
+  permiso), logo de DLSS en el arranque, y que el paquete fuente no lleve cabeceras ni `nvsdk_ngx_d.lib`
+  (bajarlas de NVIDIA al compilar).
+- **HDR (pendiente):** sin empezar.
 - **HUD aparte en el fundido al empezar la misión (10/12, commit `04d81bfa`, instalado `23C2A4C51FF0`):**
   - Con FSR 3/DLSS/XeSS, en el fundido de entrada a la misión (~0,7 s) el juego hace el resolve de la
     interfaz, dibuja encima un rectángulo a pantalla completa con mezcla alfa (ps `BE7BFE40`, textura
