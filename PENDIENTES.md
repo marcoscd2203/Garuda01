@@ -592,8 +592,15 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   pila del juego 822BC2E8 <- 822AC008 <- 822AE668 <- 822B9218 <- 822B2EE4 <- 822B32B8 <- 821D4F80 <- 821F8044).
   Compilación del commit f00e4690 (APC FEFEFEFE), RAM del sistema al 88 % (2,8 GB libres). 1 de las 48 pruebas
   desde el 02/12; sin repetir después. Hipótesis sin comprobar: relación con el cambio de APC de f00e4690.
-- **`probar.ps1 -Mision 1` se queda en los menús** a veces: 13:10 y 13:13 del 02/12 (`prueba-20261202-131042` y
-  `-131340`, cierre normal sin vuelo); a las 12:59 sí entró. `-Ruta hangar` y `-Ruta mision1` van bien. Sin mirar.
+  **Revisado el 11/12:** el fallo es `lfs f0,108(r11)` justo tras la primera llamada indirecta (vuelve a
+  0x822BC2E8): el objeto lee su campo +52 (`lwz r11,52(r31)`) y lo encuentra a 0. Es estado del propio juego (un
+  objeto que aún no tiene, o ya no tiene, su puntero +52 al empezar el vuelo), probablemente una carrera entre
+  hilos del juego. Con las compilaciones del 10/12, 55 pruebas `-Mision 1` (53 volaron, unas 60 vueltas de vuelo en
+  total) y 0 cierres: no se reproduce. No se toca el código del juego (un parche que salte el nulo podría tapar
+  otro fallo); si vuelve a salir, mirar quién escribe el campo +52 del objeto (r31) y desde qué hilo.
+- **`probar.ps1 -Mision 1` sin vuelo** a veces: 2 del 02/12 y 2 de 55 del 10/12 (`prueba-20261210-052146` y
+  `-131911`). El juego no se cuelga: el guion de 12 pasos se acaba antes de entrar (uno se quedó en el hangar) y
+  se cierra normal. Es el tiempo del guion, no un fallo del port.
 - **Ideas de mejora (análisis del 09/12):** las rápidas están hechas el 10/12 (ver arriba). Quedan: salida HDR (no existe); FOV y color del HUD (candidatas del 23/11); ocultar las
   cargas (todos los cuadros de más de 50 ms son fuera del vuelo: 0 en vuelo); HUD aparte en el hangar.
 - **FPS por encima de 60 (01/12, launcher recompilado):** vuelo de la misión 1 a 119,9 FPS de media (`--ac6_fps_target=120 --ac6_max_sim_fps=120`, peor cuadro 21,6 ms), menús a 60. El «flight stopped» a los ~35 s era el avión de prueba estrellándose (ver arriba), no un fallo. Launcher (`AC6 Vulkan.exe`, 01/12 20:50) con 30/60/75/90/120/144 y automático (techo 240); `--revisar` sin solapes a 900x560 y 1920x1040. Falta: probarlo en un monitor de más de 60 Hz (el del usuario está a 60 Hz; admite 75).

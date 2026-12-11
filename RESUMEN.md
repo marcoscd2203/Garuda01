@@ -3,6 +3,12 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 11/12/2026 — Cierre de la misión 1 revisado
+
+- El cierre del 02/12 (`rex_sub_822BC250`) es un campo +52 nulo en un objeto del juego al empezar el vuelo,
+  probablemente una carrera entre hilos del juego. No se reproduce en 55 pruebas de misión del 10/12; no se toca.
+  Las pruebas «sin vuelo» son el guion que se acaba antes de entrar, no cuelgues.
+
 ## 10/12/2026 — Salida HDR10
 
 - `ac6_hdr`: HDR10 (PQ, BT.2020) con brillo del blanco y del máximo, en el menú y el launcher. Sin probar en una
