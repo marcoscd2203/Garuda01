@@ -3,6 +3,11 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 11/12/2026 — Limpieza y launcher en cada instalación
+
+- `limpiar.ps1 -Borrar`: 1,6 GB fuera (versiones viejas de respaldos, registros de antes del 10/12, `pruebas\bin`,
+  notas sueltas). `instalar.ps1` rehace también el launcher: el instalado era del 02/12 y no tenía la opción HDR.
+
 ## 11/12/2026 — Cierre de la misión 1 revisado
 
 - El cierre del 02/12 (`rex_sub_822BC250`) es un campo +52 nulo en un objeto del juego al empezar el vuelo,
