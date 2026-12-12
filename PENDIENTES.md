@@ -4,6 +4,18 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 12/12/2026 (noche): pantalla de preparación al iniciar
+
+- Hecho: `src/ac6_first_run.cpp` (diálogo ImGui a pantalla entera antes de lanzar el módulo; gancho
+  `ReXApp::OnLaunchModule` en el SDK). Pipelines: `BeginStartupPrep/StartupPrepProgress/EndStartupPrep` en
+  `ac6_vk_pipelines.cpp` (hilos extra a prioridad normal sin EcoQoS). Disco: `SetDiscPreloadForeground`/
+  `DiscPreloadProgress` en `disc_preload.cpp` (sin esperas ni modo de fondo mientras dura). Marca
+  `cache/preparado.txt` = tamaño+fecha del exe + tarjeta/controlador/UUID de la caché. Disco mecánico por
+  `StorageDeviceSeekPenaltyProperty`. No sale con `hidden`, `ac6_precache_only` ni `ac6_vk_pipelines_only`.
+- Probado: forzado con `--ac6_startup_prep=2`, visible y sin sonido: 17,9 s, sin errores; captura de la pantalla OK.
+- Falta: verla en pantalla completa en tu equipo (sale sola en el próximo inicio de la instalación) y en una PC
+  limpia. En un HDD lee ~1,3 GB en cada inicio (si Windows ya lo tiene en caché acaba en un momento).
+
 ## 12/12/2026 (noche): compilador e instalador más rápidos
 
 - **Medición (launcher `--compilar`, carpeta nueva, 12 hilos):** el registro marca ahora cada fase con su segundo

@@ -3,6 +3,17 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 12/12/2026 (noche) — Pantalla de preparación al iniciar
+
+- Antes de arrancar el juego, en su propia ventana (pantalla completa si está así), una pantalla negra con dos barras:
+  «Shaders y pipelines de tu tarjeta gráfica» (crea todos los guardados con todos los núcleos y guarda la caché del
+  controlador) y «Texturas y datos del juego» (lee a toda velocidad los archivos del port, las texturas HD y los
+  bloques de la ISO que el juego lee al empezar). Sale la primera vez, con un exe nuevo o al cambiar de tarjeta o
+  controlador (`cache/preparado.txt`); si la ISO o el juego están en un disco mecánico, la parte del disco sale en
+  cada inicio. Esc / B: empezar ya. Cvar `ac6_startup_prep` (0 nunca, 1 automático, 2 siempre).
+- Probado con ventana: 1292 pipelines y 1288 MB en 17,9 s (ISO en el disco mecánico E:), y el juego arranca bien
+  después. Setup y zip rehechos.
+
 ## 12/12/2026 (noche) — Compilador e instalador más rápidos
 
 - El launcher y el setup extraen en paralelo (`Unzip.cs`); el launcher ya no comprueba el Python del kit y la
