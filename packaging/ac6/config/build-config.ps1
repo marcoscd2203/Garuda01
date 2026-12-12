@@ -6,7 +6,7 @@
 param([string]$Destino = (Join-Path $PSScriptRoot '..\..\..\..\..\AC6Recomp'), [switch]$Vulkan)
 $ErrorActionPreference = 'Stop'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$src = @((Join-Path $PSScriptRoot 'Config.cs'), (Join-Path $PSScriptRoot 'Tabs.cs'), (Join-Path $PSScriptRoot 'Theme.cs'), (Join-Path $PSScriptRoot 'Builder.cs'), (Join-Path $PSScriptRoot 'MsKit.cs'), (Join-Path $PSScriptRoot 'Idioma.cs'), (Join-Path $PSScriptRoot 'Steam.cs'))
+$src = @((Join-Path $PSScriptRoot 'Config.cs'), (Join-Path $PSScriptRoot 'Tabs.cs'), (Join-Path $PSScriptRoot 'Theme.cs'), (Join-Path $PSScriptRoot 'Builder.cs'), (Join-Path $PSScriptRoot 'MsKit.cs'), (Join-Path $PSScriptRoot 'Idioma.cs'), (Join-Path $PSScriptRoot 'Steam.cs'), (Join-Path $PSScriptRoot 'Unzip.cs'))
 $refs = '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll', '/r:System.IO.Compression.dll',
         '/r:System.IO.Compression.FileSystem.dll', '/r:System.Web.Extensions.dll'
 $Destino = [IO.Path]::GetFullPath($Destino)

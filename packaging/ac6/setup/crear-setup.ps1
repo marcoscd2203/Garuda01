@@ -67,7 +67,7 @@ try {
 
 # 3. Desinstalador y asistente.
 $comun = @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', '/codepage:65001', "/win32icon:$ico") + $refs
-$src = @((Join-Path $PSScriptRoot 'Setup.cs'), (Join-Path $cfg 'Theme.cs'), (Join-Path $cfg 'Idioma.cs'), "$tmp\Version.cs")
+$src = @((Join-Path $PSScriptRoot 'Setup.cs'), (Join-Path $cfg 'Theme.cs'), (Join-Path $cfg 'Idioma.cs'), (Join-Path $cfg 'Unzip.cs'), "$tmp\Version.cs")
 $comun += "/resource:$cfg\ingles.json,AC6.Ingles.json"
 & $csc @comun /define:DESINSTALADOR "/out:$tmp\Desinstalar.exe" @src
 if ($LASTEXITCODE) { throw 'No se pudo compilar Desinstalar.exe' }

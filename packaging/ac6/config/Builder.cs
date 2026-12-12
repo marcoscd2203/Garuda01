@@ -685,29 +685,24 @@ static class Payload
         try { if (File.Exists(lista)) antes.UnionWith(File.ReadAllLines(lista)); } catch { }
         var ahora = new List<string>();
         string top = Path.GetFullPath(dir).TrimEnd('\\') + "\\";
-        using (var s = typeof(Payload).Assembly.GetManifestResourceStream("AC6.Fuente"))
+        Func<Stream> abrir = () => typeof(Payload).Assembly.GetManifestResourceStream("AC6.Fuente");
+        using (var s = abrir())
         using (var z = new ZipArchive(s, ZipArchiveMode.Read))
-        {
-            int n = 0, t = z.Entries.Count;
             foreach (var e in z.Entries)
             {
-                if (cancel()) throw new OperationCanceledException();
                 if (e.FullName.EndsWith("/")) continue;
                 string f = Path.GetFullPath(Path.Combine(dir, e.FullName.Replace('/', '\\')));
                 if (!f.StartsWith(top, StringComparison.OrdinalIgnoreCase)) throw new Exception(L.T("Ruta no válida en el paquete: ") + e.FullName);
                 ahora.Add(e.FullName);
-                DateTime fecha = e.LastWriteTime.UtcDateTime;
-                var fi = new FileInfo(f);
-                if (!(fi.Exists && fi.Length == e.Length && fi.LastWriteTimeUtc == fecha))
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(f));
-                    using (var i = e.Open())
-                    using (var o = File.Create(f)) i.CopyTo(o);
-                    File.SetLastWriteTimeUtc(f, fecha);
-                }
-                if (++n % 200 == 0) progress((double)n / t);
             }
-        }
+        // Unos 10 000 archivos: en paralelo (ParallelUnzip, Unzip.cs).
+        ParallelUnzip.Run(abrir, e =>
+        {
+            string f = Path.GetFullPath(Path.Combine(dir, e.FullName.Replace('/', '\\')));
+            var fi = new FileInfo(f);
+            return fi.Exists && fi.Length == e.Length && fi.LastWriteTimeUtc == e.LastWriteTime.UtcDateTime ? null : f;
+        }, (e, f) => File.SetLastWriteTimeUtc(f, e.LastWriteTime.UtcDateTime),
+        (n, t) => progress((double)n / t), cancel);
         // Lo que traía el paquete anterior y este ya no (un archivo borrado del port).
         antes.ExceptWith(ahora);
         foreach (string viejo in antes)
@@ -786,6 +781,7 @@ class BuildJob
     {
         if (Cancel) throw new OperationCanceledException();
         Log("> " + exe + " " + args);
+        var reloj = Stopwatch.StartNew();
         var psi = new ProcessStartInfo(exe, args) {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Builder.Src,
             RedirectStandardOutput = true, RedirectStandardError = true,
@@ -815,6 +811,7 @@ class BuildJob
             while (!p.WaitForExit(500)) { }
             for (int i = 0; i < 50 && Thread.VolatileRead(ref abiertas) > 0; i++) Thread.Sleep(100);
             lock (procLock) running.Remove(p);
+            Log("  (" + Path.GetFileName(exe) + ": " + reloj.Elapsed.TotalSeconds.ToString("0.0") + " s, código " + p.ExitCode + ")");
             if (Cancel) throw new OperationCanceledException();
             return p.ExitCode;
         }
@@ -1050,7 +1047,11 @@ class BuildJob
         if (iso == null) iso = Launcher.SearchIso(Builder.Root);   // --compilar sin ventana
         Log(iso != null ? L.T("ISO del juego: ") + iso + " (" + Launcher.Describe(iso) + ")"
                         : L.T("Sin ISO del juego (se usa el contenido ya sacado, si lo hay)"));
-        if (!enParalelo)
+        // El Python del kit ya trae numpy, Pillow y xxhash: comprobarlo cuesta ~20 s la primera vez (el antivirus revisa
+        // cada DLL), así que solo se comprueba con otro Python.
+        string sitio = Path.Combine(Path.GetDirectoryName(python) ?? "", "Lib", "site-packages");
+        bool modulosDelKit = new[] { "numpy", "PIL", "xxhash" }.All(m => Directory.Exists(Path.Combine(sitio, m)));
+        if (!enParalelo && !modulosDelKit)
         {
             Report(0.01, L.T("Preparando Python para el contenido del juego"));
             if (Exec(python, "-c \"import numpy, PIL, xxhash\"", null) != 0)
@@ -1164,6 +1165,7 @@ class BuildJob
         Directory.CreateDirectory(lic);
         var fixedOnes = new[] {
             new[] { Path.Combine(src, "packaging", "ac6", "licencias", "ATTRIBUTION.txt"), "ATTRIBUTION.txt" },
+            new[] { Path.Combine(src, "packaging", "ac6", "licencias", "DXC-LICENSE.txt"), "DXC-LICENSE.txt" },
             new[] { Path.Combine(src, "LICENSE"), "AC6_recomp-LICENSE.txt" },
             new[] { Path.Combine(tp, "rexglue-sdk", "LICENSE"), "rexglue-sdk-LICENSE.txt" },
             new[] { Path.Combine(tp, "plume", "LICENSE"), "plume-LICENSE.txt" },
@@ -1324,7 +1326,16 @@ class BuildJob
         catch (Exception e) { Log(L.T("Aviso: no se pudieron elegir los ajustes para esta PC: ") + e.Message); }
     }
 
-    void Report(double f, string phase) { if (Progress != null) Progress(f, phase); }
+    // Cada fase nueva queda en el registro con el tiempo desde el principio: así se ve qué paso tarda.
+    readonly Stopwatch total = Stopwatch.StartNew();
+    string lastPhase;
+    void Report(double f, string phase)
+    {
+        int par = phase.IndexOf(" (");
+        string fase = par > 0 ? phase.Substring(0, par) : phase;
+        if (fase != lastPhase) { lastPhase = fase; Log("[" + total.Elapsed.TotalSeconds.ToString("0") + " s] " + fase); }
+        if (Progress != null) Progress(f, phase);
+    }
 }
 
 // ======================================================================== ajustes para esta PC (sin abrir el juego)

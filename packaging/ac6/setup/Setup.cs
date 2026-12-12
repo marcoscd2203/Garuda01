@@ -231,22 +231,14 @@ static class Installer
         string kit = Path.Combine(dest, "juego", Product.Kit), tmp = kit + ".instalando";
         if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
         string top = Path.GetFullPath(tmp).TrimEnd('\\') + "\\";
-        using (var s = Res("AC6.Kit"))
-        using (var z = new ZipArchive(s, ZipArchiveMode.Read))
+        // Unos 30 000 archivos pequeños (cabeceras de llvm-mingw, CMake, Python): en paralelo (Unzip.cs).
+        ParallelUnzip.Run(() => Res("AC6.Kit"), e =>
         {
-            int n = 0, total = z.Entries.Count;
-            foreach (var e in z.Entries)
-            {
-                if (cancel()) throw new OperationCanceledException();
-                if (e.FullName.EndsWith("/")) continue;
-                string f = Path.GetFullPath(Path.Combine(tmp, e.FullName.Replace('/', '\\')));
-                if (!f.StartsWith(top, StringComparison.OrdinalIgnoreCase)) throw new Exception(L.T("Ruta no válida: ") + e.FullName);
-                Directory.CreateDirectory(Path.GetDirectoryName(f));
-                using (var i = e.Open())
-                using (var o = File.Create(f)) i.CopyTo(o);
-                if (++n % 100 == 0) progress(0.1 + 0.8 * n / total, L.T("Instalando las herramientas para compilar (") + n + L.T(" de ") + total + ")");
-            }
-        }
+            string f = Path.GetFullPath(Path.Combine(tmp, e.FullName.Replace('/', '\\')));
+            if (!f.StartsWith(top, StringComparison.OrdinalIgnoreCase)) throw new Exception(L.T("Ruta no válida: ") + e.FullName);
+            return f;
+        }, null, (n, total) => progress(0.1 + 0.8 * n / total, L.T("Instalando las herramientas para compilar (") + n + L.T(" de ") + total + ")"),
+        cancel);
         if (Directory.Exists(kit)) Directory.Delete(kit, true);
         Directory.Move(tmp, kit);
 
