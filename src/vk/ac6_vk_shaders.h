@@ -61,6 +61,8 @@ std::shared_ptr<const Translated> Find(uint64_t hash);
 // Precarga para los pipelines: la traducción guardada (caché en disco o pack del port) sin esperar a
 // que el juego cree el shader. false si no está guardada.
 bool Preload(uint64_t hash, bool pixel);
+// Contador que sube con cada shader nuevo disponible (para no recorrer listas sin necesidad).
+uint64_t Generation();
 // Libera los precargados (los pipelines ya están creados).
 void DropPreloaded();
 // Compilador: traduce a la caché en disco los shaders sacados del disco (generar.py, paso shaders; archivo de

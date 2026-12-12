@@ -2,6 +2,8 @@
 // la precarga) y caché de pipelines del controlador. Tipos y estado compartido en ac6_vk_internal.h. Código propio.
 #include "ac6_vk_internal.h"
 
+#include <rex/filesystem/devices/disc_preload.h>
+
 namespace ac6::vk::detail {
 
 plume::RenderBlend BlendOf(uint32_t f) {
@@ -195,6 +197,7 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
   // después: prioridad normal, sin esperas de 2 s y las claves sin shader se descartan al acabar de leer el pack.
   static const bool only = REXCVAR_GET(ac6_vk_pipelines_only);
   SetThreadPriority(GetCurrentThread(), only ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_BELOW_NORMAL);
+  if (!only) rex::filesystem::SetBackgroundEfficiency();  // trabajo por adelantado: núcleos eficientes, frecuencia baja
   ++g_pipes.workers;
   struct Alive {
     ~Alive() { --g_pipes.workers; }
@@ -213,10 +216,14 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
     return slot.get();
   };
   uint32_t waited = 0;
+  // Lista recorrida sin éxito con este número de shaders disponibles: no se vuelve a recorrer (hasta 20 000 claves
+  // con el cerrojo tomado) hasta que llegue un shader nuevo.
+  uint64_t scanned_generation = ~uint64_t(0);
   while (!g_pipes.stop) {
     std::array<uint64_t, kPipelineWords> kw{};
     std::shared_ptr<const shaders::Translated> vs, ps;
     bool found = false, save = false;
+    const uint64_t generation = shaders::Generation();
     {
       std::lock_guard lock(g_pipes.mutex);
       if (g_pipes.pending.empty()) {
@@ -224,7 +231,8 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
         if (!save) return;
       }
       const bool final_pass = only && !g_pipes.preloading;   // ya no llegará ningún shader más
-      for (size_t i = 0; i < g_pipes.pending.size();) {
+      const bool unchanged = !final_pass && generation == scanned_generation;
+      for (size_t i = 0; !unchanged && i < g_pipes.pending.size();) {
         const auto& c = g_pipes.pending[i];
         vs = shaders::Find(c[0]);
         ps = c[1] ? shaders::Find(c[1]) : nullptr;
@@ -245,6 +253,7 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
         break;
       }
       if (!found && final_pass) return;
+      if (!found) scanned_generation = generation;
     }
     if (save) {
       SavePipelineCache(device, false);
@@ -355,6 +364,7 @@ void StartPipelineStore(Renderer& r) {
     g_pipes.preloading = true;
     g_pipes.preload = std::thread([wanted = std::move(wanted)] {
       SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+      if (!REXCVAR_GET(ac6_vk_pipelines_only)) rex::filesystem::SetBackgroundEfficiency();
       const auto t0 = std::chrono::steady_clock::now();
       std::unordered_set<uint64_t> seen;
       for (const auto& [vs, ps] : wanted) {

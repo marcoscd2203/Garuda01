@@ -164,18 +164,22 @@ void WarmModules() {
   prefetch(GetCurrentProcess(), ranges.size(), ranges.data(), 0);
   // La lectura anticipada solo deja las páginas en la caché del sistema: si se tocan aquí entran en el conjunto de
   // trabajo del proceso y el hilo del juego ya no espera al disco la primera vez que ejecuta ese código.
+  // Región por región: solo se leen páginas confirmadas y legibles (una de guarda o sin acceso cerraría el juego).
   size_t bytes_touched = 0;
+  constexpr DWORD kReadable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+                              PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
   for (const auto& r : ranges) {
-    const auto* p = static_cast<const volatile uint8_t*>(r.VirtualAddress);
-    for (size_t off = 0; off < r.NumberOfBytes; off += 4096) {
+    auto* p = static_cast<uint8_t*>(r.VirtualAddress);
+    auto* const end = p + r.NumberOfBytes;
+    while (p < end) {
       MEMORY_BASIC_INFORMATION mbi{};
-      if (off % (64 * 4096) == 0 && VirtualQuery(const_cast<uint8_t*>(p) + off, &mbi, sizeof(mbi)) &&
-          (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))) {
-        off = size_t(static_cast<const uint8_t*>(mbi.BaseAddress) - const_cast<const uint8_t*>(p)) + mbi.RegionSize - 4096;
-        continue;
+      if (!VirtualQuery(p, &mbi, sizeof(mbi)) || !mbi.RegionSize) break;
+      auto* const region_end = std::min(end, static_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize);
+      if (mbi.State == MEM_COMMIT && (mbi.Protect & kReadable) && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))) {
+        for (const volatile uint8_t* q = p; q < region_end; q += 4096) (void)*q;
+        bytes_touched += size_t(region_end - p);
       }
-      (void)p[off];
-      bytes_touched += 4096;
+      p = region_end;
     }
   }
   REXLOG_INFO("AC6 disco: código del juego en memoria ({} módulos, {:.0f} MB en {:.1f} s)", ranges.size(),
@@ -193,6 +197,7 @@ uint64_t AvailableBytes() {
 
 void Run(std::filesystem::path iso, size_t size) {
   SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+  SetBackgroundEfficiency();
   // Al arrancar el juego lee sin parar unos segundos: leer a la vez le costaba lecturas de 256 KB de 300-700 ms
   // y medio segundo más de imagen congelada. Se empieza cuando el juego ya leyó algo y lleva 1 s sin leer.
   for (int i = 0; i < 600 && g_last_game_read.load(std::memory_order_relaxed) == 0; ++i)
@@ -205,7 +210,7 @@ void Run(std::filesystem::path iso, size_t size) {
   HANDLE file = CreateFileW(iso.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                             FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
   if (file == INVALID_HANDLE_VALUE) return;
-  std::vector<uint8_t> buffer(kBlock);
+  std::vector<uint8_t> buffer(kChunk);  // cada lectura es de kChunk: no hace falta más
   std::vector<uint8_t> done(blocks, 0);
   const uint64_t reserve = uint64_t(std::max(512, REXCVAR_GET(ac6_disc_preload_reserve_mb))) << 20;
   const auto start = std::chrono::steady_clock::now();
@@ -326,6 +331,16 @@ bool DiscPreloadHasRoom(uint64_t bytes) {
 #else
   (void)bytes;
   return true;
+#endif
+}
+
+void SetBackgroundEfficiency() {
+#if defined(_WIN32)
+  THREAD_POWER_THROTTLING_STATE state{};
+  state.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+  state.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
+  state.StateMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
+  SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &state, sizeof(state));  // sin efecto antes de Win10 1709
 #endif
 }
 

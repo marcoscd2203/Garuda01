@@ -24,5 +24,8 @@ void DiscPreloadYield();
 void DiscWaitGameReadIdle(int max_ms);
 // Para esas tareas: si caben bytes más sin bajar de la memoria libre que la precarga respeta.
 bool DiscPreloadHasRoom(uint64_t bytes);
+// Para hilos de trabajo por adelantado (precargas): calidad de servicio «eco» de Windows 11 (EcoQoS). El sistema
+// los lleva a los núcleos eficientes y a la frecuencia más baja; no afecta a los hilos del juego ni al audio.
+void SetBackgroundEfficiency();
 
 }  // namespace rex::filesystem

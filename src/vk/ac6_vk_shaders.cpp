@@ -91,6 +91,9 @@ DxcCreateInstanceProc g_dxc_create = nullptr;
 std::atomic<uint64_t> g_submitted{0}, g_duplicates{0}, g_invalid{0}, g_disk_hits{0},
     g_translated{0}, g_failed{0}, g_translate_us{0};
 std::atomic<int> g_failure_dumps{0};
+// Sube cada vez que hay un shader nuevo disponible (traducido o leído de la caché): los hilos que esperan
+// shaders para crear pipelines solo vuelven a mirar su lista cuando cambia.
+std::atomic<uint64_t> g_generation{0};
 
 std::filesystem::path ExeDir() {
   wchar_t path[MAX_PATH];
@@ -512,6 +515,7 @@ void Translate(IDxcCompiler3* dxc, const Job& job) {
   std::lock_guard lock(g_mutex);
   g_done[job.hash] = std::move(t);
   g_preloaded.erase(job.hash);
+  g_generation.fetch_add(1, std::memory_order_release);
 }
 
 void Worker() {
@@ -570,9 +574,12 @@ bool Preload(uint64_t hash, bool pixel) {
   t->ok = ReadCached(cache.empty() ? cache : cache / name, name, *t);
   if (!t->ok) return false;
   std::lock_guard lock(g_mutex);
-  if (!g_done.count(hash)) g_preloaded.emplace(hash, std::move(t));
+  if (!g_done.count(hash) && g_preloaded.emplace(hash, std::move(t)).second)
+    g_generation.fetch_add(1, std::memory_order_release);
   return true;
 }
+
+uint64_t Generation() { return g_generation.load(std::memory_order_acquire); }
 
 bool Start() {
   std::lock_guard lock(g_mutex);

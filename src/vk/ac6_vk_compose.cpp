@@ -39,6 +39,7 @@
 #include <string>
 #include <atomic>
 #include <chrono>
+#include <thread>
 #include <bit>
 #include <cstring>
 #include <mutex>
@@ -2044,9 +2045,17 @@ void ReleaseBackBuffers() {
   FreeRetired(true);
 }
 
+// Capturas que esperan a la GPU sin el cerrojo: el cierre las espera antes de destruir la cola.
+std::atomic<int> g_captures_in_flight{0};
+
 bool Capture(uint64_t token, uint32_t& width, uint32_t& height, std::vector<uint8_t>& rgbx) {
   std::unique_lock lock(g.mutex);
   if (!g.ok || g.stopped) return false;
+  g_captures_in_flight.fetch_add(1, std::memory_order_acq_rel);
+  struct InFlight {
+    ~InFlight() { g_captures_in_flight.fetch_sub(1, std::memory_order_acq_rel); }
+  } in_flight;  // declarado antes que el búfer y la valla: se suelta después de destruirlos
+  plume::RenderCommandQueue* const queue = g.queue.get();
   auto images_lock = present::LockImages();
   present::Source src;
   token &= ~kGeneratedFrameBit;
@@ -2100,7 +2109,7 @@ bool Capture(uint64_t token, uint32_t& width, uint32_t& height, std::vector<uint
   // Sin esperar a la GPU con el cerrojo de la composición: cada captura frenaba la presentación ~100 ms.
   lock.unlock();
   if (res != VK_SUCCESS) return false;
-  g.queue->waitForCommandFence(fence.get());
+  queue->waitForCommandFence(fence.get());
   const auto* data = static_cast<const uint8_t*>(buffer->map());
   if (!data) return false;
   width = w;
@@ -2163,6 +2172,9 @@ void Shutdown() {
   std::lock_guard lock(g.mutex);
   if (g.stopped) return;
   g.stopped = true;
+  // Una captura puede estar esperando a la GPU sin el cerrojo (Capture): no destruir la cola ni el dispositivo bajo ella.
+  for (int i = 0; i < 2000 && g_captures_in_flight.load(std::memory_order_acquire) > 0; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
   if (!g.device || !g.tried) return;
   if (g.queue) WaitAll();
   REXLOG_WARN("AC6 cierre: composición sin trabajo pendiente");

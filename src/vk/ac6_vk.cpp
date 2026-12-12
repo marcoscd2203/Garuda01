@@ -1513,15 +1513,20 @@ void ReportSlowSwap() {
   PROCESS_MEMORY_COUNTERS pmc{};
   pmc.cb = sizeof(pmc);
   K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc));
-  if (cycles_per_us == 0) {  // frecuencia del contador de ciclos, una vez
-    LARGE_INTEGER f, a, b;
+  {  // frecuencia del contador de ciclos entre dos llamadas (sin dormir el hilo de render)
+    static uint64_t first_tsc = 0;
+    static int64_t first_qpc = 0;
+    LARGE_INTEGER f, now_qpc;
     QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&a);
-    const uint64_t t0 = __rdtsc();
-    Sleep(20);
-    QueryPerformanceCounter(&b);
-    cycles_per_us = double(__rdtsc() - t0) / (double(b.QuadPart - a.QuadPart) * 1e6 / double(f.QuadPart));
+    QueryPerformanceCounter(&now_qpc);
+    const uint64_t tsc = __rdtsc();
+    if (!first_tsc) {
+      first_tsc = tsc, first_qpc = now_qpc.QuadPart;
+    } else if (now_qpc.QuadPart > first_qpc) {
+      cycles_per_us = double(tsc - first_tsc) / (double(now_qpc.QuadPart - first_qpc) * 1e6 / double(f.QuadPart));
+    }
   }
+  if (cycles_per_us <= 0) cycles_per_us = 3000.0;  // primera llamada: valor aproximado (solo afecta al informe)
   if (last != Clock::time_point{} && us > 50000 && us < 2000000)
     REXLOG_WARN("AC6 VK cuadro lento: {:.1f} ms entre Swaps; el hilo de render del juego usó {:.1f} ms de CPU ({:.1f} ms "
                 "medidos por ciclos) y esperó "

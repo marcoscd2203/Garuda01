@@ -736,6 +736,10 @@ bool TextureReplacementSourcesPresent() {
   static std::once_flag s_once;
   std::call_once(s_once, [] {
     std::thread([] {
+#if defined(_WIN32)
+      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+#endif
+      rex::filesystem::SetBackgroundEfficiency();
       for (;;) {
         const std::filesystem::path root = GetUserDataRoot();
         auto has_files = [](const std::filesystem::path& dir) {
@@ -1083,6 +1087,7 @@ void LoadRemasterNow(RemasterIndex& index, const std::string& content_key, const
 void RemasterLoaderMain() {
 #if defined(_WIN32)
   SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);  // E/S de baja prioridad: el juego lee antes
+  rex::filesystem::SetBackgroundEfficiency();
 #endif
   RemasterIndex& index = GetRemasterIndex();
   for (;;) {
