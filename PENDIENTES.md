@@ -597,8 +597,8 @@ espaldos\juego-antes-menu-integrado-20261210`n  (531 MB); se borran si el usuari
 
 ## Falta
 
-- **Conexiones (12/12):** local, GitHub (`gh` con sesión de marcoscd2203) y Remote Control funcionan. Todo
-  subido el 12/12 (`proyecto` y `vulkan-propio` al día con GitHub). Las
+- **Conexiones (12/12):** local, GitHub (`gh` con sesión de marcoscd2203) y Remote Control funcionan. Subido
+  todo el 12/12 a las 02:30; desde entonces, sin subir: el arreglo del compilador y estas notas. Las
   sesiones en la nube no están disponibles porque `E:\AC6` no es un repo git; para una, nombrar
   `marcoscd2203/Garuda01`. Se comprueba al empezar cada sesión con un hook SessionStart (`E:\AC6\.claude\settings.local.json`) que ejecuta
   `herramientas/comprobar-conexiones.ps1` (local y GitHub, ~7 s; `-Texto` para verlo a mano). Remote Control lo
