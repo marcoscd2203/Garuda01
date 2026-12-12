@@ -1622,3 +1622,4 @@ egistros/prueba-20261121-204636.
 - 10/12/2026 (entorno Vulkan): rendimiento de los menús medido: 60 FPS sin tirones, 0,2 núcleos de CPU; el arranque antes del título es CPU del juego (descompresor de PAC) y se deja. Detalle en E:\AC6\AC6Recomp-vulkan\PENDIENTES.md.
 - 10/12/2026 (entorno Vulkan): copia de vértices dinámicos en vuelo medida (0,7 ms de copia, límite de memoria); AVX2 y reparto entre núcleos probados sin mejora y deshechos. Detalle en E:\AC6\AC6Recomp-vulkan\PENDIENTES.md.
 - 10/12/2026 (entorno Vulkan): las copias de vértices dinámicos van en un hilo aparte (hilo de grabación en vuelo 5,34 → 5,12 ms por cuadro; cvar ac6_vk_async_vertices); setup y zip rehechos. Detalle en E:\AC6\AC6Recomp-vulkan\PENDIENTES.md.
+- 12/12/2026 (entorno Vulkan): subidos a GitHub los commits pendientes de `proyecto` (10) y `vulkan-propio` (7).

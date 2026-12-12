@@ -140,8 +140,10 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   Ahora rehace también el launcher con uild-config.ps1 -Vulkan en la carpeta de arriba de juego. La opción HDR
   está en el launcher (Pantalla > HDR) y en el menú F4 (Pantalla > HDR).
 - **Limpieza (11/12):** limpiar.ps1 -Borrar (la acordada el 03/12): 1,6 GB (16 versiones viejas de
-  espaldos, 80 registros de antes del 10/12, pruebas\bin, pruebas y notas sueltas, juego\ vacía y
-  __pycache__). Quedan, sin tocar por no ser basura: pruebas\cache-respaldo-2330 (887 MB), pruebas\capturas`n  (541 MB), pruebas\config-vk (286 MB), pruebas\videos (282 MB) y espaldos\juego-antes-menu-integrado-20261210`n  (531 MB); se borran si el usuario lo pide.
+  
+espaldos, 80 registros de antes del 10/12, pruebas\bin, pruebas y notas sueltas, juego\ vacía y
+  __pycache__). Quedan, sin tocar por no ser basura: pruebas\cache-respaldo-2330 (887 MB), pruebas\capturas`n  (541 MB), pruebas\config-vk (286 MB), pruebas\videos (282 MB) y 
+espaldos\juego-antes-menu-integrado-20261210`n  (531 MB); se borran si el usuario lo pide.
 - **HUD aparte en el fundido al empezar la misión (10/12, commit `04d81bfa`, instalado `23C2A4C51FF0`):**
   - Con FSR 3/DLSS/XeSS, en el fundido de entrada a la misión (~0,7 s) el juego hace el resolve de la
     interfaz, dibuja encima un rectángulo a pantalla completa con mezcla alfa (ps `BE7BFE40`, textura
@@ -585,8 +587,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Falta
 
-- **Conexiones (11/12):** local, GitHub (`gh` con sesión de marcoscd2203) y Remote Control funcionan. Sin subir: 9 commits
-  de `proyecto` y 7 de `vulkan-propio` (de otras sesiones del 10-11/12); se suben cuando el usuario lo diga. Las
+- **Conexiones (12/12):** local, GitHub (`gh` con sesión de marcoscd2203) y Remote Control funcionan. Todo
+  subido el 12/12 (`proyecto` y `vulkan-propio` al día con GitHub). Las
   sesiones en la nube no están disponibles porque `E:\AC6` no es un repo git; para una, nombrar
   `marcoscd2203/Garuda01`. Se comprueba al empezar cada sesión con un hook SessionStart (`E:\AC6\.claude\settings.local.json`) que ejecuta
   `herramientas/comprobar-conexiones.ps1` (local y GitHub, ~7 s; `-Texto` para verlo a mano). Remote Control lo
