@@ -4,6 +4,26 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 12/12/2026 (tarde): sincronía de cinemáticas por código, perfil por equipo (instalado `9257AFBF85F4`)
+
+- **Subtítulos y voz en las cinemáticas del motor (todas las misiones):** la línea de tiempo y los subtítulos
+  (reloj en `[r3+108]`, `sub_8232A7C0`, que avanza con el paso de 30 Hz del secuenciador) seguían el reloj de
+  la tarjeta de sonido. Cuando el juego llegaba tarde, el driver rellenaba con silencio y lo contaba como
+  reproducido: la escena y los subtítulos se adelantaban a la voz en cada corte. Ahora siguen los cuadros que
+  entrega el mezclador del juego (`ac6_game_audio_frames`, que ahora cuenta también el silencio que pide el
+  propio juego). El ancla se suelta con 0,5 s de diferencia en vez de 100 ms.
+  - Hecho sin abrir el juego, como pidió el usuario. Los tiempos de los subtítulos del disco están en segundos
+    (bloque de textos, hijo [3]; entrada 474 = escena de la partida nueva: «Here we go!» a 22,59 s).
+  - **Pendiente:** confirmarlo a oído o grabando con la función del port la escena de la partida nueva
+    (misión 1) y la del tren (misión 2). Sin confirmar: si en la carga del inicio de la escena (1,5-2,5 s) la
+    voz ya suena, la recuperación de tirones no actúa en el primer segundo (`xma_history >= 1`).
+- **Perfil gráfico según el equipo (launcher):** el perfil se elegía solo en la primera ejecución. Ahora se
+  guarda una huella del equipo (`ac6_pc_hardware`: GPU, VRAM, pantalla) y, si cambia (otra PC o nueva
+  gráfica), el launcher vuelve a elegir el perfil. Las configuraciones viejas sin huella no se tocan.
+- **Precarga del disco:** se pausa en vuelo y en las cinemáticas para no restarles rendimiento.
+- Instalado sin probar en el juego (el usuario pidió no abrirlo). Incluye los cambios de precarga y de
+  renderizado de las pruebas anteriores. El exe anterior queda en `respaldos\version-*`.
+
 ## 12/12/2026: rendimiento en vuelo y cinemáticas (pruebas con ventana y sin sonido)
 
 - **Tirones de 60-400 ms en vuelo arreglados (commit `eaca9c2f`, instalado `80D642594329`):**

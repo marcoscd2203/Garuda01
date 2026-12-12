@@ -3,6 +3,13 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 12/12/2026 (tarde) — Cinemáticas siguen la voz del juego; perfil por equipo
+
+- Las cinemáticas y sus subtítulos siguen el sonido que entrega el juego, no el de la tarjeta: los cortes de
+  audio ya no adelantan la escena respecto de la voz. Falta confirmarlo a oído en las misiones 1 y 2.
+- El launcher vuelve a elegir el perfil gráfico si cambia el equipo (huella `ac6_pc_hardware`).
+- La precarga del disco se pausa en vuelo y en cinemáticas. Instalado `9257AFBF85F4` sin abrir el juego.
+
 ## 12/12/2026 — Tirones en vuelo y sincronía de cinemáticas
 
 - Los tirones de 60-400 ms en vuelo eran el driver reservando memoria (`vkAllocateMemory`) para render targets,
