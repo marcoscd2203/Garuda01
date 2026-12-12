@@ -104,6 +104,8 @@ REXCVAR_DECLARE(int32_t, ac6_vk_replay_loops);
 namespace plume {
 std::unique_ptr<RenderInterface> CreateVulkanInterface();
 bool ac6HasResizableBar(RenderDevice* device);
+// Tarjeta y controlador (fabricante, modelo, versión y UUID de la caché de pipelines): si cambia, la caché no vale.
+std::string ac6DeviceIdentity(RenderDevice* device);
 void ac6LoadPipelineCache(RenderDevice* device, const void* data, size_t size);
 std::vector<uint8_t> ac6SavePipelineCache(RenderDevice* device, bool destroy);
 }
@@ -1181,7 +1183,7 @@ void StopAsyncPipelines();
 void RecordPipeline(uint64_t key, const uint64_t* kw);
 
 void SavePipelineCache(plume::RenderDevice* device, bool destroy);
-void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* layout);
+void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* layout, bool boost);
 std::filesystem::path DriverCacheFile();
 void LoadPipelineCache(Renderer& r);
 

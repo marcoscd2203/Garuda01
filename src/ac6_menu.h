@@ -13,6 +13,8 @@ namespace ac6::menu {
 
 // Fuente del menú; se añade al atlas de ImGui cuando el SDK lo construye.
 void SetupFonts(ImFontAtlas* atlas);
+// Fuente grande del menú (nullptr antes de SetupFonts).
+ImFont* MenuFont();
 
 // Sondeo del mando 0 (XINPUT_STATE del juego, memoria invitada). Abre/cierra el
 // menú con LS + RS y, con el menú abierto, se queda el mando: el juego lo recibe

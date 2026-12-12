@@ -65,7 +65,38 @@ int64_t NowMs() {
 
 std::atomic<bool> g_paused{false};
 
+// Pantalla de preparación del primer inicio: mientras está, el juego aún no ha arrancado y la precarga lee a
+// toda velocidad (sin esperas ni prioridad baja). Al quitarla vuelve al modo de segundo plano en el mismo hilo.
+std::atomic<bool> g_foreground{false};
+std::atomic<bool> g_fg_reached{false};  // ya leyó lo que pide la preparación (archivos del port y bloques calientes)
+std::atomic<uint64_t> g_prog_done{0}, g_prog_total{0};
+std::atomic<uint32_t> g_thread_id{0};
+thread_local bool t_background = false;
+
+#if defined(_WIN32)
+void ApplyMode() {
+  if (GetCurrentThreadId() != g_thread_id.load(std::memory_order_relaxed)) return;
+  const bool want = !g_foreground.load(std::memory_order_relaxed);
+  if (want == t_background) return;
+  t_background = want;
+  if (want) {
+    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    SetBackgroundEfficiency();
+  } else {
+    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+    THREAD_POWER_THROTTLING_STATE state{};
+    state.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;  // StateMask 0: sin EcoQoS
+    SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &state, sizeof(state));
+  }
+}
+#else
+void ApplyMode() {}
+#endif
+
 void YieldToGame() {
+  ApplyMode();
+  if (g_foreground.load(std::memory_order_relaxed)) return;
   // En vuelo, el juego lee del disco a ratos mientras juega: una lectura de la precarga delante (con el cabezal de
   // un disco mecánico en otro sitio) le costaba 60-130 ms y un tirón. Se espera a que deje de volar.
   while (g_paused.load(std::memory_order_relaxed)) std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -195,15 +226,29 @@ uint64_t AvailableBytes() {
   return GlobalMemoryStatusEx(&m) ? m.ullAvailPhys : 0;
 }
 
+uint64_t DirBytes(const std::filesystem::path& dir) {
+  uint64_t total = 0;
+  std::error_code ec;
+  for (auto it = std::filesystem::recursive_directory_iterator(dir, ec);
+       !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
+    if (it->is_regular_file(ec)) total += it->file_size(ec);
+  return total;
+}
+
 void Run(std::filesystem::path iso, size_t size) {
-  SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
-  SetBackgroundEfficiency();
+  g_thread_id.store(GetCurrentThreadId());
+  struct Reached {
+    ~Reached() { g_fg_reached = true; }
+  } reached_on_exit;
+  ApplyMode();
   // Al arrancar el juego lee sin parar unos segundos: leer a la vez le costaba lecturas de 256 KB de 300-700 ms
-  // y medio segundo más de imagen congelada. Se empieza cuando el juego ya leyó algo y lleva 1 s sin leer.
-  for (int i = 0; i < 600 && g_last_game_read.load(std::memory_order_relaxed) == 0; ++i)
+  // y medio segundo más de imagen congelada. Se empieza cuando el juego ya leyó algo y lleva 1 s sin leer
+  // (con la pantalla de preparación el juego aún no ha arrancado: se empieza ya).
+  for (int i = 0; i < 600 && !g_foreground && g_last_game_read.load(std::memory_order_relaxed) == 0; ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
-  for (int i = 0; i < 600 && NowMs() - g_last_game_read.load(std::memory_order_relaxed) < 1000; ++i)
+  for (int i = 0; i < 600 && !g_foreground && NowMs() - g_last_game_read.load(std::memory_order_relaxed) < 1000; ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  ApplyMode();
   if (REXCVAR_GET(ac6_disc_warm_modules)) WarmModules();
   const size_t blocks = (size + kBlock - 1) >> kBlockShift;
   const std::vector<uint32_t> previous = LoadList(blocks);
@@ -232,6 +277,7 @@ void Run(std::filesystem::path iso, size_t size) {
       DWORD got = 0;
       if (!ReadFile(file, buffer.data(), DWORD(std::min<uint64_t>(kChunk, end - pos)), &got, nullptr) || !got) break;
       read_bytes += got;
+      if (!g_fg_reached.load(std::memory_order_relaxed)) g_prog_done += got;
     }
     ++read_blocks;
     const auto now = std::chrono::steady_clock::now();
@@ -258,6 +304,7 @@ void Run(std::filesystem::path iso, size_t size) {
       YieldToGame();
       while (ReadFile(f, buffer.data(), DWORD(kChunk), &got, nullptr) && got) {
         file_bytes += got;
+        g_prog_done += got;
         YieldToGame();
       }
       CloseHandle(f);
@@ -272,24 +319,36 @@ void Run(std::filesystem::path iso, size_t size) {
     std::lock_guard lock(g_extra_mutex);
     extra = g_extra_dirs;
   }
-  stopped = !warm_dir(exe / "traduccion");
-  for (const auto& dir : extra)
-    if (!stopped) stopped = !warm_dir(dir);
-  if (!stopped) stopped = !warm_dir(exe / "cache" / "vk-shaders") || !warm_dir(exe / "cache-seed");
   std::vector<std::function<bool()>> tasks;
   {
     std::lock_guard lock(g_extra_mutex);
     tasks = g_tasks;
   }
+  // Lo que la preparación espera: archivos del port, texturas HD y los bloques que el juego leyó en otras partidas.
+  {
+    uint64_t total = DirBytes(exe / "traduccion") + DirBytes(exe / "cache" / "vk-shaders") +
+                     DirBytes(exe / "cache-seed") + DirBytes(exe / "remaster");
+    for (const auto& dir : extra) total += DirBytes(dir);
+    for (uint32_t b : previous)
+      total += std::min<uint64_t>(kBlock, size - (uint64_t(b) << kBlockShift));
+    g_prog_total = total;
+  }
+  stopped = !warm_dir(exe / "traduccion");
+  for (const auto& dir : extra)
+    if (!stopped) stopped = !warm_dir(dir);
+  if (!stopped) stopped = !warm_dir(exe / "cache" / "vk-shaders") || !warm_dir(exe / "cache-seed");
   for (auto& task : tasks)
     if (!stopped) stopped = !task();
+  // Sin tarea del port para las texturas HD, al menos quedan en la caché del sistema.
+  if (!stopped && tasks.empty()) stopped = !warm_dir(exe / "remaster");
   size_t hot = 0;
   for (uint32_t b : previous) {
     if (stopped || !read(b)) { stopped = true; break; }
     ++hot;
   }
-  // Sin tarea del port para las texturas HD, al menos quedan en la caché del sistema.
-  if (!stopped && tasks.empty()) stopped = !warm_dir(exe / "remaster");
+  g_fg_reached = true;
+  REXLOG_INFO("AC6 disco: preparación leída ({:.0f} MB en {:.1f} s)", g_prog_done.load() / 1048576.0,
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
   for (uint32_t b = 0; !stopped && b < blocks; ++b)
     if (!read(b)) stopped = true;
   CloseHandle(file);
@@ -317,6 +376,16 @@ void AddDiscPreloadTask(std::function<bool()> task) {
 }
 
 void DiscPreloadYield() { YieldToGame(); }
+
+void DiscPreloadNoteProgress(uint64_t bytes) { g_prog_done += bytes; }
+
+void SetDiscPreloadForeground(bool foreground) { g_foreground.store(foreground); }
+
+bool DiscPreloadProgress(uint64_t& done, uint64_t& total) {
+  done = g_prog_done.load(std::memory_order_relaxed);
+  total = g_prog_total.load(std::memory_order_relaxed);
+  return !S().started.load() || g_fg_reached.load();
+}
 
 void DiscWaitGameReadIdle(int max_ms) {
   for (int waited = 0; waited < max_ms && NowMs() - g_last_game_read.load(std::memory_order_relaxed) < kYield.count();
@@ -346,8 +415,13 @@ void SetBackgroundEfficiency() {
 
 void SetDiscPreloadPaused(bool paused) { g_paused.store(paused, std::memory_order_relaxed); }
 
+std::filesystem::path g_image_path;
+
+std::filesystem::path DiscPreloadImagePath() { return g_image_path; }
+
 void StartDiscPreload(const std::filesystem::path& iso, size_t size) {
   State& s = S();
+  g_image_path = iso;
   if (!REXCVAR_GET(ac6_disc_preload) || !size || s.started.exchange(true)) return;
   {
     std::lock_guard lock(s.mutex);

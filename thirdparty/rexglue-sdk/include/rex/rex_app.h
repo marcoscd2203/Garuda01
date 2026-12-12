@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string_view>
 #include <thread>
@@ -110,6 +111,10 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
   /// default fonts, so the app can add its own (e.g. a larger UI font).
   virtual void OnSetupFonts(ImFontAtlas* atlas) { (void)atlas; }
 
+  /// AC6Recomp: en el hilo de la UI, con la ventana ya abierta. La app puede retrasar el arranque del juego (pantalla
+  /// de preparación) y llamar a launch más tarde desde el hilo de la UI (app_context().CallInUIThread).
+  virtual void OnLaunchModule(std::function<void()> launch) { launch(); }
+
   /// Called before cleanup begins. Release custom resources here.
   virtual void OnShutdown() {}
 
@@ -142,6 +147,8 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
   // WindowedApp overrides
   bool OnInitialize() override;
   void OnDestroy() override;
+  // Arranca el título (hilo de la UI); ver OnLaunchModule.
+  void LaunchModuleNow();
 
   // Resolves where the game's data comes from: the loose assets directory
   // (always first), else a user-supplied disc image. On success out_image is

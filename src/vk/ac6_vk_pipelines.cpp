@@ -192,12 +192,19 @@ void RecordPipeline(uint64_t key, const uint64_t* kw) {
   std::fwrite(kw, 8, kPipelineWords, g_pipes.file);
   std::fflush(g_pipes.file);
 }
-void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* layout) {
+// Pantalla de preparación del primer inicio (el juego aún no ha arrancado): hilos extra a prioridad normal.
+std::atomic<bool> g_prep{false};
+std::atomic<bool> g_prep_idle{false};   // un hilo extra recorrió la lista sin nada que crear con el pack ya leído
+std::atomic<int> g_prep_building{0};
+std::atomic<uint32_t> g_prep_total{0};
+
+void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* layout, bool boost) {
   // Precarga del compilador (ac6_vk_pipelines_only): no hay juego al que dejar CPU ni shaders que vayan a llegar
   // después: prioridad normal, sin esperas de 2 s y las claves sin shader se descartan al acabar de leer el pack.
-  static const bool only = REXCVAR_GET(ac6_vk_pipelines_only);
-  SetThreadPriority(GetCurrentThread(), only ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_BELOW_NORMAL);
-  if (!only) rex::filesystem::SetBackgroundEfficiency();  // trabajo por adelantado: núcleos eficientes, frecuencia baja
+  static const bool only_mode = REXCVAR_GET(ac6_vk_pipelines_only);
+  const bool only = only_mode;
+  SetThreadPriority(GetCurrentThread(), only || boost ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_BELOW_NORMAL);
+  if (!only && !boost) rex::filesystem::SetBackgroundEfficiency();  // trabajo por adelantado: núcleos eficientes, frecuencia baja
   ++g_pipes.workers;
   struct Alive {
     ~Alive() { --g_pipes.workers; }
@@ -220,6 +227,7 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
   // con el cerrojo tomado) hasta que llegue un shader nuevo.
   uint64_t scanned_generation = ~uint64_t(0);
   while (!g_pipes.stop) {
+    if (boost && !g_prep) return;
     std::array<uint64_t, kPipelineWords> kw{};
     std::shared_ptr<const shaders::Translated> vs, ps;
     bool found = false, save = false;
@@ -227,6 +235,10 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
     {
       std::lock_guard lock(g_pipes.mutex);
       if (g_pipes.pending.empty()) {
+        if (boost) {
+          g_prep_idle = true;
+          return;
+        }
         save = !only && g_pipes.built.load() && !g_pipes.saved.exchange(true);
         if (!save) return;
       }
@@ -260,6 +272,15 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
       if (!g_pipes.preloading) shaders::DropPreloaded();
       return;
     }
+    if (!found && boost) {
+      // Sin nada que crear: si el pack ya está leído, lo que queda espera a shaders que solo creará el juego.
+      if (!g_pipes.preloading && generation == shaders::Generation()) {
+        g_prep_idle = true;
+        return;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      continue;
+    }
     if (!found) {
       if (only) {  // el pack aún se está leyendo
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -278,8 +299,10 @@ void PipelineWorker(plume::RenderDevice* device, plume::RenderPipelineLayout* la
     plume::RenderShader* vsm = module(*vs);
     plume::RenderShader* psm = kw[1] ? module(*ps) : nullptr;
     if (!vsm || (kw[1] && !psm)) continue;
+    ++g_prep_building;
     auto p = BuildPipeline(device, layout, kw.data(), vsm, psm);
     ++g_pipes.built;
+    --g_prep_building;
     std::lock_guard lock(g_pipes.mutex);
     if (p && !g_pipes.taken.count(key)) g_pipes.ready.emplace(key, std::move(p));
   }
@@ -363,12 +386,19 @@ void StartPipelineStore(Renderer& r) {
     for (const auto& kw : g_pipes.pending) wanted.emplace_back(kw[0], kw[1]);
     g_pipes.preloading = true;
     g_pipes.preload = std::thread([wanted = std::move(wanted)] {
-      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-      if (!REXCVAR_GET(ac6_vk_pipelines_only)) rex::filesystem::SetBackgroundEfficiency();
+      // Con la pantalla de preparación, a prioridad normal y sin EcoQoS hasta que se quite.
+      bool background = !REXCVAR_GET(ac6_vk_pipelines_only) && !g_prep;
+      SetThreadPriority(GetCurrentThread(), background ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_NORMAL);
+      if (background) rex::filesystem::SetBackgroundEfficiency();
       const auto t0 = std::chrono::steady_clock::now();
       std::unordered_set<uint64_t> seen;
       for (const auto& [vs, ps] : wanted) {
         if (g_pipes.stop) break;
+        if (!background && !g_prep && !REXCVAR_GET(ac6_vk_pipelines_only)) {
+          background = true;
+          SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+          rex::filesystem::SetBackgroundEfficiency();
+        }
         for (int k = 0; k < 2; ++k) {
           const uint64_t h = k ? ps : vs;
           if (!h || !seen.insert(h).second) continue;
@@ -383,9 +413,50 @@ void StartPipelineStore(Renderer& r) {
   }
   const int n = std::clamp(int(std::thread::hardware_concurrency()) / (REXCVAR_GET(ac6_vk_pipelines_only) ? 1 : 4), 1,
                            REXCVAR_GET(ac6_vk_pipelines_only) ? 16 : 4);
+  g_prep_total = uint32_t(g_pipes.pending.size());
   for (int i = 0; i < n && !g_pipes.pending.empty(); ++i)
-    g_pipes.threads.emplace_back(PipelineWorker, r.device.get(), r.layout.get());
+    g_pipes.threads.emplace_back(PipelineWorker, r.device.get(), r.layout.get(), false);
 }
+
+}  // namespace ac6::vk::detail
+
+namespace ac6::vk {
+using namespace detail;
+
+bool BeginStartupPrep() {
+  if (!g_r || !g_r->layout || g_prep.exchange(true)) return false;
+  g_prep_idle = false;
+  {
+    std::lock_guard lock(g_pipes.mutex);
+    if (g_pipes.pending.empty()) {
+      g_prep_idle = true;
+      return true;
+    }
+  }
+  // Todos los núcleos menos uno (para la ventana); los hilos normales siguen con los suyos.
+  const int cores = std::max(1, int(std::thread::hardware_concurrency()));
+  const int n = std::clamp(cores - 1 - int(g_pipes.threads.size()), 1, 15);
+  for (int i = 0; i < n; ++i) g_pipes.threads.emplace_back(PipelineWorker, g_r->device.get(), g_r->layout.get(), true);
+  REXLOG_WARN("AC6 VK pipelines: preparación del inicio con {} hilos extra", n);
+  return true;
+}
+
+bool StartupPrepProgress(uint32_t& done, uint32_t& total) {
+  done = g_pipes.built.load(std::memory_order_relaxed);
+  total = std::max(g_prep_total.load(std::memory_order_relaxed), done);
+  return !g_prep || (g_prep_idle && g_prep_building.load() == 0);
+}
+
+void EndStartupPrep() {
+  if (!g_prep.exchange(false)) return;
+  if (g_r && g_pipes.built.load()) SavePipelineCache(g_r->device.get(), false);
+}
+
+std::string DeviceIdentity() { return g_r && g_r->device ? plume::ac6DeviceIdentity(g_r->device.get()) : std::string(); }
+
+}  // namespace ac6::vk
+
+namespace ac6::vk::detail {
 
 // Precarga (compilador por PC): el juego arranca oculto, crea sus shaders y se precrean los pipelines
 // de la semilla; al quedar todo quieto 10 s se cierra el proceso.

@@ -27,5 +27,15 @@ bool DiscPreloadHasRoom(uint64_t bytes);
 // Para hilos de trabajo por adelantado (precargas): calidad de servicio «eco» de Windows 11 (EcoQoS). El sistema
 // los lleva a los núcleos eficientes y a la frecuencia más baja; no afecta a los hilos del juego ni al audio.
 void SetBackgroundEfficiency();
+// Pantalla de preparación del primer inicio (el juego aún no ha arrancado): la precarga lee sin esperas ni prioridad
+// baja mientras foreground; al quitarlo sigue en segundo plano con el resto de la imagen.
+void SetDiscPreloadForeground(bool foreground);
+// Avance de lo que espera la preparación (archivos del port, texturas HD y bloques calientes); true al terminarlo
+// (o si no hay precarga).
+bool DiscPreloadProgress(uint64_t& done, uint64_t& total);
+// Para las tareas: bytes leídos (avance de la preparación).
+void DiscPreloadNoteProgress(uint64_t bytes);
+// Imagen del disco montada (vacía si el juego usa archivos sueltos).
+std::filesystem::path DiscPreloadImagePath();
 
 }  // namespace rex::filesystem

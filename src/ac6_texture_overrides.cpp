@@ -1163,6 +1163,7 @@ bool PreloadRemasterTextures() {
     std::error_code ec;
     const uint64_t size = std::filesystem::file_size(path, ec);
     if (ec) continue;
+    rex::filesystem::DiscPreloadNoteProgress(size);
     if (!rex::filesystem::DiscPreloadHasRoom(size * 2)) {
       room = false;
       break;

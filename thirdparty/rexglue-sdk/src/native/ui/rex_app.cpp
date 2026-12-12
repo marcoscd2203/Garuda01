@@ -722,7 +722,14 @@ bool ReXApp::OnInitialize() {
   }
 
   // Launch module in background
-  app_context().CallInUIThreadDeferred([this]() {
+  app_context().CallInUIThreadDeferred([this]() { OnLaunchModule([this]() { LaunchModuleNow(); }); });
+
+  return true;
+}
+
+void ReXApp::LaunchModuleNow() {
+  if (shutting_down_.load(std::memory_order_acquire) || module_thread_.joinable()) return;
+  {
     auto main_thread = runtime_->LaunchModule();
     if (!main_thread) {
       REXLOG_ERROR("Failed to launch module");
@@ -741,9 +748,7 @@ bool ReXApp::OnInitialize() {
       }
     });
     // La precarga (ac6_precache_only) la cierra el renderer Vulkan, cuando el juego ha creado sus shaders.
-  });
-
-  return true;
+  }
 }
 
 void ReXApp::OnKeyDown(ui::KeyEvent& e) {

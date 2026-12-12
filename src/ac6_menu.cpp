@@ -1666,6 +1666,7 @@ void OnPadPoll(uint8_t* s) {
 }
 
 bool MenuInEnglish() { return ReadMenuInEnglish(); }
+ImFont* MenuFont() { return g_font; }
 
 void SaveSettings() { Save(); }
 

@@ -24,6 +24,7 @@
 extern "C" { PFN_vkCreateWin32SurfaceKHR vkCreateWin32SurfaceKHR = nullptr; }
 #endif
 
+#include <cstdio>
 #include <algorithm>
 #include <cmath>
 #include <climits>
@@ -4838,6 +4839,14 @@ namespace plume {
             if ((props->memoryTypes[i].propertyFlags & want) == want && props->memoryHeaps[props->memoryTypes[i].heapIndex].size > (1ull << 30)) return true;
         }
         return false;
+    }
+
+    std::string ac6DeviceIdentity(RenderDevice *device) {
+        const VkPhysicalDeviceProperties &p = static_cast<VulkanDevice *>(device)->physicalDeviceProperties;
+        char text[160];
+        int n = std::snprintf(text, sizeof(text), "%04x:%04x:%08x:", p.vendorID, p.deviceID, p.driverVersion);
+        for (uint32_t i = 0; i < VK_UUID_SIZE && n > 0 && n + 2 < int(sizeof(text)); i++) n += std::snprintf(text + n, sizeof(text) - n, "%02x", p.pipelineCacheUUID[i]);
+        return std::string(text);
     }
 
     std::vector<uint8_t> ac6SavePipelineCache(RenderDevice *device, bool destroy) {

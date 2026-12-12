@@ -20,6 +20,7 @@
 #include "ac6_native_graphics.h"
 #include "ac6_native_graphics_overlay.h"
 #include "ac6_menu.h"
+#include "ac6_first_run.h"
 #include <rex/filesystem.h>
 #include "render_hooks.h"
 #include "ac6_autotest.h"
@@ -145,6 +146,8 @@ class Ac6recompApp : public rex::ReXApp {
     // AC6Recomp: menú de ajustes dentro del juego (F4 / LS + RS).
     settings_menu_ = std::make_unique<ac6::menu::SettingsMenu>(
         drawer, rex::filesystem::GetExecutableFolder() / "ac6recomp.toml");
+    // Pantalla de preparación del primer inicio: la última, encima de todo.
+    prep_dialog_ = std::make_unique<ac6::first_run::PrepDialog>(drawer);
 
     // Feed the F3 debug overlay the game's own frame stats so its guest
     // frametime graph and counter reflect the real sim cadence (SDK cannot
@@ -163,7 +166,18 @@ class Ac6recompApp : public rex::ReXApp {
   // de la app, usaba un drawer ya liberado (crash al cerrar en ImGui::IsAnyMouseDown).
   void OnCloseRequested() override { ::ac6::autotest::ShutdownStep("cierre pedido: terminando el título"); }
 
+  void OnLaunchModule(std::function<void()> launch) override {
+    if (!prep_dialog_) {
+      launch();
+      return;
+    }
+    prep_dialog_->Start(std::move(launch), [this](std::function<void()> fn) {
+      app_context().CallInUIThread(std::move(fn));
+    });
+  }
+
   void OnShutdown() override {
+    if (prep_dialog_) prep_dialog_->Stop();
     ::ac6::autotest::ShutdownStep("video y capturas");
     ::ac6::media::Shutdown();
     ::ac6::autotest::ShutdownStep("sesión");
@@ -173,6 +187,7 @@ class Ac6recompApp : public rex::ReXApp {
     ::ac6::vk::Shutdown();
     ::ac6::autotest::ShutdownStep("hilo de capturas");
     ::ac6::autotest::StopScreenshotThread();
+    prep_dialog_.reset();
     settings_menu_.reset();
     native_graphics_status_dialog_.reset();
     ::ac6::autotest::ShutdownStep("hilo del juego");
@@ -181,5 +196,6 @@ class Ac6recompApp : public rex::ReXApp {
  private:
   std::unique_ptr<ac6::graphics::NativeGraphicsStatusDialog> native_graphics_status_dialog_;
   std::unique_ptr<ac6::menu::SettingsMenu> settings_menu_;
+  std::unique_ptr<ac6::first_run::PrepDialog> prep_dialog_;
 };
 

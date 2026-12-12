@@ -11,6 +11,7 @@
 // con su tiempo de GPU, y el modelo de copias entre superficies. No presenta nada.
 
 #include <cstdint>
+#include <string>
 
 namespace rex::graphics {
 class GraphicsSystem;
@@ -94,5 +95,12 @@ void SessionAverages(double& gpu_ms, double& cpu_ms);
 void SessionCounters(uint64_t& gpu_us, uint64_t& gpu_samples, uint64_t& busy_us);
 // Guarda ya la caché de pipelines del controlador (antes de cerrar el juego a la fuerza).
 void SavePipelineCacheNow();
+// Pantalla de preparación del primer inicio (ac6_first_run): crea a toda velocidad los pipelines guardados que ya
+// tienen sus shaders. Begin devuelve false si no hay renderer Vulkan. Progress: true al terminar.
+bool BeginStartupPrep();
+bool StartupPrepProgress(uint32_t& done, uint32_t& total);
+void EndStartupPrep();
+// Identidad de la tarjeta y su controlador (vacía sin renderer).
+std::string DeviceIdentity();
 
 }  // namespace ac6::vk
