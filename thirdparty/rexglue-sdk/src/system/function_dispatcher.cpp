@@ -35,9 +35,10 @@ REXCVAR_DECLARE(int32_t, ac6_wait_log_ms);
 
 namespace {
 // AC6Recomp: diagnóstico. Registra la pila del hilo que retiene el candado global (dirección
-// relativa al exe; se resuelve con llvm-symbolizer y el .pdb).
+// relativa al exe; se resuelve con llvm-symbolizer y el .pdb). Lee el dueño del mutex de la STL de
+// Microsoft; con otra biblioteca (llvm-mingw del launcher) no hace nada.
 void Ac6DumpGlobalLockOwner() {
-#if defined(_WIN32)
+#if defined(_WIN32) && defined(_MSVC_STL_VERSION)
   auto& m = rex::thread::global_critical_region::mutex();
   const long tid = reinterpret_cast<const ::_Mtx_internal_imp_t*>(&m)->_Thread_id;
   if (tid <= 0 || DWORD(tid) == GetCurrentThreadId()) return;
