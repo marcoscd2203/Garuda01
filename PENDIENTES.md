@@ -13,9 +13,10 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   - Comprobado: el archivo compila con llvm-mingw; `compilar.ps1` bien; `probar.ps1 -Mision 1 -HastaVuelo 120
     -Segundos 300` voló 125 s a 59,5 FPS sin cierres (9 tirones en vuelo, sin mirar). Ojo: sin `-Segundos` la
     prueba corta a los 60 s, antes del vuelo (~100 s): así salieron las 2 primeras «sin vuelo».
-  - Instalado con el launcher nuevo (código corregido dentro). En curso: compilación completa con el launcher
-    (`AC6 Vulkan.exe --compilar` en `pruebas\compilar-launcher`, con `--fijar-iso` y enlace a las herramientas).
-    Después: rehacer setup y zip (`Source\packaging\ac6\setup\crear-setup.ps1 -Zip`).
+  - Instalado con el launcher nuevo (código corregido dentro). Compilación completa con el launcher
+    (`AC6 Vulkan.exe --compilar` en `pruebas\compilar-launcher`, con `--fijar-iso` y enlace a las herramientas):
+    código 0 en 1104 s (~18 min), Garuda.exe de 43 MB (no se arrancó). Setup y zip rehechos 12/12 03:07:
+    `instaladores\Ace Combat 6 Port Setup.exe` (396 MB) y `Garuda01-20261212-portable-sin-datos.zip`.
 - **Copia de vértices dinámicos en otro hilo (10/12, instalado `3821AADAB5D7`; setup y zip rehechos):**
   - `VertexCopier` (`ac6_vk_internal.h`): `RingVertices` con origen en la memoria del juego ya no copia; reserva
     el sitio en el anillo y encola la copia (por tandas de 512 KB). Un hilo las hace. Se espera a que estén todas
