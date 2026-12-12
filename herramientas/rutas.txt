@@ -8,6 +8,9 @@ menu = ?6s-40s/2s:START; ?10s-40s/2.5s:A
 # mision1: partida nueva hasta la primera misión. Fuera del vuelo pulsa A y START (logos,
 # título, menús, avisos, cinemáticas; IZQUIERDA antes de A para elegir SÍ, p. ej. al crear la partida). En vuelo mantiene LB + RB: el autopiloto del juego.
 mision1 = ?6s-600s/1.2s:A; ?5.5s-600s/1.2s:LEFT*0.2s; ?6s-600s/4s:START; !0s-3600s:LB+RB
+# mision1_cine: como mision1, pero sin START fuera del vuelo: deja ver enteras la apertura y la escena de la misión 1
+# (para grabar y medir subtítulos y voces).
+mision1_cine = ?6s-600s/1.2s:A; ?5.5s-600s/1.2s:LEFT*0.2s; !0s-3600s:LB+RB
 # mision1_manual: como mision1, pero en vuelo acelera y gira (sin autopiloto).
 mision1_manual = ?6s-400s/1.2s:A; ?6s-400s/4s:START; !0s-900s/1s:RT=100*0.8s; !0s-900s/6s:LX=60*1.5s
 # municion_hard: desde una partida vacía. Deja pausas para seleccionar HARD,
