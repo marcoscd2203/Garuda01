@@ -4,6 +4,33 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 12/12/2026: rendimiento en vuelo y cinemáticas (pruebas con ventana y sin sonido)
+
+- **Tirones de 60-400 ms en vuelo arreglados (commit `eaca9c2f`, instalado `80D642594329`):**
+  - Con `--ac6_stall_dump_ms=60` (nuevo, solo depuración) el autotest guarda las pilas de todos los hilos si en
+    vuelo no se presenta un cuadro en 60 ms. El hilo de grabación estaba dentro de `vkAllocateMemory`: un
+    resolve o render target nuevo pedía un bloque nuevo de VMA, y un búfer de vértices nuevo, memoria dedicada.
+  - Ahora salen de memoria reservada al arrancar: `ac6_vk_target_reserve_mb` (512, destinos de render, resolve,
+    gamma y vídeo) y `ac6_vk_vertex_reserve_mb` (128, vértices en bloques fijos de 64 MB; `blockSize` nuevo en
+    `plume::RenderPoolDesc`). Si plume no podía crear en la reserva devolvía una textura vacía; ahora se vuelve
+    a la creación normal (también en la reserva de texturas, que ya existía).
+  - Ventanas de 5 s en vuelo con un cuadro > 25 ms: m6 de 10 a 1, m7 de 8 a 2; m11-m15 en vuelo estable 0 de 29-30.
+    59,8 FPS de media. Queda un pico único de ~275 ms al salir de la cinemática de entrada: desenmarañado de
+    texturas nuevas en la CPU (`UntileLevel`); posible mejora, no urgente.
+  - Los cuadros lentos de ~670 ms fuera del vuelo son la carga de misión: el hilo del juego usa 640 ms de CPU.
+  - La línea `AC6 perf` lleva ahora `audio_underruns` y `audio_silence`. Menú 180 s: 60 FPS estables y 0
+    subejecuciones de audio pasados los 5 s de arranque (19 en el arranque).
+- **Cinemáticas: subtítulos y voces (commit `c14f2714`):** durante un tirón el sonido seguía y la línea de
+  tiempo se pausaba (voz −0,8 s por delante con un tirón de 1 s). Un contador de cuadros de audio reales decide
+  si recuperar el tiempo (hasta 5 s, 6 pasos extra por cuadro). Tirón de 1 s: +0,12 s (antes −0,81 s). Cvars de
+  prueba `ac6_cutscene_test_stall` y `ac6_cutscene_hitch_catchup`.
+- **Pendiente:**
+  - Confirmar a oído en la partida nueva (misión 1) y en la escena del tren (misión 2) que los subtítulos
+    van con la voz; las pruebas son sin sonido.
+  - Menús a fondo (hangar, informe, elección de avión): el guion solo llega al diálogo de carga.
+  - Aviso repetido de audio: `XmaContext 2: missing-next-packet-for-split-frame` en todas las misiones.
+  - Dos pruebas con ventana (m12, m13) se cerraron de forma ordenada a mitad: probablemente a mano; repetidas bien.
+
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 
 - **Compilador del launcher arreglado (12/12, commit `fd114d6c`, instalado `9DFF3D7EAE45`):**
@@ -148,13 +175,13 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   - Sin verificar en pantalla: oculto no se crea el swapchain. Hay que probarlo con el HDR de Windows activado.
 - **Launcher en cada instalación (10/12):** instalar.ps1 solo copiaba el juego, y el launcher instalado
   (E:\AC6\Garuda-Vulkan\AC6 Vulkan.exe) era del 02/12, sin las opciones nuevas (el usuario no veía la de HDR).
-  Ahora rehace también el launcher con uild-config.ps1 -Vulkan en la carpeta de arriba de juego. La opción HDR
+  Ahora rehace también el launcher con `build-config.ps1 -Vulkan` en la carpeta de arriba de juego. La opción HDR
   está en el launcher (Pantalla > HDR) y en el menú F4 (Pantalla > HDR).
 - **Limpieza (11/12):** limpiar.ps1 -Borrar (la acordada el 03/12): 1,6 GB (16 versiones viejas de
-  
-espaldos, 80 registros de antes del 10/12, pruebas\bin, pruebas y notas sueltas, juego\ vacía y
-  __pycache__). Quedan, sin tocar por no ser basura: pruebas\cache-respaldo-2330 (887 MB), pruebas\capturas`n  (541 MB), pruebas\config-vk (286 MB), pruebas\videos (282 MB) y 
-espaldos\juego-antes-menu-integrado-20261210`n  (531 MB); se borran si el usuario lo pide.
+  `respaldos`, 80 registros de antes del 10/12, pruebas\bin, pruebas y notas sueltas, juego\ vacía y
+  __pycache__). Quedan, sin tocar por no ser basura: pruebas\cache-respaldo-2330 (887 MB), pruebas\capturas
+  (541 MB), pruebas\config-vk (286 MB), pruebas\videos (282 MB) y
+  `respaldos\juego-antes-menu-integrado-20261210` (531 MB); se borran si el usuario lo pide.
 - **HUD aparte en el fundido al empezar la misión (10/12, commit `04d81bfa`, instalado `23C2A4C51FF0`):**
   - Con FSR 3/DLSS/XeSS, en el fundido de entrada a la misión (~0,7 s) el juego hace el resolve de la
     interfaz, dibuja encima un rectángulo a pantalla completa con mezcla alfa (ps `BE7BFE40`, textura

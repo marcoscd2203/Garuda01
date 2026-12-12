@@ -3,6 +3,15 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 12/12/2026 — Tirones en vuelo y sincronía de cinemáticas
+
+- Los tirones de 60-400 ms en vuelo eran el driver reservando memoria (`vkAllocateMemory`) para render targets,
+  resolves y búferes de vértices nuevos. Ahora salen de memoria reservada al arrancar (512 + 128 MB). Ventanas
+  con tirones en vuelo: m6 de 10 a 1, m7 de 8 a 2, m11-m15 0 en vuelo estable. Commit `eaca9c2f`, instalado
+  `80D642594329`.
+- Cinemáticas: tras un tirón la línea de tiempo recupera lo que avanzó el sonido, y los subtítulos no se
+  quedan atrás de la voz (`c14f2714`). Falta confirmarlo a oído en la misión 1 y el tren de la misión 2.
+
 ## 11/12/2026 — Limpieza y launcher en cada instalación
 
 - `limpiar.ps1 -Borrar`: 1,6 GB fuera (versiones viejas de respaldos, registros de antes del 10/12, `pruebas\bin`,
