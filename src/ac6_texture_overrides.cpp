@@ -7,21 +7,32 @@
 #include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <condition_variable>
 #include <mutex>
+#include <atomic>
+#include <thread>
 #include <sstream>
 #include <system_error>
 #include <unordered_map>
 #include <utility>
 
 #include <unordered_set>
+#include <vector>
 
 #include "ac6_autotest.h"
 #include "ac6_translation.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
+#include <rex/filesystem/devices/disc_preload.h>
 #include <rex/logging.h>
 #include <toml++/toml.hpp>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 REXCVAR_DECLARE(std::string, user_data_root);
 
@@ -714,6 +725,36 @@ bool TextureReplacementEnabled() {
   return TextureSwapsEnabled() && REXCVAR_GET(ac6_texture_swaps_replace_enabled);
 }
 
+// AC6Recomp: ¿hay algún reemplazo que buscar? Con la opción activa pero sin carpeta de reemplazos (lo normal), cada
+// textura nueva se trataba como si pudiera tener un mod y no se preparaba en paralelo (~95 ms en el hilo de
+// grabación al empezar a volar). Se mira el disco como mucho cada 3 s: los mods nuevos siguen apareciendo solos.
+bool TextureReplacementSourcesPresent() {
+  if (!TextureReplacementEnabled()) return false;
+  // Se llama desde el render: un solo hilo fijo revisa la carpeta cada 3 s y aquí solo se lee el resultado.
+  // (Crear un hilo por revisión frenaba al juego: Windows avisa a todas las DLL cargadas con su cerrojo tomado.)
+  static std::atomic<int> s_present{-1};
+  static std::once_flag s_once;
+  std::call_once(s_once, [] {
+    std::thread([] {
+      for (;;) {
+        const std::filesystem::path root = GetUserDataRoot();
+        auto has_files = [](const std::filesystem::path& dir) {
+          std::error_code ec;
+          if (!std::filesystem::is_directory(dir, ec) || ec) return false;
+          std::filesystem::recursive_directory_iterator it(dir, ec), end;
+          for (; !ec && it != end; it.increment(ec))
+            if (it->is_regular_file(ec)) return true;
+          return false;
+        };
+        s_present.store(has_files(root / REXCVAR_GET(ac6_texture_swaps_override_dir)) ||
+                        has_files(root / REXCVAR_GET(ac6_texture_swaps_mods_dir)), std::memory_order_relaxed);
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+      }
+    }).detach();
+  });
+  return s_present.load(std::memory_order_relaxed) == 1;
+}
+
 bool IsSupportedTextureSwapFormat(DXGI_FORMAT format) {
   DxgiLayoutInfo layout = {};
   return GetDxgiLayoutInfo(format, layout);
@@ -932,6 +973,9 @@ struct RemasterIndex {
   std::mutex mutex;
   std::unordered_map<std::string, std::shared_ptr<const DdsImageData>> loaded;
   std::unordered_map<std::string, bool> failed;
+  std::unordered_set<std::string> queued;  // pedidas al hilo de carga y aún sin leer
+  std::condition_variable cv;
+  std::vector<std::string> requests;
 };
 
 // El índice se arma una sola vez (al primer uso): recorre la carpeta y anota clave -> archivo.
@@ -1018,7 +1062,49 @@ std::string BuildContentKey(uint64_t content_hash, uint32_t width, uint32_t heig
   return std::string(buffer, length > 0 ? std::min<size_t>(size_t(length), sizeof(buffer) - 1) : 0);
 }
 
-std::shared_ptr<const DdsImageData> FindRemasterTexture(const std::string& content_key) {
+namespace {
+// Lee del disco una textura HD y la deja en el índice.
+void LoadRemasterNow(RemasterIndex& index, const std::string& content_key, const std::filesystem::path& path) {
+  auto image = std::make_shared<DdsImageData>();
+  std::string error;
+  const bool ok = LoadDdsFromFile(path, *image, &error);
+  std::lock_guard<std::mutex> lock(index.mutex);
+  index.queued.erase(content_key);
+  if (!ok) {
+    REXLOG_WARN("AC6 remaster: no se pudo leer {} ({})", path.string(), error);
+    index.failed[content_key] = true;
+    return;
+  }
+  index.loaded.try_emplace(content_key, std::move(image));
+}
+
+// Hilo de carga a pedido: el de grabación no lee del disco (un .dds del disco mecánico eran 0,5-1,5 s de
+// imagen congelada en los menús). La textura se dibuja con la original hasta que llega la HD.
+void RemasterLoaderMain() {
+#if defined(_WIN32)
+  SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);  // E/S de baja prioridad: el juego lee antes
+#endif
+  RemasterIndex& index = GetRemasterIndex();
+  for (;;) {
+    std::string key;
+    {
+      std::unique_lock<std::mutex> lock(index.mutex);
+      index.cv.wait(lock, [&] { return !index.requests.empty(); });
+      key = std::move(index.requests.back());  // la última pedida primero: es la que está en pantalla
+      index.requests.pop_back();
+      if (index.loaded.contains(key) || index.failed.contains(key)) {
+        index.queued.erase(key);
+        continue;
+      }
+    }
+    rex::filesystem::DiscWaitGameReadIdle(1000);  // no mover el cabezal mientras el juego carga
+    LoadRemasterNow(index, key, index.paths.at(key));
+  }
+}
+}  // namespace
+
+std::shared_ptr<const DdsImageData> FindRemasterTexture(const std::string& content_key, bool* pending) {
+  if (pending) *pending = false;
   RemasterIndex& index = GetRemasterIndex();
   auto path_it = index.paths.find(content_key);
   if (path_it == index.paths.end()) {
@@ -1033,18 +1119,62 @@ std::shared_ptr<const DdsImageData> FindRemasterTexture(const std::string& conte
     if (index.failed.contains(content_key)) {
       return nullptr;
     }
+    if (pending) {
+      *pending = true;
+      if (index.queued.insert(content_key).second) {
+        static std::once_flag started;
+        std::call_once(started, [] { std::thread(RemasterLoaderMain).detach(); });
+        index.requests.push_back(content_key);
+        index.cv.notify_one();
+      }
+      return nullptr;
+    }
   }
-  auto image = std::make_shared<DdsImageData>();
-  std::string error;
-  const bool ok = LoadDdsFromFile(path_it->second, *image, &error);
+  LoadRemasterNow(index, content_key, path_it->second);
   std::lock_guard<std::mutex> lock(index.mutex);
-  if (!ok) {
-    REXLOG_WARN("AC6 remaster: no se pudo leer {} ({})", path_it->second.string(), error);
-    index.failed[content_key] = true;
-    return nullptr;
+  auto it = index.loaded.find(content_key);
+  return it != index.loaded.end() ? it->second : nullptr;
+}
+
+// Texturas HD en memoria antes de que el juego las pida: leer un .dds del disco mecánico cuando se dibuja por
+// primera vez costaba un tirón en los menús (cada archivo es una búsqueda del cabezal). Va en el hilo de la
+// precarga del disco, que cede al juego cuando lee y en vuelo, y se detiene si falta memoria libre.
+bool PreloadRemasterTextures() {
+  if (!RemasterActive()) return true;
+  RemasterIndex& index = GetRemasterIndex();
+  std::vector<std::pair<std::filesystem::path, std::string>> files;
+  files.reserve(index.paths.size());
+  for (const auto& [key, path] : index.paths) files.emplace_back(path, key);
+  std::sort(files.begin(), files.end());  // en el orden de la carpeta: menos saltos del cabezal
+  const auto start = std::chrono::steady_clock::now();
+  size_t count = 0;
+  uint64_t bytes = 0;
+  bool room = true;
+  for (const auto& [path, key] : files) {
+    {
+      std::lock_guard<std::mutex> lock(index.mutex);
+      if (index.loaded.contains(key) || index.failed.contains(key)) continue;
+    }
+    std::error_code ec;
+    const uint64_t size = std::filesystem::file_size(path, ec);
+    if (ec) continue;
+    if (!rex::filesystem::DiscPreloadHasRoom(size * 2)) {
+      room = false;
+      break;
+    }
+    rex::filesystem::DiscPreloadYield();
+    auto image = std::make_shared<DdsImageData>();
+    if (!LoadDdsFromFile(path, *image, nullptr)) continue;
+    std::lock_guard<std::mutex> lock(index.mutex);
+    index.loaded.try_emplace(key, std::move(image));
+    ++count;
+    bytes += size;
   }
-  index.loaded[content_key] = image;
-  return image;
+  REXLOG_WARN("AC6 remaster: {} texturas HD precargadas en memoria ({:.0f} MB en {:.1f} s){}", count,
+              bytes / 1048576.0,
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(),
+              room ? "" : "; detenida por falta de memoria libre");
+  return room;
 }
 
 bool LoadDdsFromFile(const std::filesystem::path& path, DdsImageData& out, std::string* error_out) {

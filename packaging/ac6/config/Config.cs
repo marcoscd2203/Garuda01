@@ -273,7 +273,13 @@ static class Display
         t.SetInt("ac6_missile_lock_range_percent", 100);
         t.SetBool("ac6_remaster", true);
         // Perfil gráfico y FPS según el hardware de esta PC (sin abrir el juego).
-        try { PcEstimate.WriteProfile(t, PcEstimate.Choose(PcEstimate.Detect())); } catch { }
+        try
+        {
+            var hw = PcEstimate.Detect();
+            PcEstimate.WriteProfile(t, PcEstimate.Choose(hw));
+            t.SetString("ac6_pc_hardware", PcEstimate.Fingerprint(hw));
+        }
+        catch { }
     }
 
     // Idioma del juego según el de los textos. Inglés: el de la ISO. Español: con el setup, la traducción propia
@@ -551,6 +557,7 @@ static class Launcher
         if (!File.Exists(exe)) throw new FileNotFoundException(L.T("No está Garuda.exe en ") + root);
         var t = new Toml(TomlPath(root));
         if (!t.Exists) { Display.FirstRun(t, root); t.Save(); }
+        else if (PcEstimate.RefreshForThisPc(t)) t.Save();
         try
         {
             File.WriteAllText(Path.Combine(root, "last-play.log"),
@@ -2049,6 +2056,7 @@ partial class ConfigForm : Form
             ckUnlock.Checked = true;
             cfg.SetString("ac6_pc_profile", plan.Profile.Id);
             cfg.SetString("ac6_pc_profile_note", plan.Note);
+            cfg.SetString("ac6_pc_hardware", PcEstimate.Fingerprint(PcEstimate.Detect()));
             MarkMeasuredProfile();
             if (plan.MoreHz > 0)
                 MessageBox.Show(this, string.Format(L.T("Tu monitor admite {0} Hz y Windows lo tiene a menos. Ponlo a {0} Hz en Configuración > Pantalla > Pantalla avanzada y pulsa otra vez «Valores recomendados» para jugar a {1} FPS."),
@@ -2064,6 +2072,7 @@ partial class ConfigForm : Form
     void LoadAll()
     {
         cfg = new Toml(Launcher.TomlPath(root));
+        if (cfg.Exists && PcEstimate.RefreshForThisPc(cfg)) cfg.Save();
         loadedFile = cfg.Copy();
         if (!cfg.Exists) Display.FirstRun(cfg, root);
         input = new Toml(InputPath());

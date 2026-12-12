@@ -161,14 +161,21 @@ class Ac6recompApp : public rex::ReXApp {
   // ReXApp::OnDestroy destruye el ImGuiDrawer justo después de OnShutdown. El diálogo se
   // desengancha del drawer al destruirse, así que debe irse antes: si esperaba al destructor
   // de la app, usaba un drawer ya liberado (crash al cerrar en ImGui::IsAnyMouseDown).
+  void OnCloseRequested() override { ::ac6::autotest::ShutdownStep("cierre pedido: terminando el título"); }
+
   void OnShutdown() override {
+    ::ac6::autotest::ShutdownStep("video y capturas");
     ::ac6::media::Shutdown();
+    ::ac6::autotest::ShutdownStep("sesión");
     ::ac6::session::Finish("normal");
     ::ac6::WidescreenShutdown();
+    ::ac6::autotest::ShutdownStep("renderer Vulkan");
     ::ac6::vk::Shutdown();
+    ::ac6::autotest::ShutdownStep("hilo de capturas");
     ::ac6::autotest::StopScreenshotThread();
     settings_menu_.reset();
     native_graphics_status_dialog_.reset();
+    ::ac6::autotest::ShutdownStep("hilo del juego");
   }
 
  private:

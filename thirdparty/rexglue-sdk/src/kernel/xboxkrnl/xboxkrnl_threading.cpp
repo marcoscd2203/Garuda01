@@ -40,24 +40,39 @@ REXCVAR_DEFINE_INT32(ac6_wait_log_ms, 0, "AC6/Testing",
 
 namespace rex::kernel::xboxkrnl {
 // Mide una espera del juego (diagnóstico de tirones: ac6_wait_log_ms).
+// Suma de las esperas del hilo actual (la lee y la reinicia el informe de cuadros lentos).
+struct WaitTotals {
+  uint32_t count = 0;
+  double total_ms = 0, max_ms = 0;
+  const char* max_what = "";
+  uint32_t max_object = 0, max_lr = 0;
+};
+thread_local WaitTotals t_wait_totals;
 struct WaitProbe {
   const char* what;
   uint32_t object;
-  uint32_t lr = 0;
   std::chrono::steady_clock::time_point t0;
-  bool on;
-  WaitProbe(const char* w, uint32_t o) : what(w), object(o), on(REXCVAR_GET(ac6_wait_log_ms) > 0) {
-    if (!on) return;
-    t0 = std::chrono::steady_clock::now();
-    if (runtime::ThreadState::Get()) lr = uint32_t(runtime::current_ppc_context()->lr);
-  }
+  WaitProbe(const char* w, uint32_t o) : what(w), object(o), t0(std::chrono::steady_clock::now()) {}
   ~WaitProbe() {
-    if (!on) return;
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    if (ms >= REXCVAR_GET(ac6_wait_log_ms))
-      REXLOG_WARN("AC6 espera: {} {:08X} {:.1f} ms desde {:08X}", what, object, ms, lr);
+    auto& t = t_wait_totals;
+    ++t.count;
+    t.total_ms += ms;
+    const int32_t lim = REXCVAR_GET(ac6_wait_log_ms);
+    if (ms <= t.max_ms && (lim <= 0 || ms < lim)) return;
+    const uint32_t lr = runtime::ThreadState::Get() ? uint32_t(runtime::current_ppc_context()->lr) : 0;
+    if (ms > t.max_ms) t.max_ms = ms, t.max_what = what, t.max_object = object, t.max_lr = lr;
+    if (lim > 0 && ms >= lim) REXLOG_WARN("AC6 espera: {} {:08X} {:.1f} ms desde {:08X}", what, object, ms, lr);
   }
 };
+// Esperas del hilo actual desde la última llamada (diagnóstico de cuadros lentos).
+void Ac6TakeThreadWaits(uint32_t& count, double& total_ms, double& max_ms, const char*& max_what,
+                        uint32_t& max_object, uint32_t& max_lr) {
+  auto& t = t_wait_totals;
+  count = t.count, total_ms = t.total_ms, max_ms = t.max_ms, max_what = t.max_what;
+  max_object = t.max_object, max_lr = t.max_lr;
+  t = WaitTotals{};
+}
 }  // namespace rex::kernel::xboxkrnl
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;

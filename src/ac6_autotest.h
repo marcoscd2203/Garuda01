@@ -37,5 +37,9 @@ void StartHiddenWindowWatcher();
 // la imagen del juego (antes de presentarla, así que funciona con --hidden).
 void StartScreenshotThread(rex::ui::Presenter* presenter);
 void StopScreenshotThread();
+// Cierre: marca el paso en curso; si el cierre pasa de 6 s, vuelca las pilas de todos los hilos (una vez).
+void ShutdownStep(const char* step);
+// Pruebas: el medidor del menú F4 encendido para la línea 'AC6 medidor:' (ac6_perf_sysmon).
+bool PerfSysmonActive();
 
 }  // namespace ac6::autotest

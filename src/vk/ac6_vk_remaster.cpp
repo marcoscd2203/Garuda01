@@ -14,9 +14,9 @@ namespace ac6::vk::remaster {
 bool Active() { return textures::RemasterActive(); }
 
 std::shared_ptr<const Image> Find(uint64_t content_hash, uint32_t width, uint32_t height, uint32_t mips,
-                                  uint32_t guest_format) {
+                                  uint32_t guest_format, bool* pending) {
   const auto dds =
-      textures::FindRemasterTexture(textures::BuildContentKey(content_hash, width, height, mips, guest_format));
+      textures::FindRemasterTexture(textures::BuildContentKey(content_hash, width, height, mips, guest_format), pending);
   if (!dds || dds->is_cube || dds->depth_or_array_size != 1 || dds->mip_count != mips ||
       dds->subresources.size() != mips)
     return nullptr;
@@ -66,7 +66,7 @@ std::unordered_set<std::string> g_warned, g_dumped;
 std::unordered_map<std::string, std::shared_ptr<const Image>> g_replacements;  // solo el hilo de grabación
 }  // namespace
 
-bool ReplaceActive() { return textures::TextureReplacementEnabled(); }
+bool ReplaceActive() { return textures::TextureReplacementSourcesPresent(); }
 bool DumpActive() { return textures::TextureDumpEnabled(); }
 
 std::shared_ptr<const Image> FindReplacement(const rex::graphics::xenos::xe_gpu_texture_fetch_t& fetch, bool is_signed,

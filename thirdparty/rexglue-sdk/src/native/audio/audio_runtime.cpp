@@ -550,6 +550,8 @@ bool AudioRuntime::SubmitSilenceFrame(const size_t index) {
   client.queued_frames.push_back(frame);
   ++client.telemetry.submitted_frames;
   ++client.telemetry.silence_injections;
+  // AC6Recomp: el silencio que pide el propio juego también es tiempo de su sonido (no el que mete el host).
+  ac6_game_audio_frames.fetch_add(1, std::memory_order_relaxed);
   client.telemetry.queued_depth = static_cast<uint32_t>(client.queued_frames.size());
   client.telemetry.peak_queued_depth =
       std::max(client.telemetry.peak_queued_depth, client.telemetry.queued_depth);

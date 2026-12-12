@@ -49,7 +49,15 @@ REXCVAR_DEFINE_BOOL(ac6_gpu_wait_event, true, "AC6/Performance",
 REXCVAR_DEFINE_BOOL(ac6_gpu_wait_stats, false, "AC6/Performance",
                     "Log statistics of the GPU wait every 10 s (testing)");
 
-PPC_EXTERN_FUNC(__imp__rex_sub_821E6AC8);  // espera activa del driver D3D (ver arriba)
+PPC_EXTERN_FUNC(__imp__rex_sub_821E6AC8);  // (declaración)
+
+// Tiempo que el hilo actual pasó dormido esperando a la GPU emulada (informe de cuadros lentos).
+thread_local uint64_t t_gpu_wait_us = 0;
+thread_local uint32_t t_gpu_wait_n = 0;
+void Ac6TakeGpuWait(uint64_t& us, uint32_t& n) {
+  us = t_gpu_wait_us, n = t_gpu_wait_n;
+  t_gpu_wait_us = 0, t_gpu_wait_n = 0;
+}  // espera activa del driver D3D (ver arriba)
 
 PPC_FUNC_IMPL(rex_sub_821E6AC8) {
   PPC_FUNC_PROLOGUE();
@@ -68,7 +76,11 @@ PPC_FUNC_IMPL(rex_sub_821E6AC8) {
     thread_local bool s_valid = false;
     const uint32_t now_seq = gp::sequence.load(std::memory_order_seq_cst);
     if (s_valid && now_seq == s_seen) {
+      const auto w0 = std::chrono::steady_clock::now();
       gp::WaitForChange(s_seen, 2);
+      t_gpu_wait_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now() - w0).count());
+      ++t_gpu_wait_n;
       s_seen = gp::sequence.load(std::memory_order_seq_cst);
     } else {
       s_seen = now_seq;

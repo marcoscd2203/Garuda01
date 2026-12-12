@@ -1594,6 +1594,34 @@ static class PcEstimate
         t.Save();
     }
 
+    // Huella del equipo: GPU, memoria de vídeo y pantalla. Si la carpeta del juego pasa a otra PC, o cambian la
+    // tarjeta o el monitor, el perfil elegido ya no vale: se vuelve a elegir (ac6_pc_hardware).
+    public static string Fingerprint(Hardware h)
+    {
+        return string.Format(Inv, "{0}|{1}|{2}x{3}@{4}", h.Gpu, h.VramMB, h.Width, h.Height, h.Hz);
+    }
+
+    // Llamar con la configuración ya existente al abrir el launcher o el juego. Sin huella (instalaciones de
+    // antes) solo la apunta y respeta los ajustes del usuario; con otra huella aplica el perfil para este equipo
+    // y, en pantalla completa, la resolución del monitor. Devuelve true si hay que guardar.
+    public static bool RefreshForThisPc(Toml t)
+    {
+        try
+        {
+            var hw = Detect();
+            string fp = Fingerprint(hw), old = t.GetString("ac6_pc_hardware", "");
+            if (old == fp) return false;
+            if (old.Length > 0)
+            {
+                WriteProfile(t, Choose(hw));
+                if (t.GetBool("fullscreen", true)) { t.SetInt("window_width", hw.Width); t.SetInt("window_height", hw.Height); }
+            }
+            t.SetString("ac6_pc_hardware", fp);
+            return true;
+        }
+        catch { return false; }
+    }
+
     public static void WriteProfile(Toml t, Plan plan)
     {
         var p = plan.Profile;

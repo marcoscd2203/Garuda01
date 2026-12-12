@@ -808,7 +808,9 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
       last_swapped_input_buffer_ = true;
       SwapInputBuffer(data);
       last_input_read_offset_after_ = static_cast<uint32_t>(data->input_buffer_read_offset);
-      log_decode_state("missing-next-packet-for-split-frame");
+      // AC6: siempre en los últimos bits del último paquete y sin otro búfer en cola: es el final de un
+      // sonido (relleno tras la última trama), no una trama perdida. Solo en la depuración profunda.
+      if (IsDeepTraceEnabled()) log_decode_state("missing-next-packet-for-split-frame");
       return;
     }
     last_cross_packet_copy_ = true;

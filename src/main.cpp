@@ -6,6 +6,7 @@
 #include "ac6_translation.h"
 #include "ac6_issue_log.h"
 #include "ac6_autotest.h"
+#include "ac6_texture_overrides.h"
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
@@ -253,6 +254,7 @@ void LogAc6ConfigPresetSummary() {
     // Paquetes DLC: el juego los consulta al pulsar START y al cargar la partida (precarga del disco).
     if (!REXCVAR_GET(dlc_dir).empty())
         rex::filesystem::AddDiscPreloadDir(std::filesystem::u8path(REXCVAR_GET(dlc_dir)));
+    rex::filesystem::AddDiscPreloadTask(&::ac6::textures::PreloadRemasterTextures);
     REXLOG_ERROR("AC6 config: graphics mode={} capture={}", REXCVAR_GET(ac6_graphics_mode),
                  REXCVAR_GET(ac6_render_capture) ? "true" : "false");
     REXLOG_ERROR("AC6 fixes: scaling={} deswizzle={} dof={} water_line={} perf_mode={} "

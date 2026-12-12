@@ -22,8 +22,9 @@ struct Image {
 
 bool Active();
 // Imagen para el contenido (huella de la base y de los mips), o vacío.
+// pending: aún en el disco; se pidió al hilo de carga y hay que volver a mirar más tarde.
 std::shared_ptr<const Image> Find(uint64_t content_hash, uint32_t width, uint32_t height, uint32_t mips,
-                                  uint32_t guest_format);
+                                  uint32_t guest_format, bool* pending = nullptr);
 
 // Mods de texturas (ac6_texture_swaps_*): claves, carpetas y archivos DDS de siempre.
 // Aquí el reemplazo puede ser además un múltiplo entero del tamaño original.

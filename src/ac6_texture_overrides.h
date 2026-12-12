@@ -72,6 +72,7 @@ struct TextureDumpMetadata {
 bool TextureSwapsEnabled();
 bool TextureDumpEnabled();
 bool TextureReplacementEnabled();
+bool TextureReplacementSourcesPresent();  // opción activa y alguna carpeta de reemplazos con archivos
 
 bool IsSupportedTextureSwapFormat(DXGI_FORMAT format);
 bool GetTightTextureSubresourceLayout(DXGI_FORMAT format, uint32_t width, uint32_t height,
@@ -103,7 +104,10 @@ bool RemasterActive();
 bool RemasterDumpOnly();
 std::string BuildContentKey(uint64_t content_hash, uint32_t width, uint32_t height,
                             uint32_t mip_count, uint32_t guest_format);
-std::shared_ptr<const DdsImageData> FindRemasterTexture(const std::string& content_key);
+std::shared_ptr<const DdsImageData> FindRemasterTexture(const std::string& content_key, bool* pending = nullptr);
+// pending: si no está en memoria, se pide al hilo de carga, se devuelve vacío y *pending = true.
+// Carga en memoria todas las texturas HD (hilo de la precarga del disco). false si faltó memoria libre.
+bool PreloadRemasterTextures();
 // Si ac6_remaster_flight_list tiene una ruta, se anotan ahí las claves usadas en vuelo (para no
 // remasterizar texturas del mundo 3D, solo las de los menús).
 bool FlightListEnabled();

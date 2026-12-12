@@ -13,7 +13,10 @@
 // foto de la memoria física del invitado (512 MB); ac6_vk_replay los reproduce en el propio
 // Garuda.exe antes de arrancar el juego, escribe un informe con la huella de cada superficie y sale.
 
+#include "../ac6_autotest.h"
 #include "ac6_vk_internal.h"
+#include <psapi.h>
+#include <intrin.h>
 
 REXCVAR_DECLARE(int32_t, ac6_vk_texture_reserve_mb);
 REXCVAR_DEFINE_INT32(ac6_vk_vertex_reserve_mb, 128, "AC6/Vulkan",
@@ -75,6 +78,11 @@ REXCVAR_DEFINE_STRING(ac6_vk_replay, "", "AC6/Vulkan",
 REXCVAR_DEFINE_INT32(ac6_vk_replay_loops, 1, "AC6/Vulkan",
                      "Veces que se reproduce la captura (para medir tiempos)");
 
+namespace rex::kernel::xboxkrnl {
+void Ac6TakeThreadWaits(uint32_t& count, double& total_ms, double& max_ms, const char*& max_what,
+                        uint32_t& max_object, uint32_t& max_lr);
+}
+void Ac6TakeGpuWait(uint64_t& us, uint32_t& n);
 namespace ac6::vk::detail {
 
 
@@ -515,12 +523,30 @@ void ThreadMain() {
     g_r->tex_us[0] += std::chrono::duration_cast<std::chrono::microseconds>(before - t0).count();  // cuenta como huella
     uint64_t done_here = 0;  // se cuentan cuando sus copias de vértices estén hechas
     for (const Cmd& c : local) {
+      int64_t cus0[6];
+      std::copy(std::begin(g_r->tex_us), std::end(g_r->tex_us), cus0);
+      const uint64_t ctex0 = g_r->tex_created, cup0 = g_r->tex_uploaded_bytes;
+      const int64_t cpus0 = g_r->pipeline_us, cwait0 = g_r->wait_us, cret0 = g_r->retire_us;
       Process(*g_r, c, local_payload.data());
       ++done_here;
       const auto after = std::chrono::steady_clock::now();
       const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(after - before).count();
       before = after;
       if (us > worst_us) worst_us = us, worst = c.type, worst_at = &c - local.data();
+      if (us > 40000 && g_r->report) {  // una sola orden muy lenta: en qué se fue el tiempo
+        int64_t tex = 0;
+        for (int i = 0; i < 6; ++i) tex += g_r->tex_us[i] - cus0[i];
+        REXLOG_WARN("AC6 VK orden lenta: tipo {} n.º {}, {:.1f} ms; texturas {:.1f} ms ({} creadas, {:.1f} MB; huella {:.1f}, "
+                    "remaster {:.1f}, reserva {:.1f}, destilado {:.1f}, copia {:.1f}, creación {:.1f}); pipelines {:.1f} ms; "
+                    "espera GPU {:.1f} ms; retirar {:.1f} ms; resto {:.1f} ms",
+                    int(c.type), &c - local.data(), us / 1000.0, tex / 1000.0, g_r->tex_created - ctex0,
+                    (g_r->tex_uploaded_bytes - cup0) / 1048576.0, (g_r->tex_us[0] - cus0[0]) / 1000.0,
+                    (g_r->tex_us[1] - cus0[1]) / 1000.0, (g_r->tex_us[2] - cus0[2]) / 1000.0,
+                    (g_r->tex_us[3] - cus0[3]) / 1000.0, (g_r->tex_us[4] - cus0[4]) / 1000.0,
+                    (g_r->tex_us[5] - cus0[5]) / 1000.0, (g_r->pipeline_us - cpus0) / 1000.0,
+                    (g_r->wait_us - cwait0) / 1000.0, (g_r->retire_us - cret0) / 1000.0,
+                    (us - tex - (g_r->pipeline_us - cpus0) - (g_r->wait_us - cwait0) - (g_r->retire_us - cret0)) / 1000.0);
+      }
     }
     if (g_r->report && before - t0 > std::chrono::milliseconds(30)) {
       size_t left = 0;
@@ -1080,6 +1106,8 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
     }
   }).detach();
   if (REXCVAR_GET(ac6_precache_only)) std::thread(PrecacheAndExit).detach();
+  r->checker.Start();  // hilos de ayuda ya creados: ver Checker::Start
+  r->copier.Start();
   g_r = r.release();
   g_stop = false;
   g_thread = std::thread(ThreadMain);
@@ -1098,12 +1126,17 @@ void Shutdown() {
   }
   g_queue_cv.notify_one();
   g_space_cv.notify_all();
+  ac6::autotest::ShutdownStep("renderer: hilo de grabación");
   if (g_thread.joinable()) g_thread.join();
+  ac6::autotest::ShutdownStep("renderer: hilo de capturas de vídeo");
   if (g_cap_writer.joinable()) g_cap_writer.join();
+  ac6::autotest::ShutdownStep("renderer: traductor de shaders");
   shaders::Stop();
   if (g_r->recording) g_r->List().end();
+  ac6::autotest::ShutdownStep("renderer: caché de pipelines");
   StopPipelineStore();
   SavePipelineCache(g_r->device.get(), true);
+  ac6::autotest::ShutdownStep("renderer: dispositivo");
   Destroy(*g_r);
   REXLOG_WARN("AC6 VK: renderer propio cerrado; {}", debug::Summary());
   delete g_r;
@@ -1423,6 +1456,38 @@ std::atomic<int64_t> g_wait_recorded_us{0};  // lo que esperó el juego al hilo 
 
 // Tirones: si el hilo de render del juego estuvo calculando, esperando a la grabación o parado por otra cosa.
 void ReportSlowSwap() {
+  uint32_t wait_n = 0, wait_obj = 0, wait_lr = 0;
+  double wait_total = 0, wait_max = 0;
+  const char* wait_what = "";
+  rex::kernel::xboxkrnl::Ac6TakeThreadWaits(wait_n, wait_total, wait_max, wait_what, wait_obj, wait_lr);
+  uint64_t gpu_sleep_us = 0;
+  uint32_t gpu_sleep_n = 0;
+  Ac6TakeGpuWait(gpu_sleep_us, gpu_sleep_n);
+  // Reparto del sistema entero (todos los núcleos): ¿estaba la máquina ocupada o parada?
+  static uint64_t last_sys_idle = 0, last_sys_busy = 0;
+  uint64_t sys_idle = 0, sys_busy = 0;
+  {
+    FILETIME fi, fk, fu;
+    if (GetSystemTimes(&fi, &fk, &fu)) {
+      auto n = [](const FILETIME& f) { return (uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 10; };
+      sys_idle = n(fi);
+      sys_busy = n(fk) + n(fu) - n(fi);  // el tiempo de núcleo incluye el ocioso
+    }
+  }
+  // Lecturas de página del sistema (fallos de página que van a disco), de SYSTEM_PERFORMANCE_INFORMATION.
+  static uint32_t last_page_reads = 0, last_page_read_ios = 0;
+  uint32_t page_reads = 0, page_read_ios = 0;
+  {
+    using QueryFn = LONG(WINAPI*)(int, void*, ULONG, ULONG*);
+    static const auto query = reinterpret_cast<QueryFn>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation")));
+    alignas(8) uint8_t perf[512] = {};
+    ULONG got = 0;
+    if (query && query(2, perf, sizeof(perf), &got) >= 0 && got >= 88) {
+      std::memcpy(&page_reads, perf + 80, 4);
+      std::memcpy(&page_read_ios, perf + 84, 4);
+    }
+  }
   using Clock = std::chrono::steady_clock;
   static Clock::time_point last;
   static uint64_t last_cpu = 0, last_proc = 0;
@@ -1440,13 +1505,42 @@ void ReportSlowSwap() {
   const uint64_t cpu = cpu_of(false), proc = cpu_of(true);
   const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(now - last).count();
   const int64_t waited = g_wait_recorded_us.exchange(0), gpu_waited = g_gpu_wait_us.exchange(0);
+  // Medida fina (los tiempos de GetThreadTimes van a saltos de 15,6 ms): ciclos del hilo y fallos de página.
+  static uint64_t last_cycles = 0, last_faults = 0;
+  static double cycles_per_us = 0;
+  ULONG64 cycles = 0;
+  QueryThreadCycleTime(GetCurrentThread(), &cycles);
+  PROCESS_MEMORY_COUNTERS pmc{};
+  pmc.cb = sizeof(pmc);
+  K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc));
+  if (cycles_per_us == 0) {  // frecuencia del contador de ciclos, una vez
+    LARGE_INTEGER f, a, b;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&a);
+    const uint64_t t0 = __rdtsc();
+    Sleep(20);
+    QueryPerformanceCounter(&b);
+    cycles_per_us = double(__rdtsc() - t0) / (double(b.QuadPart - a.QuadPart) * 1e6 / double(f.QuadPart));
+  }
   if (last != Clock::time_point{} && us > 50000 && us < 2000000)
-    REXLOG_WARN("AC6 VK cuadro lento: {:.1f} ms entre Swaps; el hilo de render del juego usó {:.1f} ms de CPU y esperó "
-                "{:.1f} ms a la grabación; la grabación esperó {:.1f} ms a la GPU; proceso {:.1f} ms de CPU; {} órdenes en cola; disco: {} lecturas ({} KB), {} escrituras ({} KB), {} otras", us / 1000.0,
-                (cpu - last_cpu) / 1000.0, waited / 1000.0, gpu_waited / 1000.0, (proc - last_proc) / 1000.0,
+    REXLOG_WARN("AC6 VK cuadro lento: {:.1f} ms entre Swaps; el hilo de render del juego usó {:.1f} ms de CPU ({:.1f} ms "
+                "medidos por ciclos) y esperó "
+                "{:.1f} ms a la grabación; la grabación esperó {:.1f} ms a la GPU; proceso {:.1f} ms de CPU; {} fallos de página; "
+                "{} órdenes en cola; disco: {} lecturas ({} KB), {} escrituras ({} KB), {} otras; el juego esperó {} veces, "
+                "{:.1f} ms en total (la mayor {:.1f} ms: {} {:08X} desde {:08X}); durmió {:.1f} ms esperando a la GPU emulada ({} veces); sistema: {:.0f} ms de CPU ocupada y {:.0f} ms ociosa; páginas leídas de disco en todo el sistema: {} en {} lecturas", us / 1000.0,
+                (cpu - last_cpu) / 1000.0, (cycles - last_cycles) / cycles_per_us / 1000.0, waited / 1000.0,
+                gpu_waited / 1000.0, (proc - last_proc) / 1000.0, pmc.PageFaultCount - last_faults,
                 g_pushed.load() - g_processed.load(), io.ReadOperationCount - last_io.ReadOperationCount,
                 (io.ReadTransferCount - last_io.ReadTransferCount) >> 10, io.WriteOperationCount - last_io.WriteOperationCount,
-                (io.WriteTransferCount - last_io.WriteTransferCount) >> 10, io.OtherOperationCount - last_io.OtherOperationCount);
+                (io.WriteTransferCount - last_io.WriteTransferCount) >> 10, io.OtherOperationCount - last_io.OtherOperationCount,
+                wait_n, wait_total, wait_max, wait_what, wait_obj, wait_lr, gpu_sleep_us / 1000.0, gpu_sleep_n, (sys_busy - last_sys_busy) / 1000.0,
+                (sys_idle - last_sys_idle) / 1000.0, page_reads - last_page_reads, page_read_ios - last_page_read_ios);
+  last_page_reads = page_reads;
+  last_page_read_ios = page_read_ios;
+  last_sys_idle = sys_idle;
+  last_sys_busy = sys_busy;
+  last_cycles = cycles;
+  last_faults = pmc.PageFaultCount;
   last_io = io;
   last = now;
   last_cpu = cpu;

@@ -403,6 +403,7 @@ struct GuestTexture {
   uint64_t hash = 0, checked_frame = ~0ull, used_frame = 0;
   uint64_t sample = 0, changed_frame = 0;
   bool recheck = false;  // muestra rápida y último cuadro con cambios
+  bool hd_pending = false;  // su versión HD se está leyendo del disco: se cambia cuando llegue
   uint32_t base_address = 0, base_bytes = 0;
 };
 struct RetiredTexture {
@@ -443,6 +444,9 @@ class Checker {
     ready_.notify_one();
     for (const Job& j : done) changed(j);
   }
+  // Hilo creado al iniciar el renderizador: crearlo más tarde puede esperar segundos al cargador de DLL
+  // de Windows si DLSS está cargando las suyas (pasaba en el menú, ~1,5 s con la grabación parada).
+  void Start() { if (!thread_.joinable()) thread_ = std::jthread([this](std::stop_token st) { Run(st); }); }
   static uint64_t Hash(const uint8_t* a, uint32_t an, const uint8_t* b, uint32_t bn) {
     uint64_t h = an ? XXH3_64bits(a, an) : 0;
     if (bn) h = XXH3_64bits_withSeed(b, bn, h);
@@ -501,6 +505,7 @@ class VertexCopier {
     if (!thread_.joinable()) thread_ = std::jthread([this](std::stop_token st) { Run(st); });
     ready_.notify_one();
   }
+  void Start() { if (!thread_.joinable()) thread_ = std::jthread([this](std::stop_token st) { Run(st); }); }
   // Antes de enviar a la GPU (o de tocar memoria del juego ya encolada): todo copiado.
   void Wait() {
     Flush();

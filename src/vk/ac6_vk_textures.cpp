@@ -4,6 +4,8 @@
 
 #include <plume_vulkan.h>
 
+REXCVAR_DEFINE_INT32(ac6_vk_prepare_min_jobs, 2, "AC6/Vulkan",
+                     "Texturas nuevas en un lote a partir de las que se preparan en paralelo.");
 REXCVAR_DEFINE_INT32(ac6_vk_texture_reserve_mb, 512, "AC6/Vulkan",
                      "Video memory reserved at startup for the game's textures, in MB (0 = none; avoids hitches when it grows)");
 REXCVAR_DEFINE_BOOL(ac6_vk_texture_prepare, true, "AC6/Vulkan",
@@ -352,7 +354,7 @@ bool CreateGuestImage(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fe
 // o el volcado (dependen de la huella y del orden), ni si es de profundidad (se convierte tras quitar el tiling).
 bool CanPrepareTexture(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, uint32_t dim, const TextureShape& shape) {
   if (uint32_t(f.format) == 22 || uint32_t(f.format) == 23) return false;
-  if (dim == 0 && shape.layers == 1 && (remaster::Active() || remaster::ReplaceActive() || remaster::DumpActive()))
+  if (dim == 0 && shape.layers == 1 && (remaster::ReplaceActive() || remaster::DumpActive()))  // HD: se mira en el lote
     return false;
   return true;
 }
@@ -422,6 +424,14 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   if (t.texture && t.checked_frame == r.frame_number) return t.descriptor;
   t.checked_frame = r.frame_number;
   const TextureShape shape = ShapeOf(f, dim);
+  if (t.texture && t.hd_pending && (r.frame_number & 3) == 0) {  // ¿llegó ya la HD? Entonces se rehace
+    bool pending = false;
+    if (remaster::Find(t.hash, shape.width, shape.height, uint32_t(f.mip_max_level) + 1, uint32_t(f.format), &pending)) {
+      t.hash = ~t.hash;
+      t.recheck = true;
+    }
+    t.hd_pending = pending;
+  }
   const uint32_t width = shape.width, height = shape.height, layers = shape.layers;
   const uint32_t base_size = shape.base_address ? shape.layout.base.level_data_extent_bytes : 0;
   const uint32_t mip_size = shape.mip_address ? shape.layout.mips_total_extent_bytes : 0;
@@ -536,7 +546,8 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   uint64_t content = 0;
   if (dim == 0 && layers == 1 && (remaster::Active() || remaster::ReplaceActive() || remaster::DumpActive())) {
     content = hash;
-    if (remaster::Active()) hd = remaster::Find(content, width, height, uint32_t(f.mip_max_level) + 1, uint32_t(f.format));
+    if (remaster::Active())
+      hd = remaster::Find(content, width, height, uint32_t(f.mip_max_level) + 1, uint32_t(f.format), &t.hd_pending);
     if (hd && (DxgiOf(*vk_format) != hd->dxgi_format || hd->mips.size() != shape.levels)) {
       static std::unordered_set<uint64_t> s_bad;
       if (s_bad.size() < 16 && s_bad.insert(content).second)
@@ -582,8 +593,18 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
       std::memcpy(fill + offsets[l] + size_t(y) * row, m.data + size_t(y) * m.row_pitch,
                   std::min(row, m.row_pitch));
   }
+  const auto untile_t0 = TexClock::now();
   for (uint32_t l = 0; !hd && l < shape.levels; ++l)
     if (l || base_size) UntileLevel(f, shape, dim, l, *info, fill + offsets[l]);
+  if (!hd) {
+    const double ms = std::chrono::duration<double, std::milli>(TexClock::now() - untile_t0).count();
+    static int s_logged = 0;
+    if (ms >= 8.0 && s_logged < 40) {
+      ++s_logged;
+      REXLOG_WARN("AC6 VK textura lenta en el hilo de grabación: {}x{}x{} formato {} dim {}, {:.1f} MB, {:.1f} ms (preparada antes: {})",
+                  width, height, shape.levels, uint32_t(f.format), dim, bytes / 1048576.0, ms, prehashed ? "huella" : "no");
+    }
+  }
   // Profundidad del juego leída de memoria (k_24_8 / k_24_8_FLOAT): la Z va en los 24 bits altos y el stencil
   // en los 8 bajos. Se pasa a R32_FLOAT, el mismo valor que deja el resolve de profundidad propio.
   if (!hd && depth_texture) {
@@ -652,7 +673,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
 // si la textura sigue en el mismo sitio y con la misma huella; si no, se descartan.
 void PrefetchTextures(Renderer& r, const std::vector<Cmd>& cmds, const uint32_t* payload) {
   using namespace rex::graphics;
-  constexpr uint32_t kMinJobs = 8;
+  const uint32_t kMinJobs = uint32_t(std::max(1, REXCVAR_GET(ac6_vk_prepare_min_jobs)));  // 2-7 también compensa (pico al empezar a volar)
   struct Job {
     uint64_t key;
     const uint8_t* base;
@@ -728,37 +749,52 @@ void PrefetchTextures(Renderer& r, const std::vector<Cmd>& cmds, const uint32_t*
   std::sort(jobs.begin(), jobs.end(), [](const Job& x, const Job& y) {
     return x.pre.base_size + x.pre.mip_size > y.pre.base_size + y.pre.mip_size;
   });
-  // Sitio en la subida para las que se pueden preparar enteras (aquí, en este hilo: AllocStaging no es paralelo).
-  for (Job& j : jobs) {
-    if (!REXCVAR_GET(ac6_vk_texture_prepare) || !CanPrepareTexture(j.f, j.dim, j.shape)) continue;
-    const uint64_t bytes = LevelOffsets(j.shape, *j.info, j.shape.width, j.shape.height, j.offsets);
-    const auto [chunk, at] = AllocStaging(r, bytes);
-    if (!chunk) continue;
-    j.map = chunk->map + at;
-    j.pre.staging = chunk->buffer.get();
-    j.pre.staging_at = at;
-    j.pre.staging_bytes = bytes;
-    j.pre.staging_frame = r.frame_number;
-  }
-  // Imágenes y vistas, en este hilo: desde varios a la vez, VMA se atasca en su candado. Con la memoria reservada
-  // (ac6_vk_texture_reserve_mb) cuestan ~0,5 ms todas juntas.
-  for (Job& j : jobs) {
-    if (!j.map) continue;
-    if (!CreateGuestImage(r, j.f, j.dim, j.shape, j.format, j.shape.width, j.shape.height, j.pre.texture, j.pre.view)) {
-      j.pre.view.reset();
-      j.pre.texture.reset();
-    }
-  }  ParallelBands(uint32_t(jobs.size()), 1, total, [&](uint32_t a, uint32_t b) {
+  // 1) Huellas en paralelo (todas). Con la remasterización activa hacen falta antes de decidir: solo se prepara
+  //    entera la textura sin versión HD (la mayoría; antes se dejaban todas para el hilo de grabación, ~90 ms al
+  //    empezar a volar).
+  ParallelBands(uint32_t(jobs.size()), 1, total, [&](uint32_t a, uint32_t b) {
     for (uint32_t i = a; i < b; ++i) {
       Job& j = jobs[i];
       uint64_t h = j.pre.base_size ? XXH3_64bits(j.base, j.pre.base_size) : 0;
       if (j.pre.mip_size) h = XXH3_64bits_withSeed(j.mips, j.pre.mip_size, h);
       j.pre.hash = h;
-      if (!j.map) continue;
-      for (uint32_t l = 0; l < j.shape.levels; ++l)
-        if (l || j.pre.base_size) UntileLevel(j.f, j.shape, j.dim, l, *j.info, j.map + j.offsets[l]);
     }
   });
+  // 2) Sitio en la subida, imagen y vista para las que se pueden preparar enteras (aquí, en este hilo: AllocStaging
+  //    no es paralelo y desde varios hilos VMA se atasca en su candado; con la memoria reservada cuesta ~0,5 ms).
+  uint64_t prepare_total = 0;
+  for (Job& j : jobs) {
+    if (!REXCVAR_GET(ac6_vk_texture_prepare) || !CanPrepareTexture(j.f, j.dim, j.shape)) continue;
+    bool hd_pending = false;
+    if (j.dim == 0 && j.shape.layers == 1 && remaster::Active() &&
+        (remaster::Find(j.pre.hash, j.shape.width, j.shape.height, uint32_t(j.f.mip_max_level) + 1, uint32_t(j.f.format),
+                        &hd_pending) || hd_pending))
+      continue;  // tiene versión HD (o se está leyendo): la sube GetTexture
+    const uint64_t bytes = LevelOffsets(j.shape, *j.info, j.shape.width, j.shape.height, j.offsets);
+    const auto [chunk, at] = AllocStaging(r, bytes);
+    if (!chunk) continue;
+    if (!CreateGuestImage(r, j.f, j.dim, j.shape, j.format, j.shape.width, j.shape.height, j.pre.texture, j.pre.view)) {
+      j.pre.view.reset();
+      j.pre.texture.reset();
+      continue;
+    }
+    j.map = chunk->map + at;
+    j.pre.staging = chunk->buffer.get();
+    j.pre.staging_at = at;
+    j.pre.staging_bytes = bytes;
+    j.pre.staging_frame = r.frame_number;
+    prepare_total += bytes;
+  }
+  // 3) Niveles sin tiling directamente en la memoria de subida, en paralelo.
+  if (prepare_total)
+    ParallelBands(uint32_t(jobs.size()), 1, prepare_total, [&](uint32_t a, uint32_t b) {
+      for (uint32_t i = a; i < b; ++i) {
+        Job& j = jobs[i];
+        if (!j.map) continue;
+        for (uint32_t l = 0; l < j.shape.levels; ++l)
+          if (l || j.pre.base_size) UntileLevel(j.f, j.shape, j.dim, l, *j.info, j.map + j.offsets[l]);
+      }
+    });
   for (Job& j : jobs) r.tex_prehash.emplace(j.key, std::move(j.pre));
   r.tex_prehashed += jobs.size();
 }

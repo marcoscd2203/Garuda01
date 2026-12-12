@@ -75,6 +75,9 @@ REXCVAR_DEFINE_STRING(ac6_pc_profile, "", "AC6",
                       "menú F4 lo marcan como «tu PC»");
 REXCVAR_DEFINE_STRING(ac6_pc_profile_note, "", "AC6",
                       "Resumen de la medición al compilar (FPS y GPU de los perfiles medidos)");
+REXCVAR_DEFINE_STRING(ac6_pc_hardware, "", "AC6",
+                      "Huella del equipo para el que se eligió el perfil (GPU, memoria de vídeo y pantalla). Si cambia, "
+                      "el launcher vuelve a elegir perfil y FPS para el equipo nuevo");
 
 namespace ac6::menu {
 namespace {
@@ -1752,8 +1755,9 @@ void GameMenuTick(uint8_t* s) {
   const bool front = REXCVAR_GET(ac6_menu_in_game) && now_screen && !ac6::IsGameplayScreen(now_screen) &&
                      !ac6::CinematicPlaying();
   g_in_game_menu.store(front, std::memory_order_relaxed);
-  // En vuelo (pantalla de la misión en marcha), la precarga del disco no lee: el disco es del juego.
-  rex::filesystem::SetDiscPreloadPaused(now_screen && ac6::IsGameplayScreen(now_screen));
+  // En vuelo y en cinemáticas del motor (pantalla de la misión en marcha) y en los vídeos, la precarga del disco no
+  // lee: el juego lee del disco sin parar (el video y su sonido) y una lectura de la precarga delante es un tirón.
+  rex::filesystem::SetDiscPreloadPaused((now_screen && ac6::IsGameplayScreen(now_screen)) || ac6::CinematicPlaying());
   {
     // Pulsación corta de BACK: abre el menú del port. El juego no ve BACK en esas pantallas; mantenerlo 3 s
     // sigue cerrando el juego (OnPadPoll).
@@ -1843,7 +1847,7 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
     if (test_open && REXCVAR_GET(ac6_menu_test_page) >= 0 && REXCVAR_GET(ac6_menu_test_page) < kPageCount)
       g_page = REXCVAR_GET(ac6_menu_test_page);
   }
-  ac6::sysmon::SetActive(g_visible.load() && g_page == kRendimiento);
+  ac6::sysmon::SetActive((g_visible.load() && g_page == kRendimiento) || ac6::autotest::PerfSysmonActive());
   if (!g_visible.load()) {
     g_quit_confirm = false;
     io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);

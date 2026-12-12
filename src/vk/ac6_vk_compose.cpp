@@ -2045,7 +2045,7 @@ void ReleaseBackBuffers() {
 }
 
 bool Capture(uint64_t token, uint32_t& width, uint32_t& height, std::vector<uint8_t>& rgbx) {
-  std::lock_guard lock(g.mutex);
+  std::unique_lock lock(g.mutex);
   if (!g.ok || g.stopped) return false;
   auto images_lock = present::LockImages();
   present::Source src;
@@ -2097,6 +2097,8 @@ bool Capture(uint64_t token, uint32_t& width, uint32_t& height, std::vector<uint
     res = vkQueueSubmit(q->queue->vk, 1, &submit, static_cast<plume::VulkanCommandFence*>(fence.get())->vk);
   }
   images_lock.unlock();
+  // Sin esperar a la GPU con el cerrojo de la composición: cada captura frenaba la presentación ~100 ms.
+  lock.unlock();
   if (res != VK_SUCCESS) return false;
   g.queue->waitForCommandFence(fence.get());
   const auto* data = static_cast<const uint8_t*>(buffer->map());

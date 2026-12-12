@@ -61,6 +61,9 @@ constexpr double kHitchSeconds = 0.25;
 // labios atrasados el resto de la escena. Medido con un tirón de 1 s: sin esto la voz quedaba 0,8 s adelantada.
 constexpr double kMaxCatchUp = 150.0;
 constexpr int kCatchUpTicksPerFrame = 6;
+// Diferencia con el sonido que todavía se persigue (pasos de 30 Hz, 0,5 s). Antes 3 pasos (100 ms): un corte de
+// sonido algo largo soltaba el ancla y la escena seguía por su cuenta sin volver a la voz.
+constexpr double kMaxAudioError = 15.0;
 
 struct DemoClock {
   Clock::time_point last{};
@@ -114,9 +117,12 @@ double Elapsed(Clock::time_point now, Clock::time_point then) {
   return std::chrono::duration<double>(now - then).count();
 }
 
-uint64_t AudioSamples(const PPCContext& ctx) {
-  auto* audio = ctx.kernel_state ? ctx.kernel_state->native_audio_system() : nullptr;
-  return audio ? audio->GetClientTimingSnapshot(0).consumed_samples : 0;
+// Posición del sonido del juego: cuadros que su mezclador entregó (voces incluidas), no lo que consumió la
+// tarjeta. Cuando el juego llega tarde el driver rellena con silencio y lo cuenta como reproducido: seguir a la
+// tarjeta adelantaba la escena y los subtítulos respecto de la voz en cada corte de sonido.
+uint64_t AudioSamples() {
+  return rex::audio::ac6_game_audio_frames.load(std::memory_order_relaxed) *
+         uint64_t(rex::audio::kRenderDriverTicSamplesPerFrame);
 }
 
 // El audio se entrega en bloques. El reloj monotónico interpola entre ellos y la corrección de fase
@@ -131,8 +137,8 @@ void FollowAudio(DemoClock& clock, uint64_t samples, double dt) {
   if (!clock.audio_origin) return;
   const double audio_ticks = clock.audio_anchor + double(samples - clock.audio_origin) / kSamplesPerTick;
   const double error = audio_ticks - clock.elapsed - clock.phase;
-  if (std::abs(error) > 3.0) {
-    // Cambio de dispositivo o reloj detenido. Deja que la escena siga con tiempo monotónico.
+  if (std::abs(error) > kMaxAudioError) {
+    // Sonido detenido mucho tiempo (cambio de dispositivo, pausa). Deja que la escena siga con tiempo monotónico.
     clock.audio_origin = 0;
     return;
   }
@@ -201,7 +207,7 @@ void Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*
   // Tras un tirón el reloj del dispositivo siguió contando: se vuelve a anclar en vez de perseguirlo
   // (lo que el sonido del juego avanzó ya se sumó arriba).
   if (hitch) clock.audio_origin = 0;
-  const uint64_t samples = resync ? AudioSamples(ctx) : 0;
+  const uint64_t samples = resync ? AudioSamples() : 0;
   FollowAudio(clock, samples, std::min(dt, 0.1));
   double due = clock.elapsed + clock.phase - clock.issued;
   const double max_due = kMaxDebt + 1.0 + clock.catchup;

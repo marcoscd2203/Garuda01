@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -29,11 +30,14 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <psapi.h>
 #endif
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+REXCVAR_DEFINE_BOOL(ac6_disc_warm_modules, true, "AC6/Rendimiento",
+                    "Carga en memoria al empezar el exe y las DLL del juego.");
 REXCVAR_DEFINE_BOOL(ac6_disc_preload, true, "AC6/Rendimiento",
                     "Lee la imagen del disco en segundo plano al arrancar para que el juego no espere al disco");
 REXCVAR_DEFINE_INT32(ac6_disc_preload_reserve_mb, 3072, "AC6/Rendimiento",
@@ -44,6 +48,7 @@ namespace {
 
 std::mutex g_extra_mutex;
 std::vector<std::filesystem::path> g_extra_dirs;  // carpetas que añade el port (DLC)
+std::vector<std::function<bool()>> g_tasks;       // trabajo del port (texturas HD)
 
 constexpr size_t kBlockShift = 22;  // bloques de 4 MB
 constexpr size_t kBlock = size_t(1) << kBlockShift;
@@ -130,6 +135,56 @@ void SaveList(const std::vector<uint32_t>& previous) {
 }
 
 #if defined(_WIN32)
+// El exe recompilado (~34 MB) y las DLL de reescalado están en el mismo disco que la ISO: el código que se ejecuta
+// por primera vez (una cinemática, un menú nuevo) se carga de disco a fallos de página, con el hilo parado
+// 50-120 ms sin CPU ni lecturas a la vista. Se piden todas sus páginas de una vez al empezar.
+void WarmModules() {
+  using Fn = BOOL(WINAPI*)(HANDLE, ULONG_PTR, PWIN32_MEMORY_RANGE_ENTRY, ULONG);
+  const auto prefetch = reinterpret_cast<Fn>(
+      reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "PrefetchVirtualMemory")));
+  if (!prefetch) return;
+  wchar_t exe_path[MAX_PATH];
+  const DWORD n = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+  if (!n || n >= MAX_PATH) return;
+  const std::wstring dir = std::filesystem::path(exe_path).parent_path().wstring();
+  HMODULE modules[512];
+  DWORD bytes = 0;
+  if (!K32EnumProcessModules(GetCurrentProcess(), modules, sizeof(modules), &bytes)) return;
+  std::vector<WIN32_MEMORY_RANGE_ENTRY> ranges;
+  for (DWORD i = 0; i < std::min<DWORD>(bytes / sizeof(HMODULE), 512); ++i) {
+    wchar_t path[MAX_PATH];
+    const DWORD len = GetModuleFileNameW(modules[i], path, MAX_PATH);
+    if (!len || len >= MAX_PATH || _wcsnicmp(path, dir.c_str(), dir.size()) != 0) continue;
+    MODULEINFO info{};
+    if (K32GetModuleInformation(GetCurrentProcess(), modules[i], &info, sizeof(info)))
+      ranges.push_back({info.lpBaseOfDll, info.SizeOfImage});
+  }
+  if (ranges.empty()) return;
+  const auto t0 = std::chrono::steady_clock::now();
+  prefetch(GetCurrentProcess(), ranges.size(), ranges.data(), 0);
+  // La lectura anticipada solo deja las páginas en la caché del sistema: si se tocan aquí entran en el conjunto de
+  // trabajo del proceso y el hilo del juego ya no espera al disco la primera vez que ejecuta ese código.
+  size_t bytes_touched = 0;
+  for (const auto& r : ranges) {
+    const auto* p = static_cast<const volatile uint8_t*>(r.VirtualAddress);
+    for (size_t off = 0; off < r.NumberOfBytes; off += 4096) {
+      MEMORY_BASIC_INFORMATION mbi{};
+      if (off % (64 * 4096) == 0 && VirtualQuery(const_cast<uint8_t*>(p) + off, &mbi, sizeof(mbi)) &&
+          (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))) {
+        off = size_t(static_cast<const uint8_t*>(mbi.BaseAddress) - const_cast<const uint8_t*>(p)) + mbi.RegionSize - 4096;
+        continue;
+      }
+      (void)p[off];
+      bytes_touched += 4096;
+    }
+  }
+  REXLOG_INFO("AC6 disco: código del juego en memoria ({} módulos, {:.0f} MB en {:.1f} s)", ranges.size(),
+              bytes_touched / 1048576.0,
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+}
+#endif
+
+#if defined(_WIN32)
 uint64_t AvailableBytes() {
   MEMORYSTATUSEX m{};
   m.dwLength = sizeof(m);
@@ -138,6 +193,13 @@ uint64_t AvailableBytes() {
 
 void Run(std::filesystem::path iso, size_t size) {
   SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+  // Al arrancar el juego lee sin parar unos segundos: leer a la vez le costaba lecturas de 256 KB de 300-700 ms
+  // y medio segundo más de imagen congelada. Se empieza cuando el juego ya leyó algo y lleva 1 s sin leer.
+  for (int i = 0; i < 600 && g_last_game_read.load(std::memory_order_relaxed) == 0; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  for (int i = 0; i < 600 && NowMs() - g_last_game_read.load(std::memory_order_relaxed) < 1000; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  if (REXCVAR_GET(ac6_disc_warm_modules)) WarmModules();
   const size_t blocks = (size + kBlock - 1) >> kBlockShift;
   const std::vector<uint32_t> previous = LoadList(blocks);
   HANDLE file = CreateFileW(iso.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
@@ -209,12 +271,20 @@ void Run(std::filesystem::path iso, size_t size) {
   for (const auto& dir : extra)
     if (!stopped) stopped = !warm_dir(dir);
   if (!stopped) stopped = !warm_dir(exe / "cache" / "vk-shaders") || !warm_dir(exe / "cache-seed");
+  std::vector<std::function<bool()>> tasks;
+  {
+    std::lock_guard lock(g_extra_mutex);
+    tasks = g_tasks;
+  }
+  for (auto& task : tasks)
+    if (!stopped) stopped = !task();
   size_t hot = 0;
   for (uint32_t b : previous) {
     if (stopped || !read(b)) { stopped = true; break; }
     ++hot;
   }
-  if (!stopped) stopped = !warm_dir(exe / "remaster");
+  // Sin tarea del port para las texturas HD, al menos quedan en la caché del sistema.
+  if (!stopped && tasks.empty()) stopped = !warm_dir(exe / "remaster");
   for (uint32_t b = 0; !stopped && b < blocks; ++b)
     if (!read(b)) stopped = true;
   CloseHandle(file);
@@ -235,6 +305,29 @@ void Run(std::filesystem::path iso, size_t size) {
 #endif
 
 }  // namespace
+
+void AddDiscPreloadTask(std::function<bool()> task) {
+  std::lock_guard lock(g_extra_mutex);
+  g_tasks.push_back(std::move(task));
+}
+
+void DiscPreloadYield() { YieldToGame(); }
+
+void DiscWaitGameReadIdle(int max_ms) {
+  for (int waited = 0; waited < max_ms && NowMs() - g_last_game_read.load(std::memory_order_relaxed) < kYield.count();
+       waited += 25)
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+}
+
+bool DiscPreloadHasRoom(uint64_t bytes) {
+#if defined(_WIN32)
+  const uint64_t reserve = uint64_t(std::max(512, REXCVAR_GET(ac6_disc_preload_reserve_mb))) << 20;
+  return AvailableBytes() >= reserve + bytes;
+#else
+  (void)bytes;
+  return true;
+#endif
+}
 
 void SetDiscPreloadPaused(bool paused) { g_paused.store(paused, std::memory_order_relaxed); }
 
