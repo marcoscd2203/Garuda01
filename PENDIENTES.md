@@ -4,6 +4,56 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 12/12/2026 (noche): compilador e instalador más rápidos
+
+- **Medición (launcher `--compilar`, carpeta nueva, 12 hilos):** el registro marca ahora cada fase con su segundo
+  (`[t s] fase`) y cada programa con su duración (`(exe: X s, código N)`). Antes de estos cambios: 383 s en total
+  (extraer el código 61 s, comprobar Python 22 s, configurar 39 s, generar el código 150 s, compilar 77 s,
+  instalar 7 s, pipelines ~20 s).
+- **Extracción en paralelo (`packaging/ac6/config/Unzip.cs`, `ParallelUnzip`):** hasta 8 hilos, cada uno con su
+  copia del zip; archivos preasignados y escritos con un búfer de 128 KB. La usan el launcher (código incluido,
+  10 424 archivos; salta los que ya están con el mismo tamaño y fecha) y el setup (kit de compilación, ~30 000
+  archivos). `build-config.ps1` y `crear-setup.ps1` la compilan.
+- **Sin la comprobación de Python con el kit:** si `Lib/site-packages` del Python trae numpy, PIL y xxhash, no se
+  importa antes (la primera importación tarda ~20 s porque el antivirus revisa cada DLL).
+- **Semilla de CMake con 15 comprobaciones más:** las de SIMD de SDL3 (pasan su propia opción `-mavx`...), las
+  `/arch:` y `-mavx`/`-mbmi2` de snappy y las de NEON solo dependen del compilador. Siguen sin semilla las tres de
+  snappy que compilan con `-march=native` (SSSE3, CRC32, BMI2). `semilla-cmake.py` ya filtra solo esas.
+- Resultado (misma PC, carpeta nueva): **383 s -> 269 s**. Hasta configurar: 129 s -> 53 s (extraer 61 -> 39 s,
+  configurar 39 -> 11 s, sin los 22 s de Python); generar el código 150 -> 130 s; compilar 77 s. La caché de pipelines
+  ya estaba en la segunda medida (~20 s de la diferencia). Instalado `4781A0664490`.
+- **Versión final:** licencia de DXC (`packaging/ac6/licencias/DXC-LICENSE.txt`, de
+  github.com/microsoft/DirectXShaderCompiler) junto al juego, la copian `instalar.ps1` y el launcher. El aviso
+  `missing-next-packet-for-split-frame` es el final normal de un sonido (solo sale en la depuración profunda). Las
+  pruebas m12/m13 cerradas a mitad fueron cierres ordenados: el usuario no tuvo ningún cierre jugando.
+- Lo que queda es trabajo real de compilación (generar el código y compilarlo, ~225 s). Excluir la carpeta del
+  antivirus lo aceleraría, pero es un ajuste de seguridad del usuario: no lo hace el setup.
+
+## 12/12/2026 (noche): estabilidad y precarga eficiente (sin abrir el juego)
+
+- **Cierres posibles corregidos (revisión del código del commit `a890229b` y anteriores):**
+  - `disc_preload.cpp` `WarmModules`: miraba la protección cada 64 páginas y podía leer una página
+    PAGE_GUARD/NOACCESS (excepción). Ahora recorre región por región con `VirtualQuery`.
+  - `ac6_vk_compose.cpp` `Capture`: espera a la GPU sin el cerrojo; si el juego se cerraba a la vez, el cierre
+    destruía la cola debajo. Ahora hay un contador de capturas en curso que el cierre espera (hasta 2 s) y la
+    captura usa su propia copia del puntero de la cola.
+  - `ac6_vk.cpp` `ReportSlowSwap`: calibraba los ciclos con `Sleep(20)` en el hilo de render (un tirón extra de
+    20 ms en el primer cuadro lento). Ahora calibra entre dos llamadas sin dormir.
+  - Revisado sin cambios: hilos de diagnóstico de `ac6_autotest.cpp` (solo arrancan con sus opciones), texturas
+    pendientes, esperas del kernel, cierre por pasos. El cierre del 02/12 (`rex_sub_822BC250`) sigue siendo
+    estado del juego y no se toca.
+- **Precargas que gastan menos (búsqueda: EcoQoS de Microsoft, guías de caché de pipelines de Khronos/Godot):**
+  - `rex::filesystem::SetBackgroundEfficiency()` (EcoQoS, `ThreadPowerThrottling`) en: precarga del disco,
+    cargador de texturas HD, vigilante de la carpeta de mods (además a prioridad mínima), hilo que lee shaders
+    de la caché e hilos que precrean pipelines. No en los traductores de shaders (el render los espera) ni en el
+    modo de precarga del compilador (`ac6_vk_pipelines_only`).
+  - `PipelineWorker`: con shaders pendientes recorría hasta 20 000 claves con el cerrojo de pipelines (el mismo
+    que toma el render en `RecordPipeline`) y el de shaders cada 2 s durante 10 min. Ahora solo vuelve a
+    recorrer si `shaders::Generation()` cambió (contador de shaders nuevos).
+  - Búfer de lectura de la precarga del disco: 1 MB en vez de 4 MB.
+  - Falta: ver en el juego que la precarga termina igual (tiempos en `ac6recomp.log`, «imagen precargada» y
+    «pipelines creados») y que no hay tirones nuevos.
+
 ## 12/12/2026 (tarde): sincronía de cinemáticas por código, perfil por equipo (instalado `9257AFBF85F4`)
 
 - **Subtítulos y voz en las cinemáticas del motor (todas las misiones):** la línea de tiempo y los subtítulos
@@ -48,8 +98,6 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   - Confirmar a oído en la partida nueva (misión 1) y en la escena del tren (misión 2) que los subtítulos
     van con la voz; las pruebas son sin sonido.
   - Menús a fondo (hangar, informe, elección de avión): el guion solo llega al diálogo de carga.
-  - Aviso repetido de audio: `XmaContext 2: missing-next-packet-for-split-frame` en todas las misiones.
-  - Dos pruebas con ventana (m12, m13) se cerraron de forma ordenada a mitad: probablemente a mano; repetidas bien.
 
 ## Estado al 04/12/2026 (revisado el 09/12: entradas superadas quitadas)
 

@@ -114,6 +114,8 @@ if (Test-Path (Join-Path $sdl 'gamecontrollerdb.txt')) {
     Copy-Item (Join-Path $sdl 'SDL_GameControllerDB-LICENSE.txt') $lic -Force
 }
 Copy-Item (Join-Path $source 'packaging\ac6\licencias\ATTRIBUTION.txt') $lic -Force
+# dxcompiler.dll (DirectXShaderCompiler, licencia LLVM/NCSA y MIT).
+Copy-Item (Join-Path $source 'packaging\ac6\licencias\DXC-LICENSE.txt') $lic -Force
 # Orden de lectura de la ISO para la precarga de la primera partida (disc_preload.cpp).
 $precarga = Join-Path $source 'packaging\ac6\precarga-disco-inicial.txt'
 if (Test-Path $precarga) { Copy-Item $precarga $Destino -Force }

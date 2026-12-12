@@ -16,7 +16,9 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parent
 SALIDA = AQUI.parent / "Source" / "cmake" / "ac6-semilla-llvm-mingw.cmake"
 AYUDAS = ("Have symbol", "Have include", "Have function", "Have library", "Test ", "Result of")
-DEL_PROCESADOR = re.compile(r"AVX|SSE|MMX|BMI|NEON|CRC32|SSSE3|ARCH|F16C|FMA|LSX|ALTIVEC", re.I)
+# Solo las que compilan con -march=native sin añadir opciones (snappy) dependen del procesador; las de SDL3 pasan
+# su propia opción (-mavx...) y las de /arch: o NEON solo dependen del compilador.
+DEL_PROCESADOR = re.compile(r"^SNAPPY_HAVE_(SSSE3|X86_CRC32|BMI2)$|F16C|FMA|LSX|ALTIVEC", re.I)
 
 
 def main():

@@ -3,6 +3,21 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 12/12/2026 (noche) — Compilador e instalador más rápidos
+
+- El launcher y el setup extraen en paralelo (`Unzip.cs`); el launcher ya no comprueba el Python del kit y la
+  semilla de CMake cubre 15 comprobaciones más. Compilación completa: 383 s -> 269 s. Licencia de DXC junto al juego. El registro de
+  compilación marca ahora el tiempo de cada fase.
+
+## 12/12/2026 (noche) — Estabilidad y precarga más liviana
+
+- Revisión de estabilidad sin abrir el juego: `WarmModules` ya no lee páginas protegidas; una captura de vídeo
+  ya no puede usar la cola de la composición mientras el juego se cierra; el informe de cuadros lentos ya no
+  duerme 20 ms el hilo de render la primera vez.
+- Precargas en segundo plano (disco, texturas HD, shaders y pipelines) con EcoQoS de Windows 11 (núcleos
+  eficientes y frecuencia baja). Los hilos de pipelines ya no recorren su lista de hasta 20 000 claves cada 2 s
+  si no llegó un shader nuevo. Sin probar en el juego.
+
 ## 12/12/2026 (tarde) — Cinemáticas siguen la voz del juego; perfil por equipo
 
 - Las cinemáticas y sus subtítulos siguen el sonido que entrega el juego, no el de la tarjeta: los cortes de
