@@ -1,6 +1,8 @@
 // Renderer Vulkan propio: grabación de cada draw: shaders, índices y vértices, constantes, HUD, FSR y arreglos por juego. Tipos y estado compartido en ac6_vk_internal.h. Código propio.
 #include "ac6_vk_internal.h"
 
+#include <plume_vulkan.h>
+
 namespace ac6::vk::detail {
 
 // Paso 14: graba el draw (tras los pasos 11-13). Primero lo más sencillo: RT0 y profundidad.
@@ -971,6 +973,10 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
       if (vb.buffer && !vb.buffer->map()) vb.buffer.reset();
       else if (vb.buffer) vb.buffer->unmap();
       desc.heapType = plume::RenderHeapType::UPLOAD;
+    }
+    if (!vb.buffer && r.vertex_pool) {
+      vb.buffer = r.vertex_pool->createBuffer(desc);
+      if (vb.buffer && !static_cast<plume::VulkanBuffer*>(vb.buffer.get())->vk) vb.buffer.reset();
     }
     if (!vb.buffer) vb.buffer = r.device->createBuffer(desc);
   }

@@ -585,6 +585,11 @@ struct Renderer {  std::unique_ptr<plume::RenderInterface> iface;
   // Memoria de vídeo ya reservada para las texturas del juego (ac6_vk_texture_reserve_mb): sin ella, la textura que
   // no cabe en los bloques de VMA espera a que el driver reserve y limpie uno nuevo (~80 ms en el inicio de misión).
   std::unique_ptr<plume::RenderPool> texture_pool;
+  // Lo mismo para los destinos de render y de resolve (ac6_vk_target_reserve_mb): crearlos en vuelo pedía un bloque
+  // nuevo al driver (vkAllocateMemory) con el hilo de grabación parado 60-400 ms.
+  std::unique_ptr<plume::RenderPool> target_pool;
+  // Y para los búferes de vértices que se crean al aparecer un objeto (ac6_vk_vertex_reserve_mb), por el mismo motivo.
+  std::unique_ptr<plume::RenderPool> vertex_pool;
   std::unordered_map<uint64_t, GuestTexture> textures;
   // Huellas de texturas nuevas calculadas en paralelo antes de grabar el lote (PrefetchTextures), por clave.
   struct PreHash {
@@ -1078,6 +1083,8 @@ bool UntileLevel(const rex::graphics::xenos::xe_gpu_texture_fetch_t& f, const Te
 bool PrepareDepthPass(Renderer& r);
 bool PrepareGammaPass(Renderer& r);
 plume::RenderTexture* ApplyGamma(Renderer& r, Renderer::Resolved& src, bool disc_movie);
+// Crea un destino de render o de resolve en la memoria reservada si cabe; si no, como siempre.
+std::unique_ptr<plume::RenderTexture> CreateTargetTexture(Renderer& r, const plume::RenderTextureDesc& desc);
 void RetireResolved(Renderer& r, Renderer::Resolved& d);
 uint32_t ResolvedView(Renderer& r, Renderer::Resolved& d, uint32_t sw);
 

@@ -2,6 +2,8 @@
 // preparación para cada draw. Tipos y estado compartido en ac6_vk_internal.h. Código propio.
 #include "ac6_vk_internal.h"
 
+#include <plume_vulkan.h>
+
 REXCVAR_DEFINE_INT32(ac6_vk_texture_reserve_mb, 512, "AC6/Vulkan",
                      "Video memory reserved at startup for the game's textures, in MB (0 = none; avoids hitches when it grows)");
 REXCVAR_DEFINE_BOOL(ac6_vk_texture_prepare, true, "AC6/Vulkan",
@@ -333,6 +335,7 @@ bool CreateGuestImage(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fe
   if (cube) desc.flags = plume::RenderTextureFlag::CUBE;
   // En el pool reservado; si no cabe o el tipo de memoria no sirve, como siempre.
   if (r.texture_pool) texture = r.texture_pool->createTexture(desc);
+  if (texture && !static_cast<plume::VulkanTexture*>(texture.get())->vk) texture.reset();  // plume no devuelve nulo
   if (!texture) texture = r.device->createTexture(desc);
   if (!texture) return false;
   plume::RenderTextureViewDesc vd = cube ? plume::RenderTextureViewDesc::TextureCube(vk_format)

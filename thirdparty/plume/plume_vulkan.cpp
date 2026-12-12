@@ -3808,6 +3808,7 @@ namespace plume {
         createInfo.memoryTypeIndex = memoryTypeIndex;
         createInfo.minBlockCount = desc.minBlockCount;
         createInfo.maxBlockCount = desc.maxBlockCount;
+        createInfo.blockSize = desc.blockSize;
         createInfo.flags |= desc.useLinearAlgorithm ? VMA_POOL_CREATE_LINEAR_ALGORITHM_BIT : 0;
 
         res = vmaCreatePool(device->allocator, &createInfo, &vk);

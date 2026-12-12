@@ -30,6 +30,7 @@
 #include "ac6_issue_log.h"
 #include "ac6_menu.h"
 #include "vk/ac6_vk.h"
+#include "ac6_backend_fixes/ac6_backend_hooks.h"
 
 #include <rex/cvar.h>
 #include <sstream>
@@ -86,6 +87,10 @@ REXCVAR_DEFINE_DOUBLE(ac6_screenshot_seconds, 10.0, "AC6/Testing",
                       "Interval between ac6_screenshot_dir captures, in seconds (0 = off)");
 REXCVAR_DEFINE_INT32(ac6_perf_log_seconds, 5, "AC6/Testing",
                      "Interval of the ac6_perf_log lines, in seconds");
+REXCVAR_DEFINE_INT32(ac6_stall_dump_ms, 0, "AC6/Testing",
+                     "Diagnóstico: en vuelo, si pasan estos ms sin presentar un cuadro, escribe la pila de cada hilo "
+                     "(como máximo 8 veces). 0 = desactivado")
+    .debug_only();
 REXCVAR_DEFINE_INT32(ac6_hang_dump_seconds, 20, "AC6/Testing",
                      "Solo con ac6_pad_script: si el juego pasa estos segundos sin presentar un cuadro, escribe en el "
                      "registro la pila de cada hilo ('AC6 cuelgue:'). 0 = desactivado");
@@ -291,6 +296,7 @@ bool StepHeld(const Step& st, double frames, double secs) {
 
 namespace {
 void StartHangWatchdog();
+void StartStallWatch();
 
 // Medición del compilador (ac6_benchmark_out): el launcher arranca el juego oculto con una partida temporal y
 // un guion de mando hasta la misión 1; aquí se mide el vuelo y se escribe el resultado (clave=valor por línea).
@@ -378,7 +384,7 @@ void Benchmark(int64_t now, bool flying) {
 void OnFrameBoundary() {
   const int64_t now = NowUs();
   int64_t expected = 0;
-  if (g_first_frame_us.compare_exchange_strong(expected, now, std::memory_order_relaxed)) StartHangWatchdog();
+  if (g_first_frame_us.compare_exchange_strong(expected, now, std::memory_order_relaxed)) { StartHangWatchdog(); StartStallWatch(); }
 
   // Guion de cvars (ac6_cvar_script).
   {
@@ -465,9 +471,16 @@ void OnFrameBoundary() {
     const double secs = (now - s_window_start) / 1e6;
     const uint64_t n = fs.frame_count - s_window_frames0;
     const uint64_t presents = rex::graphics::GraphicsSystem::GetGuestPresentCount();
-    REXLOG_ERROR("AC6 perf: fps={:.2f} frames={} worst_ms={:.1f} flight={} t={:.0f}s",
+    // Cortes del sonido: veces que el dispositivo pidió audio y el juego no lo tenía listo.
+    const auto diag = ::ac6::backend::GetDiagnosticsSnapshot();
+    static uint32_t s_underruns0 = 0, s_silence0 = 0;
+    const uint32_t underruns = diag.audio_underruns - std::min(diag.audio_underruns, s_underruns0);
+    const uint32_t silence = diag.audio_silence_injections - std::min(diag.audio_silence_injections, s_silence0);
+    s_underruns0 = diag.audio_underruns;
+    s_silence0 = diag.audio_silence_injections;
+    REXLOG_ERROR("AC6 perf: fps={:.2f} frames={} worst_ms={:.1f} flight={} t={:.0f}s audio_underruns={} audio_silence={}",
                  n / secs, n, s_worst, flying ? 1 : 0,
-                 (now - g_first_frame_us.load(std::memory_order_relaxed)) / 1e6);
+                 (now - g_first_frame_us.load(std::memory_order_relaxed)) / 1e6, underruns, silence);
     if (presents != 0) {
       REXLOG_ERROR("AC6 autotest: GPU delivery {:.2f} FPS ({} frames)",
                    (presents - s_window_presents0) / secs,
@@ -895,7 +908,7 @@ void DumpAllThreadStacks(double stalled_seconds) {
     s_sym_ready = sym_init(process, nullptr, TRUE) != FALSE;
   }
 
-  REXLOG_ERROR("AC6 cuelgue: {:.0f} s sin presentar cuadros; pilas de {} hilos", stalled_seconds, stacks.size());
+  REXLOG_ERROR("AC6 cuelgue: {:.2f} s sin presentar cuadros; pilas de {} hilos", stalled_seconds, stacks.size());
   alignas(SYMBOL_INFO) char sym_buf[sizeof(SYMBOL_INFO) + 512];
   for (const Stack& st : stacks) {
     REXLOG_ERROR("AC6 cuelgue: hilo {} '{}' ({} marcos)", st.tid, st.name, st.n);
@@ -938,6 +951,33 @@ void DumpAllThreadStacks(double stalled_seconds) {
 
 // Vigilante de cuelgues de las pruebas (solo con guion de mando): si en ac6_hang_dump_seconds no se presenta
 // ningún cuadro, vuelca las pilas una vez; vuelve a vigilar cuando el juego presenta de nuevo.
+void StartStallWatch() {
+#if defined(_WIN32)
+  const int limit_ms = REXCVAR_GET(ac6_stall_dump_ms);
+  if (limit_ms <= 0) return;
+  std::thread([limit_ms] {
+    uint64_t last_presents = rex::graphics::GraphicsSystem::GetGuestPresentCount();
+    int64_t last_change = NowUs();
+    bool dumped = false;
+    int dumps = 0;
+    while (dumps < 8) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      const uint64_t presents = rex::graphics::GraphicsSystem::GetGuestPresentCount();
+      const int64_t now = NowUs();
+      if (presents != last_presents) {
+        last_presents = presents, last_change = now, dumped = false;
+        continue;
+      }
+      if (!dumped && IsInFlight() && now - last_change >= int64_t(limit_ms) * 1000) {
+        dumped = true;
+        ++dumps;
+        DumpAllThreadStacks((now - last_change) / 1e6);
+      }
+    }
+  }).detach();
+#endif
+}
+
 void StartHangWatchdog() {
 #if defined(_WIN32)
   const int limit = REXCVAR_GET(ac6_hang_dump_seconds);

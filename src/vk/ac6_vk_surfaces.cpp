@@ -2,6 +2,8 @@
 // cuadros, volcados), pasadas de profundidad y gamma, y resolves. Tipos y estado compartido en ac6_vk_internal.h. Código propio.
 #include "ac6_vk_internal.h"
 
+#include <plume_vulkan.h>
+
 namespace ac6::vk::detail {
 
 plume::RenderFormat ColorFormat(uint32_t f) {
@@ -96,7 +98,7 @@ Image* GetImage(Renderer& r, const SurfKey& k) {
                                          ? (k.format ? plume::RenderFormat::D32_FLOAT_S8_UINT : r.d24s8)
                                          : ColorFormat(k.format);
   const plume::RenderMultisampling ms(plume::RenderSampleCounts(1u << k.samples));
-  img->texture = r.device->createTexture(
+  img->texture = CreateTargetTexture(r,
       k.depth ? plume::RenderTextureDesc::DepthTarget(img->width, img->height, format, ms)
               : plume::RenderTextureDesc::ColorTarget(img->width, img->height, format, ms));
   if (img->texture) {
@@ -888,6 +890,14 @@ bool PrepareGammaPass(Renderer& r) {
 }
 
 // Aplica la gamma del juego a la imagen que se va a presentar. nullptr: no se aplica.
+std::unique_ptr<plume::RenderTexture> CreateTargetTexture(Renderer& r, const plume::RenderTextureDesc& desc) {
+  std::unique_ptr<plume::RenderTexture> t;
+  if (r.target_pool) t = r.target_pool->createTexture(desc);
+  if (t && !static_cast<plume::VulkanTexture*>(t.get())->vk) t.reset();  // no cupo o el tipo de memoria no sirve
+  if (!t) t = r.device->createTexture(desc);
+  return t;
+}
+
 plume::RenderTexture* ApplyGamma(Renderer& r, Renderer::Resolved& src, bool disc_movie) {
   // En las películas, NIS recibe RGB con gamma aunque el escalador elegido sea temporal.
   if (!REXCVAR_GET(ac6_vk_gamma) || (!disc_movie && rex::graphics::ac6fsr::Active()))
@@ -902,7 +912,7 @@ plume::RenderTexture* ApplyGamma(Renderer& r, Renderer::Resolved& src, bool disc
       r.retired_framebuffers.emplace_back(std::move(g.fb), r.frame_number);
       r.retired_textures.push_back({std::move(g.target), nullptr, 0, 0, r.frame_number});
     }
-    g.target = r.device->createTexture(plume::RenderTextureDesc::ColorTarget(src.width, src.height, src.format));
+    g.target = CreateTargetTexture(r, plume::RenderTextureDesc::ColorTarget(src.width, src.height, src.format));
     if (!g.target) return nullptr;
     const plume::RenderTexture* t = g.target.get();
     g.fb = r.device->createFramebuffer(plume::RenderFramebufferDesc(&t, 1));
@@ -1074,7 +1084,7 @@ bool ResolveDepth(Renderer& r, const Cmd& c) {
     RetireResolved(r, d);
     if (r.free_descriptors[0].empty()) return true;
     d.swap_rb = false;
-    d.texture = r.device->createTexture(plume::RenderTextureDesc::ColorTarget(dw, dh, kFormat));
+    d.texture = CreateTargetTexture(r, plume::RenderTextureDesc::ColorTarget(dw, dh, kFormat));
     if (!d.texture) return true;
     ++r.resolve_targets_created;
     d.view = d.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(kFormat));
@@ -1187,7 +1197,7 @@ void ResolveToTexture(Renderer& r, const Cmd& c) {
   if (!d.texture || d.framebuffer || d.width != tw || d.height != th || d.format != src->format || d.levels < levels) {
     RetireResolved(r, d);
     if (r.free_descriptors[0].empty()) return;
-    d.texture = r.device->createTexture(plume::RenderTextureDesc::Texture2D(tw, th, levels, src->format));
+    d.texture = CreateTargetTexture(r, plume::RenderTextureDesc::Texture2D(tw, th, levels, src->format));
     if (!d.texture) return;
     ++r.resolve_targets_created;
     d.view = d.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(src->format));

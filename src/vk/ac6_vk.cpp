@@ -16,6 +16,10 @@
 #include "ac6_vk_internal.h"
 
 REXCVAR_DECLARE(int32_t, ac6_vk_texture_reserve_mb);
+REXCVAR_DEFINE_INT32(ac6_vk_vertex_reserve_mb, 128, "AC6/Vulkan",
+                     "Memory reserved at startup for the game's vertex buffers, in MB (0 = none; avoids in-flight hitches)");
+REXCVAR_DEFINE_INT32(ac6_vk_target_reserve_mb, 512, "AC6/Vulkan",
+                     "Video memory reserved at startup for render and resolve targets, in MB (0 = none; avoids in-flight hitches)");
 
 
 REXCVAR_DEFINE_BOOL(ac6_vk_async_vertices, true, "AC6/Vulkan",
@@ -589,6 +593,8 @@ void Destroy(Renderer& r) {
   for (auto& s : r.sets) s.reset();
   for (FrameSlot& s : r.slots) s = FrameSlot{};
   r.texture_pool.reset();  // después de todas sus texturas
+  r.target_pool.reset();
+  r.vertex_pool.reset();
   r.queue.reset();
   r.device.reset();
   r.iface.reset();
@@ -929,6 +935,28 @@ std::unique_ptr<Renderer> CreateRenderer() {
       REXLOG_WARN("AC6 VK: {} MB de memoria de vídeo reservados para texturas en {:.1f} ms{}", pd.minBlockCount * 256,
                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - p0).count(),
                   r->texture_pool ? "" : " (falló: sin reserva)");
+    }
+    if (ok && REXCVAR_GET(ac6_vk_target_reserve_mb) > 0) {
+      plume::RenderPoolDesc pd;
+      pd.heapType = plume::RenderHeapType::DEFAULT;
+      pd.minBlockCount = uint32_t((REXCVAR_GET(ac6_vk_target_reserve_mb) + 255) / 256);
+      const auto p0 = std::chrono::steady_clock::now();
+      r->target_pool = r->device->createPool(pd);
+      REXLOG_WARN("AC6 VK: {} MB de memoria de vídeo reservados para destinos de render en {:.1f} ms{}",
+                  pd.minBlockCount * 256,
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - p0).count(),
+                  r->target_pool ? "" : " (falló: sin reserva)");
+    }
+    if (ok && REXCVAR_GET(ac6_vk_vertex_reserve_mb) > 0) {
+      plume::RenderPoolDesc pd;
+      pd.heapType = plume::RenderHeapType::UPLOAD;
+      pd.blockSize = 64ull << 20;
+      pd.minBlockCount = uint32_t((REXCVAR_GET(ac6_vk_vertex_reserve_mb) + 63) / 64);
+      const auto p0 = std::chrono::steady_clock::now();
+      r->vertex_pool = r->device->createPool(pd);
+      REXLOG_WARN("AC6 VK: {} MB de memoria reservados para vértices en {:.1f} ms{}", pd.minBlockCount * 64,
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - p0).count(),
+                  r->vertex_pool ? "" : " (falló: sin reserva)");
     }    if (ok) {
       plume::RenderSamplerDesc sd;
       r->samplers.push_back(r->device->createSampler(sd));
