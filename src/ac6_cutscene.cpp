@@ -6,8 +6,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <string>
+#include <thread>
 
 #include <native/audio/audio_system.h>
+#include <rex/audio/ac6_audio_tap.h>
 #include <rex/ppc.h>
 #include "render_hooks.h"
 
@@ -29,6 +33,11 @@ REXCVAR_DEFINE_BOOL(ac6_cutscene_resync, true, "AC6/Fixes",
 REXCVAR_DEFINE_INT32(ac6_cutscene_resync_max_ticks, 3, "AC6/Fixes",
                      "Máximo de pasos adicionales por cuadro de cinemática (0: sin tope por cuadro)")
     .debug_only();
+REXCVAR_DEFINE_BOOL(ac6_cutscene_hitch_catchup, true, "AC6/Testing",
+  "Tras un tirón con el sonido en marcha, la cinemática recupera el tiempo perdido").debug_only();
+REXCVAR_DEFINE_STRING(ac6_cutscene_test_stall, "", "AC6/Testing",
+                      "Prueba: «s:ms» detiene el hilo de la cinemática ms milisegundos a los s segundos de escena")
+    .debug_only();
 
 namespace {
 
@@ -47,6 +56,11 @@ constexpr double kMaxDebt = 6.0;
 // consola la escena también se para, así que cuenta como pausa y no como atraso. Antes se acumulaba hasta
 // 60 pasos y la escena iba a ~7x, con los subtítulos disparándose seguidos uno encima del otro.
 constexpr double kHitchSeconds = 0.25;
+// Si durante el tirón el sonido del juego siguió avanzando (el juego siguió entregando cuadros al mezclador), la voz ya va por
+// delante: ese tiempo se recupera (hasta 5 s, a 6 pasos extra por cuadro) para no dejar los subtítulos y los
+// labios atrasados el resto de la escena. Medido con un tirón de 1 s: sin esto la voz quedaba 0,8 s adelantada.
+constexpr double kMaxCatchUp = 150.0;
+constexpr int kCatchUpTicksPerFrame = 6;
 
 struct DemoClock {
   Clock::time_point last{};
@@ -63,6 +77,11 @@ struct DemoClock {
   double log_ticks = 0.0;
   unsigned log_frames = 0;
   unsigned log_extras = 0;
+  bool test_stalled = false;
+  uint64_t xma_last = 0;
+  double xma_rate = 0.0;     // cuadros de sonido por segundo, promedio suavizado
+  double xma_history = 0.0;  // segundos medidos sin tirones
+  double catchup = 0.0;      // pasos recuperables por encima de kMaxDebt
 };
 
 thread_local DemoClock g_demo;
@@ -150,14 +169,45 @@ void Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*
   }
   clock.last = now;
   clock.elapsed += dt * kDemoHz;
-  // Tras una carga el audio siguió consumiendo: se vuelve a anclar en vez de perseguirlo.
+  const uint64_t xma = rex::audio::ac6_game_audio_frames.load(std::memory_order_relaxed);
+  const double xma_delta = clock.xma_last && xma >= clock.xma_last ? double(xma - clock.xma_last) : 0.0;
+  clock.xma_last = xma;
+  if (!clock.test_stalled) {
+    const std::string& stall = REXCVAR_GET(ac6_cutscene_test_stall);
+    double at = 0;
+    int ms = 0;
+    if (!stall.empty() && std::sscanf(stall.c_str(), "%lf:%d", &at, &ms) == 2 && clock.elapsed / kDemoHz >= at) {
+      clock.test_stalled = true;
+      REXLOG_WARN("Cinemática {:08X}: tirón de prueba de {} ms", id, ms);
+      std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    }
+  }
+  if (hitch) {
+    const double expected = clock.xma_rate * wall_dt;
+    const bool sound_ran = REXCVAR_GET(ac6_cutscene_hitch_catchup) && clock.xma_history >= 1.0 && expected > 0.0 && xma_delta >= 0.5 * expected;
+    if (sound_ran) {
+      const double lost = std::min(kMaxCatchUp - clock.catchup, (wall_dt - dt) * kDemoHz);
+      clock.catchup += lost;
+      clock.elapsed += lost;
+    }
+    if (REXCVAR_GET(ac6_cutscene_log))
+      REXLOG_WARN("Cinemática {:08X}: tirón de {:.0f} ms, sonido al {:.0f} % de su ritmo: {}", id, wall_dt * 1000.0,
+                  expected > 0.0 ? 100.0 * xma_delta / expected : 0.0, sound_ran ? "se recupera" : "pausa");
+  } else if (!fresh && wall_dt > 0.0) {
+    const double rate = xma_delta / wall_dt;
+    clock.xma_rate = clock.xma_history < 0.25 ? rate : clock.xma_rate + (rate - clock.xma_rate) * std::min(1.0, wall_dt * 2.0);
+    clock.xma_history += wall_dt;
+  }
+  // Tras un tirón el reloj del dispositivo siguió contando: se vuelve a anclar en vez de perseguirlo
+  // (lo que el sonido del juego avanzó ya se sumó arriba).
   if (hitch) clock.audio_origin = 0;
   const uint64_t samples = resync ? AudioSamples(ctx) : 0;
   FollowAudio(clock, samples, std::min(dt, 0.1));
   double due = clock.elapsed + clock.phase - clock.issued;
-  if (due > kMaxDebt + 1.0) {
-    clock.elapsed = clock.issued - clock.phase + kMaxDebt + 1.0;
-    due = kMaxDebt + 1.0;
+  const double max_due = kMaxDebt + 1.0 + clock.catchup;
+  if (due > max_due) {
+    clock.elapsed = clock.issued - clock.phase + max_due;
+    due = max_due;
   }
   const double measured = std::min(1.0, dt * kDemoHz);
   const double steady = std::abs(measured - nominal) <= 0.045 ? nominal : measured;
@@ -166,9 +216,10 @@ void Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*
   // Cuidado con las llamadas duplicadas al caer por debajo de la cadencia nativa. Conserva
   // la fase fraccionaria y limita el trabajo para que un tirón no cause otro en el cuadro siguiente.
   const int configured_cap = REXCVAR_GET(ac6_cutscene_resync_max_ticks);
-  const int cap = configured_cap > 0 ? configured_cap : int(kMaxDebt);
+  int cap = configured_cap > 0 ? configured_cap : int(kMaxDebt);
+  if (clock.catchup > 0.0) cap = std::max(cap, kCatchUpTicksPerFrame);
   const int wanted = extra_due >= (interpolate ? 1.5 : 2.0)
-                         ? std::min(int(std::min(extra_due, kMaxDebt)), cap) : 0;
+                         ? std::min(int(std::min(extra_due, kMaxDebt + clock.catchup)), cap) : 0;
   PPCContext entry;
   if (wanted) entry = ctx;
   const double first_step = g_step;
@@ -185,6 +236,7 @@ void Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*
   g_eval = false;
   g_frame_step = first_step + extra;
   clock.issued += g_frame_step;
+  clock.catchup = std::max(0.0, std::min(clock.catchup, clock.elapsed + clock.phase - clock.issued - kMaxDebt));
   if (REXCVAR_GET(ac6_cutscene_log)) {
     clock.log_seconds += dt;
     clock.log_ticks += g_advanced;

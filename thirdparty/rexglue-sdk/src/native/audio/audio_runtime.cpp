@@ -3,6 +3,7 @@
  * Part of the AC6 Recompilation project
  */
 
+#include <rex/audio/ac6_audio_tap.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -511,6 +512,7 @@ bool AudioRuntime::SubmitFrame(const size_t index, const uint32_t samples_ptr) {
 
   client.queued_frames.push_back(frame);
   ++client.telemetry.submitted_frames;
+  ac6_game_audio_frames.fetch_add(1, std::memory_order_relaxed);
   client.telemetry.queued_depth = static_cast<uint32_t>(client.queued_frames.size());
   client.telemetry.peak_queued_depth =
       std::max(client.telemetry.peak_queued_depth, client.telemetry.queued_depth);
