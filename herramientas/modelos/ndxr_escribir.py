@@ -116,8 +116,9 @@ def indices(tris: np.ndarray) -> list:
     return out
 
 
-def reconstruir(b: bytes, nuevos: dict) -> bytes:
-    """nuevos: {(objeto, polígono): Malla}. Devuelve el NDXR con esa geometría y el resto degenerado."""
+def reconstruir(b: bytes, nuevos: dict, conservar=()) -> bytes:
+    """nuevos: {(objeto, polígono): Malla}. Devuelve el NDXR con esa geometría, los objetos de `conservar`
+    tal como estaban y el resto degenerado."""
     h, objs = ndxr.leer(b, geometria=False)
     out = bytearray(b[:h['p_ind']])
     ind = bytearray()
@@ -132,7 +133,12 @@ def reconstruir(b: bytes, nuevos: dict) -> bytes:
             struct.pack_into('>8f', out, ob.cab, *c, r, *c, 0.0)
         for pi, pl in enumerate(ob.polis):
             m = nuevos.get((oi, pi))
-            if m is None:
+            if m is None and oi in conservar:
+                ini = struct.unpack_from('>I', b, pl.cab)[0]
+                cuenta = struct.unpack_from('>H', b, pl.cab + 32)[0]
+                lista = list(struct.unpack_from(f'>{cuenta}H', b, h['p_ind'] + ini))
+                n_vert, ofs_vert = pl.n_vert, pl.ofs_vert
+            elif m is None:
                 lista = [0, 0, 0]
                 n_vert, ofs_vert = pl.n_vert, pl.ofs_vert
             else:

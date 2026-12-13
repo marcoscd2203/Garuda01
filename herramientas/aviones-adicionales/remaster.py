@@ -9,7 +9,8 @@ sombra pintada en la difusa. Aquí:
   - normales reducidas como vectores y renormalizadas;
   - brillo y oclusión calibrados con los percentiles del F-2A de AC6 (brillo 32/59/87, oclusión media 230),
     con el metal más brillante;
-  - un poco de oclusión pintada en la difusa, como en las texturas de AC6.
+  - acabado de AC6: color plano con poca oclusión pintada, líneas de panel finas sacadas del mapa de
+    normales y grano con vetas en el brillo.
 """
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -77,6 +78,18 @@ def igualar(v: np.ndarray, masc: np.ndarray, objetivo) -> np.ndarray:
                    + np.where(v < p[0], (v - p[0]) * (objetivo[1] - objetivo[0]) / max(p[1] - p[0], 1), 0), 0, 255)
 
 
+def grano(tam: int, semilla: int = 0) -> np.ndarray:
+    """Ruido de media cero con vetas verticales finas (como el de los mapas de brillo de AC6)."""
+    r = np.random.default_rng(semilla)
+    a = r.normal(0, 1, (tam, tam)).astype(np.float32)
+    im = Image.fromarray(np.clip(a * 40 + 128, 0, 255).astype(np.uint8))
+    vetas = np.array(im.resize((tam, tam // 8), Image.BOX).resize((tam, tam), Image.BILINEAR),
+                     np.float32)
+    fino = np.array(im.filter(ImageFilter.GaussianBlur(0.6)), np.float32)
+    g = 0.6 * (vetas - vetas.mean()) + 0.4 * (fino - fino.mean())
+    return g / max(g.std(), 1e-6)
+
+
 class Remaster:
     """Texturas de un avión de PW ya preparadas para AC6 (1024, sin fondo negro, calibradas)."""
 
@@ -94,6 +107,8 @@ class Remaster:
         self.oclusion = np.clip(ao, 0, 255)
         # Brillo: lisura (1 - rugosidad) con el metal realzado, a los percentiles del F-2A.
         liso = (255.0 - rough) * (1.0 + 0.35 * metal)
+        # Grano fino y vetas como en los mapas de brillo de AC6 (desgaste del metal pintado).
+        liso = liso + grano(TAM, semilla=6) * 14.0
         self.brillo = igualar(liso, self.masc_c, BRILLO_AC6)
         n = self._cargar(normal_ruta)[..., :3].astype(np.float32) / 127.5 - 1.0
         n = rellenar(n * 127.5 + 127.5, self.masc) / 127.5 - 1.0
@@ -101,6 +116,11 @@ class Remaster:
         n = n.reshape(TAM, f, TAM, f, 3).mean((1, 3))
         n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
         self.normal = np.clip(n * 127.5 + 127.5, 0, 255)
+        # Líneas de panel: donde la normal cambia bruscamente (ranuras y remaches) se oscurece la difusa.
+        gx = np.abs(np.diff(n[..., 0], axis=1, append=n[:, -1:, 0]))
+        gy = np.abs(np.diff(n[..., 1], axis=0, append=n[-1:, :, 1]))
+        borde = np.clip((gx + gy - 0.04) * 4.0, 0, 1)
+        self.lineas = 1.0 - 0.22 * borde
 
     def _cargar(self, ruta) -> np.ndarray:
         im = Image.open(ruta).convert('RGBA')
@@ -116,8 +136,9 @@ class Remaster:
         """Difusa de PW (tamaño de fuente) -> RGBA de 1024 con bordes rellenos y oclusión suave pintada."""
         x = rellenar(img[..., :3], self.masc)
         x = reducir(x, TAM)
-        sombra = 0.72 + 0.28 * (self.ao / 255.0)
-        x = np.clip(x * sombra[..., None], 0, 255)
+        # Acabado de AC6: color plano, poca sombra pintada y líneas de panel finas y nítidas.
+        sombra = 0.88 + 0.12 * (self.ao / 255.0)
+        x = np.clip(x * sombra[..., None] * self.lineas[..., None], 0, 255)
         return np.concatenate([x.astype(np.uint8), np.full((TAM, TAM, 1), 255, np.uint8)], 2)
 
     def textura_brillo(self) -> np.ndarray:

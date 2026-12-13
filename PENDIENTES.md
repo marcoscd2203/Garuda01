@@ -44,6 +44,17 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
     fórmula: `recomp.10.cpp:3146` y `:4913` (0x821B7EB8), `7.cpp:13276` (0x8215E418), `8.cpp:51384`
     (0x8218C9C4) y `:51719`; id del avión: `rex_sub_82152150` / `rex_sub_82090438` (estado del jugador
     ctx+112). Falta: lista del hangar (cuenta 15), nombres, precios, especiales y propiedad en la partida.
+  - (13/12, noche) Nombres: texto entrada 3, ruta [0,0], 977 «ANY» y 978-992 los 15 aviones en orden de id
+    (F-16C … CFA-44); 1478-1496 es otra lista (todos los aviones, también enemigos: UNKNOWN, TEST1, TEST2, F-4E,
+    E-767…). La partida guarda **16 registros por avión de 400 B** (índice 0 = «ANY», 1-15 los aviones;
+    ranura + 19544 + 672, ver `rex_sub_8218D918` y `rex_sub_822CBCF8`) y otra tabla de 16 × 112 B; la ranura
+    mide 42976 B fijos. El 15 está fijo en al menos 19 funciones (`rex_sub_821CF008`, `822CBCF8`, `8218D918`…).
+    Pantalla del hangar: vtable 0x8206341C, constructor `rex_sub_8218BE98`. **Un 16.º avión necesita un registro
+    aparte (fuera de la ranura, para no romper las partidas) y parchear esas cuentas y listas: trabajo grande.**
+- **Acabado de AC6 en las texturas (13/12, noche):** medidas las del F-16C, F-2A, F-22A y Tornado: difusa de
+  color plano con líneas de panel finas y casi sin sombra pintada, brillo oscuro con grano y vetas. `remaster.py`
+  ahora pinta poca oclusión (0,88-1,0), saca las líneas de panel del mapa de normales (−22 % en los bordes) y
+  añade grano con vetas al brillo antes de calibrarlo.
   - Esqueleto del modelo (FHM (0,2), 0x91): cuenta en +8, hashes en 0x34, nodos de 48 B en 0x2CA4
     (índice, hash, nº hijos, lista, **padre en la palabra 4**), transformaciones de 48 B en 0x360
     (escala, rotación Euler en radianes, traslación). El objeto NDXR guarda su hueso. F-2A: hueso 2 = centro
@@ -55,6 +66,23 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
     (40), Rudder (121), Flaps_L/R (44), **EngineFront (726) y EngineRear (694) = las 4 toberas giratorias**,
     Gear (1202, tren exterior). Toberas (PW, m): delanteras (0,881; −0,706; ±1,027), traseras
     (−0,615; −0,706; ±0,864).
+- **Tren y armamento en el hangar (13/12, noche, en curso):** la prueba `prueba-20261213-171617` muestra el
+  Harrier apoyado en la panza (sin tren) y los misiles colgando en los pilones del F-2A. Lo averiguado:
+  - El glTF de PW **no trae tren principal ni de morro**: solo los carenados de las ruedas de punta de ala
+    (hueso `Gear`); lo que asoma bajo el fuselaje son las dos góndolas del cañón. El tren hay que ponerlo con
+    las piezas del F-2A (objetos 101-144: `fsus`/`tire01` morro, `lsus`/`tire02` y `rsus`/`tire03` principales,
+    `ldga*` varillas y compuertas; `ldgf`/`ldgn` = pozo, no van).
+  - Las patas principales del F-2A tienen traslación 0 en el esqueleto: su sitio también viene de las
+    animaciones. Hay un segundo esqueleto completo en FHM (0,10) con otros valores (puntas a ±4,76 en vez de ±5,64).
+  - Anclajes del F-2A (FHM (0,2), padre 0): 106/107 puntas de ala (±5,64; 0,07; 0,848), 111-114/122/123/125/127
+    otras marcas de punta, 115 cañón, 129 cabina, 109/130 tobera; pilones especiales = hijos de `swp1-4`
+    (huesos 131/136/143/148): 4 o 6 puntos a ±2,978, ±3,925 y ±4,709.
+  - Pilones del Harrier (PW, en coordenadas de AC6 con el desplazamiento del fuselaje (0; 0,719; 2,175)):
+    exterior (±3,942; −0,264; 1,461), (±3,201; −0,407; 1,966), (±2,532; −0,264; 2,234), interior (±1,881;
+    −0,266; 2,126); cañón (−0,556; −0,632; 3,605); puntas de ala ±4,49.
+  - `ndxr_escribir.reconstruir` acepta ahora `conservar` (objetos que se quedan como estaban), para mantener
+    el tren del F-2A. Siguiente: conservar el tren, mover los anclajes de armas a los pilones del Harrier en los dos
+    esqueletos, construir y comprobar en el hangar y en vuelo.
 - **Falta:** **despegue vertical desde
   la pista**: la misión 01 empieza en pista («cleared for takeoff») y en esa fase el juego no ejecuta el paso del
   modelo de vuelo, así que el VTOL no está disponible hasta que se salta la escena con A; aterrizar en el suelo
