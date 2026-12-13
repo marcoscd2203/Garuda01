@@ -32,6 +32,7 @@
 #include "ac6_sysmon.h"
 #include "vk/ac6_vk.h"
 #include "ac6_backend_fixes/ac6_backend_hooks.h"
+#include "ac6_backend_fixes/ac6_widescreen.h"
 
 #include <rex/cvar.h>
 #include <sstream>
@@ -72,6 +73,9 @@ REXCVAR_DEFINE_STRING(ac6_pad_script, "", "AC6/Testing",
 REXCVAR_DEFINE_STRING(ac6_cvar_script, "", "AC6/Testing",
                       "Cambios de cvars por tiempo para las pruebas: \"108s:nombre=valor; 116s:nombre=valor\" "
                       "(segundos desde el primer cuadro presentado). \"50s:@guardar=1\" guarda los ajustes como el menú F4");
+REXCVAR_DEFINE_INT32(ac6_pad_hangar, 0, "AC6/Testing",
+                     "Con guion: al entrar por primera vez en la elección de avión del hangar, el guion se detiene, "
+                     "mueve el cursor N puestos (negativo = arriba) y sigue");
 REXCVAR_DEFINE_BOOL(ac6_perf_log, false, "AC6/Testing",
                     "Log fps / worst frame time periodically ('AC6 perf:' lines)");
 REXCVAR_DEFINE_BOOL(hidden, false, "AC6/Testing",
@@ -581,6 +585,21 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
         axis[i] = st.action.axis[i];
         axis_set[i] = true;
       }
+    }
+  }
+  // ac6_pad_hangar: en la elección de avión (pantalla 8206341C) el guion espera 1,5 s, mueve el cursor y sigue
+  // 1 s después; los botones del guion no llegan al juego mientras tanto.
+  if (const int moves = REXCVAR_GET(ac6_pad_hangar); moves != 0) {
+    static double s_hangar_at = -1;
+    if (s_hangar_at < 0 && ac6::CurrentScreenId() == 0x8206341Cu) {
+      s_hangar_at = secs;
+      REXLOG_ERROR("AC6 autotest: hangar a los {:.1f}s, cursor {:+d}", secs, moves);
+    }
+    const int n = moves < 0 ? -moves : moves;
+    if (s_hangar_at >= 0 && secs < s_hangar_at + 2.5 + 0.5 * n) {
+      buttons = 0;
+      const double t = secs - s_hangar_at - 1.5;
+      if (t >= 0 && t < 0.5 * n && std::fmod(t, 0.5) < 0.2) buttons = moves < 0 ? 0x0001 : 0x0002;
     }
   }
   // Un paquete distinto cada vez que cambia el estado, como un mando real.

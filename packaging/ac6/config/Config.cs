@@ -264,7 +264,7 @@ static class Display
         // Mods y munición como el juego original; las texturas HD de los menús, activadas. Cada uno lo
         // cambia luego a su gusto en Mods.
         foreach (string k in new[] { "ac6_skip_intro", "ac6_missile_mod_enabled", "ac6_health_bar", "ac6_speed_bar",
-                                     "ac6_target_health_bars", "ac6_texture_swaps_enabled", "ac6_texture_swaps_replace_enabled",
+                                     "ac6_target_health_bars", "ac6_flight_stability", "ac6_texture_swaps_enabled", "ac6_texture_swaps_replace_enabled",
                                      "ac6_ammo_infinite_gun", "ac6_ammo_infinite_missiles", "ac6_ammo_infinite_special" })
             t.SetBool(k, false);
         foreach (string k in new[] { "ac6_ammo_extra_gun", "ac6_ammo_extra_missiles", "ac6_ammo_extra_special", "ac6_credits" })

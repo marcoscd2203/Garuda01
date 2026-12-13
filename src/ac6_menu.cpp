@@ -573,6 +573,10 @@ const std::vector<Item>& Items() {
     b("ac6_target_health_bars", {"Barras de salud de los blancos", "Target health bars"},
       {"Muestra la salud de aviones aliados y enemigos.",
        "Shows the health of allied and enemy aircraft."});
+    sec(kMods, {"VUELO", "FLIGHT"});
+    b("ac6_flight_stability", {"Estabilidad del F-2A y el CFA-44", "F-2A and CFA-44 stability"},
+      {"Pierden menos velocidad en los giros de alta G (LB+RB), como el F-15E. Solo tu avión; el resto no cambia.",
+       "They lose less speed in high-G turns (LB+RB), like the F-15E. Only your aircraft; the rest are unchanged."});
     sec(kMods, {"MISILES", "MISSILES"});
     b("ac6_missile_mod_enabled", {"Guiado y alcance de misiles", "Missile guidance and range"},
       {"Activa los dos ajustes siguientes. Apagado, los misiles son los originales.",

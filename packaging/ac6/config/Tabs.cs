@@ -560,7 +560,7 @@ partial class ConfigForm
     // ============================================================ MODS
     readonly CheckedListBox modList = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true };
     const int IntroModIndex = 0, MissileModIndex = 1, HealthModIndex = 2, SpeedModIndex = 3,
-              TargetHealthModIndex = 4, BuiltInModCount = 5;
+              TargetHealthModIndex = 4, StabilityModIndex = 5, BuiltInModCount = 6;
     readonly List<string> modDirs = new List<string>();
     string ModsDir { get { return Path.Combine(SavesRoot(), "mods"); } }
     string ModsOffDir { get { return Path.Combine(SavesRoot(), "mods-desactivados"); } }
@@ -613,6 +613,7 @@ partial class ConfigForm
         modList.Items.Add(L.T("Barra de vida del avión"), cfg.GetBool("ac6_health_bar", false));
         modList.Items.Add(L.T("Barra de velocidad del avión"), cfg.GetBool("ac6_speed_bar", false));
         modList.Items.Add(L.T("Barras de vida de aliados y enemigos"), cfg.GetBool("ac6_target_health_bars", false));
+        modList.Items.Add(L.T("Más estabilidad del F-2A y el CFA-44 en giros de alta G"), cfg.GetBool("ac6_flight_stability", false));
         LoadModFolders();
     }
 
@@ -720,6 +721,7 @@ partial class ConfigForm
         cfg.SetBool("ac6_health_bar", modList.GetItemChecked(HealthModIndex));
         cfg.SetBool("ac6_speed_bar", modList.GetItemChecked(SpeedModIndex));
         cfg.SetBool("ac6_target_health_bars", modList.GetItemChecked(TargetHealthModIndex));
+        cfg.SetBool("ac6_flight_stability", modList.GetItemChecked(StabilityModIndex));
         cfg.SetBool("ac6_missile_mod_enabled", modList.GetItemChecked(MissileModIndex));
         cfg.SetInt("ac6_missile_lock_range_percent", 100 + tbMissileLockRange.Value);
         cfg.SetInt("ac6_missile_guidance_percent", 100 + tbMissileGuidance.Value);

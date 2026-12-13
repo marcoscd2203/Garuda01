@@ -83,6 +83,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <cmath>
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -93,6 +95,11 @@
 #include "../ac6_ammo.h"
 
 REXCVAR_DECLARE(bool, ac6_speed_bar);
+REXCVAR_DEFINE_BOOL(ac6_flight_stability, false, "AC6/Mods",
+                    "Más estabilidad para el F-2A y el CFA-44: menos pérdida de velocidad en giros de alta G "
+                    "(solo el avión del jugador; el resto de aviones no cambia)");
+REXCVAR_DEFINE_BOOL(ac6_flight_probe, false, "AC6/Testing",
+                    "Registra los parámetros del modelo de vuelo del jugador ([AC6-FLY])");
 
 namespace {
 
@@ -178,6 +185,55 @@ uint32_t PlayerFlightModel(uint8_t* base) {
 
 }  // namespace
 
+// Testing probe (ac6_flight_probe): logs the player's flight-model parameter
+// block once per aircraft and a compact state line every ~0.2 s, to study the
+// stall behaviour per aircraft.
+static void FlightProbe(uint8_t* base, uint32_t self, float pre1320) {
+  if (!REXCVAR_GET(ac6_flight_probe) || self == 0 || self != PlayerFlightModel(base)) return;
+  auto F = [&](uint32_t o) { return rex::memory::load_and_swap<float>(base + self + o); };
+  static uint32_t s_self = 0;
+  static uint64_t s_frame = 0;
+  const uint64_t frame = ac6::GetFrameStats().frame_count;
+  if (self != s_self) {
+    s_self = self;
+    std::string line;
+    for (uint32_t o = 900; o < 1300; o += 4) line += fmt::format(" {}={:g}", o, F(o));
+    REXLOG_WARN("[AC6-FLY] params fm={:08X}{}", self, line);
+  }
+  if (frame - s_frame < 12) return;
+  s_frame = frame;
+  REXLOG_WARN("[AC6-FLY] v={:.1f} m192={:.1f} g348={:.3f} f1320={:.2f} d1320={:+.3f} min1280={:.1f} r1264={:.1f} "
+              "r1268={:.1f} m332={:08X} a340={:.3f} a344={:.3f} a356={:.3f} p128={:.3f},{:.3f},{:.3f}",
+              F(32), std::sqrt(F(192) * F(192) + F(196) * F(196) + F(200) * F(200)), F(348), F(1320), F(1320) - pre1320, F(1280), F(1264), F(1268),
+              rex::memory::load_and_swap<uint32_t>(base + self + 332), F(340), F(344), F(356),
+              F(128), F(132), F(136));
+}
+
+// Mod de estabilidad (ac6_flight_stability). Los parámetros de cada avión vienen de DATA00.PAC (entradas
+// 347-405, 4 por avión en el orden del hangar) y se copian al modelo de vuelo desde el campo 900. Frente a los
+// otros 13 aviones, dos tienen poca estabilidad de base:
+//   - F-2A: sustentación [980] = 12, la más baja de todos (resto 14-25; sus pares ligeros F-16C 14, M2000 15).
+//   - CFA-44: la tabla de giro más alta ([1036..1072] = 14-17) y la mayor frenada [976] = -1.
+// En un giro LB+RB a fondo de 5 s ambos pierden ~70 % de velocidad y quedan ~6 s en el límite de ángulo de
+// ataque. El mod, solo para el modelo de vuelo del jugador y reconocido por su huella de parámetros:
+//   - reduce la velocidad que el paso de fuerzas pierde mientras hay carga de G (vector [192..200] y [32]) por un
+//     factor por avión, calculado para que la pérdida en el giro quede cerca de la del F-15E (~50 %, sin quedar
+//     en el límite). Acelerar, el freno en recto y el resto de aviones no cambian. ([1320] solo sigue a la
+//     velocidad: tocarlo no cambia nada, medido el 13/12.)
+namespace {
+enum class StableKind { kNone, kF2A, kCFA44 };
+constexpr double kF2aBleedScale = 0.60;
+constexpr double kCfa44BleedScale = 0.60;
+
+StableKind StabilityKind(uint8_t* base, uint32_t self) {
+  auto F = [&](uint32_t o) { return rex::memory::load_and_swap<float>(base + self + o); };
+  auto eq = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+  if (eq(F(968), 7.5f) && eq(F(972), 0.65f) && eq(F(976), -0.22f) && eq(F(980), 12.0f)) return StableKind::kF2A;
+  if (eq(F(968), 15.0f) && eq(F(972), 0.6f) && eq(F(976), -1.0f) && eq(F(980), 25.0f)) return StableKind::kCFA44;
+  return StableKind::kNone;
+}
+}  // namespace
+
 PPC_EXTERN_FUNC(__imp__rex_sub_823046A0);  // flight-model force step
 PPC_EXTERN_FUNC(__imp__rex_sub_82329B40);  // flight-model input shaping
 PPC_EXTERN_FUNC(__imp__rex_sub_82305278);  // flight-model alternate (ground) force step
@@ -199,15 +255,44 @@ PPC_FUNC_IMPL(rex_sub_823046A0) {
   const uint32_t self = ctx.r3.u32;
   const double ratio = StepRatio();
   // 1.0 is the exact pass-through value (native cadence, or the fix disabled).
-  if (ratio == 1.0 || self == 0) {
-    __imp__rex_sub_823046A0(ctx, base);
-    return;
+  const float pre =
+      self ? rex::memory::load_and_swap<float>(base + self + kForceCommandOffset) : 0.0f;
+  StableKind stable = StableKind::kNone;
+  if (self != 0 && REXCVAR_GET(ac6_flight_stability) && self == PlayerFlightModel(base)) {
+    stable = StabilityKind(base, self);
+    static StableKind s_logged_kind = StableKind::kNone;
+    if (stable != StableKind::kNone && stable != s_logged_kind) {
+      s_logged_kind = stable;
+      REXLOG_WARN("AC6 estabilidad: mod activo para el {}", stable == StableKind::kF2A ? "F-2A" : "CFA-44");
+    }
   }
-
-  const float pre = rex::memory::load_and_swap<float>(base + self + kForceCommandOffset);
+  // Velocidad del mundo en [192..200] (la integra este paso); [32] = su componente hacia adelante.
+  float vpre[3] = {};
+  if (stable != StableKind::kNone)
+    for (int i = 0; i < 3; ++i) vpre[i] = rex::memory::load_and_swap<float>(base + self + 192 + 4 * i);
   __imp__rex_sub_823046A0(ctx, base);
-  static bool s_logged = false;
-  BlendFieldDelta(base, self + kForceCommandOffset, pre, ratio, "force-command(+1320)", s_logged);
+  if (ratio != 1.0 && self != 0) {
+    static bool s_logged = false;
+    BlendFieldDelta(base, self + kForceCommandOffset, pre, ratio, "force-command(+1320)", s_logged);
+  }
+  if (stable != StableKind::kNone) {
+    float vpost[3];
+    for (int i = 0; i < 3; ++i) vpost[i] = rex::memory::load_and_swap<float>(base + self + 192 + 4 * i);
+    const float m0 = std::sqrt(vpre[0] * vpre[0] + vpre[1] * vpre[1] + vpre[2] * vpre[2]);
+    const float m1 = std::sqrt(vpost[0] * vpost[0] + vpost[1] * vpost[1] + vpost[2] * vpost[2]);
+    const float fwd = rex::memory::load_and_swap<float>(base + self + 32);
+    // Solo con carga de G ([348]: ~0 en vuelo recto, 0,15-0,7 en giros) y si el vector es de verdad la
+    // velocidad (su módulo coincide con [32]): el freno (LT) en recto, acelerar y la resistencia normal no cambian.
+    const float g = std::fabs(rex::memory::load_and_swap<float>(base + self + 348));
+    if (g > 0.1f && m1 > 1.0f && m1 < m0 && std::fabs(m1 - fwd) < 0.25f * m1) {
+      const double k = stable == StableKind::kF2A ? kF2aBleedScale : kCfa44BleedScale;
+      const float s = static_cast<float>((m0 - (m0 - m1) * k) / m1);
+      for (int i = 0; i < 3; ++i)
+        rex::memory::store_and_swap<float>(base + self + 192 + 4 * i, vpost[i] * s);
+      rex::memory::store_and_swap<float>(base + self + 32, fwd * s);
+    }
+  }
+  FlightProbe(base, self, pre);
 }
 
 // Flight-model input shaping (0x82329B40): rescale the per-frame ramped
