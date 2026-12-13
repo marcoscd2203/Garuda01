@@ -4,32 +4,43 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## 13/12/2026 (en pausa, pruebas detenidas por el usuario): mod de estabilidad para el F-2A y el CFA-44
+## 13/12/2026: iconos de botones según el mando (Xbox Series, PlayStation, Switch)
 
-- **Pedido:** un mod activable (apagado = juego original) que suba la estabilidad base del F-2A y del CFA-44
-  (último de la lista) para que no entren en pérdida tan rápido en giros de alta G (LB+RB y stick atrás), sin
-  tocar los demás aviones ni desbalancear el juego. Va en Mods (no es un cheat).
-- **Datos del disco:** los parámetros de vuelo de cada avión están en DATA00.PAC, entradas 347-405 (4 por avión,
-  en el orden del hangar: F-2A = 367, F-15E = 379, CFA-44 = 403). Se leen descomprimiendo con
-  `herramientas/traduccion/ac6_formatos.py` (`pac_decompress`); el bloque coincide con el modelo de vuelo en
-  memoria desde el campo 900. El F-2A tiene la sustentación [980] = 12, la más baja de los 15 (resto 14-25); el
-  CFA-44 tiene la tabla de giro [1036..1072] más alta (14-17) y la mayor frenada [976] = -1.
-- **Medido (misión libre 01, tirón LB+RB de 5 s, sonda `ac6_flight_probe`):** F-15E −51 %/−50 % y 0 s en el límite
-  de ángulo de ataque ([340] = 1); F-2A −68 %/−64 % y 5,4-6,4 s; CFA-44 −70 % y 6,6 s. Objetivo del mod: ~50 % y
-  sin quedar en el límite.
-- **Modelo de vuelo (`rex_sub_823046A0`):** la velocidad real es el vector [192..200] que integra el paso, y [32]
-  es su componente hacia adelante (se escribe al final del paso). **[1320] solo sigue a la velocidad**: el
-  primer intento del mod (escalar el frenado de [1320] y subir [980] del F-2A a 15) no cambió nada
-  (F-2A −68 %/−63 %, CFA-44 −72 %).
-- **Estado del código (Source, sin instalar):** cvar `ac6_flight_stability` (AC6/Mods, apagada por defecto), en el
-  menú (VUELO) y en el launcher (mod 6). Reconoce el avión del jugador por su huella [968/972/976/980] y, con
-  carga de G ([348] > 0,1), reduce la velocidad que pierde el paso escalando el vector [192..200] y [32]
-  (`kF2aBleedScale` = `kCfa44BleedScale` = 0,60; solo si el módulo del vector coincide con [32]). La sonda ahora
-  también registra `m192` (módulo del vector). **Compila, pero no se probó en vuelo:** las pruebas se detuvieron
-  aquí por pedido del usuario.
-- **Para seguir:** volar `herramientas/vuelo-avion.ps1 -Pasos -3` (F-2A) y `-Pasos 6` (CFA-44) con
-  `-Extra @('--ac6_flight_stability=true')`; resumir con un script que mida la pérdida por tirón; comprobar que
-  `m192` ≈ `v`; ajustar los factores hasta ~50 % sin tiempo en el límite; instalar y respaldar.
+- **Pedido:** iconos de PlayStation, Xbox Series y Switch, detectando el mando conectado, y una opción para
+  elegirlos a mano.
+- **Detección (SDK, `sdl_input_driver.cpp` + `rex/input/sdl/pad_family.h`):** la familia del mando activo
+  (Xbox 360 / Xbox One-Series / PlayStation / Nintendo) sale del tipo que da SDL y cambia con el último mando que
+  pulsa un botón o mueve un eje; los mandos genéricos cuentan como Xbox. Registro: «SDL: mando activo de la familia N».
+- **Opción `ac6_pad_glyphs`** (menú del juego, CONTROLES › MANDO, «Iconos de botones»): Automático (por defecto),
+  Xbox 360 (originales), Xbox Series, PlayStation, Nintendo Switch. Al cambiar, los iconos se rehacen solos
+  (`src/vk/ac6_vk_glyphs.cpp`, contador de generación en `GuestTexture`).
+- **Iconos:** dibujo propio con formas simples (`herramientas/glifos/dibujar-glifos.py`, lista en `iconos.json`),
+  a 120×120 BC3 en `glifos/<estilo>/<clave>.dds`. Por posición, como SDL: abajo = cruz / B de Switch, derecha =
+  círculo / A, izquierda = cuadrado / Y, arriba = triángulo / X; BACK = Vista / Crear / −. `instalar.ps1`,
+  `probar.ps1` y el zip de `publicar_version.ps1` copian la carpeta `glifos`.
+- **Texturas de botones del juego (volcado de la misión libre, 40×40 f20):** A `cE04F69735127C303`, B `cF614998CE327676F`,
+  X `c1DA6934C23BE89AC`, Y `c575A8B614DF3A5B9`, BACK `c245577832627694A`. En los menús recorridos no aparecen
+  START, gatillos ni sticks como textura propia; si salen en otra pantalla, añadirlos a `iconos.json`.
+  Para volcar hace falta `--ac6_performance_mode=false` (el modo rendimiento apaga el volcado), además de
+  `--ac6_texture_swaps_enabled=true --ac6_texture_swaps_dump_enabled=true --ac6_remaster=false --ac6_vk_texture_prepare=false`.
+
+## 13/12/2026: mod de estabilidad para el F-2A y el CFA-44 (terminado, instalado `EE6A4A72CECE`)
+
+- **Qué hace:** `ac6_flight_stability` (Mods y launcher, apagado por defecto = juego original). Solo actúa sobre el
+  avión del jugador, reconocido por su huella de parámetros [968/972/976/980] (DATA00.PAC, entradas 347-405), y
+  solo con carga de G ([348] > 0,1): conserva solo una fracción k de la velocidad que pierde cada paso de fuerzas.
+- **Modelo de vuelo (`rex_sub_823046A0`), medido el 13/12:** el estado de velocidad es el vector **[1312..1320]**
+  en ejes del avión ([1320] = −adelante, [1324] el cuarto componente). El paso lo gira con la orientación y
+  escribe el resultado en [24..32] (la sonda: `v` = [32]). Tocar [24..32] no sirve, porque se rehace en el paso
+  siguiente; [192..200] vale 0 en vuelo.
+- **Ajuste en vuelo (misión libre, tirón LB+RB de 5 s, `herramientas/medir-tirones.py`):** la respuesta no es
+  lineal.
+  - F-2A: k = 0 da −12 %; 0,15 da −43 %; **0,20 da −52 % y 0 s en el límite** (sin mod, −67 % y ~4,5 s); 0,30 da −61 %.
+  - CFA-44: 0,20 da −63 %; **0,10 da −51 % de media en 4 tirones, ~0,2 s en el límite** (sin mod, −70 %).
+  - Referencia, F-15E de serie: −51 % y 0 s.
+- **Pruebas:** `vuelo-avion.ps1` a veces entra en una misión que empieza en pista; pasa cuando el hangar llega a
+  los 84,9 s en lugar de 89,7 s. En ese caso el avión no despega y no hay líneas `[AC6-FLY]`: hay que repetir.
+  Arreglar la navegación del guion si vuelve a molestar.
 
 ## 13/12/2026: presentación remasterizada, sincronía del tren, motor adaptado al equipo (instalado `8A48730E432A`)
 

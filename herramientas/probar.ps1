@@ -180,6 +180,8 @@ if (Test-Path $precarga) { Copy-Item -LiteralPath $precarga -Destination $bin -F
 $seedDir = Join-Path ([IO.Path]::GetDirectoryName($Exe)) 'cache-seed'   # pack de shaders y pipelines
 if (Test-Path -LiteralPath $seedDir) { Copy-Item -LiteralPath $seedDir -Destination $bin -Recurse -Force }
 $pdb = [IO.Path]::ChangeExtension($Exe, '.pdb')   # para perfilar.ps1
+$glifos = Join-Path (Split-Path $PSScriptRoot -Parent) 'glifos'   # iconos de botones propios (ac6_pad_glyphs)
+if (Test-Path -LiteralPath $glifos) { Copy-Item -LiteralPath $glifos -Destination $bin -Recurse -Force }
 if (Test-Path -LiteralPath $pdb) { Copy-Item -LiteralPath $pdb -Destination (Join-Path $bin 'Garuda.pdb') -Force }
 $log = Join-Path $tmp 'ac6recomp.log'
 $conf = @(
@@ -328,6 +330,9 @@ if ($GuardarPartida) {
         $n = @(Get-ChildItem $dest -Recurse -File).Count
         "Partida de prueba guardada: $dest ($n archivos)"
     } else { "Aviso: la prueba no dejó partidas que guardar" }
+}
+if (Test-Path "$tmp\saves\texture_dumps") {   # volcado de texturas (--ac6_texture_swaps_dump_enabled)
+    Copy-Item "$tmp\saves\texture_dumps" "$destDir\texturas" -Recurse
 }
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue   # partidas temporales
 

@@ -3,12 +3,19 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
-## 13/12/2026 — Mod de estabilidad para el F-2A y el CFA-44 (en pausa)
+## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado
 
-- Mod `ac6_flight_stability` (apagado por defecto, en Mods y en el launcher) para que el F-2A y el CFA-44 no entren
-  en pérdida tan rápido en los giros de alta G. Parámetros de cada avión leídos de DATA00.PAC; medido contra el
-  F-15E (pierde ~50 % de velocidad en un tirón de 5 s; el F-2A y el CFA-44, ~70 %). La versión actual actúa sobre el
-  vector de velocidad del modelo de vuelo; compila, sin probar en vuelo ni instalar (pruebas detenidas por el usuario).
+- Iconos de PlayStation, Xbox Series y Nintendo Switch. Se dibujaron desde cero con formas simples
+  (`herramientas/glifos/dibujar-glifos.py`) y reemplazan los botones A/B/X/Y/BACK del juego.
+  - El SDK detecta la familia del último mando usado.
+  - Nueva opción «Iconos de botones» en CONTROLES › MANDO: automático, Xbox 360 originales, Xbox Series,
+    PlayStation o Switch. Al cambiarla, los iconos cambian al momento.
+  - Probado en los menús con PlayStation (✕ OK / ○ CANCEL) y con Switch.
+- Mod `ac6_flight_stability` terminado: actúa sobre el estado real de velocidad del modelo de vuelo ([1312..1320]).
+  - En un tirón de 5 s, el F-2A pasa de −67 % a −52 % y el CFA-44 de −70 % a −51 %, casi sin tiempo en el límite
+    de ángulo de ataque.
+  - Es lo mismo que pierde el F-15E (−51 %).
+- Instalado en `E:/AC6/Garuda-Vulkan/juego` (`EE6A4A72CECE`), con la carpeta `glifos`.
 
 ## 13/12/2026 — Presentación remasterizada, tren sincronizado, motor adaptado al equipo
 

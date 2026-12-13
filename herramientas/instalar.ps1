@@ -100,6 +100,17 @@ if (Test-Path $rem) {
     $global:LASTEXITCODE = 0
 }
 
+# Iconos de botones de Xbox Series, PlayStation y Switch (ac6_pad_glyphs): dibujo propio, generado con
+# herramientas\glifos\dibujar-glifos.py. Van también en el zip publicado.
+$gli = Join-Path $raiz 'glifos'
+if (Test-Path $gli) {
+    $dgli = Join-Path $Destino 'glifos'
+    New-Item -ItemType Directory -Force $dgli | Out-Null
+    robocopy $gli $dgli *.dds /MIR /NJH /NJS /NDL /NFL /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Falló la copia de los iconos de botones (robocopy $LASTEXITCODE)" }
+    $global:LASTEXITCODE = 0
+}
+
 # Licencias y créditos.
 $lic = Join-Path $Destino 'licencias'
 New-Item -ItemType Directory -Force $lic | Out-Null

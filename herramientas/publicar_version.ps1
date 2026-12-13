@@ -55,6 +55,9 @@ if (-not $SinZip) {
     New-Item -ItemType Directory -Force "$tmp\AC6Recomp" | Out-Null
     Copy-Item "$game\Garuda.exe", "$game\Configurar AC6.exe" "$tmp\AC6Recomp"
     Copy-Item "$game\licencias" "$tmp\AC6Recomp" -Recurse
+    if (Test-Path -LiteralPath "$game\glifos" -PathType Container) {   # iconos de botones propios
+        Copy-Item -LiteralPath "$game\glifos" -Destination "$tmp\AC6Recomp" -Recurse
+    }
     if (Test-Path -LiteralPath "$game\cache-seed" -PathType Container) {
         Copy-Item -LiteralPath "$game\cache-seed" -Destination "$tmp\AC6Recomp" -Recurse
     }
