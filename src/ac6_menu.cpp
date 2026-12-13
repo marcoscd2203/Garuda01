@@ -610,6 +610,18 @@ const std::vector<Item>& Items() {
 
     // ------------------------------------------------ Controles
     sec(kControles, {"MANDO", "GAMEPAD"});
+    c("ac6_pad_glyphs", {"Iconos de botones", "Button icons"},
+      {"Automático: los del mando que estés usando (Xbox Series, PlayStation o Switch; un mando de Xbox 360 "
+       "o el teclado dejan los originales). Con un mando de Switch los botones van por posición: el de "
+       "abajo (B) hace de A de Xbox.",
+       "Automatic: those of the controller you are using (Xbox Series, PlayStation or Switch; an Xbox 360 "
+       "controller or the keyboard keep the originals). On a Switch controller buttons go by position: the "
+       "bottom one (B) acts as the Xbox A."},
+      {{"auto", {"Automático", "Automatic"}},
+       {"xbox360", {"Xbox 360 (originales)", "Xbox 360 (original)"}},
+       {"xboxseries", {"Xbox Series", "Xbox Series"}},
+       {"playstation", {"PlayStation", "PlayStation"}},
+       {"switch", {"Nintendo Switch", "Nintendo Switch"}}});
     n("ac6_pad_sensitivity", {"Sensibilidad de los sticks", "Stick sensitivity"},
       {"100 % = como el juego.", "100% = game default."}, Kind::kInt, 10, 300, "%d %%");
     n("ac6_pad_deadzone_left", {"Zona muerta stick izquierdo", "Left stick deadzone"},

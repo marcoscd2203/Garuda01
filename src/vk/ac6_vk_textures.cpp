@@ -1,6 +1,7 @@
 // Renderer Vulkan propio: texturas del juego (formatos, destilado de mipmaps, muestreadores, caché por huella) y su
 // preparación para cada draw. Tipos y estado compartido en ac6_vk_internal.h. Código propio.
 #include "ac6_vk_internal.h"
+#include "ac6_vk_glyphs.h"
 
 #include <plume_vulkan.h>
 
@@ -524,6 +525,10 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
     }
     t.hd_pending = pending;
   }
+  if (t.texture && t.glyph_generation && t.glyph_generation != glyphs::Generation()) {  // cambió el mando
+    t.hash = ~t.hash;
+    t.recheck = true;
+  }
   const uint32_t width = shape.width, height = shape.height, layers = shape.layers;
   const uint32_t base_size = shape.base_address ? shape.layout.base.level_data_extent_bytes : 0;
   const uint32_t mip_size = shape.mip_address ? shape.layout.mips_total_extent_bytes : 0;
@@ -649,6 +654,13 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
       hd.reset();
     }
   }
+  t.glyph_generation = 0;
+  if (dim == 0 && layers == 1 && glyphs::IsGlyph(hash)) {  // icono de botón: el del mando manda sobre la HD
+    t.glyph_generation = glyphs::Generation();
+    if (auto g = glyphs::Find(hash, width, height, uint32_t(f.mip_max_level) + 1, uint32_t(f.format))) {
+      if (DxgiOf(*vk_format) == g->dxgi_format && g->mips.size() == shape.levels) hd = std::move(g);
+    }
+  }
   const bool signed_format = (f.dword_0 & 0xC) == 0x4;
   if (dim == 0 && layers == 1 && remaster::ReplaceActive()) {  // un mod manda sobre la remasterización
     if (auto mod = remaster::FindReplacement(f, signed_format, DxgiOf(*vk_format), width, height, shape.levels, content))
@@ -708,6 +720,13 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
       std::memcpy(&w, p + i, 4);
       const float z = is_float ? rex::graphics::xenos::Float20e4To32(w >> 8) : rex::graphics::xenos::UNorm24To32(w >> 8);
       std::memcpy(p + i, &z, 4);
+    }
+  }
+  if (remaster::DumpActive()) {
+    static bool s_said = false;
+    if (!s_said) {
+      s_said = true;
+      REXLOG_WARN("AC6 VK volcado: activo (primera textura {}x{}, dim {}, hd {})", width, height, dim, hd ? 1 : 0);
     }
   }
   if (!hd && dim == 0 && layers == 1 && base_size && remaster::DumpActive()) {
@@ -860,6 +879,7 @@ void PrefetchTextures(Renderer& r, const std::vector<Cmd>& cmds, const uint32_t*
   for (Job& j : jobs) {
     if (!REXCVAR_GET(ac6_vk_texture_prepare) || !CanPrepareTexture(j.f, j.dim, j.shape)) continue;
     bool hd_pending = false;
+    if (j.dim == 0 && j.shape.layers == 1 && glyphs::IsGlyph(j.pre.hash)) continue;  // icono: lo hace GetTexture
     if (j.dim == 0 && j.shape.layers == 1 && remaster::Active() &&
         (remaster::Find(j.pre.hash, j.shape.width, j.shape.height, uint32_t(j.f.mip_max_level) + 1, uint32_t(j.f.format),
                         &hd_pending) || hd_pending))

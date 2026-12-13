@@ -406,6 +406,7 @@ struct GuestTexture {
   uint64_t sample = 0, changed_frame = 0;
   bool recheck = false;  // muestra rápida y último cuadro con cambios
   bool hd_pending = false;  // su versión HD se está leyendo del disco: se cambia cuando llegue
+  uint32_t glyph_generation = 0;  // icono de botón: estilo con el que se hizo (0 = no es icono)
   uint32_t base_address = 0, base_bytes = 0;
   uint64_t bytes = 0;  // lo que ocupa en VRAM (todos los niveles), para el presupuesto del caché
 };

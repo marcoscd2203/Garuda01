@@ -113,10 +113,17 @@ std::shared_ptr<const Image> FindReplacement(const rex::graphics::xenos::xe_gpu_
 void Dump(const rex::graphics::xenos::xe_gpu_texture_fetch_t& fetch, bool is_signed, uint32_t dxgi_format,
           uint32_t width, uint32_t height, uint64_t content_hash, const std::vector<Mip>& mips, uint64_t frame) {
   const auto format = DXGI_FORMAT(dxgi_format);
-  if (!dxgi_format || !textures::IsSupportedTextureSwapFormat(format)) return;
+  static int s_skipped = 0;
+  if (!dxgi_format || !textures::IsSupportedTextureSwapFormat(format)) {
+    if (++s_skipped <= 8) REXLOG_WARN("AC6 VK volcado: formato DXGI {} sin soportar ({}x{})", dxgi_format, width, height);
+    return;
+  }
   textures::TextureDumpMetadata meta;
   std::string key;
-  if (!StableKey(fetch, is_signed, meta.texture_key_hash, key, &meta)) return;
+  if (!StableKey(fetch, is_signed, meta.texture_key_hash, key, &meta)) {
+    if (++s_skipped <= 8) REXLOG_WARN("AC6 VK volcado: sin clave estable ({}x{})", width, height);
+    return;
+  }
   key = textures::BuildContentKey(content_hash, width, height, meta.mip_count, meta.guest_format);
   if (!g_dumped.insert(key).second) return;
   std::string error;

@@ -28,6 +28,42 @@ REXCVAR_DEFINE_STRING(hid_mappings_file, "gamecontrollerdb.txt", "Input",
 namespace rex::input::sdl {
 
 namespace {
+std::atomic<int> g_active_pad_family{0};
+
+PadFamily FamilyOf(SDL_Gamepad* pad) {
+  if (!pad) return PadFamily::kNone;
+  switch (SDL_GetGamepadType(pad)) {
+    case SDL_GAMEPAD_TYPE_XBOX360:
+      return PadFamily::kXbox360;
+    case SDL_GAMEPAD_TYPE_XBOXONE:
+      return PadFamily::kXboxOne;
+    case SDL_GAMEPAD_TYPE_PS3:
+    case SDL_GAMEPAD_TYPE_PS4:
+    case SDL_GAMEPAD_TYPE_PS5:
+      return PadFamily::kPlayStation;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+      return PadFamily::kNintendo;
+    default:
+      // Mandos genéricos y XInput sin tipo: el diseño de Xbox es el que el juego espera.
+      return PadFamily::kXboxOne;
+  }
+}
+
+void SetActivePad(SDL_Gamepad* pad) {
+  const int family = static_cast<int>(FamilyOf(pad));
+  if (g_active_pad_family.exchange(family) != family)
+    REXLOG_INFO("SDL: mando activo de la familia {}", family);
+}
+}  // namespace
+
+PadFamily ActivePadFamily() {
+  return static_cast<PadFamily>(g_active_pad_family.load(std::memory_order_relaxed));
+}
+
+namespace {
 // Gamepad events whose instance id is not in our controller table are expected
 // around hot-plug: the device failed to open, or was opened and immediately
 // closed for lack of a free slot while SDL had already buffered events for it.
@@ -504,6 +540,7 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
     // XInput seems to start with packet_number = 1 .
     state.state_changed = true;
     UpdateXCapabilities(state);
+    SetActivePad(controller);
 
     REXLOG_INFO("SDL OnControllerDeviceAdded: Added at index {}.", user_id);
   } else {
@@ -519,6 +556,10 @@ void SDLInputDriver::OnControllerDeviceRemovedLocked(const SDL_Event& event) {
   if (idx) {
     SDL_CloseGamepad(controllers_.at(*idx).sdl);
     controllers_.at(*idx) = {};
+    SDL_Gamepad* other = nullptr;
+    for (const auto& c : controllers_)
+      if (c.sdl) { other = c.sdl; break; }
+    SetActivePad(other);
     keystroke_states_.at(*idx) = {};
     REXLOG_INFO("SDL OnControllerDeviceRemoved: Removed at player index {}.", *idx);
   } else {
@@ -534,6 +575,7 @@ void SDLInputDriver::OnControllerDeviceAxisMotionLocked(const SDL_Event& event) 
     return;
   }
   auto& pad = controllers_.at(*idx).state.gamepad;
+  if (event.gaxis.value > 16000 || event.gaxis.value < -16000) SetActivePad(controllers_.at(*idx).sdl);
   switch (event.gaxis.axis) {
     case SDL_GAMEPAD_AXIS_LEFTX:
       pad.thumb_lx = event.gaxis.value;
@@ -603,6 +645,7 @@ void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& even
     return;
   }
   auto& controller = controllers_.at(*idx);
+  if (event.gbutton.down) SetActivePad(controller.sdl);
 
   uint16_t xbuttons = controller.state.gamepad.buttons;
   // Lookup the XInput button code.

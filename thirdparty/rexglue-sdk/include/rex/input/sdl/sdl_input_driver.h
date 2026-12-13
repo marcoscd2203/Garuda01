@@ -18,6 +18,7 @@
 #include <vector>
 
 #include <rex/input/input_driver.h>
+#include <rex/input/sdl/pad_family.h>
 
 #include <SDL3/SDL.h>
 

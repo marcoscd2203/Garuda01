@@ -202,9 +202,9 @@ static void FlightProbe(uint8_t* base, uint32_t self, float pre1320) {
   }
   if (frame - s_frame < 12) return;
   s_frame = frame;
-  REXLOG_WARN("[AC6-FLY] v={:.1f} m192={:.1f} g348={:.3f} f1320={:.2f} d1320={:+.3f} min1280={:.1f} r1264={:.1f} "
+  REXLOG_WARN("[AC6-FLY] v={:.1f} m24={:.1f} g348={:.3f} f1320={:.2f} d1320={:+.3f} min1280={:.1f} r1264={:.1f} "
               "r1268={:.1f} m332={:08X} a340={:.3f} a344={:.3f} a356={:.3f} p128={:.3f},{:.3f},{:.3f}",
-              F(32), std::sqrt(F(192) * F(192) + F(196) * F(196) + F(200) * F(200)), F(348), F(1320), F(1320) - pre1320, F(1280), F(1264), F(1268),
+              F(32), std::sqrt(F(24) * F(24) + F(28) * F(28) + F(32) * F(32)), F(348), F(1320), F(1320) - pre1320, F(1280), F(1264), F(1268),
               rex::memory::load_and_swap<uint32_t>(base + self + 332), F(340), F(344), F(356),
               F(128), F(132), F(136));
 }
@@ -216,14 +216,17 @@ static void FlightProbe(uint8_t* base, uint32_t self, float pre1320) {
 //   - CFA-44: la tabla de giro más alta ([1036..1072] = 14-17) y la mayor frenada [976] = -1.
 // En un giro LB+RB a fondo de 5 s ambos pierden ~70 % de velocidad y quedan ~6 s en el límite de ángulo de
 // ataque. El mod, solo para el modelo de vuelo del jugador y reconocido por su huella de parámetros:
-//   - reduce la velocidad que el paso de fuerzas pierde mientras hay carga de G (vector [192..200] y [32]) por un
-//     factor por avión, calculado para que la pérdida en el giro quede cerca de la del F-15E (~50 %, sin quedar
-//     en el límite). Acelerar, el freno en recto y el resto de aviones no cambian. ([1320] solo sigue a la
-//     velocidad: tocarlo no cambia nada, medido el 13/12.)
+//   - reduce la velocidad que el paso de fuerzas pierde mientras hay carga de G. El estado de velocidad es el
+//     vector [1312..1320] en ejes del avión ([1320] = −adelante); el paso lo gira con la orientación y escribe
+//     [24..32], así que tocar [24..32] no sirve. Se conserva solo la fracción k de la pérdida de cada paso: la
+//     respuesta no es lineal (a menos velocidad el avión pierde más), así que k se ajustó volando: F-2A 0,20 →
+//     −52 % y 0 s en el límite; CFA-44 0,10 → −51 % y ~0,2 s (F-15E de serie: −51 % y 0 s). Acelerar, el freno en
+//     recto y el resto de aviones no cambian. (Medido el 13/12/2026.)
 namespace {
 enum class StableKind { kNone, kF2A, kCFA44 };
-constexpr double kF2aBleedScale = 0.60;
-constexpr double kCfa44BleedScale = 0.60;
+constexpr uint32_t kVelOff = 1312;
+constexpr double kF2aBleedScale = 0.20;
+constexpr double kCfa44BleedScale = 0.10;
 
 StableKind StabilityKind(uint8_t* base, uint32_t self) {
   auto F = [&](uint32_t o) { return rex::memory::load_and_swap<float>(base + self + o); };
@@ -266,10 +269,11 @@ PPC_FUNC_IMPL(rex_sub_823046A0) {
       REXLOG_WARN("AC6 estabilidad: mod activo para el {}", stable == StableKind::kF2A ? "F-2A" : "CFA-44");
     }
   }
-  // Velocidad del mundo en [192..200] (la integra este paso); [32] = su componente hacia adelante.
+  // Estado de velocidad del paso: [1312..1320] en ejes del avión ([1320] = −adelante). El paso lo gira con la
+  // orientación y escribe el resultado en [24..32]: tocar [24..32] no sirve, se rehace en el paso siguiente.
   float vpre[3] = {};
   if (stable != StableKind::kNone)
-    for (int i = 0; i < 3; ++i) vpre[i] = rex::memory::load_and_swap<float>(base + self + 192 + 4 * i);
+    for (int i = 0; i < 3; ++i) vpre[i] = rex::memory::load_and_swap<float>(base + self + kVelOff + 4 * i);
   __imp__rex_sub_823046A0(ctx, base);
   if (ratio != 1.0 && self != 0) {
     static bool s_logged = false;
@@ -277,19 +281,17 @@ PPC_FUNC_IMPL(rex_sub_823046A0) {
   }
   if (stable != StableKind::kNone) {
     float vpost[3];
-    for (int i = 0; i < 3; ++i) vpost[i] = rex::memory::load_and_swap<float>(base + self + 192 + 4 * i);
+    for (int i = 0; i < 3; ++i) vpost[i] = rex::memory::load_and_swap<float>(base + self + kVelOff + 4 * i);
     const float m0 = std::sqrt(vpre[0] * vpre[0] + vpre[1] * vpre[1] + vpre[2] * vpre[2]);
     const float m1 = std::sqrt(vpost[0] * vpost[0] + vpost[1] * vpost[1] + vpost[2] * vpost[2]);
-    const float fwd = rex::memory::load_and_swap<float>(base + self + 32);
-    // Solo con carga de G ([348]: ~0 en vuelo recto, 0,15-0,7 en giros) y si el vector es de verdad la
-    // velocidad (su módulo coincide con [32]): el freno (LT) en recto, acelerar y la resistencia normal no cambian.
+    // Solo con carga de G ([348]: ~0 en vuelo recto, 0,15-0,7 en giros): el freno (LT) en recto, acelerar y la
+    // resistencia normal no cambian.
     const float g = std::fabs(rex::memory::load_and_swap<float>(base + self + 348));
-    if (g > 0.1f && m1 > 1.0f && m1 < m0 && std::fabs(m1 - fwd) < 0.25f * m1) {
+    if (g > 0.1f && m1 > 1.0f && m1 < m0) {
       const double k = stable == StableKind::kF2A ? kF2aBleedScale : kCfa44BleedScale;
       const float s = static_cast<float>((m0 - (m0 - m1) * k) / m1);
       for (int i = 0; i < 3; ++i)
-        rex::memory::store_and_swap<float>(base + self + 192 + 4 * i, vpost[i] * s);
-      rex::memory::store_and_swap<float>(base + self + 32, fwd * s);
+        rex::memory::store_and_swap<float>(base + self + kVelOff + 4 * i, vpost[i] * s);
     }
   }
   FlightProbe(base, self, pre);
