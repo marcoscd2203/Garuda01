@@ -31,6 +31,7 @@
 
 #include "ac6_vk_dlss_xess.h"
 #include "shaders/ac6_movie_interpolation.h"
+#include "shaders/ac6_movie_remaster.h"
 #include "shaders/ac6_nis_vk_cs.h"
 
 #include <algorithm>
@@ -62,8 +63,12 @@ REXCVAR_DEFINE_DOUBLE(ac6_hdr_peak, 1000.0, "AC6/Vulkan",
                       "blanco = sin expansión)");
 REXCVAR_DEFINE_BOOL(ac6_vk_compose_test, false, "AC6/Testing",
                     "E1 (diagnóstico): el último pase lee la imagen con un shader propio (Load, sin muestreador)");
-REXCVAR_DEFINE_BOOL(ac6_movies_60, true, "AC6",
-                   "Interpola los videos del disco de 30 a 60 FPS");
+REXCVAR_DEFINE_BOOL(ac6_movies_60, false, "AC6",
+                   "Interpola los videos del disco de 30 a 60 FPS (experimental: donde el movimiento se estima mal, "
+                   "la imagen ondula)");
+REXCVAR_DEFINE_BOOL(ac6_movies_remaster, true, "AC6",
+                    "Remasteriza los videos del disco: quita las bandas de los degradados y los bloques de compresión "
+                    "antes de ampliarlos");
 REXCVAR_DECLARE(bool, ac6_cutscene_log);
 
 namespace ac6::vk {
@@ -1275,6 +1280,67 @@ bool InitMovieInterpolation() {
   return true;
 }
 
+// Remasterización del video del disco (ac6_movie_remaster.h): misma resolución, en coma flotante para que el
+// degradado limpio llegue entero al reescalado.
+struct MovieRemaster {
+  bool tried = false, ready = false;
+  Intermediate out;
+  std::unique_ptr<plume::RenderPipelineLayout> layout;
+  std::unique_ptr<plume::RenderPipeline> pipeline;
+  std::unique_ptr<plume::RenderDescriptorSet> set[kSlots];
+  uint64_t frames = 0;
+} g_remaster_movie;
+
+Intermediate* RemasterMovie(plume::RenderCommandList& list, Slot& slot, Intermediate& input) {
+  auto& m = g_remaster_movie;
+  if (!m.tried) {
+    m.tried = true;
+    if (!InitUp()) return nullptr;
+    using T = plume::RenderDescriptorRangeType;
+    const plume::RenderDescriptorRange ranges[] = {{T::TEXTURE, 0, 1}, {T::SAMPLER, 1, 1, &g.linear_clamp_ptr}};
+    const plume::RenderDescriptorSetDesc set(ranges, 2);
+    const plume::RenderPushConstantRange push(0, 0, 0, 16, plume::RenderShaderStageFlag::PIXEL);
+    m.layout = g.device->createPipelineLayout(plume::RenderPipelineLayoutDesc(&push, 1, &set, 1, false, true));
+    auto ps = Hlsl(kMovieRemasterHlsl, true);
+    if (!m.layout || !ps) return nullptr;
+    plume::RenderGraphicsPipelineDesc desc;
+    desc.pipelineLayout = m.layout.get();
+    desc.vertexShader = g_up.full_vs.get();
+    desc.pixelShader = ps.get();
+    desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+    desc.cullMode = plume::RenderCullMode::NONE;
+    desc.renderTargetCount = 1;
+    desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+    desc.renderTargetFormat[0] = kUpscaledFormat;
+    m.pipeline = g.device->createGraphicsPipeline(desc);
+    if (!m.pipeline) return nullptr;
+    for (uint32_t i = 0; i < kSlots; ++i)
+      if (!(m.set[i] = g.device->createDescriptorSet(set))) return nullptr;
+    m.ready = true;
+    REXLOG_WARN("AC6 VK: remasterización de los videos del disco lista");
+  }
+  if (!m.ready) return nullptr;
+  Intermediate* out = EnsureTarget(m.out, input.w, input.h, kUpscaledFormat);
+  if (!out) return nullptr;
+  plume::RenderDescriptorSet* set = m.set[uint32_t(&slot - g.slots)].get();
+  set->setTexture(0, input.texture.get(), plume::RenderTextureLayout::SHADER_READ, input.view.get());
+  const float push[] = {float(input.w), float(input.h), 1.0f, float(++m.frames % 64)};
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(out->texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
+  list.setFramebuffer(out->fb.get());
+  list.setViewports(plume::RenderViewport(0, 0, float(out->w), float(out->h)));
+  list.setScissors(plume::RenderRect(0, 0, int32_t(out->w), int32_t(out->h)));
+  list.setPipeline(m.pipeline.get());
+  list.setGraphicsPipelineLayout(m.layout.get());
+  list.setGraphicsDescriptorSet(set, 0);
+  list.setGraphicsPushConstants(0, push, 0, sizeof(push));
+  list.drawInstanced(3, 1, 0, 0);
+  list.setFramebuffer(nullptr);
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(out->texture.get(), plume::RenderTextureLayout::SHADER_READ));
+  return out;
+}
+
 Intermediate* InterpolateMovie(plume::RenderCommandList& list, Slot& slot, Intermediate& current,
                                uint64_t token, bool generate) {
   ++g_movie.offered;
@@ -1753,6 +1819,8 @@ bool Paint(const Frame& frame, uint64_t* out_value, uint64_t* out_semaphore) {
   chain = input;
   TemporalPlan plan;
   if (TakePlan(token, plan)) {
+    if (plan.disc_movie && REXCVAR_GET(ac6_movies_remaster))
+      if (Intermediate* clean = RemasterMovie(list, s, *input)) input = clean;
     UpResult up = plan.mode == kNone ? UpResult{input, nullptr} : RunUpscale(list, s, src, plan, input);
     if (plan.movie) {
       if (!up.real) up.real = input;
@@ -2198,6 +2266,7 @@ void Shutdown() {
   REXLOG_WARN("AC6 cierre: DLSS/XeSS cerrados");
   g_up = Up{};
   g_movie = MovieInterpolation{};
+  g_remaster_movie = MovieRemaster{};
   for (Intermediate& m : g.intermediate) m = Intermediate{};
   g.input = Intermediate{};
   for (Slot& s : g.slots) s = Slot{};

@@ -290,9 +290,10 @@ const std::vector<Item>& Items() {
 
     sec(kPantalla, {"SINCRONIZACIÓN", "SYNC"});
     c("ac6_reflex", {"NVIDIA Reflex", "NVIDIA Reflex"},
-      {"Reduce el retraso del mando con tarjetas NVIDIA. Se nota más cuando la GPU va al máximo. Boost mantiene "
-       "además la GPU a más velocidad.",
-       "Lowers input lag on NVIDIA cards, mostly when the GPU is maxed out. Boost also keeps GPU clocks up."},
+      {"Reduce el retraso del mando con tarjetas NVIDIA. Se nota más cuando la GPU va al máximo. Boost sube "
+       "además los relojes de la GPU, solo mientras va al límite (si va sobrada, funciona como Activado).",
+       "Lowers input lag on NVIDIA cards, mostly when the GPU is maxed out. Boost also raises GPU clocks, only "
+       "while it is at its limit (otherwise it works as On)."},
       {{"off", {"Desactivado", "Off"}},
        {"on", {"Activado", "On"}},
        {"boost", {"Activado + Boost", "On + Boost"}}});

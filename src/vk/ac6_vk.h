@@ -26,6 +26,8 @@ namespace ac6::vk {
 // reproduce la captura y termina el proceso aquí mismo.
 void Initialize(rex::graphics::GraphicsSystem* graphics_system, rex::memory::Memory* memory);
 // Antes de destruir el sistema gráfico (OnShutdown).
+// Antes de terminar el título: ningún hilo del juego queda dentro del renderer con un candado tomado.
+void CloseGuestGate();
 void Shutdown();
 bool Active();
 // El renderer propio dibuja el juego (modo todo), no el motor anterior.

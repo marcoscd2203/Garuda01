@@ -13,6 +13,10 @@ inline std::atomic<uint64_t> present_id{0};   // número de la siguiente present
 
 // Hay cuadros generados: cada imagen nueva despierta enseguida al hilo que presenta.
 inline std::atomic<bool> frame_generation{false}, low_latency{false};
+// La GPU va al límite (tiempo de GPU por cuadro cerca del intervalo del objetivo de FPS; lo calcula el renderer).
+// Con «boost», Reflex solo sube los relojes mientras es así: con la GPU sobrada, el boost la mantiene ocupada
+// (~95 % de carga del motor 3D frente a ~16 % con «on» en una RTX 3070 Ti, 13/12/2026) sin dar nada a cambio.
+inline std::atomic<bool> gpu_bound{false};
 inline bool PresentAtOnce() {
   return frame_generation.load(std::memory_order_relaxed) || low_latency.load(std::memory_order_relaxed);
 }

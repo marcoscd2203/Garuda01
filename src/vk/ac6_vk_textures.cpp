@@ -4,14 +4,106 @@
 
 #include <plume_vulkan.h>
 
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
 REXCVAR_DEFINE_INT32(ac6_vk_prepare_min_jobs, 2, "AC6/Vulkan",
                      "Texturas nuevas en un lote a partir de las que se preparan en paralelo.");
-REXCVAR_DEFINE_INT32(ac6_vk_texture_reserve_mb, 512, "AC6/Vulkan",
-                     "Video memory reserved at startup for the game's textures, in MB (0 = none; avoids hitches when it grows)");
+REXCVAR_DEFINE_INT32(ac6_vk_texture_reserve_mb, -1, "AC6/Vulkan",
+                     "Video memory reserved at startup for the game's textures, in MB (-1 = by the card's VRAM, 0 = none; "
+                     "avoids hitches when it grows)");
 REXCVAR_DEFINE_BOOL(ac6_vk_texture_prepare, true, "AC6/Vulkan",
                     "Prepare a batch's new textures in parallel (untile and create) before recording it");
 
 namespace ac6::vk::detail {
+
+namespace {
+// Grupo fijo de hilos para el trabajo de CPU del renderer (desenmarañar texturas, huellas). Antes cada
+// llamada creaba y destruía tantos hilos como núcleos, por nivel de cada textura.
+struct WorkPool {
+  std::mutex submit;                 // una tanda a la vez
+  std::mutex m;
+  std::condition_variable wake, done;
+  std::vector<std::thread> threads;
+  const std::function<void(size_t)>* fn = nullptr;
+  size_t count = 0;
+  std::atomic<size_t> next{0};
+  uint64_t generation = 0;
+  uint32_t busy = 0;
+  bool quit = false;
+  WorkPool() {
+    const uint32_t cores = std::max(1u, std::thread::hardware_concurrency());
+    const uint32_t n = std::clamp(cores - 1, 1u, 31u);
+    for (uint32_t i = 0; i < n; ++i) threads.emplace_back([this] { Loop(); });
+    REXLOG_WARN("AC6 VK: {} hilos de trabajo para texturas ({} núcleos lógicos)", n + 1, cores);
+  }
+  ~WorkPool() {
+    {
+      std::lock_guard l(m);
+      quit = true;
+    }
+    wake.notify_all();
+    for (auto& t : threads) t.join();
+  }
+  static bool& InWorker() {
+    thread_local bool in = false;
+    return in;
+  }
+  void Drain() {
+    for (size_t k; (k = next.fetch_add(1, std::memory_order_relaxed)) < count;) (*fn)(k);
+  }
+  void Loop() {
+    InWorker() = true;
+    uint64_t seen = 0;
+    for (;;) {
+      {
+        std::unique_lock l(m);
+        wake.wait(l, [&] { return quit || generation != seen; });
+        if (quit) return;
+        seen = generation;
+        ++busy;
+      }
+      Drain();
+      {
+        std::lock_guard l(m);
+        if (--busy == 0) done.notify_all();
+      }
+    }
+  }
+  void Run(size_t n, const std::function<void(size_t)>& f) {
+    std::unique_lock s(submit, std::try_to_lock);
+    if (!s.owns_lock() || InWorker() || threads.empty()) {
+      for (size_t k = 0; k < n; ++k) f(k);
+      return;
+    }
+    {
+      std::lock_guard l(m);
+      fn = &f;
+      count = n;
+      next.store(0, std::memory_order_relaxed);
+      ++generation;
+    }
+    wake.notify_all();
+    InWorker() = true;  // lo anidado dentro de f se hace en el hilo que llama
+    Drain();
+    InWorker() = false;
+    std::unique_lock l(m);
+    done.wait(l, [&] { return busy == 0; });
+    fn = nullptr;
+    count = 0;
+  }
+};
+}  // namespace
+
+void RunParallel(size_t n, const std::function<void(size_t)>& fn) {
+  if (n <= 1) {
+    if (n) fn(0);
+    return;
+  }
+  static WorkPool pool;
+  pool.Run(n, fn);
+}
 
 // Paso 13: formato de Vulkan de una textura de Xenos (tras intercambiar bytes; los componentes
 // de Xenos van de X en los bits bajos, como en R8G8B8A8). nullopt: sin soportar todavía.
@@ -513,6 +605,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
         t.base_bytes = base_size;
         r.tex_hashed_bytes += base_size + mip_size;
         r.tex_uploaded_bytes += prepared.staging_bytes;
+        t.bytes = prepared.staging_bytes;
         ++r.tex_created;
         ++r.tex_prepared;
         tex_lap(5);
@@ -661,6 +754,7 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   t.base_address = base_address;
   t.base_bytes = base_size;
   r.tex_uploaded_bytes += bytes;
+  t.bytes = bytes;
   ++r.tex_created;
   tex_lap(5);
   return t.descriptor;

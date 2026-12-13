@@ -493,7 +493,7 @@
  "Realce de bordes de CAS, FSR y NIS. DLSS y XeSS no la usan.": "Edge sharpening for CAS, FSR and NIS. DLSS and XeSS do not use it.",
  "Reasignar botones del mando": "Remap controller buttons",
  "Rectángulo alrededor del sol": "Rectangle around the sun",
- "Reduce el retraso del mando con tarjetas NVIDIA. Boost mantiene además la GPU a más velocidad.": "Reduces controller latency on NVIDIA cards. Boost also keeps the GPU at a higher clock.",
+ "Reduce el retraso del mando con tarjetas NVIDIA. Boost sube además los relojes de la GPU, solo mientras va al límite.": "Reduces controller latency on NVIDIA cards. Boost also raises GPU clocks, only while it is at its limit.",
  "Reduce las bandas en degradados como el cielo.": "Reduces banding in gradients such as the sky.",
  "Refresco variable del monitor cuando la sincronización está desactivada.": "Variable monitor refresh when sync is off.",
  "Registro de rendimiento": "Performance log",

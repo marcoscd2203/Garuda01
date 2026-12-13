@@ -3,6 +3,9 @@
 #include "ac6_vk_internal.h"
 
 #include <plume_vulkan.h>
+#include <rex/graphics/ac6_reflex.h>
+
+REXCVAR_DECLARE(double, ac6_fps_target);
 
 namespace ac6::vk::detail {
 
@@ -403,6 +406,16 @@ void Retire(Renderer& r, FrameSlot& s) {
     ++r.gpu_samples;
     g_session_gpu_us.fetch_add(uint64_t(ms * 1000.0), std::memory_order_relaxed);
     g_session_gpu_samples.fetch_add(1, std::memory_order_relaxed);
+    // ¿La GPU va al límite? Media móvil del tiempo de GPU frente al intervalo del objetivo de FPS, con
+    // histéresis (entra por encima del 75 %, sale por debajo del 55 %). Decide el boost de Reflex.
+    static double ema = 0.0;
+    ema = ema == 0.0 ? ms : ema + (ms - ema) * 0.05;
+    const double target = REXCVAR_GET(ac6_fps_target);
+    const double interval = 1000.0 / (target > 1.0 ? target : 60.0);
+    namespace ar = rex::graphics::ac6reflex;
+    const bool bound = ar::gpu_bound.load(std::memory_order_relaxed);
+    if (!bound && ema > interval * 0.75) ar::gpu_bound.store(true, std::memory_order_relaxed);
+    else if (bound && ema < interval * 0.55) ar::gpu_bound.store(false, std::memory_order_relaxed);
   }
   s.submitted = false;
 }

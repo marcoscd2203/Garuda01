@@ -19,10 +19,12 @@
 #include <intrin.h>
 
 REXCVAR_DECLARE(int32_t, ac6_vk_texture_reserve_mb);
-REXCVAR_DEFINE_INT32(ac6_vk_vertex_reserve_mb, 128, "AC6/Vulkan",
-                     "Memory reserved at startup for the game's vertex buffers, in MB (0 = none; avoids in-flight hitches)");
-REXCVAR_DEFINE_INT32(ac6_vk_target_reserve_mb, 512, "AC6/Vulkan",
-                     "Video memory reserved at startup for render and resolve targets, in MB (0 = none; avoids in-flight hitches)");
+REXCVAR_DEFINE_INT32(ac6_vk_vertex_reserve_mb, -1, "AC6/Vulkan",
+                     "Memory reserved at startup for the game's vertex buffers, in MB (-1 = by the PC's RAM, 0 = none; "
+                     "avoids in-flight hitches)");
+REXCVAR_DEFINE_INT32(ac6_vk_target_reserve_mb, -1, "AC6/Vulkan",
+                     "Video memory reserved at startup for render and resolve targets, in MB (-1 = by the card's VRAM, "
+                     "0 = none; avoids in-flight hitches)");
 
 
 REXCVAR_DEFINE_BOOL(ac6_vk_async_vertices, true, "AC6/Vulkan",
@@ -136,10 +138,26 @@ uint32_t AppendPayload(std::vector<uint32_t>& v, const uint32_t* data, uint32_t 
   return at;
 }
 
+// Cierre: el título se termina con TerminateThread. Si un hilo del juego muere dentro de Push con g_queue_mutex
+// tomado, el cierre del renderer se queda esperando ese candado para siempre (Garuda.exe no salía). Antes de
+// terminar el título se cierra esta puerta y se espera a que nadie esté dentro.
+std::atomic<bool> g_guest_closing{false};
+std::atomic<int> g_guest_inside{0};
+struct GuestGate {
+  bool open;
+  GuestGate() {
+    g_guest_inside.fetch_add(1, std::memory_order_acq_rel);
+    open = !g_guest_closing.load(std::memory_order_acquire);
+  }
+  ~GuestGate() { g_guest_inside.fetch_sub(1, std::memory_order_acq_rel); }
+};
+
 // Encola una orden; `state` y `consts` (paso 9) son su instantánea y sus constantes ALU, que van
 // al payload del lote (y al de la captura, con las posiciones de la captura).
 void Push(const Cmd& c, const uint32_t* state, uint32_t state_words,
           const uint32_t* consts, uint32_t const_words) {
+  GuestGate gate;
+  if (!gate.open) return;
   uint64_t pushed;
   {
     std::unique_lock lock(g_queue_mutex);
@@ -149,7 +167,7 @@ void Push(const Cmd& c, const uint32_t* state, uint32_t state_words,
     if (g_queue.size() >= kMaxQueue && !g_stop) {
       g_queue_waits.fetch_add(1, std::memory_order_relaxed);
       g_queue_cv.notify_one();
-      g_space_cv.wait_for(lock, std::chrono::seconds(5), [] { return g_stop || g_queue.size() < kMaxQueue; });
+      g_space_cv.wait_for(lock, std::chrono::seconds(5), [] { return g_stop || g_guest_closing.load(std::memory_order_relaxed) || g_queue.size() < kMaxQueue; });
     }
     if (g_queue.size() >= kMaxQueue) {
       if (g_dropped.fetch_add(1, std::memory_order_relaxed) % 10000 == 0 && !g_stop)
@@ -474,8 +492,18 @@ void MaybeReport(Renderer& r) {
   g_surface_copies = g_surface_skipped = g_surface_clears = 0;
   r.resolve_copies = r.resolve_depth = r.resolve_skipped_depth = r.resolve_bad_dest = r.tex_from_resolve = 0;
   r.resolve_targets_created = r.resolve_targets_reused = 0;
+  // Con VRAM de sobra las texturas sin usar se quedan (hasta cache_keep_frames); pasado el presupuesto, las que
+  // llevan 600 cuadros sin usarse salen, como antes.
+  uint64_t cached = 0;
+  for (const auto& [key, t] : r.textures)
+    if (t.texture) cached += t.bytes;
+  r.tex_cache_bytes = cached;
+  const bool tight = cached > r.tex_cache_budget || r.free_descriptors[0].size() < 2048 ||
+                     r.free_descriptors[1].size() < 512 || r.free_descriptors[2].size() < 512;
+  const uint64_t tex_keep = tight ? 600 : r.cache_keep_frames;
   for (auto it = r.textures.begin(); it != r.textures.end();) {
-    if (it->second.used_frame + 600 < r.frame_number) {
+    if (it->second.used_frame + tex_keep < r.frame_number) {
+      if (it->second.texture) r.tex_cache_bytes -= it->second.bytes;
       if (it->second.texture)
         r.retired_textures.push_back({std::move(it->second.texture), std::move(it->second.view),
                                       it->second.descriptor, it->second.dim, r.frame_number});
@@ -485,7 +513,7 @@ void MaybeReport(Renderer& r) {
     }
   }
   for (auto it = r.vertex_buffers.begin(); it != r.vertex_buffers.end();) {
-    if (it->second.used_frame + 600 < r.frame_number) {
+    if (it->second.used_frame + r.vb_keep_frames < r.frame_number) {
       if (it->second.buffer) r.retired.push_back({std::move(it->second.buffer), r.frame_number});
       it = r.vertex_buffers.erase(it);
     } else {
@@ -662,6 +690,8 @@ void WriteCapture(std::string path, std::vector<Cmd> cmds, std::vector<uint32_t>
 // Tras encolar el fin de cuadro: empieza o termina la captura en la frontera de cuadro, para que
 // la captura tenga cuadros completos.
 void CaptureOnFrame() {
+  GuestGate gate;
+  if (!gate.open) return;
   std::lock_guard lock(g_queue_mutex);
   if (g_cap.path.empty() || g_cap.done) return;
   if (g_cap.on) {
@@ -903,6 +933,37 @@ bool RunReplay(const std::string& path, rex::memory::Memory* memory) {
   return debug::Errors() == 0;
 }
 
+namespace {
+// Reservas al arrancar según el equipo (-1 = automático): más VRAM, más margen para texturas y destinos de render
+// sin tener que crecer en vuelo; la memoria de vértices (montón de subida, en RAM o BAR) según la RAM de la PC.
+struct Reserves {
+  int textures, targets, vertices, cache_mb;
+  uint64_t tex_keep, vb_keep;
+};
+Reserves AutoReserves(const plume::RenderDevice& device) {
+  const uint64_t vram_mb = device.getDescription().dedicatedVideoMemory >> 20;
+  MEMORYSTATUSEX ms{sizeof(ms)};
+  const uint64_t ram_mb = GlobalMemoryStatusEx(&ms) ? ms.ullTotalPhys >> 20 : 8192;
+  Reserves r;
+  r.textures = vram_mb >= 7680 ? 1024 : vram_mb >= 5632 ? 768 : vram_mb >= 3584 ? 512 : 256;
+  r.targets = vram_mb >= 7680 ? 768 : vram_mb >= 3584 ? 512 : 256;
+  r.vertices = ram_mb >= 15360 ? 256 : ram_mb >= 7680 ? 128 : 64;
+  // Caché de texturas: hasta ~40 % de la VRAM; con tarjetas de 6 GB o más, las texturas sin usar se guardan
+  // 10 minutos (36000 cuadros) en vez de 10 s. Con 16 GB de RAM o más, igual los búferes de vértices.
+  r.cache_mb = vram_mb >= 7680 ? 3072 : vram_mb >= 5632 ? 2048 : vram_mb >= 3584 ? 1024 : 512;
+  r.tex_keep = vram_mb >= 5632 ? 36000 : vram_mb >= 3584 ? 7200 : 600;
+  r.vb_keep = ram_mb >= 15360 ? 36000 : ram_mb >= 7680 ? 7200 : 600;
+  auto pick = [](int asked, int automatic) { return asked >= 0 ? asked : automatic; };
+  r.textures = pick(REXCVAR_GET(ac6_vk_texture_reserve_mb), r.textures);
+  r.targets = pick(REXCVAR_GET(ac6_vk_target_reserve_mb), r.targets);
+  r.vertices = pick(REXCVAR_GET(ac6_vk_vertex_reserve_mb), r.vertices);
+  REXLOG_WARN("AC6 VK: equipo con {} MB de VRAM y {} MB de RAM; reservas: texturas {} MB, destinos {} MB, vértices {} MB; "
+              "caché de texturas {} MB ({} cuadros sin usar), vértices {} cuadros",
+              vram_mb, ram_mb, r.textures, r.targets, r.vertices, r.cache_mb, r.tex_keep, r.vb_keep);
+  return r;
+}
+}  // namespace
+
 std::unique_ptr<Renderer> CreateRenderer() {
   // Dispositivo propio de plume, independiente del backend gráfico del SDK.
   auto r = std::make_unique<Renderer>();
@@ -951,21 +1012,27 @@ std::unique_ptr<Renderer> CreateRenderer() {
       r->sets[d]->setTexture(0, r->dummy[d].get(), plume::RenderTextureLayout::SHADER_READ, r->dummy_view[d].get());
       for (uint32_t i = kTextureDescriptors - 1; i >= 1; --i) r->free_descriptors[d].push_back(i);
     }
-    if (ok && REXCVAR_GET(ac6_vk_texture_reserve_mb) > 0) {
+    const Reserves reserves = ok ? AutoReserves(*r->device) : Reserves{};
+    if (ok) {
+      r->tex_cache_budget = uint64_t(reserves.cache_mb) << 20;
+      r->cache_keep_frames = reserves.tex_keep;
+      r->vb_keep_frames = reserves.vb_keep;
+    }
+    if (ok && reserves.textures > 0) {
       // Los bloques mínimos se reservan ahora, en el arranque (256 MB cada uno, el tamaño de bloque de VMA).
       plume::RenderPoolDesc pd;
       pd.heapType = plume::RenderHeapType::DEFAULT;
-      pd.minBlockCount = uint32_t((REXCVAR_GET(ac6_vk_texture_reserve_mb) + 255) / 256);
+      pd.minBlockCount = uint32_t((reserves.textures + 255) / 256);
       const auto p0 = std::chrono::steady_clock::now();
       r->texture_pool = r->device->createPool(pd);
       REXLOG_WARN("AC6 VK: {} MB de memoria de vídeo reservados para texturas en {:.1f} ms{}", pd.minBlockCount * 256,
                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - p0).count(),
                   r->texture_pool ? "" : " (falló: sin reserva)");
     }
-    if (ok && REXCVAR_GET(ac6_vk_target_reserve_mb) > 0) {
+    if (ok && reserves.targets > 0) {
       plume::RenderPoolDesc pd;
       pd.heapType = plume::RenderHeapType::DEFAULT;
-      pd.minBlockCount = uint32_t((REXCVAR_GET(ac6_vk_target_reserve_mb) + 255) / 256);
+      pd.minBlockCount = uint32_t((reserves.targets + 255) / 256);
       const auto p0 = std::chrono::steady_clock::now();
       r->target_pool = r->device->createPool(pd);
       REXLOG_WARN("AC6 VK: {} MB de memoria de vídeo reservados para destinos de render en {:.1f} ms{}",
@@ -973,11 +1040,11 @@ std::unique_ptr<Renderer> CreateRenderer() {
                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - p0).count(),
                   r->target_pool ? "" : " (falló: sin reserva)");
     }
-    if (ok && REXCVAR_GET(ac6_vk_vertex_reserve_mb) > 0) {
+    if (ok && reserves.vertices > 0) {
       plume::RenderPoolDesc pd;
       pd.heapType = plume::RenderHeapType::UPLOAD;
       pd.blockSize = 64ull << 20;
-      pd.minBlockCount = uint32_t((REXCVAR_GET(ac6_vk_vertex_reserve_mb) + 63) / 64);
+      pd.minBlockCount = uint32_t((reserves.vertices + 63) / 64);
       const auto p0 = std::chrono::steady_clock::now();
       r->vertex_pool = r->device->createPool(pd);
       REXLOG_WARN("AC6 VK: {} MB de memoria reservados para vértices en {:.1f} ms{}", pd.minBlockCount * 64,
@@ -1116,6 +1183,17 @@ void Initialize(rex::graphics::GraphicsSystem*, rex::memory::Memory* memory) {
   rex::graphics::ac6_wait_recorded = &WaitRecorded;
   rex::graphics::ac6_replaces_gpu = &ReplacesGpu;
   g_active.store(true, std::memory_order_release);
+}
+
+void CloseGuestGate() {
+  detail::g_guest_closing.store(true, std::memory_order_release);
+  {
+    std::lock_guard lock(g_queue_mutex);
+  }
+  g_space_cv.notify_all();
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+  while (detail::g_guest_inside.load(std::memory_order_acquire) > 0 && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 void Shutdown() {

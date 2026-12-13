@@ -1058,8 +1058,13 @@ void ShutdownStep(const char* step) {
   static std::atomic<bool> s_started{false};
   static std::atomic<bool> s_done{false};
   static std::atomic<const char*> s_step{""};
+  // Desde «renderer Vulkan» la sesión, las partidas y el vídeo ya están cerrados: si el cierre se bloquea ahí
+  // (un hilo del juego terminado a la fuerza con un candado tomado), se termina el proceso en vez de dejar
+  // Garuda.exe colgado sin ventana.
+  static std::atomic<bool> s_can_force{false};
   REXLOG_WARN("AC6 cierre: {}", step);
   s_step.store(step, std::memory_order_relaxed);
+  if (std::strcmp(step, "renderer Vulkan") == 0) s_can_force.store(true);
   if (std::strcmp(step, "fin") == 0) { s_done.store(true); return; }
   if (s_started.exchange(true)) return;
   std::thread([] {
@@ -1071,6 +1076,11 @@ void ShutdownStep(const char* step) {
         REXLOG_ERROR("AC6 cierre: {:.1f} s y sigue en «{}»", secs, s_step.load());
 #if defined(_WIN32)
         DumpAllThreadStacks(secs);
+        if (s_can_force.load()) {
+          REXLOG_ERROR("AC6 cierre: bloqueado en «{}»; se termina el proceso", s_step.load());
+          std::this_thread::sleep_for(std::chrono::milliseconds(200));
+          TerminateProcess(GetCurrentProcess(), 0);
+        }
 #endif
         return;
       }

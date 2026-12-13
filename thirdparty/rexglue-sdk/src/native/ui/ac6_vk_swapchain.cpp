@@ -202,7 +202,9 @@ void Ac6VkSwapchain::Impl::Marker(uint64_t id, VkLatencyMarkerNV marker) {
 
 // Con el mutex tomado: aplica la opción al swapchain actual.
 void Ac6VkSwapchain::Impl::UpdateReflex() {
-  const std::string wanted = REXCVAR_GET(ac6_reflex);
+  std::string wanted = REXCVAR_GET(ac6_reflex);
+  // Boost automático: solo mientras la GPU va al límite (ac6reflex::gpu_bound); si no, como «on».
+  if (wanted == "boost" && !rex::graphics::ac6reflex::gpu_bound.load(std::memory_order_relaxed)) wanted = "on";
   if (!reflex_supported || !swapchain || reflex_mode == wanted) return;
   VkLatencySleepModeInfoNV info{VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
   info.lowLatencyMode = wanted != "off";

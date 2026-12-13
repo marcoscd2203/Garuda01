@@ -1910,7 +1910,7 @@ partial class ConfigForm : Form
                        L.T("FIFO (VSync clásico)"), L.T("Adaptativa (VSync; tearing solo si un cuadro llega tarde)"));
         Row(t, L.T("Sincronización vertical"), cbSync, L.T("Evita el corte horizontal de la imagen (tearing). Desactivada: mejor con G-Sync/FreeSync. FIFO: la más regular."));
         cbReflex = Combo(L.T("Desactivado"), L.T("Activado"), "Activado + Boost");
-        Row(t, L.T("NVIDIA Reflex"), cbReflex, L.T("Reduce el retraso del mando con tarjetas NVIDIA. Boost mantiene además la GPU a más velocidad."));
+        Row(t, L.T("NVIDIA Reflex"), cbReflex, L.T("Reduce el retraso del mando con tarjetas NVIDIA. Boost sube además los relojes de la GPU, solo mientras va al límite."));
         ckFrameGen = Check(L.T("Generación de cuadros (AMD FSR 3)"));
         Row(t, "", ckFrameGen, L.T("Crea un cuadro entre cada dos del juego, en vuelo y con FSR 3.1.6, DLSS o XeSS. Necesita un monitor con el doble de Hz que los FPS del juego (si no, se pausa sola). Añade retraso al mando."));
         ckCine60 = Check(L.T("Cinemáticas del motor a 60 FPS"));

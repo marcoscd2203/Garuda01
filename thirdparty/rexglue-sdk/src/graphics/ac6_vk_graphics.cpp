@@ -205,8 +205,9 @@ void Ac6VkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
     }
     if (!e2) fsr = false;
   }
-  if (e2 || movie) {
+  if (e2 || movie || (own && fsr_frame.disc_movie && cv::Ready())) {
     plan.movie = movie;
+    plan.disc_movie = fsr_frame.disc_movie;
     cv::SetTemporalPlan(token, std::move(plan));
   }
 

@@ -411,8 +411,9 @@ void StartPipelineStore(Renderer& r) {
                   std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     });
   }
+  // Durante el juego, un cuarto de los hilos del procesador (hasta 8: con 32 hilos, 8; con 16, 4; con 8, 2).
   const int n = std::clamp(int(std::thread::hardware_concurrency()) / (REXCVAR_GET(ac6_vk_pipelines_only) ? 1 : 4), 1,
-                           REXCVAR_GET(ac6_vk_pipelines_only) ? 16 : 4);
+                           REXCVAR_GET(ac6_vk_pipelines_only) ? 16 : 8);
   g_prep_total = uint32_t(g_pipes.pending.size());
   for (int i = 0; i < n && !g_pipes.pending.empty(); ++i)
     g_pipes.threads.emplace_back(PipelineWorker, r.device.get(), r.layout.get(), false);

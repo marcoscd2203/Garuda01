@@ -64,6 +64,8 @@ constexpr int kCatchUpTicksPerFrame = 6;
 // Diferencia con el sonido que todavía se persigue (pasos de 30 Hz, 0,5 s). Antes 3 pasos (100 ms): un corte de
 // sonido algo largo soltaba el ancla y la escena seguía por su cuenta sin volver a la voz.
 constexpr double kMaxAudioError = 15.0;
+constexpr double kNominalAudioFramesPerSecond =
+    double(rex::audio::kAudioFrameSampleRate) / double(rex::audio::kRenderDriverTicSamplesPerFrame);
 
 struct DemoClock {
   Clock::time_point last{};
@@ -189,8 +191,11 @@ void Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*
     }
   }
   if (hitch) {
-    const double expected = clock.xma_rate * wall_dt;
-    const bool sound_ran = REXCVAR_GET(ac6_cutscene_hitch_catchup) && clock.xma_history >= 1.0 && expected > 0.0 && xma_delta >= 0.5 * expected;
+    // En el primer segundo todavía no hay ritmo medido: se usa el nominal del mezclador. La carga del inicio de
+    // escena (1,5-2,5 s) caía justo ahí; la voz ya sonaba y quedaba adelantada a los subtítulos toda la escena.
+    const double rate = clock.xma_history >= 1.0 ? clock.xma_rate : kNominalAudioFramesPerSecond;
+    const double expected = rate * wall_dt;
+    const bool sound_ran = REXCVAR_GET(ac6_cutscene_hitch_catchup) && expected > 0.0 && xma_delta >= 0.5 * expected;
     if (sound_ran) {
       const double lost = std::min(kMaxCatchUp - clock.catchup, (wall_dt - dt) * kDemoHz);
       clock.catchup += lost;

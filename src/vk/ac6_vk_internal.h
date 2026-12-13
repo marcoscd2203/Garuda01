@@ -407,6 +407,7 @@ struct GuestTexture {
   bool recheck = false;  // muestra rápida y último cuadro con cambios
   bool hd_pending = false;  // su versión HD se está leyendo del disco: se cambia cuando llegue
   uint32_t base_address = 0, base_bytes = 0;
+  uint64_t bytes = 0;  // lo que ocupa en VRAM (todos los niveles), para el presupuesto del caché
 };
 struct RetiredTexture {
   std::unique_ptr<plume::RenderTexture> texture;
@@ -610,6 +611,11 @@ struct Renderer {  std::unique_ptr<plume::RenderInterface> iface;
     std::unique_ptr<plume::RenderTextureView> view;
   };
   std::unordered_map<uint64_t, PreHash> tex_prehash;
+  // Caché de texturas según el equipo (AutoReserves): sin pasar de `tex_cache_budget` bytes, una textura sin
+  // usar sigue en VRAM hasta `cache_keep_frames` cuadros (volver a una zona no la sube otra vez); por encima, a los
+  // 600 cuadros, como antes. Los búferes de vértices usan el mismo plazo según la RAM.
+  uint64_t tex_cache_budget = 512ull << 20, tex_cache_bytes = 0;
+  uint64_t cache_keep_frames = 600, vb_keep_frames = 600;
   uint64_t tex_prepared = 0;  // texturas nuevas preparadas enteras en paralelo (PrefetchTextures)
   uint64_t tex_prehashed = 0;
   Checker checker;
@@ -1051,31 +1057,21 @@ uint32_t GetSampler(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
 
 inline thread_local std::vector<uint8_t> r_scratch;
 // Reparte [0, count) en tandas entre los núcleos (solo merece la pena con bastantes datos).
+// Reparte n tareas entre un grupo fijo de hilos de la CPU (uno menos que los núcleos lógicos; el que llama
+// también trabaja). Sin crear hilos en cada llamada. Desde un hilo del grupo, o con el grupo ocupado por
+// otra llamada, se hace en el hilo que llama.
+void RunParallel(size_t n, const std::function<void(size_t)>& fn);
 template <typename F>
 void ParallelBands(uint32_t count, uint32_t band, uint64_t bytes, F&& fn) {
   if (bytes < 256 * 1024 || count <= band) {
     fn(0u, count);
     return;
   }
-  std::vector<uint32_t> starts;
-  for (uint32_t i = 0; i < count; i += band) starts.push_back(i);
-#if defined(_LIBCPP_VERSION)
-  // libc++ (llvm-mingw) no tiene std::execution::par: mismos tramos repartidos entre hilos.
-  const uint32_t workers = std::max(1u, std::min<uint32_t>(uint32_t(starts.size()),
-                                                           std::thread::hardware_concurrency()));
-  std::atomic<size_t> next{0};
-  auto work = [&] {
-    for (size_t k; (k = next.fetch_add(1)) < starts.size();)
-      fn(starts[k], std::min(starts[k] + band, count));
-  };
-  std::vector<std::thread> threads;
-  for (uint32_t w = 1; w < workers; ++w) threads.emplace_back(work);
-  work();
-  for (auto& t : threads) t.join();
-#else
-  std::for_each(std::execution::par, starts.begin(), starts.end(),
-                [&](uint32_t i) { fn(i, std::min(i + band, count)); });
-#endif
+  const size_t parts = (size_t(count) + band - 1) / band;
+  RunParallel(parts, [&](size_t k) {
+    const uint32_t a = uint32_t(k) * band;
+    fn(a, std::min(a + band, count));
+  });
 }
 // Tamaños de una textura del juego y de sus niveles.
 struct TextureShape {

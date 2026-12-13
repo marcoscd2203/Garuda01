@@ -164,7 +164,10 @@ class Ac6recompApp : public rex::ReXApp {
   // ReXApp::OnDestroy destruye el ImGuiDrawer justo después de OnShutdown. El diálogo se
   // desengancha del drawer al destruirse, así que debe irse antes: si esperaba al destructor
   // de la app, usaba un drawer ya liberado (crash al cerrar en ImGui::IsAnyMouseDown).
-  void OnCloseRequested() override { ::ac6::autotest::ShutdownStep("cierre pedido: terminando el título"); }
+  void OnCloseRequested() override {
+    ::ac6::autotest::ShutdownStep("cierre pedido: terminando el título");
+    ::ac6::vk::CloseGuestGate();
+  }
 
   void OnLaunchModule(std::function<void()> launch) override {
     if (!prep_dialog_) {
