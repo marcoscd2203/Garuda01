@@ -270,8 +270,9 @@ def construir(receta: dict, d: Disco, vista: Path | None):
 
     # ---- Texturas del modelo: oclusión y normales del cuerpo, y las añadidas.
     tex = fhm_get(modelo, (0, TEXTURAS))
-    tex = tw.poner(tex, TEX_OCLUSION, rm.textura_oclusion())
-    tex = tw.poner(tex, TEX_NORMALES, rm.textura_normales())
+    for i, im in ((TEX_OCLUSION, rm.textura_oclusion()), (TEX_NORMALES, rm.textura_normales())):
+        tex = tw.redimensionar(tex, i, im.shape[1], im.shape[0])
+        tex = tw.poner(tex, i, im)
     asiento = raiz / receta['asiento']
     extra = list(zip(H_MEC, (0, 2, 0, 0), textura_mecanica(asiento)))
     cd, cb = me.pintar_cristal()
@@ -292,8 +293,9 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     for k, ent in enumerate(hueco['pinturas']):
         p = d.entry(ent)
         nt = fhm_get(p, (0, 3))
-        nt = tw.poner(nt, 0, difusas[k % len(difusas)])
-        nt = tw.poner(nt, 1, brillo)
+        for i, im in ((0, difusas[k % len(difusas)]), (1, brillo)):
+            nt = tw.redimensionar(nt, i, im.shape[1], im.shape[0])
+            nt = tw.poner(nt, i, im)
         p = fhm_replace(p, (0, 3), nt)
         ref = fhm_get(d.entry(receta['referencia']['ac6_parametros'][k]), (3,))
         par, r = parametros(ref, st, st_ref, receta)

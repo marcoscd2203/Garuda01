@@ -22,12 +22,19 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   el ave blanca de las tomas y la deriva y los paneles blancos del lomo y la raíz del ala (`calcas.garuda`);
   2) la base de PW; 3) **Merc2** (blanco y verde, diseño 2 del usuario). Federation, Merc1 y Monarch, sin hueco.
   Probado en vuelo (prueba-20261213-200029, sin cierres). Referencia de tono y desgaste: foto real del AV-8B gris.
-- **Pendiente visible en el hangar/STANDBY:** los especiales del Harrier salen «----» (lista de armas y
-  [PLAYER] de STANDBY) y la descripción es la del F-2A. En STANDBY el juego pide `M228_se` (avión por puesto:
-  jugador 15, compañero 0) y el nombre del especial no pasa por `820F6830`; la fila del hangar (+0 nº de
-  especiales, +16 bytes de tipo, entradas de 52 B desde +20) se copia del F-2A. Siguiente: localizar la tabla
-  por id de avión que da el tipo de especial (id 15 fuera de rango). El arreglo de 221-223 con `t_host_id` no
-  sirvió (esas consultas leen la partida); quitarlo junto con los registros de diagnóstico (`dato`, pila).
+- **Especiales y nombre (13/12 noche, resuelto):** el guion del menú pide el id del avión elegido con `M215_se`
+  (`rex_sub_820F6778`) y saca los textos de especiales (H50000_6xx) de una tabla propia por id 0..14; el gancho
+  devuelve el id del F-2A (5) cuando es el 15 (`g_menu_guest`), así salen sus especiales (QAAM, LASM...) en la
+  lista y en STANDBY; el nombre «AV-8B Harrier II» (texto 2252) se mantiene redirigiendo H50000_105 con
+  `g_menu_guest` y H50000_115 en STANDBY. Comprobado con capturas (prueba-20261213-204701: STANDBY «AV-8B Harrier
+  II / LASM»). Limitaciones: la descripción (H50000_3xx) sigue siendo la del F-2A; mientras `g_menu_guest` está
+  activo, un compañero con F-2A podría ver el nombre del Harrier. El arreglo de 221-223 con `t_host_id` sigue en
+  el código (inofensivo, no hizo falta): quitarlo en el próximo cambio del avión 16. Diagnósticos (VirtualQuery,
+  pila, «dato», «especial q», textos) quitados; instalado `048F573F16C7`.
+- **Cabina (13/12 noche):** vidrio transparente como los demás aviones (DXT5 con alfa ~35, material del vidrio
+  del F-2A; `mecanica.pintar_cristal`); texturas a 2048. Paquete local de 28,1 MB copiado al mod.
+- **Pruebas:** minimizada desde el arranque el juego no compone y no hay capturas; para verlas,
+  `vuelo-avion.ps1 -FueraDePantalla -Escala 3` (ventana fuera de la pantalla, sin mostrar nada).
 - **Texturas remasterizadas (`remaster.py`, 13/12):** islas UV rasterizadas del glTF y fondo relleno (push-pull,
   sin bordes negros), reducción 4096→1024 por áreas en luz lineal + enfoque suave, normales renormalizadas,
   brillo y oclusión calibrados con los percentiles del F-2A (brillo 32/59/87, oclusión media 230, metal realzado),

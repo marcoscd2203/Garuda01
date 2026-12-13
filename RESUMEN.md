@@ -5,6 +5,11 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
 ## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado
 
+- Noche (final): el Harrier aparece como «AV-8B Harrier II» en la lista del hangar y en STANDBY, con sus especiales
+  (los del F-2A) en lugar de «----»; vidrio de la cabina transparente como en los demás aviones y texturas a 2048.
+  Diagnósticos quitados. `vuelo-avion.ps1` admite `-FueraDePantalla` y `-Escala` para capturas sin mostrar la
+  ventana. Instalado `048F573F16C7`.
+
 - Noche: mod «Aviones adicionales» con el Harrier (AV-8) de Project Wingman en el hueco del F-2A: modelo, pinturas
   y estadísticas de PW, estabilidad de alta G del F-2A. Pintura predeterminada nueva «Garuda 1» (gris azulado del
   F-2A) y texturas remasterizadas (bordes rellenos, reducción nítida, brillo y oclusión calibrados con AC6).

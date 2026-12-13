@@ -212,7 +212,9 @@ def zona_cristal(n):
 def pintar_cristal():
     dif = np.zeros((64, 64, 4), np.uint8)
     bri = np.full((64, 64, 4), 255, np.uint8)
-    for n, (col, al, br) in dict(cupula=((44, 52, 58), 70, 255), parabrisas=((40, 50, 54), 60, 255),
+    # Vidrio como el de los aviones de AC6: tinte gris azulado claro, muy transparente (alfa ~15 %) y
+    # brillo especular al máximo para los reflejos.
+    for n, (col, al, br) in dict(cupula=((86, 104, 118), 38, 255), parabrisas=((80, 98, 112), 34, 255),
                                  rojo=((200, 16, 10), 235, 255), verde=((8, 150, 60), 235, 255),
                                  blanco=((210, 214, 216), 235, 255)).items():
         x, y, w, h = CRISTAL[n]

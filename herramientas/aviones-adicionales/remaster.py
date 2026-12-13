@@ -15,7 +15,7 @@ sombra pintada en la difusa. Aquí:
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-TAM = 1024
+TAM = 2048  # el doble que las pinturas de AC6 (el NTXR se agranda en construir.py)
 # Percentiles 5/50/95 del brillo de la pintura del F-2A (entrada 367, textura 1) y media de su oclusión.
 BRILLO_AC6 = (32.0, 59.0, 87.0)
 OCLUSION_AC6 = 230.0
@@ -90,6 +90,45 @@ def grano(tam: int, semilla: int = 0) -> np.ndarray:
     return g / max(g.std(), 1e-6)
 
 
+def limpiar(x: np.ndarray, masc: np.ndarray) -> np.ndarray:
+    """Pintura de AC6 a partir de la de PW: quita los remaches blancos, los arañazos y las motas del
+    desgaste y aplana las manchas de suciedad en la pintura lisa, sin tocar calcas, luces ni piezas con
+    detalle (donde el color medio a 512 ya cambia). Las líneas de panel salen luego del mapa de normales."""
+    tam = x.shape[0]
+    s, f = 512, tam // 512
+    x = rellenar(x[..., :3], masc)
+    small = x.reshape(s, f, s, f, 3).mean((1, 3))
+
+    def filtro(a, *fs):
+        out = []
+        for c in range(a.shape[-1]):
+            im = Image.fromarray(np.clip(a[..., c], 0, 255).astype(np.uint8))
+            for fl in fs:
+                im = im.filter(fl)
+            out.append(np.array(im, np.float32))
+        return np.stack(out, -1)
+    m = filtro(small, ImageFilter.MedianFilter(3), ImageFilter.GaussianBlur(0.7))
+    # Bordes de verdad: cambio del color medio o color saturado (calcas, luces, marcas).
+    L = m.mean(-1)
+    e = np.abs(np.diff(L, axis=1, append=L[:, -1:])) + np.abs(np.diff(L, axis=0, append=L[-1:]))
+    sat = (m.max(-1) - m.min(-1)) / np.maximum(m.max(-1), 1)
+    e = np.maximum(e, 60 * np.clip(sat - 0.25, 0, 1))
+    e = filtro(np.clip(e * 8, 0, 255)[..., None], ImageFilter.MaxFilter(3), ImageFilter.GaussianBlur(1))[..., 0] / 8
+    w = np.clip((e - 5) / 8, 0, 1)
+    # Suciedad: en lo liso, la mitad de la variación de tamaño medio.
+    grande = filtro(m, ImageFilter.GaussianBlur(6))
+    plano = grande + 0.45 * (m - grande)
+    m = m * w[..., None] + plano * (1 - w[..., None])
+
+    def subir(a):
+        return np.array(Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).resize((tam, tam), Image.BILINEAR),
+                        np.float32)
+    up = subir(m)
+    wu = subir(w * 255)[..., None] / 255
+    limpio = up + np.clip(x - up, -14, 4)          # oscuro fino (ranuras) sí; claro fino (remaches) no
+    return np.clip(wu * x + (1 - wu) * limpio, 0, 255)
+
+
 class Remaster:
     """Texturas de un avión de PW ya preparadas para AC6 (1024, sin fondo negro, calibradas)."""
 
@@ -101,6 +140,9 @@ class Remaster:
         orm = rellenar(orm, self.masc)
         self.ao = reducir(orm[..., :1], TAM, lineal=False)[..., 0]
         rough = reducir(orm[..., 1:2], TAM, lineal=False)[..., 0]
+        # Sin los brillos sueltos de remaches y arañazos (en AC6 la chapa brilla pareja).
+        rough = np.array(Image.fromarray(np.clip(rough, 0, 255).astype(np.uint8)).filter(ImageFilter.MedianFilter(5)),
+                         np.float32)
         metal = reducir(orm[..., 2:3], TAM, lineal=False)[..., 0] / 255.0
         # Oclusión: media del F-2A (230) sin perder el contraste de PW.
         ao = self.ao * (OCLUSION_AC6 / max(self.ao[self.masc_c].mean(), 1))
@@ -108,7 +150,7 @@ class Remaster:
         # Brillo: lisura (1 - rugosidad) con el metal realzado, a los percentiles del F-2A.
         liso = (255.0 - rough) * (1.0 + 0.35 * metal)
         # Grano fino y vetas como en los mapas de brillo de AC6 (desgaste del metal pintado).
-        liso = liso + grano(TAM, semilla=6) * 14.0
+        liso = liso + grano(TAM, semilla=6) * 7.0
         self.brillo = igualar(liso, self.masc_c, BRILLO_AC6)
         n = self._cargar(normal_ruta)[..., :3].astype(np.float32) / 127.5 - 1.0
         n = rellenar(n * 127.5 + 127.5, self.masc) / 127.5 - 1.0
@@ -129,8 +171,11 @@ class Remaster:
         return np.array(im)
 
     def fuente(self, ruta) -> np.ndarray:
-        """Difusa de PW a tamaño de fuente (RGBA uint8), para repintarla antes de remasterizar."""
-        return self._cargar(ruta)
+        """Difusa de PW a tamaño de fuente (RGBA uint8), ya limpia al estilo de AC6, para repintarla antes
+        de remasterizar."""
+        img = self._cargar(ruta)
+        img[..., :3] = limpiar(img, self.masc).astype(np.uint8)
+        return img
 
     def difusa(self, img: np.ndarray) -> np.ndarray:
         """Difusa de PW (tamaño de fuente) -> RGBA de 1024 con bordes rellenos y oclusión suave pintada."""
