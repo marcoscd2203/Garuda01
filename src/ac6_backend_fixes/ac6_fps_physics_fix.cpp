@@ -98,6 +98,8 @@ REXCVAR_DECLARE(bool, ac6_speed_bar);
 REXCVAR_DEFINE_BOOL(ac6_flight_stability, false, "AC6/Mods",
                     "Más estabilidad para el F-2A y el CFA-44: menos pérdida de velocidad en giros de alta G "
                     "(solo el avión del jugador; el resto de aviones no cambia)");
+REXCVAR_DEFINE_DOUBLE(ac6_flight_stability_k, -1.0, "AC6/Testing",
+                      "Pruebas: fracción de la pérdida de velocidad que conserva el mod de estabilidad (-1 = la de cada avión)");
 REXCVAR_DEFINE_BOOL(ac6_flight_probe, false, "AC6/Testing",
                     "Registra los parámetros del modelo de vuelo del jugador ([AC6-FLY])");
 
@@ -219,14 +221,16 @@ static void FlightProbe(uint8_t* base, uint32_t self, float pre1320) {
 //   - reduce la velocidad que el paso de fuerzas pierde mientras hay carga de G. El estado de velocidad es el
 //     vector [1312..1320] en ejes del avión ([1320] = −adelante); el paso lo gira con la orientación y escribe
 //     [24..32], así que tocar [24..32] no sirve. Se conserva solo la fracción k de la pérdida de cada paso: la
-//     respuesta no es lineal (a menos velocidad el avión pierde más), así que k se ajustó volando: F-2A 0,20 →
-//     −52 % y 0 s en el límite; CFA-44 0,10 → −51 % y ~0,2 s (F-15E de serie: −51 % y 0 s). Acelerar, el freno en
-//     recto y el resto de aviones no cambian. (Medido el 13/12/2026.)
+//     respuesta no es lineal (a menos velocidad el avión pierde más), así que k se ajustó volando. Primera versión:
+//     F-2A 0,20 y CFA-44 0,10 → −51 %, como el F-15E de serie. Versión reforzada (ciclo de vuelo-avion.ps1:
+//     acelerar 8 s, giro de alta G 5 s y piloto automático): F-2A 0,10 → −34 % y CFA-44 0,04 → −33 %, sin entrar
+//     en pérdida, y el piloto automático los deja nivelados. Acelerar, el freno en recto y el resto de aviones no
+//     cambian. (Medido el 13/12/2026.)
 namespace {
 enum class StableKind { kNone, kF2A, kCFA44 };
 constexpr uint32_t kVelOff = 1312;
-constexpr double kF2aBleedScale = 0.20;
-constexpr double kCfa44BleedScale = 0.10;
+constexpr double kF2aBleedScale = 0.10;
+constexpr double kCfa44BleedScale = 0.04;
 
 StableKind StabilityKind(uint8_t* base, uint32_t self) {
   auto F = [&](uint32_t o) { return rex::memory::load_and_swap<float>(base + self + o); };
@@ -288,7 +292,8 @@ PPC_FUNC_IMPL(rex_sub_823046A0) {
     // resistencia normal no cambian.
     const float g = std::fabs(rex::memory::load_and_swap<float>(base + self + 348));
     if (g > 0.1f && m1 > 1.0f && m1 < m0) {
-      const double k = stable == StableKind::kF2A ? kF2aBleedScale : kCfa44BleedScale;
+      const double k_test = REXCVAR_GET(ac6_flight_stability_k);
+      const double k = k_test >= 0.0 ? k_test : stable == StableKind::kF2A ? kF2aBleedScale : kCfa44BleedScale;
       const float s = static_cast<float>((m0 - (m0 - m1) * k) / m1);
       for (int i = 0; i < 3; ++i)
         rex::memory::store_and_swap<float>(base + self + kVelOff + 4 * i, vpost[i] * s);
