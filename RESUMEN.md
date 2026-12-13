@@ -5,6 +5,9 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
 ## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado
 
+- Noche: estudio para portar el Harrier (AV8) de Project Wingman: sus paquetes no están cifrados ni comprimidos;
+  los aviones de AC6 son mallas NDXR con texturas NTXR. Falta elegir la herramienta para leer la malla de UE4.
+
 - Noche: mod de estabilidad reforzado. El F-2A y el CFA-44 pierden ahora ~33 % de velocidad en un giro de alta G
   (antes 51 %), sin entrar en pérdida. Prueba nueva en la misión 01: acelerar, girar y estabilizar con el piloto
   automático del juego. Instalado `01F7FF827849`.

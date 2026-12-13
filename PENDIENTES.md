@@ -4,6 +4,25 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 13/12/2026: Harrier de Project Wingman como avión extra (estudio, sin empezar la conversión)
+
+- **Pedido:** portar el Harrier de Project Wingman (`F:/STEAM/steamapps/common/Project Wingman`) a AC6 como avión extra.
+- **Project Wingman:** Unreal Engine 4, `pakchunk0-WindowsNoEditor.pak` (versión 11, 25 661 archivos) **sin cifrar
+  y sin comprimir**: basta con copiar los bytes. Lister del índice en el bloc de notas de la sesión (`pakindex.py`).
+- **Harrier = `AV8`:** `Content/Assets/Objects/Aircraft/AV8/` (malla con esqueleto, `AV8_Skeleton`, cabina, tren,
+  poses de superficies `AV8Anim_*`), texturas `AV8Substance_Aircraft_{BaseColor,Emissive,Normal,
+  OcclusionRoughnessMetallic}`, pinturas Merc1, Merc2, Monarch y Federation, material `Aircraft_AV8`; datos de vuelo
+  en `Blueprints/Data/AircraftData/DB_Aircraft`.
+- **AC6 (DATA00.PAC 346-405):** cada avión son 4 entradas: un modelo (FHM con 8 LOD/partes; cada una con un árbol de
+  ~82 nodos, tablas `0x91`/`0x01`, mallas `NDXR` —el NUD de Namco para Xbox 360—, texturas `NTXR` y materiales
+  `MATE`) y 3 pinturas (`MATE`+`NTXR` 4,6 MB + `ACC` con los parámetros de vuelo).
+- **Camino propuesto:** 1) extraer AV8 (fácil); 2) leer la malla UE4 (difícil: hace falta UE Viewer o un lector
+  propio); 3) escribir NDXR/NTXR/MATE y el árbol de nodos de AC6 (lo más largo); 4) primero sustituir el modelo de
+  un avión existente, después estudiar un hueco nuevo en el hangar (tabla de aviones del ejecutable, nombres,
+  desbloqueo y partida).
+- **Derechos:** lo extraído de Project Wingman queda solo en local (`E:/AC6/mods-locales`), nunca en el repositorio,
+  el instalador ni GitHub.
+
 ## 13/12/2026: iconos de botones según el mando (Xbox Series, PlayStation, Switch)
 
 - **Pedido:** iconos de PlayStation, Xbox Series y Switch, detectando el mando conectado, y una opción para
