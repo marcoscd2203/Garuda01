@@ -94,6 +94,7 @@ set(AC6RECOMP_SOURCES
     src/ac6_translation.cpp
     src/ac6_aircraft_mods.cpp
     src/ac6_vtol.cpp
+    src/ac6_aircraft16.cpp
     src/ac6_menu.cpp
     src/ac6_first_run.cpp
     src/ac6_sysmon.cpp

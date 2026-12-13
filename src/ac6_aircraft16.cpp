@@ -20,9 +20,9 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
-#include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <rex/cvar.h>
@@ -47,7 +47,7 @@ PPC_EXTERN_FUNC(__imp__rex_sub_8214C300);  // hangar: pintura anterior/siguiente
 PPC_EXTERN_FUNC(__imp__rex_sub_8214B918);  // hangar: confirmar o volver
 PPC_EXTERN_FUNC(__imp__rex_sub_822C16F0);  // texto por nombre
 PPC_EXTERN_FUNC(__imp__rex_sub_8214D810);  // hangar: datos para el menú
-PPC_EXTERN_FUNC(__imp__rex_sub_820F6830);  // menú: consulta de datos por nombre
+PPC_EXTERN_FUNC(__imp__rex_sub_820F6778);  // menú: consulta de datos por nombre, sin índice
 
 namespace ac6::aircraft16 {
 namespace {
@@ -93,6 +93,8 @@ uint32_t g_node = 0;         // nodo del avión 16 en la lista actual (0 = no es
 uint32_t g_hangar = 0;       // hangar al que pertenece g_node
 constexpr uint32_t kFullNameText = 2252;  // texto que lleva el nombre completo del avión 16
 bool g_full_name = false;
+// El guion del menú pidió el id del avión elegido y era el 16: se le dio el del anfitrión (sus especiales).
+bool g_menu_guest = false;
 thread_local uint32_t t_row = 0;
 thread_local bool t_host_id = false;  // la consulta 228 responde el id real (5)
 
@@ -226,7 +228,7 @@ void SwapIn(uint8_t* base, uint32_t hangar) {
     }
   }
   const uint32_t table = Ld(base, hangar + kRowTable);
-  if (table && g_guest_row) St(base, hangar + kRowTable, g_guest_row - kHost * kRowSize);
+  if (table && g_guest_row) St(base, hangar + kRowTable, g_guest_row - kMenuId * kRowSize);
   else g_swap.hangar = 0;
 }
 
@@ -279,9 +281,18 @@ class AsStock {
 void BuildRow(uint8_t* base, uint32_t hangar) {
   const uint32_t table = Ld(base, hangar + kRowTable);
   if (!table) return;
-  if (!g_guest_row) g_guest_row = GuestAlloc(kRowSize);
-  if (!g_guest_row) return;
-  std::memcpy(base + g_guest_row, base + table + kHost * kRowSize, kRowSize);
+  // Tabla completa de 16 filas: las 15 del juego y la del avión 16 en el índice del menú (15), que es
+  // donde el hangar busca sus especiales; la 5 sigue siendo la del F-2A.
+  if (!g_guest_row) {
+    const uint32_t rows = GuestAlloc((kMenuId + 1) * kRowSize);
+    if (!rows) return;
+    g_guest_row = rows + kMenuId * kRowSize;
+  }
+  const uint32_t rows = g_guest_row - kMenuId * kRowSize;
+  if (table != rows) std::memcpy(base + rows, base + table, kMenuId * kRowSize);
+  std::memcpy(base + g_guest_row, base + rows + kHost * kRowSize, kRowSize);
+  // La tabla queda puesta para siempre: la elección de arma y STANDBY leen la fila 15 fuera del intercambio.
+  St(base, hangar + kRowTable, rows);
   if (REXCVAR_GET(ac6_aircraft16_log)) {
     static bool once = false;
     if (!once) {
@@ -448,25 +459,36 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
     REXLOG_WARN("AC6 avión 16: el texto {} no es el esperado", id);
     return;
   }
-  const uint32_t dst = text + u32(rec + id * 32 + 4) * 2;
-  // Código de cada letra: el de la misma fuente que usa el nombre del F-15E y sus vecinos.
-  const uint32_t ref = PPC_LOAD_U16(dst);  // '-'
-  std::array<uint16_t, 4> code{};
-  const char* name = "AV-8";
   const uint32_t n = map_len / 8;
-  for (int c = 0; c < 4; ++c) {
-    uint32_t best = ~0u;
-    for (uint32_t i = 0; i < n; ++i) {
-      if (PPC_LOAD_U16(map + i * 8) != uint16_t(name[c])) continue;
-      const uint32_t dist = i > ref ? i - ref : ref - i;
-      if (dist < best) {
-        best = dist;
-        code[c] = uint16_t(i);
+  // Texto en memoria propia con los códigos de letra más cercanos a los de ref (misma fuente); el registro
+  // del texto pasa a apuntar ahí con su nueva longitud.
+  auto put = [&](uint32_t txt, std::u16string_view s, uint32_t ref) -> bool {
+    std::vector<uint16_t> codes(s.size());
+    for (size_t c = 0; c < s.size(); ++c) {
+      uint32_t best = ~0u;
+      for (uint32_t i = 0; i < n; ++i) {
+        if (PPC_LOAD_U16(map + i * 8) != uint16_t(s[c])) continue;
+        const uint32_t dist = i > ref ? i - ref : ref - i;
+        if (dist < best) {
+          best = dist;
+          codes[c] = uint16_t(i);
+        }
+      }
+      if (best == ~0u) {
+        REXLOG_WARN("AC6 avión 16: falta la letra {:04X} para el texto {}", uint32_t(s[c]), txt);
+        return false;
       }
     }
-    if (best == ~0u) return;
-  }
-  for (int c = 0; c < 4; ++c) PPC_STORE_U16(dst + c * 2, code[c]);
+    const uint32_t buf = GuestAlloc(uint32_t(s.size()) * 2 + 2);
+    if (!buf) return false;
+    for (size_t c = 0; c < s.size(); ++c) PPC_STORE_U16(buf + uint32_t(c) * 2, codes[c]);
+    PPC_STORE_U16(buf + uint32_t(s.size()) * 2, 0);
+    PPC_STORE_U16(rec + txt * 32, uint16_t(s.size()));
+    PPC_STORE_U32(rec + txt * 32 + 4, (buf - text) / 2);  // en letras (aritmética de 32 bits, como el juego)
+    return true;
+  };
+  // Lista del hangar: mismo nombre que el resto de la ficha.
+  if (!put(id, u"AV-8B Harrier II", PPC_LOAD_U16(text + u32(rec + id * 32 + 4) * 2))) return;
   REXLOG_INFO("AC6 avión 16: nombre puesto en el menú");
 
   // Nombre completo (pantalla de espera y ficha): el juego lo pide con la etiqueta H50000_1xx
@@ -474,33 +496,9 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
   // («----», tras la lista y sin uso) pasa a apuntar a memoria propia con el nombre del Harrier y la
   // etiqueta se redirige a él (rex_sub_822C16F0). Solo en el bloque inglés (3974 textos), el que se ve.
   if (rec_len < (kFullNameText + 1) * 32 || PPC_LOAD_U16(rec + 2237 * 32) != 21) return;
-  static const char16_t kFull[] = u"AV-8B Harrier Ⅱ";
-  constexpr uint32_t kLen = sizeof(kFull) / 2 - 1;
-  const uint32_t ref_full = PPC_LOAD_U16(text + u32(rec + 2237 * 32 + 4) * 2);  // 'F' de «F-16C Fighting Falcon»
-  std::array<uint16_t, kLen> full{};
-  for (uint32_t c = 0; c < kLen; ++c) {
-    uint32_t best = ~0u;
-    for (uint32_t i = 0; i < n; ++i) {
-      if (PPC_LOAD_U16(map + i * 8) != uint16_t(kFull[c])) continue;
-      const uint32_t dist = i > ref_full ? i - ref_full : ref_full - i;
-      if (dist < best) {
-        best = dist;
-        full[c] = uint16_t(i);
-      }
-    }
-    if (best == ~0u) {
-      REXLOG_WARN("AC6 avión 16: falta la letra {:04X} para el nombre completo", uint32_t(kFull[c]));
-      return;
-    }
-  }
-  const uint32_t buf = GuestAlloc(kLen * 2 + 2);
-  if (!buf) return;
-  for (uint32_t c = 0; c < kLen; ++c) PPC_STORE_U16(buf + c * 2, full[c]);
-  PPC_STORE_U16(buf + kLen * 2, 0);
   const uint32_t r = rec + kFullNameText * 32;
   for (uint32_t b = 0; b < 32; b += 4) PPC_STORE_U32(r + b, u32(rec + 2251 * 32 + b));  // mismo formato que el CFA-44
-  PPC_STORE_U16(r, uint16_t(kLen));
-  PPC_STORE_U32(r + 4, (buf - text) / 2);  // desplazamiento en letras (aritmética de 32 bits, como el juego)
+  if (!put(kFullNameText, u"AV-8B Harrier II", PPC_LOAD_U16(text + u32(rec + 2237 * 32 + 4) * 2))) return;
   g_full_name = true;
   REXLOG_INFO("AC6 avión 16: nombre completo puesto");
 }
@@ -515,24 +513,8 @@ bool Selected(uint8_t* base) {
   return SelectedFor(base, g_player < 2 ? g_player : 0);
 }
 
-static void TraceStack(PPCContext& ctx, uint8_t* base, uint32_t what) {
-  if (!REXCVAR_GET(ac6_aircraft16_log)) return;
-  static std::set<uint32_t> seen;
-  if (!seen.insert(what * 100 + ctx.r6.u32 % 100).second) return;
-  std::string s;
-  uint32_t sp = ctx.r1.u32;
-  for (int i = 0; i < 14 && sp > 0x10000 && (sp & 0xFFFF) != 0; ++i) {
-    const uint32_t up = PPC_LOAD_U32(sp);
-    if (up <= sp) break;
-    s += fmt::format("{:08X} ", PPC_LOAD_U32(up - 8));
-    sp = up;
-  }
-  REXLOG_WARN("AC6 avión 16: consulta {} r6={} pila {:08X} {}", what, ctx.r6.u32, uint32_t(ctx.lr), s);
-}
-
 bool SelectionStat(PPCContext& ctx, uint8_t* base, GuestFunc original) {
   if (!g_rows) return false;
-  TraceStack(ctx, base, ctx.r4.u32);
   Poll();
   const uint32_t hangar = ctx.r3.u32, what = ctx.r4.u32, out = ctx.r5.u32, index = ctx.r6.u32;
   if (what == 220) {
@@ -633,44 +615,26 @@ PPC_FUNC_IMPL(rex_sub_821D1190) {
 
 PPC_FUNC_IMPL(rex_sub_822C16F0) {
   PPC_FUNC_PROLOGUE();
-  const uint32_t name = ctx.r4.u32, table = ctx.r3.u32;
-  const uint32_t lr = uint32_t(ctx.lr);
+  const uint32_t name = ctx.r4.u32;
   __imp__rex_sub_822C16F0(ctx, base);
-  if (g_rows && g_full_name && std::strcmp(reinterpret_cast<const char*>(base + name), "H50000_115") == 0)
+  if (g_rows && g_full_name &&
+      (std::strcmp(reinterpret_cast<const char*>(base + name), "H50000_115") == 0 ||
+       (g_menu_guest && std::strcmp(reinterpret_cast<const char*>(base + name), "H50000_105") == 0)))
     ctx.r3.s64 = kFullNameText;
-  if (g_rows && REXCVAR_GET(ac6_aircraft16_log)) {
-    const char* s = reinterpret_cast<const char*>(base + name);
-    static std::set<std::string> seen;
-    static std::mutex m;
-    std::lock_guard lock(m);
-    if (seen.insert(s).second || std::strncmp(s, "H50000_6", 8) == 0) {
-      std::string st;
-      uint32_t sp = ctx.r1.u32;
-      for (int i = 0; i < 10 && sp > 0x10000 && (sp & 0xFFFF) != 0; ++i) {
-        const uint32_t up = PPC_LOAD_U32(sp);
-        if (up <= sp) break;
-        st += fmt::format("{:08X} ", PPC_LOAD_U32(up - 8));
-        sp = up;
-      }
-      REXLOG_WARN("AC6 avión 16: texto «{}» -> {} (tabla {:08X}, desde {:08X}) pila {}", s, ctx.r3.s32, table, lr, st);
-    }
-  }
 }
 
-PPC_FUNC_IMPL(rex_sub_820F6830) {
+PPC_FUNC_IMPL(rex_sub_820F6778) {
   PPC_FUNC_PROLOGUE();
   const uint32_t out = ctx.r4.u32, q = ctx.r6.u32;
-  __imp__rex_sub_820F6830(ctx, base);
-  if (!g_rows || !REXCVAR_GET(ac6_aircraft16_log)) return;
-  const uint32_t name = PPC_LOAD_U32(q);
-  if (name < 0x10000) return;
-  char n[8] = {};
-  for (int i = 0; i < 7; ++i) { n[i] = char(PPC_LOAD_U8(name + i)); if (!n[i]) break; }
-  const std::string key = fmt::format("{}/{}/{}", n, PPC_LOAD_U32(q + 4), PPC_LOAD_U32(out));
-  static std::set<std::string> seen;
-  static std::mutex m;
-  std::lock_guard lock(m);
-  if (seen.insert(key).second) REXLOG_WARN("AC6 avión 16: dato {}", key);
+  __imp__rex_sub_820F6778(ctx, base);
+  if (g_rows && out) {
+    const uint32_t nm = PPC_LOAD_U32(q);
+    if (nm >= 0x10000 && std::memcmp(base + nm, "M215_se", 7) == 0) {
+      // Los textos de especiales salen de una tabla del guion por id (0..14): el 16 usa los del anfitrión.
+      g_menu_guest = PPC_LOAD_U32(out) == kMenuId;
+      if (g_menu_guest) PPC_STORE_U32(out, kHost);
+    }
+  }
 }
 
 PPC_FUNC_IMPL(rex_sub_821B5FD8) {
@@ -764,7 +728,6 @@ PPC_FUNC_IMPL(rex_sub_8214D810) {
     __imp__rex_sub_8214D810(ctx, base);
     return;
   }
-  TraceStack(ctx, base, what);
   const bool mine = HeadIsMine(base, hangar);
   if (mine) {
     AsSixteen swap(base, hangar);
