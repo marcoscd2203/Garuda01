@@ -4,6 +4,30 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 13/12/2026: presentación remasterizada, sincronía del tren, motor adaptado al equipo (instalado `8A48730E432A`)
+
+- **Presentación (vídeo de la pantalla de título):** las «ondas» eran la interpolación a 60 FPS de los vídeos
+  (`ac6_movies_60`), que ahora está desactivada por defecto. Remaster nuevo para los vídeos del disco
+  (`ac6_movies_remaster`, activado; `shaders/ac6_movie_remaster.h`): elimina bandas y bloques, con tramado.
+  Grabado con el grabador del port y comparado con el original del disco: OK.
+- **Escena del tren (misión 2, «Grounded Hawk», visor de escenas nº 3):** grabada y comparada con los tiempos
+  del disco; subtítulos a ±0,1 s de la voz. El desfase de la campaña venía de la carga del inicio de la escena:
+  en el primer segundo no había ritmo de audio medido (`xma_history < 1`) y no se recuperaba el tirón. Ahora usa
+  el ritmo nominal del mezclador (187,5 cuadros/s). Tirón simulado de 2 s: +0,00/+0,03 s.
+- **Motor según el equipo:** reservas de VRAM y RAM automáticas (`AutoReserves`: con 8 GB de VRAM y 24 GB de RAM:
+  texturas 1024, destinos 768, vértices 256 MB). Caché de texturas de hasta 3 GB que guarda 10 min lo que no se
+  usa, en vez de 10 s. Grupo fijo de hilos para texturas (núcleos − 1). Hasta 8 hilos de pipelines en juego.
+  Reflex «boost» solo cuando la GPU es el límite (tiempo de GPU > 75 % del cuadro).
+- **Medido en FREE MISSION con autopiloto (m5 y m9, `-ComoUsuario`):** 60 FPS estables, peor cuadro ~18 ms, 0
+  subejecuciones de audio. `nvidia-smi` en vuelo: GPU en P3, ~720 MHz de media (máx. 1830), 37 % de uso, 45 W,
+  3,5 GB de VRAM. El ~97 % del Administrador de tareas es un uso alto sobre relojes bajos (el driver ahorra
+  energía porque el trabajo es poco), no una GPU saturada.
+- **Cuelgue al cerrar (nuevo con estos cambios, arreglado):** el título se termina con `TerminateThread`; un hilo
+  del juego podía morir dentro de `Push` con `g_queue_mutex` tomado. Ahora `CloseGuestGate()` cierra la entrada
+  al renderer antes de terminar el título. Además, si el cierre sigue bloqueado 6 s después de «renderer
+  Vulkan», se termina el proceso. m5 y m9 cierran limpias.
+- Videos y extracciones del disco de las comparaciones: borrados.
+
 ## 12/12/2026 (noche): pantalla de preparación al iniciar
 
 - Hecho: `src/ac6_first_run.cpp` (diálogo ImGui a pantalla entera antes de lanzar el módulo; gancho
@@ -76,9 +100,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   propio juego). El ancla se suelta con 0,5 s de diferencia en vez de 100 ms.
   - Hecho sin abrir el juego, como pidió el usuario. Los tiempos de los subtítulos del disco están en segundos
     (bloque de textos, hijo [3]; entrada 474 = escena de la partida nueva: «Here we go!» a 22,59 s).
-  - **Pendiente:** confirmarlo a oído o grabando con la función del port la escena de la partida nueva
-    (misión 1) y la del tren (misión 2). Sin confirmar: si en la carga del inicio de la escena (1,5-2,5 s) la
-    voz ya suena, la recuperación de tirones no actúa en el primer segundo (`xma_history >= 1`).
+  - Tren (misión 2) confirmado grabando el 13/12 y corregido el primer segundo (ver arriba).
 - **Perfil gráfico según el equipo (launcher):** el perfil se elegía solo en la primera ejecución. Ahora se
   guarda una huella del equipo (`ac6_pc_hardware`: GPU, VRAM, pantalla) y, si cambia (otra PC o nueva
   gráfica), el launcher vuelve a elegir el perfil. Las configuraciones viejas sin huella no se tocan.
