@@ -4,6 +4,26 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 13/12/2026 (en curso): mod de estabilidad para el F-2A y el CFA-44
+
+- **Pedido:** un mod activable (apagado = juego original) que suba la estabilidad base del F-2A y del CFA-44
+  (último de la lista) para que no entren en pérdida tan rápido en giros de alta G (LB+RB y stick atrás), sin
+  tocar los demás aviones ni desbalancear el juego. Va en Mods (no es un cheat).
+- **Datos del disco:** los parámetros de vuelo de cada avión están en DATA00.PAC, entradas 347-405 (4 por avión,
+  en el orden del hangar: F-2A = 367, CFA-44 = 403). Se leen descomprimiendo con `herramientas/traduccion/
+  ac6_formatos.py` (`pac_decompress`); el bloque coincide con el modelo de vuelo en memoria desde el campo 900.
+  Diferencias: el F-2A tiene la sustentación [980] = 12, la más baja de los 15 (resto 14-25); el CFA-44 tiene la
+  tabla de giro [1036..1072] más alta (14-17) y la mayor frenada [976] = -1.
+- **Modelo de vuelo (`rex_sub_823046A0`):** la pérdida es la caída de la orden de velocidad [1320] por el frenado
+  de G ([348] × curva [428]) y la corrección de velocidad mínima [1280]. Medido con la sonda (`ac6_flight_probe`,
+  líneas `[AC6-FLY]`) en el tirón LB+RB de 5 s: F-2A 599→194 (−68 %, 5,4 s saturado); CFA-44 613→186 (−70 %,
+  6,6 s saturado). Falta la referencia del F-15E (la primera prueba quedó en la pista; se repite con gas).
+- **Herramientas nuevas:** `herramientas/vuelo-avion.ps1 -Pasos N` (misión libre 01, elige avión: negativo =
+  arriba desde el F-15E) y la cvar de prueba `ac6_pad_hangar` (el guion se detiene en la elección de avión y
+  mueve el cursor). Sonda y cvar sin compilar en una versión instalada todavía.
+- **Falta:** comparar con el F-15E, crear `ac6_flight_stability` (solo el avión del jugador cuando sea F-2A o
+  CFA-44, por su huella de parámetros), launcher y menú, probar antes/después, instalar y respaldar.
+
 ## 13/12/2026: presentación remasterizada, sincronía del tren, motor adaptado al equipo (instalado `8A48730E432A`)
 
 - **Presentación (vídeo de la pantalla de título):** las «ondas» eran la interpolación a 60 FPS de los vídeos
