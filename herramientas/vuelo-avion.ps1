@@ -3,14 +3,17 @@
   registra el modelo de vuelo del jugador (ac6_flight_probe, líneas [AC6-FLY]).
   En la elección de avión el guion se detiene (ac6_pad_hangar) y mueve el cursor. El hangar parte del F-15E (9.º de la lista): -Pasos negativo = ARRIBA, positivo = ABAJO.
     F-16C -8, Mirage -7, A-10A -6, Tornado -5, F/A-18F -4, F-2A -3, F-14D -2, Su-33 -1, F-15E 0,
-    Rafale M 1, F-117A 2, Typhoon 3, Su-47 4, F-22A 5, CFA-44 6.
+    Rafale M 1, F-117A 2, Typhoon 3, Su-47 4, F-22A 5, CFA-44 6, Harrier 7 (avión 16 del mod).
   En vuelo: tirones suaves del stick hasta el segundo 100 y luego, cada 25 s, 8 s de acelerador a fondo, giro de
   alta G (LB+RB y LY=-100, 5 s, desde el segundo 110) y piloto automático del juego (LB+RB, 4 s) para estabilizar.
     herramientas\vuelo-avion.ps1 -Pasos -3          (F-2A)
     herramientas\vuelo-avion.ps1 -Pasos 6 -Extra @('--ac6_flight_stability=true')
 #>
-param([int]$Pasos = 0, [int]$Segundos = 245, [string[]]$Extra = @())
+param([int]$Pasos = 0, [int]$Segundos = 245, [string[]]$Extra = @(),
+      [string]$Paquete = 'E:/AC6/mods-locales/aviones-adicionales/aviones.pak')
 $ErrorActionPreference = 'Stop'
+# Paquete local del mod Aviones adicionales (el avión 16 no existe sin él).
+if ($Paquete -and (Test-Path $Paquete)) { $Extra = @("--ac6_aviones_adicionales_file=$Paquete") + $Extra }
 $g = @('^6s-36s/2s:START', '^10s-43.6s/1.5s:A', '^9.6s-43.6s/1.5s:LEFT*0.2s', '^54s:A',
        '^58s:DOWN*0.15s', '^59s:DOWN*0.15s', '^60s:DOWN*0.15s', '^62s:A', '^67s:A',
        '^74s-600s/1.2s:A')

@@ -16,9 +16,18 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 - **Harrier (AV-8 Accipiter) en el hueco del F-2A** (modelo 366, pinturas 367-369, cursor de hangar −3): malla de
   PW, cabina en el sitio de la del F-2A, LOD y sombra simplificados; estadísticas de PW proporcionales al F-16C
   (huella [968..980] = 8,75 / 0,65 / −0,3 / 14); velocidad mínima 60; estabilidad de alta G como el F-2A (k 0,10).
-- **Pinturas (3 huecos):** 1) **Garuda 1** (predeterminada, pedida el 13/12): la difusa de PW repintada con el gris
-  azulado de la pintura del F-2A (68/78/88), sin escarapelas ni óxido (`pintura_garuda`, receta
-  `{"garuda": ruta}`); 2) la base de PW; 3) Merc1. Federation, Merc2 y Monarch quedan sin hueco.
+- **Pinturas (3 huecos, rehechas el 13/12 noche según los diseños del usuario):** 1) **Garuda 1**
+  (predeterminada): la base de PW (diseño 1 del usuario) con el gris azulado de Garuda (68/78/88), manchas oscuras
+  como el F-2A de Garuda, estrellas de Emmeria en lugar de las escarapelas amarillas, «028» en el morro; conserva
+  el ave blanca de las tomas y la deriva y los paneles blancos del lomo y la raíz del ala (`calcas.garuda`);
+  2) la base de PW; 3) **Merc2** (blanco y verde, diseño 2 del usuario). Federation, Merc1 y Monarch, sin hueco.
+  Probado en vuelo (prueba-20261213-200029, sin cierres). Referencia de tono y desgaste: foto real del AV-8B gris.
+- **Pendiente visible en el hangar/STANDBY:** los especiales del Harrier salen «----» (lista de armas y
+  [PLAYER] de STANDBY) y la descripción es la del F-2A. En STANDBY el juego pide `M228_se` (avión por puesto:
+  jugador 15, compañero 0) y el nombre del especial no pasa por `820F6830`; la fila del hangar (+0 nº de
+  especiales, +16 bytes de tipo, entradas de 52 B desde +20) se copia del F-2A. Siguiente: localizar la tabla
+  por id de avión que da el tipo de especial (id 15 fuera de rango). El arreglo de 221-223 con `t_host_id` no
+  sirvió (esas consultas leen la partida); quitarlo junto con los registros de diagnóstico (`dato`, pila).
 - **Texturas remasterizadas (`remaster.py`, 13/12):** islas UV rasterizadas del glTF y fondo relleno (push-pull,
   sin bordes negros), reducción 4096→1024 por áreas en luz lineal + enfoque suave, normales renormalizadas,
   brillo y oclusión calibrados con los percentiles del F-2A (brillo 32/59/87, oclusión media 230, metal realzado),

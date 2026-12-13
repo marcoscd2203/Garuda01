@@ -1,0 +1,164 @@
+"""Pintura «Garuda 1» del Harrier: repintado de la difusa de PW y calcas puestas por proyección sobre el
+modelo (estrellas de Emmeria, GM/028 y números del morro), todo dibujado aquí."""
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+# Gris azulado de la pintura predeterminada de Garuda 1 (difusa del F-2A, entrada 367: dominante 64/72/80).
+GARUDA = (68, 78, 88)
+OSCURO = (52, 55, 64)        # manchas oscuras de las alas y el lomo del F-2A de Garuda
+CLARO = (182, 188, 190)
+
+
+def mapa_uv(m, tam):
+    """Posición y normal del modelo en cada píxel de la textura (nan fuera de las islas)."""
+    P = np.full((tam, tam, 3), np.nan, np.float32)
+    N = np.zeros((tam, tam, 3), np.float32)
+    uv = m.uv * tam
+    for t in m.tris:
+        x, y = uv[t, 0], uv[t, 1]
+        x0, x1 = max(int(x.min()) - 1, 0), min(int(x.max()) + 2, tam)
+        y0, y1 = max(int(y.min()) - 1, 0), min(int(y.max()) + 2, tam)
+        d = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])
+        if x0 >= x1 or y0 >= y1 or abs(d) < 1e-9:
+            continue
+        gx, gy = np.arange(x0, x1) + 0.5, (np.arange(y0, y1) + 0.5)[:, None]
+        a = ((gx - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (gy - y[0])) / d
+        b = ((x[1] - x[0]) * (gy - y[0]) - (gx - x[0]) * (y[1] - y[0])) / d
+        e = 0.75 / max(np.sqrt(abs(d)), 1.0)          # margen de medio píxel para no dejar costuras
+        k = (a >= -e) & (b >= -e) & (a + b <= 1 + e)
+        if not k.any():
+            continue
+        a, b = a[k][:, None], b[k][:, None]
+        c = 1 - a - b
+        P[y0:y1, x0:x1][k] = c * m.pos[t[0]] + a * m.pos[t[1]] + b * m.pos[t[2]]
+        N[y0:y1, x0:x1][k] = c * m.nrm[t[0]] + a * m.nrm[t[1]] + b * m.nrm[t[2]]
+    return P, N
+
+
+def proyectar(img, mapa, calca, centro, eu, ev, ancho, prof=0.6):
+    """Pega la calca (RGBA) mirando contra eu x ev: solo en lo que da la cara a esa dirección."""
+    P, N = mapa
+    eu, ev = np.array(eu, np.float32), np.array(ev, np.float32)
+    n = np.cross(eu, ev)
+    h, w = calca.shape[:2]
+    d = P - np.array(centro, np.float32)
+    u, v = d @ eu / ancho + 0.5, 0.5 - d @ ev / (ancho * h / w)
+    with np.errstate(invalid='ignore'):
+        k = (u > 0) & (u < 1) & (v > 0) & (v < 1) & (N @ n > 0.25) & (np.abs(d @ n) < prof)
+    c = calca[(v[k] * h).astype(int), (u[k] * w).astype(int)].astype(np.float32)
+    a = c[:, 3:] / 255.0
+    img[k] = img[k] * (1 - a) + c[:, :3] * a
+
+
+def estrella(color=CLARO, tam=512):
+    im = Image.new('L', (tam * 2, tam * 2), 0)
+    d = ImageDraw.Draw(im)
+    c = tam
+    for largo, giro, medio in ((0.98, 0, 0.11), (0.55, 45, 0.11)):
+        p = []
+        for k in range(8):
+            r = largo if k % 2 == 0 else medio
+            g = np.radians(giro + k * 45)
+            p.append((c + c * r * np.sin(g), c - c * r * np.cos(g)))
+        d.polygon(p, fill=255)
+    a = np.array(im.resize((tam, tam), Image.LANCZOS))
+    out = np.zeros((tam, tam, 4), np.uint8)
+    out[..., :3], out[..., 3] = color, a
+    return out
+
+
+def letrero(txt, color, alto=256, fuente='C:/Windows/Fonts/bahnschrift.ttf'):
+    f = ImageFont.truetype(fuente, alto)
+    x0, y0, x1, y1 = f.getbbox(txt)
+    im = Image.new('L', (x1 - x0 + 8, y1 - y0 + 8), 0)
+    ImageDraw.Draw(im).text((4 - x0, 4 - y0), txt, fill=255, font=f)
+    a = np.array(im)
+    out = np.zeros(a.shape + (4,), np.uint8)
+    out[..., :3], out[..., 3] = color, a
+    return out
+
+
+def _ampliar(a, tam):
+    return np.array(Image.fromarray(a.astype(np.float32)).resize((tam, tam), Image.BILINEAR))
+
+
+def garuda(img: np.ndarray, mapa) -> np.ndarray:
+    """Difusa de PW (tamaño de fuente) con los colores de Garuda 1. Conserva desgaste y paneles (luminancia
+    relativa); el óxido pasa a hollín, y las escarapelas amarillas pasan a estrellas de Emmeria. Como el diseño de PW, conserva los paneles blancos y el
+    ave blanca de las tomas de aire y la deriva."""
+    tam = img.shape[0]
+    a = img[..., :3].astype(np.float32)
+    P, N = mapa
+    L, mx, mn = a.mean(-1), a.max(-1), a.min(-1)
+    sat = (mx - mn) / np.maximum(mx, 1)
+    rojo = (a[..., 0] > 1.6 * a[..., 1]) & (a[..., 0] > 90) & (a[..., 1] < 70) & (a[..., 2] > 0.6 * a[..., 1])
+    amarillo = (a[..., 0] > 120) & (a[..., 1] > 90) & (a[..., 2] < 0.55 * a[..., 1])
+    pardo = (sat >= 0.28) & (a[..., 0] > a[..., 1]) & (a[..., 1] > a[..., 2]) & ~rojo & (mx < 125) & (L > 14)
+    # Lo que se tapa: escarapelas (con su aro negro) y emblema de la deriva.
+    b = Image.fromarray((amarillo * 255).astype(np.uint8)).resize((1024, 1024), Image.BOX)
+    b = np.array(b) > 60
+    b = np.array(Image.fromarray((b * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MaxFilter(9)))
+    esc = np.array(Image.fromarray(b).resize((tam, tam), Image.NEAREST)) > 0
+    with np.errstate(invalid='ignore'):
+        deriva = (np.abs(P[..., 0]) < 0.16) & (P[..., 1] > 0.72) & (P[..., 2] < -2.4)
+        piel = np.abs(N[..., 0]) > 0.8
+        emblema = deriva & piel & (P[..., 1] < 2.05)
+    ref = np.array(GARUDA, np.float32)
+    blanco = (L > 140) & (sat < 0.22) & ~esc
+    # Zona blanca entera (el desgaste de dentro también), no solo los píxeles claros.
+    zb = Image.fromarray(np.clip(L, 0, 255).astype(np.uint8)).resize((512, 512), Image.BOX).filter(ImageFilter.MedianFilter(7))
+    zb = _ampliar(np.array(zb, np.float32), tam) > 118
+    blanco = (blanco | (zb & (sat < 0.3) & ~rojo)) & ~esc
+    pintura = ((sat < 0.5) & (L > 22) & (L < 235) & ~rojo & ~amarillo) | pardo
+    limpia = pintura & ~esc & ~emblema & ~pardo & (L < 110)
+    media = np.median(L[limpia])
+    r = L / media
+    # Paneles claros de PW (junto al fuselaje, tomas de aire): chapa apenas más clara; rótulos, gris claro.
+    r = np.where(r > 1, np.minimum(1 + 0.10 * (r - 1), 1.035), r ** 0.85)
+    out = a.copy()
+    out[pintura] = ref * r[pintura][:, None]
+    # Rótulos finos y remaches blancos: mucho más claros que su alrededor.
+    Lb = np.array(Image.fromarray(np.clip(L, 0, 255).astype(np.uint8)).resize((256, 256), Image.BOX).filter(ImageFilter.MedianFilter(5)), np.float32)
+    Lb = _ampliar(Lb, tam)
+    rot = np.clip((L - Lb - 55) / 70, 0, 1) * (Lb < 115) * pintura
+    out = out * (1 - 0.42 * rot[..., None]) + np.array(CLARO, np.float32) * 0.42 * rot[..., None]
+    # Óxido -> hollín suave detrás de las toberas.
+    q = np.clip((sat - 0.28) / 0.3, 0, 1) * pardo
+    q = _ampliar(np.array(Image.fromarray((q * 255).astype(np.uint8)).resize((1024, 1024), Image.BOX).filter(ImageFilter.GaussianBlur(3)), np.float32) / 255, tam)
+    out *= 1 - 0.38 * q[..., None]
+    # Tapado: gris liso con el desgaste de alrededor.
+    tapa = esc
+    k = Image.fromarray((tapa * 255).astype(np.uint8)).resize((1024, 1024), Image.BOX).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(1))
+    k = _ampliar(np.array(k, np.float32) / 255, tam)
+    az = np.random.default_rng(3).normal(0, 1, (256, 256)) * 40 + 128
+    az = _ampliar(np.array(Image.fromarray(np.clip(az, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(4)), np.float32) / 128, tam)
+    out = out * (1 - k[..., None]) + (ref * az[..., None] ** 0.5) * k[..., None]
+
+    # Manchas oscuras sobre alas y lomo, como el F-2A de Garuda.
+    with np.errstate(invalid='ignore', over='ignore'):
+        x, y, z, ny = np.abs(P[..., 0]), P[..., 1], P[..., 2], N[..., 1]
+        onda = 0.10 * np.sin(2.3 * x + 1.1) + 0.06 * np.sin(5.1 * x) + 0.05 * np.sin(4.0 * z)
+        ala = np.minimum((x - 1.25 + onda) / 0.10, (4.25 - x + onda) / 0.10)
+        borde = 2.45 - 0.50 * (x - 1.0)                   # borde de ataque aproximado del ala
+        ala = np.minimum(ala, (borde - 0.42 + onda - z) / 0.10)
+        ala = np.minimum(ala, (z - (0.95 - 0.28 * (x - 0.9)) + onda) / 0.10)
+        ala = np.clip(ala, 0, 1) * (ny > 0.45) * (y > -0.2)
+        lomo = np.clip(np.minimum((0.26 + onda * 0.6 - x) / 0.06, np.minimum((4.4 - z) / 0.2, (z + 2.2) / 0.2)), 0, 1) * (ny > 0.35) * (y > 0.6)
+        cola = np.clip(np.minimum((x - 0.75 + onda) / 0.08, np.minimum((1.95 - x + onda) / 0.08, np.minimum((-2.95 - 0.35 * (x - 0.6) + onda - z) / 0.08, (z + 3.62 + 0.15 * x + onda) / 0.08))), 0, 1) * (z < -2.2) * (ny > 0.45) * (y < 0.8)
+        m = np.nan_to_num(np.maximum(np.maximum(ala, lomo), cola)) * (pintura | esc) * ~blanco
+    rel = np.array(OSCURO, np.float32) / ref
+    out *= 1 - m[..., None] * (1 - rel)
+    # Lo blanco del diseño de PW (paneles del lomo y de las raíces del ala, emblema del ave en tomas y deriva)
+    # se queda blanco, apenas enfriado hacia el gris azulado de Garuda.
+    out[blanco] = a[blanco] * np.array([0.95, 0.98, 1.02], np.float32)
+
+    out = np.clip(out, 0, 255)
+    I, D = ((0, 0, -1), (0, 1, 0)), ((0, 0, 1), (0, 1, 0))      # costado izquierdo (x > 0) y derecho
+    s = estrella()
+    peq = letrero('028', (34, 38, 44))
+    for lado, (eu, ev) in ((1, I), (-1, D)):
+        proyectar(out, mapa, peq, (lado * 0.45, 0.22, 6.95), eu, ev, 0.36, 0.6)
+        proyectar(out, mapa, s, (lado * 0.55, 0.28, -1.55), eu, ev, 0.46, 0.6)
+        proyectar(out, mapa, s, (lado * 3.02, 0.25, 1.02), (-1, 0, 0), (0, 0, 1), 0.72, 0.6)
+        proyectar(out, mapa, s, (lado * 3.55, 0.10, 0.85), (1, 0, 0), (0, 0, 1), 0.62, 0.6)
+    return np.concatenate([np.clip(out, 0, 255).astype(np.uint8), img[..., 3:]], 2)
