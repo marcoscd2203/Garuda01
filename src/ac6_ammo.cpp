@@ -13,6 +13,7 @@
 #include <mutex>
 #include <numbers>
 
+#include "ac6_aircraft16.h"
 #include "ac6_ammo.h"
 
 REXCVAR_DEFINE_BOOL(ac6_ammo_infinite_gun, false, "AC6/Ammo", "Keep the player's gun ammunition");
@@ -201,7 +202,8 @@ PPC_FUNC_IMPL(rex_sub_8214DE20) {
   const uint32_t category = ctx.r4.u32;
   const uint32_t stat = ctx.r6.u32;
   const uint32_t result = ctx.r5.u32;
-  __imp__rex_sub_8214DE20(ctx, base);
+  // El avión 16 responde aquí con sus propios datos.
+  if (!ac6::aircraft16::SelectionStat(ctx, base, __imp__rex_sub_8214DE20)) __imp__rex_sub_8214DE20(ctx, base);
   // Only the numeric ammo fields of the current aircraft preview.
   if (category != 231 || stat < 6 || stat > 11 || !result) return;
   const uint32_t stock = PPC_LOAD_U32(result);

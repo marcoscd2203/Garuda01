@@ -5,10 +5,11 @@
 #include <string>
 #include <vector>
 
-// Mod «Aviones adicionales»: aviones traídos de otros juegos (por ahora Project Wingman) que
-// ocupan el hueco de un avión de AC6. El paquete mods/aviones-adicionales/aviones.pak trae las
-// entradas de DATA (modelo, pinturas y parámetros) ya comprimidas; el port las sirve tras el final
-// de DATA01.PAC, como la traducción, y parchea su fila en DATA.TBL. El disco no se modifica.
+// Mod «Aviones adicionales»: aviones traídos de otros juegos (por ahora Project Wingman) que se
+// AÑADEN a los 15 de AC6, sin ocupar el hueco de ninguno. El paquete
+// mods/aviones-adicionales/aviones.pak trae sus entradas de DATA (modelo y pinturas) ya
+// comprimidas, con números que el disco no tiene; el port las sirve tras el final de DATA01.PAC,
+// como la traducción, y ac6_aircraft16.cpp añade sus filas a la tabla. El disco no se modifica.
 namespace ac6::aircraft_mods {
 
 // Carga el paquete si el mod está activo. Devuelve true si hay algo que servir.
@@ -17,7 +18,12 @@ bool Enabled();
 
 // SHA-256 (hex) de la DATA.TBL del disco para la que se hizo el paquete.
 const std::string& DiscTblSha();
-// Apunta las filas de las entradas del mod a sus datos.
+// Filas nuevas (más allá de las del disco), listas para añadir al final de la tabla.
+struct Row {
+  uint32_t index, group, pos, csize, dsize;
+};
+std::vector<Row> NewRows(uint32_t count);
+// Entradas que sustituyen a una del disco (solo paquetes de prueba hechos con --prueba-en-hueco).
 void PatchTbl(std::vector<uint8_t>& tbl);
 // Zona virtual de DATA01.PAC que sirve el mod: [Base(), Base() + Size()).
 uint64_t Base();

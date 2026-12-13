@@ -24,7 +24,7 @@
 #endif
 
 REXCVAR_DEFINE_BOOL(ac6_aviones_adicionales, true, "AC6/Mods",
-                    "Mod Aviones adicionales: aviones de Project Wingman en huecos del hangar de AC6");
+                    "Mod Aviones adicionales: aviones de Project Wingman como aviones nuevos del hangar");
 REXCVAR_DEFINE_STRING(ac6_aviones_adicionales_file, "mods/aviones-adicionales/aviones.pak", "AC6/Mods",
                       "Paquete del mod Aviones adicionales, relativo a la carpeta del juego");
 
@@ -124,6 +124,19 @@ const std::string& DiscTblSha() { return S().sha; }
 uint64_t Base() { return kBase; }
 uint64_t Size() { return S().data.size(); }
 void Reject() { S().enabled = false; }
+
+std::vector<Row> NewRows(uint32_t count) {
+  std::vector<Row> out;
+  const State& s = S();
+  if (!s.enabled) return out;
+  for (const Entry& e : s.entries)
+    if (e.index >= count) out.push_back({e.index, e.group, static_cast<uint32_t>(kBase + e.pos), e.csize, e.dsize});
+  std::sort(out.begin(), out.end(), [](const Row& a, const Row& b) { return a.index < b.index; });
+  // Tienen que ir seguidas: una fila suelta no se podría leer.
+  for (size_t i = 0; i < out.size(); ++i)
+    if (out[i].index != count + i) return {};
+  return out;
+}
 
 void PatchTbl(std::vector<uint8_t>& tbl) {
   State& s = S();
