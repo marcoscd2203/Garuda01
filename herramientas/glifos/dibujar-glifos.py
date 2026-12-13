@@ -20,13 +20,14 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ / "herramientas" / "remaster"))
 import remasterizar as R  # noqa: E402  (leer/escribir DDS y comprimir BCn)
 
-ESCALA = 3
+ESCALA = 6  # 40x40 -> 240x240
+RADIO = 0.33  # radio del botón respecto al lado (el original ocupa 26 de 40 px)
 SS = 4  # supermuestreo al dibujar
 FUENTE = "C:/Windows/Fonts/segoeuib.ttf"
 
@@ -34,9 +35,9 @@ ESTILOS = ("xboxseries", "playstation", "switch")
 CARA = {"A": "abajo", "B": "derecha", "X": "izquierda", "Y": "arriba"}
 
 # Colores por estilo (RGB).
-XBOX_LETRA = {"A": (108, 190, 69), "B": (232, 64, 52), "X": (52, 137, 232), "Y": (246, 190, 30)}
-PS_SIMBOLO = {"abajo": (124, 168, 232), "derecha": (240, 96, 104), "izquierda": (222, 140, 196),
-              "arriba": (64, 200, 170)}
+XBOX_LETRA = {"A": (120, 214, 72), "B": (250, 76, 62), "X": (66, 156, 255), "Y": (255, 204, 40)}
+PS_SIMBOLO = {"abajo": (130, 178, 255), "derecha": (255, 98, 110), "izquierda": (240, 140, 214),
+              "arriba": (60, 224, 186)}
 SWITCH_LETRA = {"abajo": "B", "derecha": "A", "izquierda": "Y", "arriba": "X"}
 NOMBRES = {
     "xboxseries": {"LB": "LB", "RB": "RB", "LT": "LT", "RT": "RT", "LS": "LS", "RS": "RS"},
@@ -52,84 +53,130 @@ def fuente(px: float) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(FUENTE, max(4, int(px)))
 
 
-def texto_centrado(d: ImageDraw.ImageDraw, cx, cy, txt, tam, color):
+def mascara(w, h, dibujo) -> Image.Image:
+    m = Image.new("L", (w, h), 0)
+    dibujo(ImageDraw.Draw(m))
+    return m
+
+
+def degradado(w, h, arriba, abajo, y0=0.0, y1=1.0) -> Image.Image:
+    """Degradado vertical RGB entre y0 y y1 (fracciones de la altura)."""
+    t = np.clip((np.arange(h, dtype=np.float32) / max(1, h - 1) - y0) / max(1e-6, y1 - y0), 0, 1)[:, None, None]
+    a, b = np.array(arriba, np.float32), np.array(abajo, np.float32)
+    col = np.broadcast_to(a + (b - a) * t, (h, w, 3))
+    return Image.fromarray(col.astype(np.uint8), "RGB")
+
+
+def pintar(base: Image.Image, color, m: Image.Image, opacidad=1.0):
+    """Compone sobre base un color (tupla o imagen RGB) con la máscara m."""
+    w, h = base.size
+    capa = Image.new("RGB", (w, h), color) if isinstance(color, tuple) else color
+    alfa = m if opacidad >= 1 else m.point(lambda v: int(v * opacidad))
+    capa = capa.convert("RGBA")
+    capa.putalpha(alfa)
+    base.alpha_composite(capa)
+
+
+def desenfocar(m: Image.Image, radio) -> Image.Image:
+    return m.filter(ImageFilter.GaussianBlur(radio))
+
+
+def desplazar(m: Image.Image, dx, dy) -> Image.Image:
+    out = Image.new("L", m.size, 0)
+    out.paste(m, (int(dx), int(dy)))
+    return out
+
+
+def texto(d: ImageDraw.ImageDraw, cx, cy, txt, tam, fill=255):
     f = fuente(tam)
     x0, y0, x1, y1 = d.textbbox((0, 0), txt, font=f)
-    d.text((cx - (x0 + x1) / 2, cy - (y0 + y1) / 2), txt, font=f, fill=color)
+    d.text((cx - (x0 + x1) / 2, cy - (y0 + y1) / 2), txt, font=f, fill=fill)
 
 
-def boton_redondo(d, w, h):
-    r = min(w, h) * 0.43
-    cx, cy = w / 2, h / 2
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=FONDO + (255,), outline=BORDE + (255,), width=max(1, int(r * 0.08)))
-    return cx, cy, r
+def trazo(d, pts, g):
+    """Línea con extremos redondeados."""
+    d.line(pts, fill=255, width=int(g), joint="curve")
+    for x, y in (pts[0], pts[-1]):
+        d.ellipse((x - g / 2, y - g / 2, x + g / 2, y + g / 2), fill=255)
 
 
-def simbolo_ps(d, cx, cy, r, pos):
-    col = PS_SIMBOLO[pos] + (255,)
-    g = max(2, int(r * 0.16))
-    s = r * 0.5
-    if pos == "abajo":  # cruz
-        d.line((cx - s, cy - s, cx + s, cy + s), fill=col, width=g)
-        d.line((cx - s, cy + s, cx + s, cy - s), fill=col, width=g)
-    elif pos == "derecha":  # círculo
-        d.ellipse((cx - s, cy - s, cx + s, cy + s), outline=col, width=g)
-    elif pos == "izquierda":  # cuadrado
-        q = s * 0.85
-        d.rectangle((cx - q, cy - q, cx + q, cy + q), outline=col, width=g)
-    else:  # triángulo
-        a = s * 1.1
-        pts = [(cx + a * math.cos(math.radians(t)), cy + 0.12 * r + a * math.sin(math.radians(t)))
-               for t in (-90, 30, 150)]
-        d.line(pts + [pts[0]], fill=col, width=g, joint="curve")
+def simbolo(estilo, papel, cx, cy, r):
+    """Devuelve (dibujo de la máscara del símbolo, color)."""
+    pos = CARA.get(papel)
+    if papel in CARA:
+        if estilo == "xboxseries":
+            return (lambda d: texto(d, cx, cy + r * 0.02, papel, r * 1.42)), XBOX_LETRA[papel]
+        if estilo == "switch":
+            return (lambda d: texto(d, cx, cy + r * 0.02, SWITCH_LETRA[pos], r * 1.42)), BLANCO
+        g = r * 0.22
+        s = r * 0.5
+
+        def ps(d):
+            if pos == "abajo":
+                trazo(d, [(cx - s, cy - s), (cx + s, cy + s)], g)
+                trazo(d, [(cx - s, cy + s), (cx + s, cy - s)], g)
+            elif pos == "derecha":
+                d.ellipse((cx - s, cy - s, cx + s, cy + s), outline=255, width=int(g))
+            elif pos == "izquierda":
+                q = s * 0.86
+                d.rounded_rectangle((cx - q, cy - q, cx + q, cy + q), radius=g * 0.35, outline=255, width=int(g))
+            else:
+                a = s * 1.12
+                pts = [(cx + a * math.cos(math.radians(t)), cy + r * 0.1 + a * math.sin(math.radians(t)))
+                       for t in (-90, 30, 150)]
+                d.line(pts + [pts[0], pts[1]], fill=255, width=int(g), joint="curve")
+        return ps, PS_SIMBOLO[pos]
+    g = r * 0.14
+    if estilo == "switch":  # botón −
+        s = r * 0.32
+        return (lambda d: trazo(d, [(cx - s, cy), (cx + s, cy)], g * 1.5)), BLANCO
+    if estilo == "xboxseries":  # vista: dos ventanas solapadas
+        a = r * 0.42
+
+        def vista(d):
+            d.rounded_rectangle((cx - a * 1.3, cy - a * 1.1, cx + a * 0.5, cy + a * 0.4), radius=a * 0.25,
+                                outline=255, width=int(g))
+            d.rounded_rectangle((cx - a * 0.5, cy - a * 0.4, cx + a * 1.3, cy + a * 1.1), radius=a * 0.25,
+                                fill=255)
+        return vista, BLANCO
+    s = r * 0.6  # crear: tres rayos sobre un punto
+
+    def crear(d):
+        y0 = cy + s * 0.45
+        d.ellipse((cx - g * 0.9, y0 - g * 0.9, cx + g * 0.9, y0 + g * 0.9), fill=255)
+        for t in (-90, -40, -140):
+            x, y = cx + s * math.cos(math.radians(t)), y0 + s * 1.15 * math.sin(math.radians(t))
+            trazo(d, [(cx + (x - cx) * 0.42, y0 + (y - y0) * 0.42), (x, y)], g)
+    return crear, BLANCO
 
 
 def icono(estilo: str, papel: str, w: int, h: int) -> Image.Image:
+    """Botón con relieve: sombra, cuerpo con degradado, bisel, brillo y símbolo con halo."""
     im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    if papel in CARA:
-        cx, cy, r = boton_redondo(d, w, h)
-        pos = CARA[papel]
-        if estilo == "xboxseries":
-            texto_centrado(d, cx, cy, papel, r * 1.25, XBOX_LETRA[papel] + (255,))
-        elif estilo == "playstation":
-            simbolo_ps(d, cx, cy, r, pos)
-        else:
-            texto_centrado(d, cx, cy, SWITCH_LETRA[pos], r * 1.25, BLANCO + (255,))
-    elif papel in ("BACK", "START"):
-        cx, cy, r = boton_redondo(d, w, h)
-        col = BLANCO + (255,)
-        g = max(2, int(r * 0.11))
-        if estilo == "switch":
-            s = r * 0.5
-            d.line((cx - s, cy, cx + s, cy), fill=col, width=int(g * 1.4))
-            if papel == "START":
-                d.line((cx, cy - s, cx, cy + s), fill=col, width=int(g * 1.4))
-        elif papel == "START":  # menú / options: tres rayas
-            s = r * 0.48
-            for k in (-1, 0, 1):
-                y = cy + k * r * 0.3
-                d.line((cx - s, y, cx + s, y), fill=col, width=g)
-        elif estilo == "xboxseries":  # vista: dos rectángulos solapados
-            a = r * 0.36
-            d.rounded_rectangle((cx - a * 1.25, cy - a * 1.05, cx + a * 0.55, cy + a * 0.45), radius=a * 0.2,
-                                outline=col, width=g)
-            d.rounded_rectangle((cx - a * 0.55, cy - a * 0.45, cx + a * 1.25, cy + a * 1.05), radius=a * 0.2,
-                                fill=FONDO + (255,), outline=col, width=g)
-        else:  # crear / share: tres rayos sobre un punto
-            s = r * 0.5
-            d.ellipse((cx - g, cy + s * 0.3 - g, cx + g, cy + s * 0.3 + g), fill=col)
-            for t in (-90, -35, -145):
-                x = cx + s * math.cos(math.radians(t))
-                y = cy + s * 0.3 + s * 1.1 * math.sin(math.radians(t))
-                d.line((cx + (x - cx) * 0.45, cy + s * 0.3 + (y - cy - s * 0.3) * 0.45, x, y), fill=col, width=g)
-    else:  # gatillos, bumpers y sticks: placa con su nombre
-        nombre = NOMBRES[estilo][papel]
-        m = min(w, h) * 0.06
-        rad = min(w, h) * (0.45 if papel in ("LS", "RS") else 0.22)
-        d.rounded_rectangle((m, m + h * 0.1, w - m, h - m - h * 0.1), radius=rad, fill=FONDO + (255,),
-                            outline=BORDE + (255,), width=max(1, int(min(w, h) * 0.04)))
-        texto_centrado(d, w / 2, h / 2, nombre, min(h * 0.5, w / max(2, len(nombre)) * 1.1), BLANCO + (255,))
+    u = min(w, h)
+    r = u * RADIO
+    cx, cy = w / 2, h / 2 - u * 0.01
+    disco = lambda k: mascara(w, h, lambda d: d.ellipse((cx - r * k, cy - r * k, cx + r * k, cy + r * k), fill=255))
+    exterior, interior = disco(1.0), disco(0.90)
+    # Sombra proyectada hacia abajo, como la de los originales.
+    pintar(im, (0, 0, 0), desenfocar(desplazar(exterior, 0, u * 0.03), u * 0.025), 0.75)
+    # Aro: claro arriba, oscuro abajo (bisel).
+    pintar(im, degradado(w, h, (196, 198, 208), (60, 60, 70), 0.2, 0.8), exterior)
+    # Cuerpo: plástico oscuro con algo de luz arriba.
+    pintar(im, degradado(w, h, (84, 86, 96), (22, 22, 28), 0.2, 0.8), interior)
+    # Brillo: media luna en la parte de arriba que se desvanece hacia el centro.
+    brillo = mascara(w, h, lambda d: d.ellipse((cx - r * 0.74, cy - r * 0.86, cx + r * 0.74, cy + r * 0.2), fill=255))
+    brillo = Image.fromarray((np.asarray(brillo, np.float32) * np.clip(
+        1 - (np.arange(h, dtype=np.float32)[:, None] - (cy - r * 0.86)) / (r * 1.0), 0, 1)).astype(np.uint8))
+    pintar(im, (255, 255, 255), desenfocar(brillo, u * 0.01), 0.16)
+    # Símbolo: sombra, halo de su color y relleno con degradado.
+    dibujo, color = simbolo(estilo, papel, cx, cy, r)
+    sm = mascara(w, h, dibujo)
+    pintar(im, (0, 0, 0), desenfocar(desplazar(sm, 0, u * 0.012), u * 0.008), 0.8)
+    pintar(im, color, desenfocar(sm, u * 0.03), 0.45)
+    claro = tuple(min(255, int(c + (255 - c) * 0.55)) for c in color)
+    oscuro = tuple(min(255, int(c * 1.0)) for c in color)
+    pintar(im, degradado(w, h, claro, oscuro, (cy - r * 0.6) / h, (cy + r * 0.6) / h), sm)
     return im
 
 
@@ -168,7 +215,7 @@ def main():
         filas.append(fila)
     print(f"{len(iconos)} iconos x {len(ESTILOS)} estilos en {salida}")
     if a.hoja and filas and filas[0]:
-        t = 120
+        t = 240
         hoja = Image.new("RGBA", (t * len(filas[0]), t * len(filas)), (90, 90, 90, 255))
         for i, fila in enumerate(filas):
             for j, im in enumerate(fila):

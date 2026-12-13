@@ -14,13 +14,24 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 - **Opción `ac6_pad_glyphs`** (menú del juego, CONTROLES › MANDO, «Iconos de botones»): Automático (por defecto),
   Xbox 360 (originales), Xbox Series, PlayStation, Nintendo Switch. Al cambiar, los iconos se rehacen solos
   (`src/vk/ac6_vk_glyphs.cpp`, contador de generación en `GuestTexture`).
-- **Iconos:** dibujo propio con formas simples (`herramientas/glifos/dibujar-glifos.py`, lista en `iconos.json`),
-  a 120×120 BC3 en `glifos/<estilo>/<clave>.dds`. Por posición, como SDL: abajo = cruz / B de Switch, derecha =
+- **Iconos (HD, rehechos el 13/12 por la tarde):** dibujo propio (`herramientas/glifos/dibujar-glifos.py`, lista en
+  `iconos.json`) con aro en degradado, cuerpo oscuro, brillo arriba, sombra y símbolo de color con halo; radio 0,33
+  del lienzo para que midan lo mismo que los originales (26 de 40 px). A 240×240 (×6) BC3 en `glifos/<estilo>/<clave>.dds`. Por posición, como SDL: abajo = cruz / B de Switch, derecha =
   círculo / A, izquierda = cuadrado / Y, arriba = triángulo / X; BACK = Vista / Crear / −. `instalar.ps1`,
   `probar.ps1` y el zip de `publicar_version.ps1` copian la carpeta `glifos`.
 - **Texturas de botones del juego (volcado de la misión libre, 40×40 f20):** A `cE04F69735127C303`, B `cF614998CE327676F`,
   X `c1DA6934C23BE89AC`, Y `c575A8B614DF3A5B9`, BACK `c245577832627694A`. En los menús recorridos no aparecen
-  START, gatillos ni sticks como textura propia; si salen en otra pantalla, añadirlos a `iconos.json`.
+  START, gatillos ni sticks como textura propia; un volcado completo (menús, selección de misión, hangar y vuelo,
+  `prueba-20261213-145722`) tampoco tiene LB/RB/START: en la selección de misión son flechas ◄ ►, no botones.
+  Si salen en otra pantalla, añadirlos a `iconos.json`.
+- **Aviso de BACK integrado (`DrawMenuHint`, `ac6_menu.cpp`):** sin recuadro negro; icono BACK del estilo activo
+  (`glyphs::ActiveStyle()`), «OPCIONES DEL PORT» / «PORT OPTIONS» en mayúsculas Bahnschrift, color crema del juego
+  y sombra, arriba a la derecha alineado con el margen del juego (0,922 del ancho 16:9). Las capturas de
+  `ac6_screenshot_full` no recogen lo que dibuja ImGui: se comprobó con una simulación (`capturas-glifos/aviso-*.png`).
+- **Pendiente de decisión del usuario:** el menú de F4 sigue siendo una ventana aparte. Propuestas: (1) redibujarlo
+  con el estilo de los menús de AC6 (fondo azul, ruta, lista con casillas, barra Ⓐ OK Ⓑ CANCEL), 1-2 días;
+  (2) que lo dibuje el propio motor del juego, semanas de ingeniería inversa y resultado incierto.
+  Instalado `646FA92BB648`.
   Para volcar hace falta `--ac6_performance_mode=false` (el modo rendimiento apaga el volcado), además de
   `--ac6_texture_swaps_enabled=true --ac6_texture_swaps_dump_enabled=true --ac6_remaster=false --ac6_vk_texture_prepare=false`.
 

@@ -5,6 +5,11 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
 ## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado
 
+- Tarde: iconos rehechos en HD (240 px, relieve, brillo, sombra), al tamaño de los originales. El juego no tiene
+  texturas de LB/RB/START. El aviso «BACK · Opciones del port» ahora usa el icono del mando y la tipografía y
+  colores del juego, sin recuadro. Propuesto rehacer el menú F4 con el estilo de AC6 (falta que el usuario elija).
+  Instalado `646FA92BB648`.
+
 - Iconos de PlayStation, Xbox Series y Nintendo Switch. Se dibujaron desde cero con formas simples
   (`herramientas/glifos/dibujar-glifos.py`) y reemplazan los botones A/B/X/Y/BACK del juego.
   - El SDK detecta la familia del último mando usado.
