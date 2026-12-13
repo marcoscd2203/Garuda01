@@ -20,6 +20,7 @@
 #include "render_hooks.h"
 #include "ac6_autotest.h"
 #include "ac6_backend_fixes/ac6_widescreen.h"
+#include "vk/ac6_vk_glyphs.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -94,6 +95,7 @@ std::atomic<bool> g_swallow_until_release{false};
 std::atomic<bool> g_in_game_menu{false};
 
 ImFont* g_font = nullptr;
+ImFont* g_hint_font = nullptr;  // estrecha, para los avisos con el estilo del juego
 std::filesystem::path g_config_path;
 std::map<std::string, std::string> g_initial;  // valores al arrancar
 
@@ -1641,6 +1643,13 @@ void SetupFonts(ImFontAtlas* atlas) {
     cfg.MergeMode = true;
     atlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\YuGothM.ttc", 22.0f, &cfg, ranges);
   }
+  // Fuente estrecha para el aviso de BACK en los menús del juego (parecida a la del juego).
+  if (std::filesystem::exists("C:\\Windows\\Fonts\\bahnschrift.ttf")) {
+    ImFontConfig cfg;
+    cfg.OversampleH = 2;
+    cfg.OversampleV = 2;
+    g_hint_font = atlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\bahnschrift.ttf", 32.0f, &cfg, ranges);
+  }
 #endif
 }
 
@@ -1832,26 +1841,61 @@ void OpenFromGameMenu() {
   g_swallow_until_release.store(true);
 }
 
-// Indicación de botón en los menús del juego, arriba a la derecha.
+// Icono del botón BACK con el estilo de iconos activo, como los del juego (ver herramientas/glifos).
+void DrawBackGlyph(ImDrawList* list, ImVec2 c, float r) {
+  const int style = ac6::vk::glyphs::ActiveStyle();
+  const ImU32 sombra = IM_COL32(0, 0, 0, 120), blanco = IM_COL32(236, 236, 242, 255);
+  if (style == 0) {  // Xbox 360: pastilla gris con flecha, como la del juego
+    const ImVec2 a(c.x - r * 1.0f, c.y - r * 0.74f), b(c.x + r * 1.0f, c.y + r * 0.74f);
+    list->AddRectFilled(ImVec2(a.x, a.y + r * 0.12f), ImVec2(b.x, b.y + r * 0.12f), sombra, r * 0.74f);
+    list->AddRectFilled(a, b, IM_COL32(150, 152, 158, 255), r * 0.74f);
+    list->AddRectFilled(ImVec2(a.x + r * 0.12f, a.y + r * 0.1f), ImVec2(b.x - r * 0.12f, c.y), IM_COL32(215, 217, 222, 255),
+                        r * 0.6f);
+    list->AddTriangleFilled(ImVec2(c.x - r * 0.46f, c.y), ImVec2(c.x + r * 0.3f, c.y - r * 0.46f),
+                            ImVec2(c.x + r * 0.3f, c.y + r * 0.46f), IM_COL32(24, 24, 28, 255));
+    return;
+  }
+  // Botón oscuro con aro claro, brillo arriba y símbolo blanco.
+  list->AddCircleFilled(ImVec2(c.x, c.y + r * 0.1f), r * 1.04f, sombra, 48);
+  list->AddCircleFilled(c, r, IM_COL32(150, 152, 164, 255), 48);
+  list->AddCircleFilled(ImVec2(c.x, c.y + r * 0.04f), r * 0.9f, IM_COL32(28, 28, 34, 255), 48);
+  list->AddCircleFilled(ImVec2(c.x, c.y - r * 0.3f), r * 0.58f, IM_COL32(255, 255, 255, 22), 48);
+  const float g = std::max(1.5f, r * 0.15f);
+  if (style == 3) {  // Switch: −
+    list->AddLine(ImVec2(c.x - r * 0.34f, c.y), ImVec2(c.x + r * 0.34f, c.y), blanco, g * 1.4f);
+  } else if (style == 1) {  // Xbox Series: vista (dos ventanas)
+    const float a = r * 0.4f;
+    list->AddRect(ImVec2(c.x - a * 1.3f, c.y - a * 1.1f), ImVec2(c.x + a * 0.5f, c.y + a * 0.4f), blanco, a * 0.25f, 0, g);
+    list->AddRectFilled(ImVec2(c.x - a * 0.5f, c.y - a * 0.4f), ImVec2(c.x + a * 1.3f, c.y + a * 1.1f), blanco, a * 0.25f);
+  } else {  // PlayStation: crear (tres rayos sobre un punto)
+    const float s = r * 0.58f, y0 = c.y + s * 0.45f;
+    list->AddCircleFilled(ImVec2(c.x, y0), g * 0.95f, blanco, 16);
+    for (const float t : {-90.0f, -40.0f, -140.0f}) {
+      const float x = c.x + s * std::cos(t * 3.14159265f / 180.0f), y = y0 + s * 1.15f * std::sin(t * 3.14159265f / 180.0f);
+      list->AddLine(ImVec2(c.x + (x - c.x) * 0.42f, y0 + (y - y0) * 0.42f), ImVec2(x, y), blanco, g);
+    }
+  }
+}
+
+// Indicación de botón en los menús del juego, arriba a la derecha (abajo está la barra de botones del juego), con
+// el aspecto de las del juego: su icono de BACK, mayúsculas en su color crema y sombra, sin recuadro.
 void DrawMenuHint(ImGuiIO& io) {
   if (g_visible.load() || !g_in_game_menu.load(std::memory_order_relaxed) || REXCVAR_GET(ac6_kbm_enabled)) return;
-  const float s = std::max(0.6f, io.DisplaySize.y / 1080.0f);
+  // Zona 16:9 del juego (con pantallas más anchas, centrada).
+  const float area_w = std::min(io.DisplaySize.x, io.DisplaySize.y * 16.0f / 9.0f);
+  const float x0 = (io.DisplaySize.x - area_w) * 0.5f;
+  const float u = io.DisplaySize.y / 720.0f;  // píxeles por píxel del juego a 720p
   ImDrawList* list = ImGui::GetForegroundDrawList();
-  ImFont* font = g_font ? g_font : ImGui::GetFont();
-  const float size = 24.0f * s;
-  const char* key = "BACK";
-  const char* text = ReadMenuInEnglish() ? "Port options" : "Opciones del port";
-  const ImVec2 ks = font->CalcTextSizeA(size * 0.8f, FLT_MAX, 0.0f, key);
+  ImFont* font = g_hint_font ? g_hint_font : (g_font ? g_font : ImGui::GetFont());
+  const float size = 19.0f * u;
+  const char* text = ReadMenuInEnglish() ? "PORT OPTIONS" : "OPCIONES DEL PORT";
   const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
-  const float pad = 8.0f * s, gap = 12.0f * s;
-  const float w = pad + ks.x + pad * 2 + gap + ts.x + pad, h = ts.y + pad * 1.5f;
-  const ImVec2 at(io.DisplaySize.x - w - 48.0f * s, 36.0f * s);  // arriba a la derecha: abajo está la barra de botones del juego
-  list->AddRectFilled(at, ImVec2(at.x + w, at.y + h), IM_COL32(0, 0, 0, 140), 6.0f * s);
-  const ImVec2 k0(at.x + pad, at.y + (h - ks.y) * 0.5f - 2.0f * s);
-  list->AddRectFilled(k0, ImVec2(k0.x + ks.x + pad * 2, k0.y + ks.y + 4.0f * s), IM_COL32(235, 235, 235, 230), 4.0f * s);
-  list->AddText(font, size * 0.8f, ImVec2(k0.x + pad, k0.y + 2.0f * s), IM_COL32(20, 20, 20, 255), key);
-  list->AddText(font, size, ImVec2(k0.x + ks.x + pad * 2 + gap, at.y + (h - ts.y) * 0.5f),
-                IM_COL32(255, 255, 255, 235), text);
+  const float r = 13.0f * u, gap = 7.0f * u;
+  const float right = x0 + area_w * 0.922f, cy = io.DisplaySize.y * 0.085f;
+  const ImVec2 tp(right - ts.x, cy - ts.y * 0.5f);
+  DrawBackGlyph(list, ImVec2(tp.x - gap - r, cy), r);
+  list->AddText(font, size, ImVec2(tp.x + 1.5f * u, tp.y + 1.5f * u), IM_COL32(0, 0, 0, 170), text);
+  list->AddText(font, size, tp, IM_COL32(200, 204, 190, 255), text);
 }
 
 void SettingsMenu::OnDraw(ImGuiIO& io) {

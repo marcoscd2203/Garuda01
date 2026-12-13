@@ -13,6 +13,8 @@ namespace ac6::vk::glyphs {
 
 // Número que cambia cada vez que cambia el estilo efectivo (empieza en 1). Barato: se puede llamar por textura.
 uint32_t Generation();
+// Estilo efectivo: 0 Xbox 360 (original), 1 Xbox Series, 2 PlayStation, 3 Switch.
+int ActiveStyle();
 // ¿Es uno de los iconos que algún estilo sustituye? (por la huella de contenido de la textura original)
 bool IsGlyph(uint64_t content_hash);
 // Icono del estilo actual para esa textura, o vacío (estilo original o sin icono propio).

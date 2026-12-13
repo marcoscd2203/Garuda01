@@ -109,6 +109,8 @@ uint32_t Generation() {
   return s_generation.load();
 }
 
+int ActiveStyle() { return CurrentStyle(); }
+
 bool IsGlyph(uint64_t content_hash) {
   const Index& index = GetIndex();
   return !index.all.empty() && index.all.count(content_hash) != 0;
