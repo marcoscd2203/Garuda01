@@ -14,6 +14,7 @@ namespace AC6Test {
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
         [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
         [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
+        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         public static IntPtr Buscar(uint id) {
             IntPtr r = IntPtr.Zero;
             EnumWindows((h, lp) => {
@@ -28,6 +29,7 @@ namespace AC6Test {
 }
 '@
 }
+[void][AC6Test.Captura]::SetProcessDPIAware()  # con escalado de Windows, tamaño real de la ventana
 $h = [AC6Test.Captura]::Buscar([uint32]$Id)
 if ($h -eq [IntPtr]::Zero) { 'Captura: no hay ventana'; return }
 $r = New-Object AC6Test.Captura+Rect

@@ -28,10 +28,15 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   (`glyphs::ActiveStyle()`), «OPCIONES DEL PORT» / «PORT OPTIONS» en mayúsculas Bahnschrift, color crema del juego
   y sombra, arriba a la derecha alineado con el margen del juego (0,922 del ancho 16:9). Las capturas de
   `ac6_screenshot_full` no recogen lo que dibuja ImGui: se comprobó con una simulación (`capturas-glifos/aviso-*.png`).
-- **Pendiente de decisión del usuario:** el menú de F4 sigue siendo una ventana aparte. Propuestas: (1) redibujarlo
-  con el estilo de los menús de AC6 (fondo azul, ruta, lista con casillas, barra Ⓐ OK Ⓑ CANCEL), 1-2 días;
-  (2) que lo dibuje el propio motor del juego, semanas de ingeniería inversa y resultado incierto.
-  Instalado `646FA92BB648`.
+- **Menú F4 con el aspecto de AC6 (13/12, hecho, opción 1 elegida por el usuario):** ya no es una ventana aparte:
+  ocupa la pantalla con el fondo azul degradado y las columnas del juego, recuadro con icono y ruta «» OPCIONES DEL
+  PORT / »» SECCIÓN», lista de secciones con casillas de aspa (crema la elegida), filas compactas con casilla y franja
+  de foco, descripción de la opción enfocada abajo a la izquierda y botones del mando abajo a la derecha
+  (LB/RB SECCIÓN, Y POR DEFECTO, A OK, B VOLVER, con el estilo de iconos activo; se pulsan con el ratón). Esquinas
+  rectas, Bahnschrift, colores crema del juego. Salir del juego queda en SISTEMA. Sigue siendo ImGui (opción 2,
+  que lo dibuje el motor, descartada). Comprobado con `-FueraDePantalla` + `--ac6_menu_test_open=true
+  --ac6_menu_test_page=N` y `herramientas/capturar-ventana.ps1` (ahora con DPI real, 1280x720): capturas en
+  `capturas-menu/`. Instalado `B95CF046CD33`.
   Para volcar hace falta `--ac6_performance_mode=false` (el modo rendimiento apaga el volcado), además de
   `--ac6_texture_swaps_enabled=true --ac6_texture_swaps_dump_enabled=true --ac6_remaster=false --ac6_vk_texture_prepare=false`.
 

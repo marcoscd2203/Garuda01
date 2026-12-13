@@ -5,6 +5,10 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
 ## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado
 
+- Noche: el menú F4 se rehízo con el aspecto de los menús del juego (fondo azul a pantalla completa, ruta,
+  secciones con casillas de aspa, descripción abajo y botones del mando abajo a la derecha). Comprobado con capturas
+  de la ventana real (`capturas-menu/`). Instalado `B95CF046CD33`.
+
 - Tarde: iconos rehechos en HD (240 px, relieve, brillo, sombra), al tamaño de los originales. El juego no tiene
   texturas de LB/RB/START. El aviso «BACK · Opciones del port» ahora usa el icono del mando y la tipografía y
   colores del juego, sin recuadro. Propuesto rehacer el menú F4 con el estilo de AC6 (falta que el usuario elija).
@@ -1695,3 +1699,4 @@ egistros/prueba-20261121-204636.
 - 13/12/2026 (entorno Vulkan): vídeo de presentación sin ondas y remasterizado; subtítulos de la escena del tren (misión 2) sincronizados también tras la carga inicial; el motor ajusta reservas de VRAM/RAM, caché de texturas y hilos al equipo, y Reflex boost solo cuando la GPU limita; arreglado un cuelgue al cerrar; 60 FPS estables en FREE MISSION. Detalle en E:\AC6\AC6Recomp-vulkan\PENDIENTES.md.
 - 13/12/2026 (en pausa): mod de estabilidad para el F-2A y el CFA-44 (`ac6_flight_stability`). Medido contra el F-15E en la misión libre 01; el primer intento no cambió nada; la versión nueva (actúa sobre el vector de velocidad) compila pero falta probarla. Pruebas detenidas por el usuario; sin instalar.
 - 13/12/2026 (entorno Vulkan): subidos a GitHub los commits pendientes de `proyecto` (4) y `vulkan-propio` (2).
+- 13/12/2026 (entorno Vulkan): menú F4 rehecho con el estilo de los menús de AC6; instalado `B95CF046CD33`.
