@@ -5,6 +5,10 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
 ## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado
 
+- Noche: mod de estabilidad reforzado. El F-2A y el CFA-44 pierden ahora ~33 % de velocidad en un giro de alta G
+  (antes 51 %), sin entrar en pérdida. Prueba nueva en la misión 01: acelerar, girar y estabilizar con el piloto
+  automático del juego. Instalado `01F7FF827849`.
+
 - Noche: el menú F4 se rehízo con el aspecto de los menús del juego (fondo azul a pantalla completa, ruta,
   secciones con casillas de aspa, descripción abajo y botones del mando abajo a la derecha). Comprobado con capturas
   de la ventana real (`capturas-menu/`). Instalado `B95CF046CD33`.
@@ -1700,3 +1704,4 @@ egistros/prueba-20261121-204636.
 - 13/12/2026 (entorno Vulkan): mod de estabilidad para el F-2A y el CFA-44 (`ac6_flight_stability`) terminado: actúa sobre el vector de velocidad [1312..1320]; en un tirón de 5 s pierden ~51 %, como el F-15E. Instalado `EE6A4A72CECE`.
 - 13/12/2026 (entorno Vulkan): subidos a GitHub los commits pendientes de `proyecto` (4) y `vulkan-propio` (2).
 - 13/12/2026 (entorno Vulkan): menú F4 rehecho con el estilo de los menús de AC6; instalado `B95CF046CD33`.
+- 13/12/2026 (entorno Vulkan): mod de estabilidad reforzado (F-2A y CFA-44, −33 % en giros de alta G); instalado `01F7FF827849`.

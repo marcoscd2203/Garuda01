@@ -40,7 +40,15 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   Para volcar hace falta `--ac6_performance_mode=false` (el modo rendimiento apaga el volcado), además de
   `--ac6_texture_swaps_enabled=true --ac6_texture_swaps_dump_enabled=true --ac6_remaster=false --ac6_vk_texture_prepare=false`.
 
-## 13/12/2026: mod de estabilidad para el F-2A y el CFA-44 (terminado, instalado `EE6A4A72CECE`)
+## 13/12/2026: mod de estabilidad para el F-2A y el CFA-44 (reforzado, instalado `01F7FF827849`)
+
+- **Reforzado (13/12, tarde):** k F-2A 0,20 → **0,10** y CFA-44 0,10 → **0,04**. Con el ciclo nuevo de
+  `vuelo-avion.ps1` (misión 01; cada 25 s: 8 s de acelerador a fondo, giro de alta G de 5 s y piloto automático
+  del juego LB+RB sin stick 4 s): F-2A 598 → 398 (−34 %), CFA-44 599 → 399 (−33 %), 0 s en el límite, sin entrar en
+  pérdida; tras el piloto automático quedan nivelados (G 0,00-0,02). Antes −51 % (como el F-15E de serie).
+  Medido con un solo giro por avión, por prisa del usuario: falta repetir con más giros y medir el F-22A de serie
+  como referencia. `ac6_flight_stability_k` (AC6/Testing, −1 = el de cada avión) permite probar otros k sin compilar.
+  `medir-tirones.py` dice ahora si cada giro entra en pérdida y cómo queda tras el piloto automático.
 
 - **Qué hace:** `ac6_flight_stability` (Mods y launcher, apagado por defecto = juego original). Solo actúa sobre el
   avión del jugador, reconocido por su huella de parámetros [968/972/976/980] (DATA00.PAC, entradas 347-405), y

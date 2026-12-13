@@ -1,9 +1,10 @@
 """Mide la pérdida de velocidad en los tirones de alta G de vuelo-avion.ps1.
 
 Lee las líneas [AC6-FLY] (ac6_flight_probe) de un ac6recomp.log. El guion de vuelo-avion.ps1 da un tirón
-LB+RB con el stick atrás de 5 s cada 20 s desde el segundo 110 (contado desde la línea «guion de mando»).
-Por tirón: velocidad al empezar, mínima hasta 1 s después, pérdida en % y segundos en el límite de ángulo de
-ataque ([340] = 1). También compara el módulo del vector [24..32] (m24) con [32] (v).
+LB+RB con el stick atrás de 5 s cada 25 s desde el segundo 110 (contado desde la línea «guion de mando»), tras
+8 s de acelerador a fondo, y después 4 s de piloto automático (LB+RB sin stick). Por tirón: velocidad al empezar,
+mínima hasta 1 s después, pérdida en %, segundos en el límite de ángulo de ataque ([340] = 1), si entró en pérdida
+(más de 0,5 s en el límite) y cómo queda tras el piloto automático (velocidad y carga de G). También compara el módulo del vector [24..32] (m24) con [32] (v).
 
     python herramientas/medir-tirones.py registros/prueba-XXXX/ac6recomp.log [...]
 """
@@ -15,7 +16,7 @@ from datetime import datetime
 
 TS = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\]")
 FLY = re.compile(r"\[AC6-FLY\] v=(-?[\d.]+)(?: m24=(-?[\d.]+))? g348=(-?[\d.]+).*?a340=(-?[\d.]+)")
-INICIO, CADA, DURA = 110.0, 20.0, 5.0
+INICIO, CADA, DURA, PILOTO = 110.0, 25.0, 5.0, 4.5
 
 
 def tiempo(linea: str) -> float | None:
@@ -43,6 +44,7 @@ def medir(ruta: str) -> None:
     if difs:
         print(f"  m24 frente a v: diferencia media {100 * sum(difs) / len(difs):.1f} %, máxima {100 * max(difs):.1f} %")
     perdidas = []
+    en_perdida = 0
     k = 0
     while True:
         t0 = INICIO + CADA * k
@@ -61,9 +63,17 @@ def medir(ruta: str) -> None:
                 limite += b[0] - a[0]
         perdida = 100.0 * (1.0 - vmin / v0) if v0 > 0 else 0.0
         perdidas.append(perdida)
-        print(f"  tirón {k}: {v0:.0f} -> {vmin:.0f} ({perdida:.0f} %), {limite:.1f} s en el límite")
+        tras = [s for s in muestras if t0 + DURA + PILOTO - 0.5 <= s[0] <= t0 + DURA + PILOTO + 0.5]
+        piloto = ""
+        if tras:
+            vt, gt = tras[-1][1], abs(tras[-1][3])
+            piloto = f"; tras el piloto automático {vt:.0f}, G {gt:.2f} ({'nivelado' if gt < 0.1 else 'aún girando'})"
+        estado = "EN PÉRDIDA" if limite > 0.5 else "sin pérdida"
+        print(f"  tirón {k}: {v0:.0f} -> {vmin:.0f} ({perdida:.0f} %), {limite:.1f} s en el límite, {estado}{piloto}")
+        if limite > 0.5:
+            en_perdida += 1
     if perdidas:
-        print(f"  media: {sum(perdidas) / len(perdidas):.0f} %")
+        print(f"  media: {sum(perdidas) / len(perdidas):.0f} %, en pérdida {en_perdida} de {len(perdidas)}")
 
 
 if __name__ == "__main__":
