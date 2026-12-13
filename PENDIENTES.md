@@ -293,8 +293,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   del color de los vértices o de las texturas. Haría falta reescribir los vértices de esos draws (como
   `WidescreenShrinkMarkerQuads`) o un PS propio para ellos.
 - **Licencias (10/12, commits `1987ccca` y `b1919154`):** todas junto al juego (`licencias\` y `terceros\`),
-  créditos con la mención de NVIDIA DLSS en el launcher. Faltan: texto de licencia de DXC (descargarlo con
-  permiso), logo de DLSS en el arranque, y que el paquete fuente no lleve cabeceras ni `nvsdk_ngx_d.lib`
+  créditos con la mención de NVIDIA DLSS en el launcher. Faltan (la licencia de DXC ya está desde el 12/12): logo de DLSS en el arranque, y que el paquete fuente no lleve cabeceras ni `nvsdk_ngx_d.lib`
   (bajarlas de NVIDIA al compilar).
 - **Salida HDR10 (10/12, commit `3c331c46`, instalado `2B18DF9AA5C7`):**
   - `ac6_hdr` (reinicio): el swapchain pide A2B10G10R10 con ST.2084 (extensión `VK_EXT_swapchain_colorspace`); si
@@ -754,14 +753,15 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Falta
 
-- **Conexiones (12/12):** local, GitHub (`gh` con sesión de marcoscd2203) y Remote Control funcionan. Subido
-  todo el 12/12 a las 02:30; desde entonces, sin subir: el arreglo del compilador y estas notas. Las
+- **Conexiones (13/12):** local, GitHub (`gh` con sesión de marcoscd2203) y Remote Control funcionan. Sin
+  subir: 3 commits de `proyecto` y 2 de `vulkan-propio` (12/12 noche y 13/12); solo se suben cuando el usuario lo diga. Las
   sesiones en la nube no están disponibles porque `E:\AC6` no es un repo git; para una, nombrar
   `marcoscd2203/Garuda01`. Se comprueba al empezar cada sesión con un hook SessionStart (`E:\AC6\.claude\settings.local.json`) que ejecuta
   `herramientas/comprobar-conexiones.ps1` (local y GitHub, ~7 s; `-Texto` para verlo a mano). Remote Control lo
   mira Claude.
-- **Release nueva en GitHub:** subir `Ace Combat 6 Port Setup.exe` y `Garuda01-20261210-portable-sin-datos.zip`
-  (commit `921a40c6`) con sus notas (ver «Release en GitHub»).
+- **Release nueva en GitHub:** la última publicada es `v2026.12.02`. El setup y el zip de `E:\AC6\instaladores`
+  (`Garuda01-20261212-portable-sin-datos.zip`, 12/12 18:14) no llevan lo del 13/12 (presentación, tren, motor
+  adaptado al equipo, cierre): rehacerlos antes de publicar, con sus notas (ver «Release en GitHub»).
 - **Cierre por error al empezar la misión 1 (visto el 09/12 en `registros/prueba-20261202-131516`):** no era un
   atasco: el vuelo empezó a los 103 s y unos 2 s después el juego se cerró con ACCESS_VIOLATION en
   `rex_sub_822BC250+0x41D` (hilo del juego `XThread0A64`, lee la dirección del juego 0x6C: puntero nulo + 0x6C;
@@ -806,7 +806,9 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 - Pruebas **siempre** en plano: sin mostrar ventana, sin sonido y sin modo de eficiencia (`herramientas/probar.ps1`,
   con `--hidden`; nunca `-Visible` ni `-Minimizada`). Vale para el juego, el launcher, el setup y cualquier prueba
   (regla del usuario, repetida el 09/12). `-FueraDePantalla -ComoUsuario` (capturas de composición y reescaladores)
-  solo si el usuario lo pide para esa prueba, y sin sonido. En vuelo, tirones del stick de `-Autopiloto` (LB+RB no
+  solo si el usuario lo pide para esa prueba, y sin sonido. **Excepción vigente desde el 12/12 hasta que el usuario
+  diga lo contrario:** pruebas con `-Visible` (siempre sin sonido) y todas las misiones que hagan falta para pulir
+  rendimiento, menús y cinemáticas. En vuelo, tirones del stick de `-Autopiloto` (LB+RB no
   nivela con el mando de prueba); con varios `-Extra`, llamar con `&` y un array.
 - Nunca escribir en `D:/Documentos/ac6recomp`. Nunca instalar en `E:/AC6/AC6Recomp`.
 - Nada del juego en git ni en el instalador: se genera desde la ISO del jugador.

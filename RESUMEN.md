@@ -3,6 +3,20 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 13/12/2026 — Mod de estabilidad para el F-2A y el CFA-44 (en pausa)
+
+- Mod `ac6_flight_stability` (apagado por defecto, en Mods y en el launcher) para que el F-2A y el CFA-44 no entren
+  en pérdida tan rápido en los giros de alta G. Parámetros de cada avión leídos de DATA00.PAC; medido contra el
+  F-15E (pierde ~50 % de velocidad en un tirón de 5 s; el F-2A y el CFA-44, ~70 %). La versión actual actúa sobre el
+  vector de velocidad del modelo de vuelo; compila, sin probar en vuelo ni instalar (pruebas detenidas por el usuario).
+
+## 13/12/2026 — Presentación remasterizada, tren sincronizado, motor adaptado al equipo
+
+- Vídeos del disco sin «ondas» (interpolación a 60 FPS apagada) y con remaster propio sin bandas ni bloques.
+- Subtítulos de la escena del tren (misión 2) a ±0,1 s de la voz también tras la carga inicial.
+- Reservas de VRAM/RAM, caché de texturas e hilos según el equipo; Reflex boost solo si la GPU limita. 60 FPS
+  estables en FREE MISSION. Arreglado un cuelgue al cerrar. Instalado `8A48730E432A` (el setup del 12/12 no lo lleva).
+
 ## 12/12/2026 (noche) — Pantalla de preparación al iniciar
 
 - Antes de arrancar el juego, en su propia ventana (pantalla completa si está así), una pantalla negra con dos barras:
