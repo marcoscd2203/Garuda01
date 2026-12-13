@@ -14,6 +14,8 @@
 
 #include "ac6_translation.h"
 
+#include "ac6_aircraft_mods.h"
+
 #include <rex/cvar.h>
 #include <rex/crypto/sha256.h>
 #include <rex/logging.h>
@@ -58,6 +60,8 @@ struct State {
   bool verified = false;   // DATA.TBL del disco comprobada
   bool rejected = false;
   std::vector<uint8_t> tbl;
+  std::vector<uint8_t> served_tbl;  // tabla que ve el juego: traducción (o disco) + aviones adicionales
+  bool tbl_ready = false;
   std::string orig_tbl_sha;  // hex
   uint64_t base = 0;
   uint64_t data_size = 0;
@@ -180,6 +184,41 @@ size_t ReadVirtual(State& s, uint8_t* dst, size_t len, uint64_t off) {
   return std::fread(dst, 1, n, s.pak);
 }
 
+// Lee el disco [off, off+len) y rellena con ceros lo que pase de su final.
+void ReadReal(rex::filesystem::File* file, uint8_t* dst, size_t len, uint64_t off) {
+  size_t n = 0;
+  file->ReadSync(std::span<uint8_t>(dst, len), static_cast<size_t>(off), &n);
+  if (n < len) std::memset(dst + n, 0, len - n);
+}
+
+// Prepara la tabla que se sirve: la de la traducción o la del disco, más las filas de los aviones
+// adicionales. Cada capa comprueba que se hizo para esta DATA.TBL del disco.
+void PrepareTable(State& s, rex::filesystem::File* file) {
+  std::vector<uint8_t> orig(std::max<size_t>(s.tbl.size(), 1 << 16));
+  size_t n = 0;
+  file->ReadSync(std::span<uint8_t>(orig.data(), orig.size()), 0, &n);
+  orig.resize(n);
+  const std::string sha =
+      rex::crypto::sha256(std::string_view(reinterpret_cast<const char*>(orig.data()), n));
+  if (s.enabled && !s.rejected) {
+    if (n != s.tbl.size() || sha != s.orig_tbl_sha) {
+      REXLOG_ERROR("AC6 idioma: la DATA.TBL del disco no coincide con la del paquete; "
+                   "traducción desactivada (sha {} esperado {})",
+                   sha, s.orig_tbl_sha);
+      s.rejected = true;
+    } else {
+      s.verified = true;
+    }
+  }
+  if (ac6::aircraft_mods::Enabled() && sha != ac6::aircraft_mods::DiscTblSha()) {
+    REXLOG_ERROR("AC6 aviones adicionales: la DATA.TBL del disco no es la esperada; mod desactivado");
+    ac6::aircraft_mods::Reject();
+  }
+  s.served_tbl = s.verified ? s.tbl : orig;
+  ac6::aircraft_mods::PatchTbl(s.served_tbl);
+  s.tbl_ready = true;
+}
+
 bool ReadOverride(const std::string& path, rex::filesystem::File* file, uint8_t* dst,
                   size_t length, uint64_t offset, size_t* bytes_read, X_STATUS* result) {
   State& s = S();
@@ -187,53 +226,53 @@ bool ReadOverride(const std::string& path, rex::filesystem::File* file, uint8_t*
   const bool is_pac01 = !is_tbl && ContainsCi(path, "DATA01.PAC");
   if (!is_tbl && !is_pac01) return false;
   std::lock_guard<std::mutex> lock(s.mutex);
-  if (!s.enabled || s.rejected) return false;
 
   if (is_tbl) {
-    if (!s.verified) {
-      // Comprueba la tabla del disco antes de sustituirla.
-      std::vector<uint8_t> orig(s.tbl.size() + 16);
-      size_t n = 0;
-      file->ReadSync(std::span<uint8_t>(orig.data(), orig.size()), 0, &n);
-      orig.resize(n);
-      const std::string sha =
-          rex::crypto::sha256(std::string_view(reinterpret_cast<const char*>(orig.data()), n));
-      if (n != s.tbl.size() || sha != s.orig_tbl_sha) {
-        REXLOG_ERROR("AC6 idioma: la DATA.TBL del disco no coincide con la del paquete; "
-                     "traducción desactivada (sha {} esperado {})",
-                     sha, s.orig_tbl_sha);
-        s.rejected = true;
-        return false;
-      }
-      s.verified = true;
-    }
-    if (offset >= s.tbl.size()) {
+    if (!s.tbl_ready) PrepareTable(s, file);
+    if (offset >= s.served_tbl.size()) {
       *bytes_read = 0;
       *result = X_STATUS_END_OF_FILE;
       return true;
     }
-    const size_t n = static_cast<size_t>(std::min<uint64_t>(length, s.tbl.size() - offset));
-    std::memcpy(dst, s.tbl.data() + offset, n);
+    const size_t n = static_cast<size_t>(std::min<uint64_t>(length, s.served_tbl.size() - offset));
+    std::memcpy(dst, s.served_tbl.data() + offset, n);
     *bytes_read = n;
     *result = X_STATUS_SUCCESS;
     return true;
   }
 
-  // DATA01.PAC: solo interesa lo que pasa del final real.
-  if (!s.verified || offset + length <= s.base) return false;
-  size_t done = 0;
-  if (offset < s.base) {
-    const size_t real_len = static_cast<size_t>(s.base - offset);
-    size_t n = 0;
-    file->ReadSync(std::span<uint8_t>(dst, real_len), static_cast<size_t>(offset), &n);
-    if (n < real_len) std::memset(dst + n, 0, real_len - n);  // hueco hasta la base
-    done = real_len;
+  // DATA01.PAC: solo interesa lo que cae en una zona virtual (traducción o aviones adicionales).
+  if (!s.tbl_ready) return false;
+  const bool tr = s.verified;
+  const bool av = ac6::aircraft_mods::Enabled();
+  const uint64_t tr_end = tr ? s.base + s.data_size : 0;
+  const uint64_t av_base = ac6::aircraft_mods::Base();
+  const uint64_t av_end = av ? av_base + ac6::aircraft_mods::Size() : 0;
+  const uint64_t first = std::min(tr ? s.base : UINT64_MAX, av ? av_base : UINT64_MAX);
+  if (offset + length <= first) return false;
+  const uint64_t end = offset + length;
+  uint64_t pos = offset;
+  while (pos < end) {
+    uint8_t* out = dst + (pos - offset);
+    const size_t want = static_cast<size_t>(end - pos);
+    size_t got = 0;
+    if (tr && pos >= s.base && pos < tr_end) {
+      got = ReadVirtual(s, out, want, pos);
+    } else if (av && pos >= av_base && pos < av_end) {
+      got = ac6::aircraft_mods::Read(out, want, pos);
+    } else {
+      // Tramo real (o hueco) hasta la siguiente zona virtual.
+      uint64_t next = end;
+      if (tr && s.base > pos) next = std::min(next, s.base);
+      if (av && av_base > pos) next = std::min(next, av_base);
+      got = static_cast<size_t>(next - pos);
+      ReadReal(file, out, got, pos);
+    }
+    if (got == 0) break;
+    pos += got;
   }
-  const uint64_t voff = offset + done;
-  const size_t got = ReadVirtual(s, dst + done, length - done, voff);
-  done += got;
-  *bytes_read = done;
-  *result = done ? X_STATUS_SUCCESS : X_STATUS_END_OF_FILE;
+  *bytes_read = static_cast<size_t>(pos - offset);
+  *result = *bytes_read ? X_STATUS_SUCCESS : X_STATUS_END_OF_FILE;
   return true;
 }
 
@@ -242,15 +281,16 @@ bool ReadOverride(const std::string& path, rex::filesystem::File* file, uint8_t*
 void Init() {
   State& s = S();
   std::lock_guard<std::mutex> lock(s.mutex);
+  const bool mods = ac6::aircraft_mods::Init();
   const uint32_t lang = REXCVAR_GET(user_language);
-  if (lang != kSpanish || !REXCVAR_GET(ac6_translation)) {
+  const bool want_tr = lang == kSpanish && REXCVAR_GET(ac6_translation);
+  if (!want_tr) {
     REXLOG_ERROR("AC6 idioma: user_language={} (traducción propia {})", lang,
                  lang == kSpanish ? "desactivada" : "no aplica");
-    return;
   }
-  if (!LoadPackage(s)) return;
-  s.enabled = true;
-  rex::system::SetXFileReadOverride(&ReadOverride);
+  if (want_tr && LoadPackage(s)) s.enabled = true;
+  if (s.enabled || mods) rex::system::SetXFileReadOverride(&ReadOverride);
+  if (!s.enabled) return;
   // Copia en memoria con su propio archivo, en bloques grandes y sin el candado.
   std::thread([path = s.pak_path, offset = s.data_offset, size = s.data_size] {
     State& st = S();

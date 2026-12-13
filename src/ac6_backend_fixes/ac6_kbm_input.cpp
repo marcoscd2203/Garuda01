@@ -53,6 +53,7 @@
 #include "ac6_quick.h"
 #include "ac6_pad_cheats.h"
 #include "ac6_menu.h"
+#include "../ac6_vtol.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -187,6 +188,8 @@ constexpr FlightActionDef kFlightActions[] = {
     {"wingman_left", 0x0004, 0, 0, 0, 0, 0, 0},
     {"wingman_right", 0x0008, 0, 0, 0, 0, 0, 0},
     {"gear", 0x0040, 0, 0, 0, 0, 0, 0},       // LS click - landing gear
+    // Sin efecto en el mando: cambia el modo VTOL del Harrier (ac6_vtol.cpp; en el mando, LT a fondo + L3).
+    {"vtol", 0, 0, 0, 0, 0, 0, 0},
 };
 constexpr size_t kNumFlightActions = std::size(kFlightActions);
 
@@ -365,6 +368,7 @@ void SetDefaultBindings(Config& c) {
   setf("wingman_left", {"Left"});
   setf("wingman_right", {"Right"});
   setf("gear", {"G"});
+  setf("vtol", {"H"});
 
   set("up", {"W", "Up"});
   set("down", {"S", "Down"});
@@ -438,6 +442,7 @@ wingman_down  = ["Down"]
 wingman_left  = ["Left"]
 wingman_right = ["Right"]
 gear          = ["G"]
+vtol          = ["H"]
 )TOML";
 
 void LoadConfig() {
@@ -1410,6 +1415,20 @@ PPC_FUNC_IMPL(rex_sub_82390CE0) {
         }
       }
     }
+  }
+
+  // AC6Recomp: modo VTOL del Harrier (ac6_vtol.cpp), después del teclado y del guion de pruebas.
+  if (user == 0 && state_ptr != 0 && ctx.r3.u32 == 0) {
+    bool vtol_key = false;
+    if (REXCVAR_GET(ac6_kbm_enabled) && !scripted && FlightActive()) {
+      const GateState gate = QueryGate();
+      for (size_t i = 0; i < kNumFlightActions && !vtol_key; ++i) {
+        if (std::strcmp(kFlightActions[i].name, "vtol") != 0) continue;
+        for (VirtualKey vk : g_config.flight_keys[i])
+          if (KeyAllowed(gate, vk) && KeyHeld(vk)) vtol_key = true;
+      }
+    }
+    ac6::vtol::OnPad(base, state_ptr, vtol_key);
   }
 
   if (!REXCVAR_GET(ac6_kbm_log)) {

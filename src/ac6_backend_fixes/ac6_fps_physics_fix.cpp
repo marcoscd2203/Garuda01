@@ -93,6 +93,7 @@
 
 #include "../render_hooks.h"
 #include "../ac6_ammo.h"
+#include "../ac6_vtol.h"
 
 REXCVAR_DECLARE(bool, ac6_speed_bar);
 REXCVAR_DEFINE_BOOL(ac6_flight_stability, false, "AC6/Mods",
@@ -102,6 +103,8 @@ REXCVAR_DEFINE_DOUBLE(ac6_flight_stability_k, -1.0, "AC6/Testing",
                       "Pruebas: fracción de la pérdida de velocidad que conserva el mod de estabilidad (-1 = la de cada avión)");
 REXCVAR_DEFINE_BOOL(ac6_flight_probe, false, "AC6/Testing",
                     "Registra los parámetros del modelo de vuelo del jugador ([AC6-FLY])");
+REXCVAR_DEFINE_BOOL(ac6_flight_dump, false, "AC6/Testing",
+                    "Pruebas: con ac6_flight_probe, vuelca el modelo de vuelo y el actor del jugador ([AC6-DUMP])");
 
 namespace {
 
@@ -204,6 +207,18 @@ static void FlightProbe(uint8_t* base, uint32_t self, float pre1320) {
   }
   if (frame - s_frame < 12) return;
   s_frame = frame;
+  if (REXCVAR_GET(ac6_flight_dump)) {
+    // Volcado completo (temporal, para localizar orientación y posición): modelo de vuelo y actor.
+    std::string fm, ac;
+    for (uint32_t o = 0; o < 1520; o += 4) fm += fmt::format(" {:g}", F(o));
+    const uint32_t sys = rex::memory::load_and_swap<uint32_t>(base + 0x826E4E54);
+    const uint32_t mgr = sys ? rex::memory::load_and_swap<uint32_t>(base + sys + 0x29FC4) : 0;
+    const uint32_t actor = mgr ? rex::memory::load_and_swap<uint32_t>(base + mgr + 0x1008) : 0;
+    if (actor)
+      for (uint32_t o = 0; o < 4912; o += 4) ac += fmt::format(" {:g}", rex::memory::load_and_swap<float>(base + actor + o));
+    REXLOG_WARN("[AC6-DUMP] f={} fm{}", frame, fm);
+    REXLOG_WARN("[AC6-DUMP] f={} ac{}", frame, ac);
+  }
   REXLOG_WARN("[AC6-FLY] v={:.1f} m24={:.1f} g348={:.3f} f1320={:.2f} d1320={:+.3f} min1280={:.1f} r1264={:.1f} "
               "r1268={:.1f} m332={:08X} a340={:.3f} a344={:.3f} a356={:.3f} p128={:.3f},{:.3f},{:.3f}",
               F(32), std::sqrt(F(24) * F(24) + F(28) * F(28) + F(32) * F(32)), F(348), F(1320), F(1320) - pre1320, F(1280), F(1264), F(1268),
@@ -227,17 +242,30 @@ static void FlightProbe(uint8_t* base, uint32_t self, float pre1320) {
 //     en pérdida, y el piloto automático los deja nivelados. Acelerar, el freno en recto y el resto de aviones no
 //     cambian. (Medido el 13/12/2026.)
 namespace {
-enum class StableKind { kNone, kF2A, kCFA44 };
+enum class StableKind { kNone, kF2A, kCFA44, kHarrier };
 constexpr uint32_t kVelOff = 1312;
 constexpr double kF2aBleedScale = 0.10;
 constexpr double kCfa44BleedScale = 0.04;
+// Harrier (mod «Aviones adicionales», en el puesto del F-2A): la misma estabilidad que el F-2A.
+constexpr double kHarrierBleedScale = 0.10;
 
 StableKind StabilityKind(uint8_t* base, uint32_t self) {
   auto F = [&](uint32_t o) { return rex::memory::load_and_swap<float>(base + self + o); };
   auto eq = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
   if (eq(F(968), 7.5f) && eq(F(972), 0.65f) && eq(F(976), -0.22f) && eq(F(980), 12.0f)) return StableKind::kF2A;
   if (eq(F(968), 15.0f) && eq(F(972), 0.6f) && eq(F(976), -1.0f) && eq(F(980), 25.0f)) return StableKind::kCFA44;
+  if (eq(F(968), 8.75f) && eq(F(972), 0.65f) && eq(F(976), -0.3f) && eq(F(980), 14.0f)) return StableKind::kHarrier;
   return StableKind::kNone;
+}
+
+const char* KindName(StableKind k) {
+  return k == StableKind::kF2A ? "F-2A" : k == StableKind::kCFA44 ? "CFA-44" : "Harrier";
+}
+
+uint32_t PlayerActor(uint8_t* base) {
+  const uint32_t sys = rex::memory::load_and_swap<uint32_t>(base + 0x826E4E54);
+  const uint32_t mgr = sys ? rex::memory::load_and_swap<uint32_t>(base + sys + 0x29FC4) : 0;
+  return mgr ? rex::memory::load_and_swap<uint32_t>(base + mgr + 0x1008) : 0;
 }
 }  // namespace
 
@@ -265,12 +293,17 @@ PPC_FUNC_IMPL(rex_sub_823046A0) {
   const float pre =
       self ? rex::memory::load_and_swap<float>(base + self + kForceCommandOffset) : 0.0f;
   StableKind stable = StableKind::kNone;
-  if (self != 0 && REXCVAR_GET(ac6_flight_stability) && self == PlayerFlightModel(base)) {
+  const bool player = self != 0 && self == PlayerFlightModel(base);
+  // Modo VTOL (ac6_vtol.cpp): solo el Harrier del jugador.
+  const bool harrier = player && StabilityKind(base, self) == StableKind::kHarrier;
+  if (harrier) ac6::vtol::BeforeStep(base, self);
+  else if (player) ac6::vtol::NotHarrier(base, self);
+  if (player && REXCVAR_GET(ac6_flight_stability)) {
     stable = StabilityKind(base, self);
     static StableKind s_logged_kind = StableKind::kNone;
     if (stable != StableKind::kNone && stable != s_logged_kind) {
       s_logged_kind = stable;
-      REXLOG_WARN("AC6 estabilidad: mod activo para el {}", stable == StableKind::kF2A ? "F-2A" : "CFA-44");
+      REXLOG_WARN("AC6 estabilidad: mod activo para el {}", KindName(stable));
     }
   }
   // Estado de velocidad del paso: [1312..1320] en ejes del avión ([1320] = −adelante). El paso lo gira con la
@@ -293,12 +326,16 @@ PPC_FUNC_IMPL(rex_sub_823046A0) {
     const float g = std::fabs(rex::memory::load_and_swap<float>(base + self + 348));
     if (g > 0.1f && m1 > 1.0f && m1 < m0) {
       const double k_test = REXCVAR_GET(ac6_flight_stability_k);
-      const double k = k_test >= 0.0 ? k_test : stable == StableKind::kF2A ? kF2aBleedScale : kCfa44BleedScale;
+      const double k = k_test >= 0.0                   ? k_test
+                       : stable == StableKind::kF2A    ? kF2aBleedScale
+                       : stable == StableKind::kHarrier ? kHarrierBleedScale
+                                                        : kCfa44BleedScale;
       const float s = static_cast<float>((m0 - (m0 - m1) * k) / m1);
       for (int i = 0; i < 3; ++i)
         rex::memory::store_and_swap<float>(base + self + kVelOff + 4 * i, vpost[i] * s);
     }
   }
+  if (harrier) ac6::vtol::AfterStep(base, self, PlayerActor(base));
   FlightProbe(base, self, pre);
 }
 
