@@ -15,6 +15,9 @@ Por receta:
   - estadísticas: proporciones de PW frente a su avión de referencia (F-16C) aplicadas a los
     parámetros del F-16C de AC6.
 
+Hoy el avión solo se puede probar en local sobre el hueco de la receta (--prueba-en-hueco); el destino
+es un avión nuevo (16.º) en la lista del hangar, con el F-2A intacto.
+
 Salida: un paquete AC6AV001 que el port sirve sin tocar el disco (Source/src/ac6_aircraft_mods.cpp).
 Los recursos de PW son del usuario: el paquete se queda en su equipo, nunca en el repositorio.
 
@@ -269,8 +272,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--salida', type=Path, default=SALIDA)
     ap.add_argument('--vista', type=Path, help='carpeta para un .obj y la pintura de comprobación')
+    ap.add_argument('--prueba-en-hueco', action='store_true',
+                    help='solo pruebas locales: escribe el avión sobre el hueco de la receta (p. ej. el F-2A)')
     ap.add_argument('recetas', nargs='*', type=Path)
     a = ap.parse_args()
+    if not a.prueba_en_hueco:
+        raise SystemExit('Los aviones del mod van como avión nuevo de la lista (16.º), que todavía no existe en el port; '
+                         'el F-2A no se reemplaza. Para una prueba local sobre el hueco usa --prueba-en-hueco '
+                         '(nunca se instala).')
     recetas = a.recetas or sorted((AQUI / 'recetas').glob('*.json'))
     d = Disco()
     entradas = {}

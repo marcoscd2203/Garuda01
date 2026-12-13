@@ -66,6 +66,18 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
     (40), Rudder (121), Flaps_L/R (44), **EngineFront (726) y EngineRear (694) = las 4 toberas giratorias**,
     Gear (1202, tren exterior). Toberas (PW, m): delanteras (0,881; −0,706; ±1,027), traseras
     (−0,615; −0,706; ±0,864).
+- **Decisión del usuario (13/12, noche, definitiva):** el F-2A vuelve a su estado original y el Harrier entra como
+  avión NUEVO en la lista, con **su propio tren** (bicicleta: rueda de morro, tren principal doble bajo el fuselaje y
+  dos ruedas de apoyo en las alas), nada del F-2A. Hecho: la instalación (`E:/AC6/Garuda-Vulkan/juego`) no tiene
+  `mods/aviones-adicionales/aviones.pak`, así que allí el F-2A ya es el original (con su mod de estabilidad);
+  `construir.py` se niega a escribir sobre un hueco salvo con `--prueba-en-hueco` (solo pruebas locales, nunca se
+  instala). Plan del 16.º avión, por fases:
+  1. Datos: entradas nuevas para el Harrier detrás de las 926 de la DATA.TBL (modelo, 3 pinturas/parámetros) y que el
+     port sirva el id 15 desde ellas en los sitios de «346 + 4·id» (ver «Lo averiguado»).
+  2. Partida: registro aparte para el avión 16 (los 16 × 400 B ya están llenos: índice 0 = «ANY»), guardado por el
+     port fuera de la ranura, para no romper partidas.
+  3. Hangar: lista de 16 (hoy llena el panel con 15), nombre, precio, especiales, iconos.
+  4. Modelo: tren propio del Harrier y superficies móviles; requiere leer las animaciones FHM (0,1).
 - **Tren y armamento en el hangar (13/12, noche, en curso):** la prueba `prueba-20261213-171617` muestra el
   Harrier apoyado en la panza (sin tren) y los misiles colgando en los pilones del F-2A. Lo averiguado:
   - El glTF de PW **no trae tren principal ni de morro**: solo los carenados de las ruedas de punta de ala
