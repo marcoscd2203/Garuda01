@@ -960,21 +960,79 @@ void Restart() {
 
 float g_s = 1.0f;  // escala de la interfaz (1 = 1080p)
 
-const ImVec4 kAccent(0.32f, 0.64f, 1.00f, 1.00f);
+// Colores de los menús del juego: crema sobre azul marino (medidos en sus capturas).
+const ImVec4 kAccent(0.886f, 0.902f, 0.871f, 1.00f);  // texto elegido (226,230,222)
 const ImVec4 kAmber(1.00f, 0.76f, 0.30f, 1.00f);
-const ImVec4 kText(0.96f, 0.97f, 0.99f, 1.00f);
-const ImVec4 kTextDim(0.70f, 0.75f, 0.84f, 1.00f);  // ayuda: contraste alto, se lee bien
-const ImVec4 kWindowBg(0.030f, 0.038f, 0.060f, 0.98f);
-const ImVec4 kSidebarBg(0.050f, 0.065f, 0.100f, 1.00f);
-const ImVec4 kCard(0.080f, 0.102f, 0.155f, 1.00f);
-const ImVec4 kCardHover(0.095f, 0.125f, 0.185f, 1.00f);
-const ImVec4 kCardFocus(0.110f, 0.160f, 0.250f, 1.00f);
+const ImVec4 kText(0.784f, 0.800f, 0.745f, 1.00f);     // crema (200,204,190)
+const ImVec4 kTextDim(0.560f, 0.590f, 0.690f, 1.00f);  // gris azulado, aún legible
+const ImVec4 kWindowBg(0.030f, 0.030f, 0.110f, 0.92f);
+const ImVec4 kSidebarBg(0.040f, 0.050f, 0.170f, 0.60f);
+const ImVec4 kCard(0.040f, 0.060f, 0.200f, 0.55f);
+const ImVec4 kCardHover(0.070f, 0.100f, 0.300f, 0.55f);
+const ImVec4 kCardFocus(0.886f, 0.902f, 0.871f, 0.10f);
 
 ImU32 Col(const ImVec4& c, float alpha = 1.0f) {
   return ImGui::GetColorU32(ImVec4(c.x, c.y, c.z, c.w * alpha));
 }
 
 float FontBase() { return 21.0f * g_s; }
+
+// Texto con espaciado entre letras, como los rótulos del juego.
+float TrackedWidth(ImFont* font, float size, const char* text, float tracking) {
+  float w = 0;
+  int n = 0;
+  for (const char* p = text; *p;) {
+    unsigned int c = 0;
+    const int len = ImTextCharFromUtf8(&c, p, nullptr);
+    if (len <= 0) break;
+    w += font->CalcTextSizeA(size, FLT_MAX, 0.0f, p, p + len).x;
+    p += len;
+    ++n;
+  }
+  return w + tracking * std::max(0, n - 1);
+}
+void TrackedText(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const char* text, float tracking,
+                 bool shadow = true) {
+  for (const char* p = text; *p;) {
+    unsigned int c = 0;
+    const int len = ImTextCharFromUtf8(&c, p, nullptr);
+    if (len <= 0) break;
+    if (shadow) dl->AddText(font, size, ImVec2(pos.x + size * 0.07f, pos.y + size * 0.07f), IM_COL32(0, 0, 0, 150), p, p + len);
+    dl->AddText(font, size, pos, col, p, p + len);
+    pos.x += font->CalcTextSizeA(size, FLT_MAX, 0.0f, p, p + len).x + tracking;
+    p += len;
+  }
+}
+std::string Upper(const char* text) {
+  std::string out;
+  for (const char* p = text; *p;) {
+    unsigned int c = 0;
+    const int len = ImTextCharFromUtf8(&c, p, nullptr);
+    if (len <= 0) break;
+    if (c >= 'a' && c <= 'z') c -= 32;
+    else if (c >= 0xE0 && c <= 0xFE && c != 0xF7) c -= 32;  // á é í ó ú ñ ü...
+    char buf[5] = {};
+    ImTextCharToUtf8(buf, c);
+    out += buf;
+    p += len;
+  }
+  return out;
+}
+// Casilla con aspa de las listas del juego; llena si está elegida.
+void ListBox(ImDrawList* dl, ImVec2 a, float size, bool selected, float alpha = 1.0f) {
+  const ImVec2 b(a.x + size, a.y + size);
+  const float t = std::max(1.0f, size * 0.045f);
+  if (selected) {
+    dl->AddRectFilled(a, b, Col(kAccent, alpha));
+    dl->AddLine(ImVec2(a.x + t, a.y + t), ImVec2(b.x - t, b.y - t), IM_COL32(40, 44, 70, int(255 * alpha)), t);
+    dl->AddLine(ImVec2(b.x - t, a.y + t), ImVec2(a.x + t, b.y - t), IM_COL32(40, 44, 70, int(255 * alpha)), t);
+  } else {
+    const ImU32 c = Col(kTextDim, 0.55f * alpha);
+    dl->AddRect(a, b, c, 0, 0, t);
+    dl->AddLine(a, b, c, t * 0.8f);
+    dl->AddLine(ImVec2(b.x, a.y), ImVec2(a.x, b.y), c, t * 0.8f);
+  }
+}
 
 struct FontScope {
   explicit FontScope(float size) { ImGui::PushFont(g_font, size); }
@@ -989,8 +1047,8 @@ void Badge(const char* text, const ImVec4& color, bool filled) {
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const ImVec2 q(p.x + ts.x + pad.x * 2, p.y + ts.y + pad.y * 2);
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  if (filled) dl->AddRectFilled(p, q, Col(color, 0.22f), 20 * g_s);
-  dl->AddRect(p, q, Col(color, filled ? 0.9f : 0.45f), 20 * g_s);
+  if (filled) dl->AddRectFilled(p, q, Col(color, 0.22f));
+  dl->AddRect(p, q, Col(color, filled ? 0.9f : 0.45f));
   dl->AddText(ImVec2(p.x + pad.x, p.y + pad.y), Col(color, filled ? 1.0f : 0.75f), text);
   ImGui::Dummy(ImVec2(q.x - p.x, q.y - p.y));
 }
@@ -1009,20 +1067,22 @@ bool Toggle(const char* id, bool* v) {
   t += (target - t) * std::min(1.0f, ImGui::GetIO().DeltaTime * 16.0f);
   st->SetFloat(key, t);
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImVec4 off(0.22f, 0.27f, 0.36f, 1.0f);
+  const ImVec4 off(0.10f, 0.14f, 0.34f, 1.0f);
   const ImVec4 bg(off.x + (kAccent.x - off.x) * t, off.y + (kAccent.y - off.y) * t,
                   off.z + (kAccent.z - off.z) * t, 1.0f);
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Col(bg, ImGui::IsItemHovered() ? 1.0f : 0.9f),
-                    h * 0.5f);
-  const float r = h * 0.5f - 3.0f * g_s;
-  dl->AddCircleFilled(ImVec2(p.x + h * 0.5f + (w - h) * t, p.y + h * 0.5f), r,
-                      IM_COL32(245, 248, 255, 255));
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Col(bg, (ImGui::IsItemHovered() ? 0.55f : 0.40f) + 0.4f * t));
+  dl->AddRect(p, ImVec2(p.x + w, p.y + h), Col(kText, 0.45f));
+  const float k = h - 8.0f * g_s;
+  const ImVec2 kp(p.x + 4 * g_s + (w - h) * t, p.y + 4 * g_s);
+  dl->AddRectFilled(kp, ImVec2(kp.x + k, kp.y + k), t > 0.5f ? IM_COL32(24, 28, 70, 255) : Col(kText));
   return pressed;
 }
 
 // ---------------------------------------------------------------- dibujo
 
 bool g_reset_pressed = false;  // Y o Supr en este cuadro
+const char* g_desc = nullptr;   // descripción del ajuste elegido o señalado (abajo a la izquierda)
+bool g_desc_focused = false;
 std::vector<const char*> g_labels;
 
 void DrawItem(const Item& it) {
@@ -1033,12 +1093,14 @@ void DrawItem(const Item& it) {
 
   const ImVec2 p0 = ImGui::GetCursorScreenPos();
   const float avail = ImGui::GetContentRegionAvail().x;
-  const float pad = 14.0f * g_s;
+  const float pad = 9.0f * g_s;
+  const float box = 24.0f * g_s;
   const float ctrl_w = std::min(400.0f * g_s, avail * 0.42f);
-  const float text_w = avail - ctrl_w - pad * 3;
 
-  // Texto: nombre, marcas y ayuda.
-  ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p0.y + pad));
+  // Texto: casilla, nombre y marcas (la ayuda se ve abajo, como en el juego).
+  // Nombre centrado con la altura del control.
+  const float label_y = std::max(0.0f, (ImGui::GetFrameHeight() - 22.5f * g_s * 1.05f) * 0.5f);
+  ImGui::SetCursorScreenPos(ImVec2(p0.x + pad * 2 + box, p0.y + pad + label_y));
   ImGui::BeginGroup();
   {
     FontScope f(22.5f * g_s);
@@ -1056,16 +1118,8 @@ void DrawItem(const Item& it) {
       Badge(L("reinicio", "restart"), kTextDim, false);
   }
   const char* help = L(it.help);
-  if (help && *help) {
-    FontScope f(18.0f * g_s);
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + text_w);
-    ImGui::PushStyleColor(ImGuiCol_Text, kTextDim);
-    ImGui::TextWrapped("%s", help);
-    ImGui::PopStyleColor();
-    ImGui::PopTextWrapPos();
-  }
   ImGui::EndGroup();
-  const float left_h = ImGui::GetItemRectMax().y - (p0.y + pad);
+  const float left_h = ImGui::GetItemRectMax().y - (p0.y + pad) + label_y;
 
   // Control, alineado a la derecha y centrado en vertical.
   const float ch = ImGui::GetFrameHeight();
@@ -1146,34 +1200,46 @@ void DrawItem(const Item& it) {
     Save();
   }
 
-  // Fondo de la tarjeta.
+  // Fila: franja que se desvanece hacia la derecha al elegirla, casilla con aspa y línea de separación.
   const float h = std::max(left_h, cy - p0.y - pad + ch) + pad * 2;
   const ImVec2 p1(p0.x + avail, p0.y + h);
   const bool hovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(p0, p1);
   dl->ChannelsSetCurrent(0);
-  dl->AddRectFilled(p0, p1, Col(focused ? kCardFocus : hovered ? kCardHover : kCard),
-                    12 * g_s);
-  if (focused) dl->AddRect(p0, p1, Col(kAccent, 0.55f), 12 * g_s, 0, 1.5f * g_s);
-  if (focused)
-    dl->AddRectFilled(p0, ImVec2(p0.x + 4 * g_s, p1.y), Col(kAccent), 8 * g_s,
-                      ImDrawFlags_RoundCornersLeft);
+  if (focused || hovered) {
+    const ImU32 l = Col(kAccent, focused ? 0.16f : 0.08f), r = Col(kAccent, 0.0f);
+    dl->AddRectFilledMultiColor(p0, p1, l, r, r, l);
+  }
+  if (focused) dl->AddRectFilled(p0, ImVec2(p0.x + 3 * g_s, p1.y), Col(kAccent));
+  ListBox(dl, ImVec2(p0.x + pad + 2 * g_s, p0.y + (h - box) * 0.5f), box, focused);
+  dl->AddLine(ImVec2(p0.x, p1.y), ImVec2(p1.x, p1.y), Col(kTextDim, 0.18f));
   if (Modified(it))
-    dl->AddCircleFilled(ImVec2(p0.x + avail - 9 * g_s, p0.y + 9 * g_s), 3.5f * g_s,
-                        Col(kAccent, 0.9f));
+    dl->AddRectFilled(ImVec2(p0.x + avail - 8 * g_s, p0.y + 4 * g_s), ImVec2(p0.x + avail - 3 * g_s, p0.y + 9 * g_s),
+                      Col(kAccent, 0.9f));
   dl->ChannelsMerge();
+  if (help && *help && (focused || (hovered && !g_desc_focused))) {
+    g_desc = help;
+    g_desc_focused |= focused;
+  }
 
   ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
-  ImGui::Dummy(ImVec2(avail, 6 * g_s));
+  ImGui::Dummy(ImVec2(avail, 2 * g_s));
   ImGui::PopID();
 }
 
 void SectionTitle(const char* text) {
-  ImGui::Dummy(ImVec2(0, 10 * g_s));
-  FontScope f(17.0f * g_s);
-  ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
-  ImGui::TextUnformatted(text);
-  ImGui::PopStyleColor();
-  ImGui::Dummy(ImVec2(0, 2 * g_s));
+  ImGui::Dummy(ImVec2(0, 12 * g_s));
+  const float size = 17.0f * g_s;
+  const std::string up = Upper(text);
+  ImFont* font = ImGui::GetFont();
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  dl->AddText(font, size, p, Col(kText, 0.9f), "\xC2\xBB");  // »
+  const float x = p.x + 16 * g_s;
+  TrackedText(dl, font, size, ImVec2(x, p.y), Col(kText), up.c_str(), 2.5f * g_s);
+  const float w = TrackedWidth(font, size, up.c_str(), 2.5f * g_s);
+  const float avail = ImGui::GetContentRegionAvail().x;
+  dl->AddLine(ImVec2(x + w + 12 * g_s, p.y + size * 0.6f), ImVec2(p.x + avail, p.y + size * 0.6f), Col(kTextDim, 0.25f));
+  ImGui::Dummy(ImVec2(avail, size + 6 * g_s));
 }
 
 // ---- rendimiento en directo
@@ -1229,8 +1295,8 @@ struct Card {
     ImGui::EndGroup();
     const ImVec2 p1(p0.x + avail, ImGui::GetItemRectMax().y + pad * 0.8f);
     dl->ChannelsSetCurrent(0);
-    dl->AddRectFilled(p0, p1, Col(kCard), 12 * g_s);
-    dl->AddRect(p0, p1, Col(kAccent, 0.10f), 12 * g_s);
+    dl->AddRectFilled(p0, p1, Col(kCard));
+    dl->AddRect(p0, p1, Col(kText, 0.16f));
     dl->ChannelsMerge();
     ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
     ImGui::Dummy(ImVec2(avail, 10 * g_s));
@@ -1254,7 +1320,8 @@ void Tiles(const std::vector<Tile>& tiles, int cols, float width) {
   for (size_t i = 0; i < tiles.size(); ++i) {
     const int r = int(i) / cols, c = int(i) % cols;
     const ImVec2 p(o.x + c * (w + gap), o.y + r * (h + gap));
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Col(kWindowBg, 0.85f), 10 * g_s);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Col(kWindowBg, 0.85f));
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), Col(kText, 0.12f));
     const Tile& t = tiles[i];
     {
       FontScope f(31.0f * g_s);
@@ -1481,7 +1548,6 @@ void DrawPerformance() {
 
 int g_reset_target = -2;  // -2 nada, -1 todo, >= 0 una página
 bool g_quit_confirm = false;       // pregunta «¿Salir del juego?» abierta
-float g_footer_buttons_x = 1e9f;   // dónde empiezan los botones del pie (para no tapar los atajos)
 
 void ResetPage(int page) {
   for (const Item& it : Items())
@@ -1628,7 +1694,8 @@ void SetupFonts(ImFontAtlas* atlas) {
 #if defined(_WIN32)
   static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2010, 0x2027, 0x3000, 0x30FF,
                                    0x4E00, 0x9FAF, 0};
-  const char* candidates[] = {"C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"};
+  const char* candidates[] = {"C:\\Windows\\Fonts\\bahnschrift.ttf", "C:\\Windows\\Fonts\\segoeui.ttf",
+                              "C:\\Windows\\Fonts\\arial.ttf"};
   for (const char* path : candidates) {
     if (!std::filesystem::exists(path)) continue;
     ImFontConfig cfg;
@@ -1643,13 +1710,7 @@ void SetupFonts(ImFontAtlas* atlas) {
     cfg.MergeMode = true;
     atlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\YuGothM.ttc", 22.0f, &cfg, ranges);
   }
-  // Fuente estrecha para el aviso de BACK en los menús del juego (parecida a la del juego).
-  if (std::filesystem::exists("C:\\Windows\\Fonts\\bahnschrift.ttf")) {
-    ImFontConfig cfg;
-    cfg.OversampleH = 2;
-    cfg.OversampleV = 2;
-    g_hint_font = atlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\bahnschrift.ttf", 32.0f, &cfg, ranges);
-  }
+  g_hint_font = g_font;
 #endif
 }
 
@@ -1841,11 +1902,29 @@ void OpenFromGameMenu() {
   g_swallow_until_release.store(true);
 }
 
-// Icono del botón BACK con el estilo de iconos activo, como los del juego (ver herramientas/glifos).
-void DrawBackGlyph(ImDrawList* list, ImVec2 c, float r) {
+// Iconos de botones del mando con el estilo activo, como los del juego (ver herramientas/glifos).
+enum class PadButton { kA, kB, kX, kY, kBack, kLB, kRB };
+
+void DrawPadGlyph(ImDrawList* list, ImVec2 c, float r, PadButton button) {
   const int style = ac6::vk::glyphs::ActiveStyle();
   const ImU32 sombra = IM_COL32(0, 0, 0, 120), blanco = IM_COL32(236, 236, 242, 255);
-  if (style == 0) {  // Xbox 360: pastilla gris con flecha, como la del juego
+  ImFont* font = g_font ? g_font : ImGui::GetFont();
+  auto centered = [&](const char* t, float size, ImU32 col) {
+    const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, t);
+    list->AddText(font, size, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), col, t);
+  };
+  if (button == PadButton::kLB || button == PadButton::kRB) {  // gatillo superior: pastilla con su nombre
+    const bool left = button == PadButton::kLB;
+    const char* t = style == 2 ? (left ? "L1" : "R1") : style == 3 ? (left ? "L" : "R") : (left ? "LB" : "RB");
+    const ImVec2 a(c.x - r * 1.25f, c.y - r * 0.78f), b(c.x + r * 1.25f, c.y + r * 0.78f);
+    list->AddRectFilled(ImVec2(a.x, a.y + r * 0.1f), ImVec2(b.x, b.y + r * 0.1f), sombra, r * 0.35f);
+    list->AddRectFilled(a, b, IM_COL32(150, 152, 164, 255), r * 0.35f);
+    list->AddRectFilled(ImVec2(a.x + r * 0.1f, a.y + r * 0.1f), ImVec2(b.x - r * 0.1f, b.y - r * 0.08f),
+                        IM_COL32(28, 28, 34, 255), r * 0.28f);
+    centered(t, r * 1.05f, blanco);
+    return;
+  }
+  if (button == PadButton::kBack && style == 0) {  // Xbox 360: pastilla gris con flecha, como la del juego
     const ImVec2 a(c.x - r * 1.0f, c.y - r * 0.74f), b(c.x + r * 1.0f, c.y + r * 0.74f);
     list->AddRectFilled(ImVec2(a.x, a.y + r * 0.12f), ImVec2(b.x, b.y + r * 0.12f), sombra, r * 0.74f);
     list->AddRectFilled(a, b, IM_COL32(150, 152, 158, 255), r * 0.74f);
@@ -1855,27 +1934,67 @@ void DrawBackGlyph(ImDrawList* list, ImVec2 c, float r) {
                             ImVec2(c.x + r * 0.3f, c.y + r * 0.46f), IM_COL32(24, 24, 28, 255));
     return;
   }
-  // Botón oscuro con aro claro, brillo arriba y símbolo blanco.
-  list->AddCircleFilled(ImVec2(c.x, c.y + r * 0.1f), r * 1.04f, sombra, 48);
-  list->AddCircleFilled(c, r, IM_COL32(150, 152, 164, 255), 48);
-  list->AddCircleFilled(ImVec2(c.x, c.y + r * 0.04f), r * 0.9f, IM_COL32(28, 28, 34, 255), 48);
-  list->AddCircleFilled(ImVec2(c.x, c.y - r * 0.3f), r * 0.58f, IM_COL32(255, 255, 255, 22), 48);
+  static const char* const kXbox[] = {"A", "B", "X", "Y"};
+  const int face = button == PadButton::kA ? 0 : button == PadButton::kB ? 1 : button == PadButton::kX ? 2 : 3;
+  if (style == 0 && button != PadButton::kBack) {  // Xbox 360: bola de color con letra oscura
+    static const ImU32 kBall[] = {IM_COL32(110, 170, 40, 255), IM_COL32(200, 40, 34, 255), IM_COL32(40, 110, 210, 255),
+                                  IM_COL32(230, 180, 20, 255)};
+    list->AddCircleFilled(ImVec2(c.x, c.y + r * 0.1f), r * 1.04f, sombra, 40);
+    list->AddCircleFilled(c, r, kBall[face], 40);
+    list->AddCircleFilled(ImVec2(c.x, c.y - r * 0.32f), r * 0.6f, IM_COL32(255, 255, 255, 50), 40);
+    centered(kXbox[face], r * 1.45f, IM_COL32(20, 22, 18, 235));
+    return;
+  }
+  // Botón oscuro con aro claro, brillo arriba y símbolo.
+  list->AddCircleFilled(ImVec2(c.x, c.y + r * 0.1f), r * 1.04f, sombra, 40);
+  list->AddCircleFilled(c, r, IM_COL32(150, 152, 164, 255), 40);
+  list->AddCircleFilled(ImVec2(c.x, c.y + r * 0.04f), r * 0.9f, IM_COL32(28, 28, 34, 255), 40);
+  list->AddCircleFilled(ImVec2(c.x, c.y - r * 0.3f), r * 0.58f, IM_COL32(255, 255, 255, 22), 40);
   const float g = std::max(1.5f, r * 0.15f);
-  if (style == 3) {  // Switch: −
-    list->AddLine(ImVec2(c.x - r * 0.34f, c.y), ImVec2(c.x + r * 0.34f, c.y), blanco, g * 1.4f);
-  } else if (style == 1) {  // Xbox Series: vista (dos ventanas)
-    const float a = r * 0.4f;
-    list->AddRect(ImVec2(c.x - a * 1.3f, c.y - a * 1.1f), ImVec2(c.x + a * 0.5f, c.y + a * 0.4f), blanco, a * 0.25f, 0, g);
-    list->AddRectFilled(ImVec2(c.x - a * 0.5f, c.y - a * 0.4f), ImVec2(c.x + a * 1.3f, c.y + a * 1.1f), blanco, a * 0.25f);
-  } else {  // PlayStation: crear (tres rayos sobre un punto)
-    const float s = r * 0.58f, y0 = c.y + s * 0.45f;
-    list->AddCircleFilled(ImVec2(c.x, y0), g * 0.95f, blanco, 16);
-    for (const float t : {-90.0f, -40.0f, -140.0f}) {
-      const float x = c.x + s * std::cos(t * 3.14159265f / 180.0f), y = y0 + s * 1.15f * std::sin(t * 3.14159265f / 180.0f);
-      list->AddLine(ImVec2(c.x + (x - c.x) * 0.42f, y0 + (y - y0) * 0.42f), ImVec2(x, y), blanco, g);
+  if (button == PadButton::kBack) {
+    if (style == 3) {  // Switch: −
+      list->AddLine(ImVec2(c.x - r * 0.34f, c.y), ImVec2(c.x + r * 0.34f, c.y), blanco, g * 1.4f);
+    } else if (style == 1) {  // Xbox Series: vista (dos ventanas)
+      const float a = r * 0.4f;
+      list->AddRect(ImVec2(c.x - a * 1.3f, c.y - a * 1.1f), ImVec2(c.x + a * 0.5f, c.y + a * 0.4f), blanco, a * 0.25f, 0, g);
+      list->AddRectFilled(ImVec2(c.x - a * 0.5f, c.y - a * 0.4f), ImVec2(c.x + a * 1.3f, c.y + a * 1.1f), blanco, a * 0.25f);
+    } else {  // PlayStation: crear (tres rayos sobre un punto)
+      const float s = r * 0.58f, y0 = c.y + s * 0.45f;
+      list->AddCircleFilled(ImVec2(c.x, y0), g * 0.95f, blanco, 16);
+      for (const float t : {-90.0f, -40.0f, -140.0f}) {
+        const float x = c.x + s * std::cos(t * 3.14159265f / 180.0f), y = y0 + s * 1.15f * std::sin(t * 3.14159265f / 180.0f);
+        list->AddLine(ImVec2(c.x + (x - c.x) * 0.42f, y0 + (y - y0) * 0.42f), ImVec2(x, y), blanco, g);
+      }
+    }
+    return;
+  }
+  if (style == 1) {  // Xbox Series: letra de color
+    static const ImU32 kLetter[] = {IM_COL32(120, 214, 72, 255), IM_COL32(250, 76, 62, 255), IM_COL32(66, 156, 255, 255),
+                                    IM_COL32(255, 204, 40, 255)};
+    centered(kXbox[face], r * 1.4f, kLetter[face]);
+  } else if (style == 3) {  // Switch: letra blanca por posición (abajo B, derecha A, izquierda Y, arriba X)
+    static const char* const kSwitch[] = {"B", "A", "Y", "X"};
+    centered(kSwitch[face], r * 1.4f, blanco);
+  } else {  // PlayStation: cruz, círculo, cuadrado, triángulo
+    const float s = r * 0.46f, w = std::max(1.5f, r * 0.2f);
+    switch (face) {
+      case 0: {
+        const ImU32 k = IM_COL32(130, 178, 255, 255);
+        list->AddLine(ImVec2(c.x - s, c.y - s), ImVec2(c.x + s, c.y + s), k, w);
+        list->AddLine(ImVec2(c.x + s, c.y - s), ImVec2(c.x - s, c.y + s), k, w);
+        break;
+      }
+      case 1: list->AddCircle(c, s, IM_COL32(255, 98, 110, 255), 24, w); break;
+      case 2: list->AddRect(ImVec2(c.x - s * 0.9f, c.y - s * 0.9f), ImVec2(c.x + s * 0.9f, c.y + s * 0.9f),
+                            IM_COL32(240, 140, 214, 255), 0, 0, w); break;
+      default:
+        list->AddTriangle(ImVec2(c.x, c.y - s * 1.05f), ImVec2(c.x + s * 1.05f, c.y + s * 0.75f),
+                          ImVec2(c.x - s * 1.05f, c.y + s * 0.75f), IM_COL32(60, 224, 186, 255), w);
     }
   }
 }
+
+void DrawBackGlyph(ImDrawList* list, ImVec2 c, float r) { DrawPadGlyph(list, c, r, PadButton::kBack); }
 
 // Indicación de botón en los menús del juego, arriba a la derecha (abajo está la barra de botones del juego), con
 // el aspecto de las del juego: su icono de BACK, mayúsculas en su color crema y sombra, sin recuadro.
@@ -1939,134 +2058,137 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
   g_s = std::max(0.6f, io.DisplaySize.y / 1080.0f);
   ImGui::PushFont(g_font, FontBase());
 
-  // Oscurece el juego detrás del menú.
-  ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize,
-                                                IM_COL32(0, 0, 0, 150));
+  // Con el aspecto de los menús del juego: medidas de sus pantallas a 1280x720, en su zona 16:9.
+  const ImVec2 D = io.DisplaySize;
+  const float area_w = std::min(D.x, D.y * 16.0f / 9.0f), area_h = area_w * 9.0f / 16.0f;
+  const float ox = (D.x - area_w) * 0.5f, oy = (D.y - area_h) * 0.5f, u = area_h / 720.0f;
+  const auto P = [&](float x, float y) { return ImVec2(ox + x * u, oy + y * u); };
+
+  // Fondo: degradado azul marino con columnas más oscuras y trama fina, como el del juego.
+  {
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    const ImU32 top = IM_COL32(16, 7, 30, 242), mid = IM_COL32(23, 38, 114, 242), bot = IM_COL32(8, 5, 25, 242);
+    const float ym = D.y * 0.42f;
+    bg->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(D.x, ym), top, top, mid, mid);
+    bg->AddRectFilledMultiColor(ImVec2(0, ym), D, mid, mid, bot, bot);
+    const float bands[][2] = {{127, 182}, {597, 622}, {882, 907}};
+    for (const auto& band : bands) {
+      bg->AddRectFilled(ImVec2(P(band[0], 0).x, 0), ImVec2(P(band[1], 0).x, D.y), IM_COL32(0, 0, 25, 45));
+      bg->AddLine(ImVec2(P(band[0], 0).x, 0), ImVec2(P(band[0], 0).x, D.y), IM_COL32(255, 255, 255, 10));
+      bg->AddLine(ImVec2(P(band[1], 0).x, 0), ImVec2(P(band[1], 0).x, D.y), IM_COL32(255, 255, 255, 10));
+    }
+    for (float y = 0; y < D.y; y += 3.0f * u) bg->AddLine(ImVec2(0, y), ImVec2(D.x, y), IM_COL32(0, 0, 0, 22));
+  }
 
   StyleScope style;
-  style.V(ImGuiStyleVar_WindowRounding, 12.0f * g_s);
-  style.V(ImGuiStyleVar_ChildRounding, 10.0f * g_s);
-  style.V(ImGuiStyleVar_FrameRounding, 6.0f * g_s);
-  style.V(ImGuiStyleVar_PopupRounding, 8.0f * g_s);
-  style.V(ImGuiStyleVar_GrabRounding, 6.0f * g_s);
-  style.V(ImGuiStyleVar_ScrollbarRounding, 6.0f * g_s);
-  style.V(ImGuiStyleVar_WindowBorderSize, 1.0f);
+  style.V(ImGuiStyleVar_WindowRounding, 0.0f);
+  style.V(ImGuiStyleVar_ChildRounding, 0.0f);
+  style.V(ImGuiStyleVar_FrameRounding, 0.0f);
+  style.V(ImGuiStyleVar_PopupRounding, 0.0f);
+  style.V(ImGuiStyleVar_GrabRounding, 0.0f);
+  style.V(ImGuiStyleVar_ScrollbarRounding, 0.0f);
+  style.V(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  style.V(ImGuiStyleVar_PopupBorderSize, 1.0f);
+  style.V(ImGuiStyleVar_FrameBorderSize, 1.0f);
   style.V(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
   style.V(ImGuiStyleVar_ItemSpacing, ImVec2(10 * g_s, 6 * g_s));
   style.V(ImGuiStyleVar_FramePadding, ImVec2(10 * g_s, 7 * g_s));
   style.V(ImGuiStyleVar_GrabMinSize, 14.0f * g_s);
-  style.V(ImGuiStyleVar_ScrollbarSize, 10.0f * g_s);
-  style.C(ImGuiCol_WindowBg, kWindowBg);
+  style.V(ImGuiStyleVar_ScrollbarSize, 6.0f * g_s);
+  style.C(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
   style.C(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-  style.C(ImGuiCol_PopupBg, ImVec4(0.06f, 0.08f, 0.12f, 0.98f));
-  style.C(ImGuiCol_Border, ImVec4(0.30f, 0.50f, 0.85f, 0.35f));
+  style.C(ImGuiCol_PopupBg, ImVec4(0.03f, 0.05f, 0.17f, 0.98f));
+  style.C(ImGuiCol_Border, ImVec4(kText.x, kText.y, kText.z, 0.30f));
   style.C(ImGuiCol_Text, kText);
   style.C(ImGuiCol_TextDisabled, kTextDim);
-  style.C(ImGuiCol_FrameBg, ImVec4(0.13f, 0.17f, 0.25f, 1.0f));
-  style.C(ImGuiCol_FrameBgHovered, ImVec4(0.18f, 0.24f, 0.36f, 1.0f));
-  style.C(ImGuiCol_FrameBgActive, ImVec4(0.20f, 0.30f, 0.46f, 1.0f));
-  style.C(ImGuiCol_SliderGrab, kAccent);
-  style.C(ImGuiCol_SliderGrabActive, ImVec4(0.55f, 0.80f, 1.0f, 1.0f));
-  style.C(ImGuiCol_Button, ImVec4(0.13f, 0.17f, 0.25f, 1.0f));
-  style.C(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.34f, 0.56f, 1.0f));
-  style.C(ImGuiCol_ButtonActive, ImVec4(0.25f, 0.45f, 0.75f, 1.0f));
-  style.C(ImGuiCol_Header, ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.22f));
-  style.C(ImGuiCol_HeaderHovered, ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.32f));
-  style.C(ImGuiCol_HeaderActive, ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.42f));
-  style.C(ImGuiCol_NavCursor, ImVec4(0.60f, 0.85f, 1.0f, 1.0f));
+  style.C(ImGuiCol_FrameBg, ImVec4(0.05f, 0.08f, 0.24f, 0.85f));
+  style.C(ImGuiCol_FrameBgHovered, ImVec4(0.10f, 0.15f, 0.38f, 0.90f));
+  style.C(ImGuiCol_FrameBgActive, ImVec4(0.14f, 0.20f, 0.48f, 1.0f));
+  style.C(ImGuiCol_SliderGrab, kText);
+  style.C(ImGuiCol_SliderGrabActive, kAccent);
+  style.C(ImGuiCol_Button, ImVec4(0.05f, 0.08f, 0.24f, 0.85f));
+  style.C(ImGuiCol_ButtonHovered, ImVec4(0.12f, 0.18f, 0.42f, 0.95f));
+  style.C(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.26f, 0.55f, 1.0f));
+  style.C(ImGuiCol_Header, ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.14f));
+  style.C(ImGuiCol_HeaderHovered, ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.22f));
+  style.C(ImGuiCol_HeaderActive, ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.30f));
+  style.C(ImGuiCol_NavCursor, kAccent);
   style.C(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
-  style.C(ImGuiCol_ScrollbarGrab, ImVec4(0.25f, 0.32f, 0.45f, 1.0f));
-  style.C(ImGuiCol_ModalWindowDimBg, ImVec4(0, 0, 0, 0.5f));
+  style.C(ImGuiCol_ScrollbarGrab, ImVec4(kText.x, kText.y, kText.z, 0.35f));
+  style.C(ImGuiCol_ModalWindowDimBg, ImVec4(0, 0, 0, 0.55f));
 
-  // Compacto: deja ver el juego alrededor y cabe a 1280x720 sin desplazar la barra lateral.
-  const ImVec2 size(std::min(io.DisplaySize.x * 0.94f, 1420.0f * g_s),
-                    std::min(io.DisplaySize.y * 0.92f, 900.0f * g_s));
-  ImGui::SetNextWindowSize(size, ImGuiCond_Always);
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-                          ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowSize(D, ImGuiCond_Always);
+  ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
   if (ImGui::Begin("###ac6_menu", nullptr,
-                   ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                       ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
-                       ImGuiWindowFlags_NoScrollWithMouse)) {
+                   ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
+                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                       ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground |
+                       ImGuiWindowFlags_NoBringToFrontOnFocus)) {
     if (ImGui::IsWindowAppearing()) ImGui::SetWindowFocus();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 wp = ImGui::GetWindowPos();
-    const ImVec2 ws = ImGui::GetWindowSize();
-    const float header_h = 64 * g_s;
-    const float footer_h = 64 * g_s;
-    const float sidebar_w = 232 * g_s;
+    ImFont* font = ImGui::GetFont();
+    const ImU32 bright = Col(kAccent), cream = Col(kText);
+    const ImU32 dim = IM_COL32(110, 116, 152, 255);
 
-    // ---- cabecera
-    dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + header_h), Col(kSidebarBg), 12 * g_s,
-                      ImDrawFlags_RoundCornersTop);
-    dl->AddRectFilled(ImVec2(wp.x, wp.y + header_h - 2 * g_s), ImVec2(wp.x + ws.x, wp.y + header_h),
-                      Col(kAccent, 0.55f));
+    // ---- cabecera: recuadro con icono y ruta («» OPCIONES DEL PORT / »» SECCIÓN)
     {
-      FontScope f(24.0f * g_s);
-      const float ty = wp.y + (header_h - ImGui::GetFontSize()) * 0.5f;
-      dl->AddText(ImVec2(wp.x + 26 * g_s, ty), Col(kAccent), "AC6RECOMP");
-      const float w1 = ImGui::CalcTextSize("AC6RECOMP").x;
-      dl->AddText(ImVec2(wp.x + 26 * g_s + w1 + 12 * g_s, ty), Col(kText),
-                  L("Ajustes", "Settings"));
-    }
-    {
-      FontScope f(18.0f * g_s);
-      char fps[64];
-      std::snprintf(fps, sizeof(fps), "%.0f FPS  ·  %.1f ms", io.Framerate,
-                    io.Framerate > 0 ? 1000.0f / io.Framerate : 0.0f);
-      const ImVec2 ts = ImGui::CalcTextSize(fps);
-      const ImVec2 cp(wp.x + ws.x - ts.x - 44 * g_s, wp.y + (header_h - ts.y) * 0.5f - 5 * g_s);
-      dl->AddRectFilled(cp, ImVec2(cp.x + ts.x + 24 * g_s, cp.y + ts.y + 10 * g_s),
-                        Col(kAccent, 0.15f), 20 * g_s);
-      dl->AddText(ImVec2(cp.x + 12 * g_s, cp.y + 5 * g_s), Col(kAccent), fps);
-    }
-
-    // ---- barra lateral
-    const float body_h = ws.y - header_h - footer_h;
-    dl->AddRectFilled(ImVec2(wp.x, wp.y + header_h),
-                      ImVec2(wp.x + sidebar_w, wp.y + header_h + body_h), Col(kSidebarBg));
-    ImGui::SetCursorPos(ImVec2(0, header_h));
-    {
-      StyleScope side;
-      side.V(ImGuiStyleVar_WindowPadding, ImVec2(10 * g_s, 10 * g_s));
-      side.V(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
-      if (ImGui::BeginChild("##side", ImVec2(sidebar_w, body_h),
-                            ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding)) {
-        ImDrawList* sdl = ImGui::GetWindowDrawList();
-        for (int p = 0; p < kPageCount; ++p) {
-          FontScope f(20.5f * g_s);
-          const bool sel = p == g_page;
-          const ImVec2 ip = ImGui::GetCursorScreenPos();
-          ImGui::PushID(p);
-          char label[64];
-          std::snprintf(label, sizeof(label), "   %s", L(kPages[p].name));
-          if (ImGui::Selectable(label, sel, 0, ImVec2(0, 44 * g_s))) g_page = p;
-          ImGui::PopID();
-          if (sel)
-            sdl->AddRectFilled(ImVec2(ip.x, ip.y + 9 * g_s), ImVec2(ip.x + 4 * g_s, ip.y + 35 * g_s),
-                               Col(kAccent), 2 * g_s);
-        }
+      const ImVec2 a = P(136, 36), b = P(202, 102);
+      dl->AddRectFilled(a, b, IM_COL32(10, 12, 40, 110));
+      dl->AddRect(a, b, cream, 0, 0, 1.5f * u);
+      // Icono de ajustes: tres guías con su mando.
+      const float rows[] = {52, 69, 86}, knobs[] = {160, 180, 166};
+      for (int i = 0; i < 3; ++i) {
+        dl->AddLine(P(148, rows[i]), P(190, rows[i]), cream, 1.6f * u);
+        dl->AddRectFilled(P(knobs[i] - 4, rows[i] - 4), P(knobs[i] + 4, rows[i] + 4), cream);
       }
-      ImGui::EndChild();
+      const float size = 17.0f * u, tr = 2.6f * u;
+      const std::string l1 = Upper(L("Opciones del port", "Port options"));
+      const std::string l2 = Upper(L(kPages[g_page].name));
+      TrackedText(dl, font, size, P(214, 41), cream, "\xC2\xBB", 0);
+      TrackedText(dl, font, size, P(229, 41), cream, l1.c_str(), tr);
+      TrackedText(dl, font, size, P(214, 61), cream, "\xC2\xBB\xC2\xBB", 0);
+      TrackedText(dl, font, size, P(240, 61), cream, l2.c_str(), tr);
+      char fps[64];
+      std::snprintf(fps, sizeof(fps), "%.0f FPS  %.1f MS", io.Framerate, io.Framerate > 0 ? 1000.0f / io.Framerate : 0.0f);
+      const float fs = 15.0f * u, fw = TrackedWidth(font, fs, fps, 2.0f * u);
+      TrackedText(dl, font, fs, ImVec2(P(1152, 0).x - fw, P(0, 44).y), Col(kTextDim), fps, 2.0f * u);
     }
 
-    // ---- contenido
-    ImGui::SetCursorPos(ImVec2(sidebar_w, header_h));
+    // ---- secciones: lista con casillas de aspa, como la del juego
+    for (int p = 0; p < kPageCount; ++p) {
+      const float y = 137 + 45.0f * p;
+      const bool sel = p == g_page;
+      const std::string name = Upper(L(kPages[p].name));
+      ImGui::SetCursorScreenPos(P(130, y - 4));
+      ImGui::PushID(p);
+      if (ImGui::InvisibleButton("##page", ImVec2(300 * u, 44 * u))) g_page = p;
+      const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+      ImGui::PopID();
+      ListBox(dl, P(136, y), 36 * u, sel);
+      const float size = 25.0f * u, tr = 3.4f * u;
+      TrackedText(dl, font, size, P(184, y + 4), sel ? bright : hot ? cream : dim, name.c_str(), tr);
+      if (sel) {
+        const float end = P(184, 0).x + TrackedWidth(font, size, name.c_str(), tr) + 14 * u;
+        const float ly = P(0, y + 18).y;
+        if (end < P(428, 0).x) dl->AddLine(ImVec2(end, ly), ImVec2(P(428, 0).x, ly), Col(kText, 0.35f), 1.0f);
+        dl->AddRect(P(428, y + 12), P(440, y + 24), Col(kText, 0.6f));
+      }
+    }
+
+    // ---- contenido de la sección
+    const ImVec2 body_a = P(452, 112), body_b = P(1160, 546);
+    ImGui::SetCursorScreenPos(body_a);
     {
       StyleScope body;
-      body.V(ImGuiStyleVar_WindowPadding, ImVec2(22 * g_s, 12 * g_s));
-      if (ImGui::BeginChild("##body", ImVec2(ws.x - sidebar_w, body_h),
+      body.V(ImGuiStyleVar_WindowPadding, ImVec2(12 * g_s, 4 * g_s));
+      if (ImGui::BeginChild("##body", ImVec2(body_b.x - body_a.x, body_b.y - body_a.y),
                             ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding)) {
         if (g_page_shown != g_page) {
           ImGui::SetScrollY(0);
           g_page_shown = g_page;
         }
-        // Título y descripción en una sola línea.
-        {
-          FontScope f(30.0f * g_s);
-          ImGui::TextUnformatted(L(kPages[g_page].name));
-        }
+        g_desc = nullptr;
+        g_desc_focused = false;
         {
           FontScope f(18.0f * g_s);
           ImGui::TextColored(kTextDim, "%s", L(kPages[g_page].desc));
@@ -2119,50 +2241,67 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
       ImGui::EndChild();
     }
 
-    // ---- pie
-    const float fy = wp.y + ws.y - footer_h;
-    dl->AddRectFilled(ImVec2(wp.x, fy), ImVec2(wp.x + ws.x, wp.y + ws.y), Col(kSidebarBg),
-                      12 * g_s, ImDrawFlags_RoundCornersBottom);
-    dl->AddLine(ImVec2(wp.x, fy), ImVec2(wp.x + ws.x, fy), Col(kAccent, 0.25f));
+    // ---- descripción abajo a la izquierda, como «Continue with the mission.»
+    {
+      const char* desc = g_desc ? g_desc : L(kPages[g_page].desc);
+      const float size = 19.0f * u;
+      const ImVec2 dp = P(136, 562);
+      dl->AddText(font, size, ImVec2(dp.x + 1.3f * u, dp.y + 1.3f * u), IM_COL32(0, 0, 0, 150), desc, nullptr, 1010 * u);
+      dl->AddText(font, size, dp, cream, desc, nullptr, 1010 * u);
+    }
+
+    // ---- cambios pendientes de reinicio, abajo a la izquierda
     bool pending = false;
     for (const Item& it : Items()) pending |= PendingRestart(it);
-    {
-      // Botones a la derecha: cerrar el menú y salir del juego (con confirmación).
-      StyleScope fb;
-      fb.V(ImGuiStyleVar_FramePadding, ImVec2(16 * g_s, 9 * g_s));
-      fb.V(ImGuiStyleVar_FrameRounding, 8 * g_s);
-      FontScope f(18.0f * g_s);
-      const char* close_label = L("Cerrar menú", "Close menu");
-      const char* quit_label = L("Salir del juego", "Quit game");
-      const float bw_close = ImGui::CalcTextSize(close_label).x + 32 * g_s;
-      const float bw_quit = ImGui::CalcTextSize(quit_label).x + 32 * g_s;
-      const float by = ws.y - footer_h + (footer_h - ImGui::GetFrameHeight()) * 0.5f;
-      const float right = ws.x - 22 * g_s;
-      ImGui::SetCursorPos(ImVec2(right - bw_quit - bw_close - 10 * g_s, by));
-      if (ImGui::Button(close_label, ImVec2(bw_close, 0))) g_visible.store(false);
-      ImGui::SameLine(0, 10 * g_s);
-      fb.C(ImGuiCol_Button, ImVec4(0.55f, 0.16f, 0.16f, 0.85f));
-      fb.C(ImGuiCol_ButtonHovered, ImVec4(0.75f, 0.22f, 0.22f, 1.0f));
-      fb.C(ImGuiCol_ButtonActive, ImVec4(0.85f, 0.28f, 0.28f, 1.0f));
-      if (ImGui::Button(quit_label, ImVec2(bw_quit, 0))) g_quit_confirm = true;
-      g_footer_buttons_x = right - bw_quit - bw_close - 10 * g_s;
-    }
-    ImGui::SetCursorPos(ImVec2(26 * g_s, ws.y - footer_h + (footer_h - ImGui::GetFrameHeight()) * 0.5f));
     if (pending) {
+      FontScope f(17.0f * g_s);
+      ImGui::SetCursorScreenPos(P(136, 650));
       ImGui::AlignTextToFramePadding();
-      ImGui::TextColored(kAmber, "%s",
-                         L("Hay cambios que se aplican al reiniciar.",
-                           "Some changes apply after a restart."));
+      ImGui::TextColored(kAmber, "%s", L("Hay cambios que se aplican al reiniciar.", "Some changes apply after a restart."));
       ImGui::SameLine();
       if (ImGui::Button(L("Reiniciar ahora", "Restart now"))) Restart();
-    } else {
-      FontScope f(17.0f * g_s);
-      const char* hints = L("LB/RB  sección    A  elegir    Y/Supr  por defecto    B/Esc  cerrar",
-                            "LB/RB  section    A  select    Y/Del  default    B/Esc  close");
-      // Solo si cabe a la izquierda de los botones (pantallas pequeñas: los atajos están en Sistema).
-      if (26 * g_s + ImGui::CalcTextSize(hints).x + 20 * g_s < g_footer_buttons_x) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(kTextDim, "%s", hints);
+    }
+
+    // ---- botones abajo a la derecha, como «(A) OK (B) CANCEL» del juego (se pueden pulsar con el ratón)
+    {
+      struct Prompt {
+        PadButton a, b;
+        bool two;
+        const char* text;
+        int action;  // 0 nada, 1 cerrar, 2 sección anterior, 3 sección siguiente
+      };
+      const Prompt prompts[] = {
+          {PadButton::kLB, PadButton::kRB, true, L("Sección", "Section"), 0},
+          {PadButton::kY, PadButton::kY, false, L("Por defecto", "Default"), 0},
+          {PadButton::kA, PadButton::kA, false, "OK", 0},
+          {PadButton::kB, PadButton::kB, false, L("Volver", "Back"), 1},
+      };
+      const float size = 23.0f * u, tr = 2.4f * u, r = 9.5f * u, cy = P(0, 665).y;
+      float x = P(1152, 0).x;
+      for (int i = int(std::size(prompts)) - 1; i >= 0; --i) {
+        const Prompt& pr = prompts[i];
+        const std::string t = Upper(pr.text);
+        const float tw = TrackedWidth(font, size, t.c_str(), tr);
+        const float gw = pr.two ? r * 2.5f * 2 + 4 * u : r * 2;
+        const float x0 = x - tw - 7 * u - gw;
+        if (pr.two) {
+          DrawPadGlyph(dl, ImVec2(x0 + r * 1.25f, cy), r, pr.a);
+          DrawPadGlyph(dl, ImVec2(x0 + r * 3.75f + 4 * u, cy), r, pr.b);
+          if (pr.a == PadButton::kLB) {
+            ImGui::SetCursorScreenPos(ImVec2(x0, cy - r));
+            if (ImGui::InvisibleButton("##lb", ImVec2(r * 2.5f, r * 2))) g_page = (g_page + kPageCount - 1) % kPageCount;
+            ImGui::SetCursorScreenPos(ImVec2(x0 + r * 2.5f + 4 * u, cy - r));
+            if (ImGui::InvisibleButton("##rb", ImVec2(r * 2.5f, r * 2))) g_page = (g_page + 1) % kPageCount;
+          }
+        } else {
+          DrawPadGlyph(dl, ImVec2(x0 + r, cy), r, pr.a);
+        }
+        TrackedText(dl, font, size, ImVec2(x - tw, cy - size * 0.52f), cream, t.c_str(), tr);
+        if (pr.action == 1) {
+          ImGui::SetCursorScreenPos(ImVec2(x0, cy - r * 1.2f));
+          if (ImGui::InvisibleButton("##close", ImVec2(x - x0, r * 2.4f))) g_visible.store(false);
+        }
+        x = x0 - 24 * u;
       }
     }
 
