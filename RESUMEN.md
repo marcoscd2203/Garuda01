@@ -5,6 +5,17 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
 ## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado
 
+- Noche: mod «Aviones adicionales» con el Harrier (AV-8) de Project Wingman en el hueco del F-2A: modelo, pinturas
+  y estadísticas de PW, estabilidad de alta G del F-2A. Pintura predeterminada nueva «Garuda 1» (gris azulado del
+  F-2A) y texturas remasterizadas (bordes rellenos, reducción nítida, brillo y oclusión calibrados con AC6).
+  Modo VTOL: LT a fondo + L3 (o H) lo activa; RT/LT suben y bajan, el stick lo mueve y LB/RB giran, con el avión
+  nivelado. Comprobado en la misión 01 (estacionario, movimiento, giro y salida). Falta el despegue vertical desde
+  la pista: en esa fase el juego no ejecuta el modelo de vuelo.
+  Más tarde: pintura Garuda 1 sin las tomas de aire quemadas en blanco. El usuario pidió agregarlo como avión
+  nuevo (no en lugar del F-2A), llama en sus 4 toberas, datos del Harrier real/PW, superficies y tren animados,
+  armas por pilón y texturas finales: estudiados el esqueleto de AC6 (bisagras en las animaciones) y las piezas
+  separables del glTF de PW; plan y hallazgos en PENDIENTES.
+
 - Noche: estudio para portar el Harrier (AV8) de Project Wingman: sus paquetes no están cifrados ni comprimidos;
   los aviones de AC6 son mallas NDXR con texturas NTXR. Falta elegir la herramienta para leer la malla de UE4.
 

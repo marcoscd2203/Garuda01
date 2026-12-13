@@ -1,0 +1,136 @@
+"""Remasterizado de las texturas de PW para AC6 (mod «Aviones adicionales»).
+
+Las texturas de PW son de 4096 con fondo negro fuera de las islas UV; las de AC6 son de 1024 y llevan la
+sombra pintada en la difusa. Aquí:
+  - máscara de las islas UV (rasterizada desde el glTF) y relleno del fondo por empuje y tirón (push-pull),
+    para que el filtrado no meta negro en los bordes de las piezas;
+  - reducción por áreas (4096 -> 1024) en luz lineal y máscara de enfoque suave, para conservar paneles y
+    remaches;
+  - normales reducidas como vectores y renormalizadas;
+  - brillo y oclusión calibrados con los percentiles del F-2A de AC6 (brillo 32/59/87, oclusión media 230),
+    con el metal más brillante;
+  - un poco de oclusión pintada en la difusa, como en las texturas de AC6.
+"""
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
+
+TAM = 1024
+# Percentiles 5/50/95 del brillo de la pintura del F-2A (entrada 367, textura 1) y media de su oclusión.
+BRILLO_AC6 = (32.0, 59.0, 87.0)
+OCLUSION_AC6 = 230.0
+
+
+def mascara_uv(uv: np.ndarray, tris: np.ndarray, tam: int) -> np.ndarray:
+    """Píxeles cubiertos por los triángulos UV (glTF: v hacia abajo, como la imagen)."""
+    im = Image.new('L', (tam, tam), 0)
+    dr = ImageDraw.Draw(im)
+    p = uv * tam
+    for t in tris:
+        dr.polygon([tuple(p[t[0]]), tuple(p[t[1]]), tuple(p[t[2]])], fill=255)
+    # Un poco de margen para que el borde de las islas tome el color de dentro.
+    return np.array(im.filter(ImageFilter.MaxFilter(3))) > 0
+
+
+def rellenar(img: np.ndarray, masc: np.ndarray) -> np.ndarray:
+    """Rellena lo que queda fuera de la máscara con el color de las islas vecinas (push-pull)."""
+    x = img.astype(np.float32) * masc[..., None]
+    w = masc.astype(np.float32)
+    pir = [(x, w)]
+    while pir[-1][0].shape[0] > 1:
+        a, b = pir[-1]
+        h = a.shape[0] // 2
+        a2 = a.reshape(h, 2, h, 2, -1).sum((1, 3))
+        b2 = b.reshape(h, 2, h, 2).sum((1, 3))
+        pir.append((a2, b2))
+    a, b = pir[-1]
+    col = a / np.maximum(b, 1e-6)[..., None]
+    for a, b in reversed(pir[:-1]):
+        col = np.repeat(np.repeat(col, 2, 0), 2, 1)
+        own = a / np.maximum(b, 1e-6)[..., None]
+        k = np.clip(b, 0, 1)[..., None]
+        col = own * k + col * (1 - k)
+    out = np.where(masc[..., None], img.astype(np.float32), col)
+    return out
+
+
+def reducir(img: np.ndarray, tam: int = TAM, lineal: bool = True) -> np.ndarray:
+    """Reducción por áreas (en luz lineal para colores) con máscara de enfoque suave."""
+    f = img.shape[0] // tam
+    x = img.astype(np.float32) / 255.0
+    if lineal:
+        x = x ** 2.2
+    x = x.reshape(tam, f, tam, f, -1).mean((1, 3))
+    if lineal:
+        x = x ** (1 / 2.2)
+    x = np.clip(x * 255.0, 0, 255)
+    suave = np.stack([np.array(Image.fromarray(x[..., c].astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.0)),
+                               np.float32) for c in range(x.shape[-1])], -1)
+    return np.clip(x + 0.6 * (x - suave), 0, 255)
+
+
+def igualar(v: np.ndarray, masc: np.ndarray, objetivo) -> np.ndarray:
+    """Lleva los percentiles 5/50/95 de v (dentro de la máscara) a los del objetivo, por tramos."""
+    p = np.percentile(v[masc], [5, 50, 95])
+    p = np.maximum.accumulate(p + np.array([0, 1e-3, 2e-3]))
+    return np.clip(np.interp(v, p, objetivo, left=None, right=None) +
+                   np.where(v > p[2], (v - p[2]) * (objetivo[2] - objetivo[1]) / max(p[2] - p[1], 1), 0)
+                   + np.where(v < p[0], (v - p[0]) * (objetivo[1] - objetivo[0]) / max(p[1] - p[0], 1), 0), 0, 255)
+
+
+class Remaster:
+    """Texturas de un avión de PW ya preparadas para AC6 (1024, sin fondo negro, calibradas)."""
+
+    def __init__(self, uv: np.ndarray, tris: np.ndarray, orm_ruta, normal_ruta, tam_fuente: int = 4096):
+        self.tam_fuente = tam_fuente
+        self.masc = mascara_uv(uv, tris, tam_fuente)
+        self.masc_c = reducir(self.masc[..., None].astype(np.uint8) * 255, TAM, lineal=False)[..., 0] > 127
+        orm = self._cargar(orm_ruta)
+        orm = rellenar(orm, self.masc)
+        self.ao = reducir(orm[..., :1], TAM, lineal=False)[..., 0]
+        rough = reducir(orm[..., 1:2], TAM, lineal=False)[..., 0]
+        metal = reducir(orm[..., 2:3], TAM, lineal=False)[..., 0] / 255.0
+        # Oclusión: media del F-2A (230) sin perder el contraste de PW.
+        ao = self.ao * (OCLUSION_AC6 / max(self.ao[self.masc_c].mean(), 1))
+        self.oclusion = np.clip(ao, 0, 255)
+        # Brillo: lisura (1 - rugosidad) con el metal realzado, a los percentiles del F-2A.
+        liso = (255.0 - rough) * (1.0 + 0.35 * metal)
+        self.brillo = igualar(liso, self.masc_c, BRILLO_AC6)
+        n = self._cargar(normal_ruta)[..., :3].astype(np.float32) / 127.5 - 1.0
+        n = rellenar(n * 127.5 + 127.5, self.masc) / 127.5 - 1.0
+        f = tam_fuente // TAM
+        n = n.reshape(TAM, f, TAM, f, 3).mean((1, 3))
+        n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
+        self.normal = np.clip(n * 127.5 + 127.5, 0, 255)
+
+    def _cargar(self, ruta) -> np.ndarray:
+        im = Image.open(ruta).convert('RGBA')
+        if im.size != (self.tam_fuente, self.tam_fuente):
+            im = im.resize((self.tam_fuente, self.tam_fuente), Image.LANCZOS)
+        return np.array(im)
+
+    def fuente(self, ruta) -> np.ndarray:
+        """Difusa de PW a tamaño de fuente (RGBA uint8), para repintarla antes de remasterizar."""
+        return self._cargar(ruta)
+
+    def difusa(self, img: np.ndarray) -> np.ndarray:
+        """Difusa de PW (tamaño de fuente) -> RGBA de 1024 con bordes rellenos y oclusión suave pintada."""
+        x = rellenar(img[..., :3], self.masc)
+        x = reducir(x, TAM)
+        sombra = 0.72 + 0.28 * (self.ao / 255.0)
+        x = np.clip(x * sombra[..., None], 0, 255)
+        return np.concatenate([x.astype(np.uint8), np.full((TAM, TAM, 1), 255, np.uint8)], 2)
+
+    def textura_brillo(self) -> np.ndarray:
+        b = self.brillo.astype(np.uint8)[..., None]
+        return np.concatenate([np.repeat(b, 3, 2), np.full((TAM, TAM, 1), 255, np.uint8)], 2)
+
+    def textura_oclusion(self) -> np.ndarray:
+        o = self.oclusion.astype(np.uint8)[..., None]
+        return np.concatenate([np.repeat(o, 3, 2), np.full((TAM, TAM, 1), 255, np.uint8)], 2)
+
+    def textura_normales(self) -> np.ndarray:
+        """DXT5 de AC6: X en alfa, Y en verde."""
+        nm = np.zeros((TAM, TAM, 4), np.uint8)
+        nm[..., 1] = self.normal[..., 1].astype(np.uint8)
+        nm[..., 3] = self.normal[..., 0].astype(np.uint8)
+        return nm

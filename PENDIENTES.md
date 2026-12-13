@@ -4,24 +4,62 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## 13/12/2026: Harrier de Project Wingman como avión extra (estudio, sin empezar la conversión)
+## 13/12/2026: mod «Aviones adicionales» (Harrier de Project Wingman) y modo VTOL
 
-- **Pedido:** portar el Harrier de Project Wingman (`F:/STEAM/steamapps/common/Project Wingman`) a AC6 como avión extra.
-- **Project Wingman:** Unreal Engine 4, `pakchunk0-WindowsNoEditor.pak` (versión 11, 25 661 archivos) **sin cifrar
-  y sin comprimir**: basta con copiar los bytes. Lister del índice en el bloc de notas de la sesión (`pakindex.py`).
-- **Harrier = `AV8`:** `Content/Assets/Objects/Aircraft/AV8/` (malla con esqueleto, `AV8_Skeleton`, cabina, tren,
-  poses de superficies `AV8Anim_*`), texturas `AV8Substance_Aircraft_{BaseColor,Emissive,Normal,
-  OcclusionRoughnessMetallic}`, pinturas Merc1, Merc2, Monarch y Federation, material `Aircraft_AV8`; datos de vuelo
-  en `Blueprints/Data/AircraftData/DB_Aircraft`.
-- **AC6 (DATA00.PAC 346-405):** cada avión son 4 entradas: un modelo (FHM con 8 LOD/partes; cada una con un árbol de
-  ~82 nodos, tablas `0x91`/`0x01`, mallas `NDXR` —el NUD de Namco para Xbox 360—, texturas `NTXR` y materiales
-  `MATE`) y 3 pinturas (`MATE`+`NTXR` 4,6 MB + `ACC` con los parámetros de vuelo).
-- **Camino propuesto:** 1) extraer AV8 (fácil); 2) leer la malla UE4 (difícil: hace falta UE Viewer o un lector
-  propio); 3) escribir NDXR/NTXR/MATE y el árbol de nodos de AC6 (lo más largo); 4) primero sustituir el modelo de
-  un avión existente, después estudiar un hueco nuevo en el hangar (tabla de aviones del ejecutable, nombres,
-  desbloqueo y partida).
-- **Derechos:** lo extraído de Project Wingman queda solo en local (`E:/AC6/mods-locales`), nunca en el repositorio,
+- **Mod extensible:** una receta por avión de PW en `herramientas/aviones-adicionales/recetas/*.json`;
+  `construir.py` (+ `disco.py`, `remaster.py`, `../modelos/ndxr_escribir.py`, `ntxr_escribir.py`) genera
+  `E:/AC6/mods-locales/aviones-adicionales/aviones.pak` (AC6AV001, 4 entradas de DATA00, ~8 MB). El port lo sirve
+  sin tocar el disco (`Source/src/ac6_aircraft_mods.cpp`, cvars `ac6_aviones_adicionales` y
+  `ac6_aviones_adicionales_file`, por defecto `mods/aviones-adicionales/aviones.pak` junto al exe).
+  **Recursos de PW solo en local** (`E:/AC6/mods-locales/harrier-pw`, exportado con UE Viewer): nunca en el repo,
   el instalador ni GitHub.
+- **Harrier (AV-8 Accipiter) en el hueco del F-2A** (modelo 366, pinturas 367-369, cursor de hangar −3): malla de
+  PW, cabina en el sitio de la del F-2A, LOD y sombra simplificados; estadísticas de PW proporcionales al F-16C
+  (huella [968..980] = 8,75 / 0,65 / −0,3 / 14); velocidad mínima 60; estabilidad de alta G como el F-2A (k 0,10).
+- **Pinturas (3 huecos):** 1) **Garuda 1** (predeterminada, pedida el 13/12): la difusa de PW repintada con el gris
+  azulado de la pintura del F-2A (68/78/88), sin escarapelas ni óxido (`pintura_garuda`, receta
+  `{"garuda": ruta}`); 2) la base de PW; 3) Merc1. Federation, Merc2 y Monarch quedan sin hueco.
+- **Texturas remasterizadas (`remaster.py`, 13/12):** islas UV rasterizadas del glTF y fondo relleno (push-pull,
+  sin bordes negros), reducción 4096→1024 por áreas en luz lineal + enfoque suave, normales renormalizadas,
+  brillo y oclusión calibrados con los percentiles del F-2A (brillo 32/59/87, oclusión media 230, metal realzado),
+  oclusión suave pintada en la difusa. Las texturas de AC6 no tienen mipmaps (un nivel): no quedan restos del F-2A.
+- **Modo VTOL (`Source/src/ac6_vtol.cpp`, llamado desde el paso del modelo de vuelo en `ac6_fps_physics_fix.cpp`
+  y desde el mando en `ac6_kbm_input.cpp`):** se activa/desactiva con **LT a fondo + L3** o la tecla **H**
+  (acción `vtol` del teclado). En VTOL: RT sube, LT baja (12 m/s), stick izquierdo adelante/atrás 25 m/s y lateral
+  14 m/s, LB/RB giran 0,8 rad/s; el avión queda nivelado (cabeceo → 0, alas a nivel; se escribe la matriz en
+  actor+32/+112/+3792 y FM+256, cabeceo FM+16, rumbo FM+20) y la posición la integra el mod (actor+80, anterior
+  +160). Al salir: velocidad mínima restaurada y 260 km/h hacia delante. Comprobado (`prueba-20261213-164318`):
+  estacionario fijo, sube, baja, avanza, se desplaza y gira en la dirección correcta, actitud nivelada; salida
+  comprobada en `prueba-20261213-165306` (vuelve a vuelo normal a ~400 km/h). En VTOL el juego muestra «STALL»
+  (falta ocultarlo).
+- **Pintura Garuda 1 corregida (13/12, noche):** la luminancia relativa de PW se comprime por arriba (máx. ×1,18)
+  porque las tomas de aire claras salían blancas y quemadas con el brillo del juego.
+- **Pedidos del usuario (13/12, noche), pendientes:** 1) **avión nuevo en la lista (16.º), no reemplazar el
+  F-2A**: devolver el F-2A al original; 2) **llama desde las 4 toberas laterales** (Pegasus: 2 frías delante,
+  2 calientes detrás, giran de 0° a ~98° en VTOL), no la central del F-2A; 3) **estadísticas y comportamiento del
+  Harrier real y de PW**, nada del F-2A (hoy usa la estabilidad k 0,10 del F-2A por su huella: quitarla);
+  4) flaps, alerones, timón y tren animados; 5) armamento bien colocado en cada pilón; 6) texturas finales.
+- **Lo averiguado para eso (13/12):**
+  - Entradas por avión: modelo = 346 + 4·id, pinturas/parámetros 347.. (id 0..14). Sitios del código con la
+    fórmula: `recomp.10.cpp:3146` y `:4913` (0x821B7EB8), `7.cpp:13276` (0x8215E418), `8.cpp:51384`
+    (0x8218C9C4) y `:51719`; id del avión: `rex_sub_82152150` / `rex_sub_82090438` (estado del jugador
+    ctx+112). Falta: lista del hangar (cuenta 15), nombres, precios, especiales y propiedad en la partida.
+  - Esqueleto del modelo (FHM (0,2), 0x91): cuenta en +8, hashes en 0x34, nodos de 48 B en 0x2CA4
+    (índice, hash, nº hijos, lista, **padre en la palabra 4**), transformaciones de 48 B en 0x360
+    (escala, rotación Euler en radianes, traslación). El objeto NDXR guarda su hueso. F-2A: hueso 2 = centro
+    de la tobera (0; 0,556; −3,698), huesos 3-73 = 12 pétalos × 5 (`nzln0-4`), 77/78 alerones, 79/80
+    timones de profundidad, 81 deriva, 75/76 flaps de borde de ataque, 102-202 tren. **Alerones, flaps y
+    timones tienen traslación 0 en reposo: la bisagra viene de las animaciones (FHM (0,1), 82 animaciones)**;
+    para moverlas a las del Harrier hay que editar esas animaciones.
+  - glTF de PW: malla con piel (65 huesos); piezas separables por hueso: Aileron_L/R (46 vért.), Elevator_L/R
+    (40), Rudder (121), Flaps_L/R (44), **EngineFront (726) y EngineRear (694) = las 4 toberas giratorias**,
+    Gear (1202, tren exterior). Toberas (PW, m): delanteras (0,881; −0,706; ±1,027), traseras
+    (−0,615; −0,706; ±0,864).
+- **Falta:** **despegue vertical desde
+  la pista**: la misión 01 empieza en pista («cleared for takeoff») y en esa fase el juego no ejecuta el paso del
+  modelo de vuelo, así que el VTOL no está disponible hasta que se salta la escena con A; aterrizar en el suelo
+  tampoco está estudiado (en AC6 tocar el terreno es choque). Quitar o dejar `ac6_flight_dump` (cvar de volcado,
+  solo pruebas). Prueba: `herramientas/vuelo-vtol.ps1`.
 
 ## 13/12/2026: iconos de botones según el mando (Xbox Series, PlayStation, Switch)
 

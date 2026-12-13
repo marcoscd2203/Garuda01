@@ -1,0 +1,28 @@
+{
+  "nombre": "AV-8 Accipiter (Harrier)",
+  "origen": "Project Wingman (DB_Aircraft, fila AV-8)",
+  "raiz": "E:/AC6/mods-locales/harrier-pw",
+  "gltf": "Game/Assets/Objects/Aircraft/AV8/AV8.gltf",
+  "primitivas": {"fuselaje": 0, "cabina": 1},
+  "pinturas": [
+    {"garuda": "Game/Assets/Objects/Aircraft/AV8/Textures/AV8Substance_Aircraft_BaseColor.png"},
+    "Game/Assets/Objects/Aircraft/AV8/Textures/AV8Substance_Aircraft_BaseColor.png",
+    "Game/Assets/Objects/Aircraft/AV8/Textures/Skins/AV8_Merc1.png"
+  ],
+  "pinturas_sin_hueco": ["Game/Assets/Objects/Aircraft/AV8/Textures/Skins/AV_Federation.png",
+                         "Game/Assets/Objects/Aircraft/AV8/Textures/Skins/AV8_Merc2.png",
+                         "Game/Assets/Objects/Aircraft/AV8/Textures/Skins/AV8_Monarch.png"],
+  "orm": "Game/Assets/Objects/Aircraft/AV8/Textures/AV8Substance_Aircraft_OcclusionRoughnessMetallic.png",
+  "normal": "Game/Assets/Objects/Aircraft/AV8/Textures/AV8Substance_Aircraft_Normal.png",
+  "estadisticas_pw": "pw_stats.json",
+  "fila_pw": "AV-8",
+  "hueco": {
+    "avion": "F-2A",
+    "modelo": 366,
+    "pinturas": [367, 368, 369],
+    "cabina_ac6": [0.0, 0.89, 6.21]
+  },
+  "referencia": {"pw": "F-16C", "ac6_parametros": [347, 348, 349]},
+  "vtol": true,
+  "velocidad_minima": 60.0
+}
