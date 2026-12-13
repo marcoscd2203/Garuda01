@@ -753,8 +753,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## Falta
 
-- **Conexiones (13/12):** local, GitHub (`gh` con sesión de marcoscd2203) y Remote Control funcionan. Sin
-  subir: 3 commits de `proyecto` y 2 de `vulkan-propio` (12/12 noche y 13/12); solo se suben cuando el usuario lo diga. Las
+- **Conexiones (13/12):** local, GitHub (`gh` con sesión de marcoscd2203) y Remote Control funcionan. Todo
+  subido el 13/12 (`proyecto` en `edb13907`, `vulkan-propio` en `5d8cca83`); solo se sube cuando el usuario lo diga. Las
   sesiones en la nube no están disponibles porque `E:\AC6` no es un repo git; para una, nombrar
   `marcoscd2203/Garuda01`. Se comprueba al empezar cada sesión con un hook SessionStart (`E:\AC6\.claude\settings.local.json`) que ejecuta
   `herramientas/comprobar-conexiones.ps1` (local y GitHub, ~7 s; `-Texto` para verlo a mano). Remote Control lo
