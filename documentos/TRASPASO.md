@@ -120,7 +120,8 @@ Cierres del juego: informe `registros\<prueba>\crash-*.txt`; traducir la pila co
 
 - Que el usuario juegue y opine, sobre todo del **sonido** (nadie lo ha oído en el juego).
 - Más aviones para el mismo mod: el usuario tiene ideas y las dirá.
-- Menores: mipmaps de las texturas del paquete, rótulos de la cabina, icono de daños propio en el HUD.
+- Menores: mipmaps de las texturas del paquete. Los rótulos de la cabina y la silueta de daños del HUD quedaron hechos el
+  14/12 a las 11:30 (paquete `60a8be9a5315`), junto con un error de 32 bytes que desordenaba todas las texturas escritas.
 
 Otros pendientes generales del port: ver el resto de `PENDIENTES.md`.
 
