@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -48,6 +49,8 @@ PPC_EXTERN_FUNC(__imp__rex_sub_8214C300);  // hangar: pintura anterior/siguiente
 PPC_EXTERN_FUNC(__imp__rex_sub_8214B918);  // hangar: confirmar o volver
 PPC_EXTERN_FUNC(__imp__rex_sub_822C16F0);  // texto por nombre
 PPC_EXTERN_FUNC(__imp__rex_sub_8214D810);  // hangar: datos para el menú
+PPC_EXTERN_FUNC(__imp__rex_sub_821C2B10);  // hangar: modelo del suelo («k_...») de cada especial por recurso y casilla
+PPC_EXTERN_FUNC(__imp__rex_sub_821C2DC8);  // hangar: ídem de los misiles de serie
 PPC_EXTERN_FUNC(__imp__rex_sub_820F6778);  // menú: consulta de datos por nombre, sin índice
 PPC_EXTERN_FUNC(__imp__rex_sub_822275C0);  // arma especial de un avión por casilla
 PPC_EXTERN_FUNC(__imp__rex_sub_821B7620);  // misión: munición inicial
@@ -133,8 +136,6 @@ std::vector<OwnText> g_own;
 // UGB), con las cuentas de la fila del Harrier; sus textos (2342.., en orden de lista) dicen los del Harrier.
 constexpr uint32_t kPanelNames = 2342, kSelectNames = 2387;  // juegos de nombres del panel y de WEAPON SELECT
 constexpr std::array<uint32_t, 17> kNamePos = {5, 7, 2, 4, 3, 1, 0, 9, 11, 10, 13, 14, 12, 17, 16, 8, 15};
-constexpr std::array<uint32_t, 4> kHostTypes = {10, 6, 4, 0};  // especiales del F-2A por casilla
-constexpr std::array<std::u16string_view, 3> kOwnNames = {u"XMA4", u"XAGM", u"UGBL"};
 
 void ShowOwnDescription(uint8_t* base, bool mine) {
   for (OwnText& o : g_own) {
@@ -157,6 +158,58 @@ void ShowOwnDescription(uint8_t* base, bool mine) {
     std::memcpy(r, mine ? o.mine : o.host, 32);
   }
 }
+
+// Especiales del guion del menú (ActionScript, recurso 227): cuatro listas (wp_0_list..wp_3_list, una por casilla)
+// con el número de arma de cada avión, del que salen nombre, icono, dibujo y descripción. Se crean una sola vez al
+// cargar, así que se cambia su USO, que se ejecuta cada vez: «lista[avión]» pasa a ser una celda fija con el arma del
+// Harrier mientras el menú lo tiene elegido. Palabras de 32 bits: {lista, 49 miembro, 2E empujar, 8, 0 texto,
+// nombre de la variable, 19 leer variable, 49 miembro} -> {lista, 49, 2E, 8, 7 entero, índice, 45 a número, 49}.
+constexpr std::array<uint8_t, 15> kScriptList0 = {4, 14, 13, 11, 2, 14, 3, 1, 5, 10, 9, 3, 1, 5, 18};
+constexpr uint32_t kScriptResource = 227;
+constexpr uint32_t kScriptName0 = 0x140;  // constante «wp_0_list»; las otras tres van detrás
+constexpr struct {
+  uint32_t list, index;
+} kScriptOwn[] = {{0, 0}, {2, 2}, {2, 12}};  // XMA4 (4), XAGM (15), UGB (6, aquí «UGBL»)
+struct ScriptUse {
+  uint32_t at, slot, variable;
+};
+std::vector<ScriptUse> g_script_uses;
+
+void FindScriptUses(uint8_t* base, uint32_t buffer, uint32_t size) {
+  std::string pat;
+  for (uint32_t i = 15; i-- > 0;) {
+    if (i != 14) pat.append("\0\0\0\7\0\0\0", 7);
+    pat.push_back(char(kScriptList0[i]));
+  }
+  const std::string_view in(reinterpret_cast<const char*>(base + buffer), size);
+  const size_t found = in.find(pat);
+  if (found == std::string_view::npos) return;
+  g_script_uses.clear();
+  const uint32_t end = std::min(buffer + size - 32, buffer + uint32_t(found) + 0x8000);
+  for (uint32_t ea = (buffer + uint32_t(found) + 1) & ~3u; ea < end; ea += 4) {
+    const uint32_t slot = PPC_LOAD_U32(ea) - kScriptName0;
+    if (slot < std::size(kScriptOwn) && PPC_LOAD_U32(ea + 4) == 0x49 && PPC_LOAD_U32(ea + 8) == 0x2E &&
+        PPC_LOAD_U32(ea + 12) == 8 && PPC_LOAD_U32(ea + 16) == 0 && PPC_LOAD_U32(ea + 24) == 0x19 &&
+        PPC_LOAD_U32(ea + 28) == 0x49)
+      g_script_uses.push_back({ea, slot, PPC_LOAD_U32(ea + 20)});
+  }
+  REXLOG_INFO("AC6 avión 16: guion del menú en {:08X}, {} usos de las listas de especiales", buffer,
+              g_script_uses.size());
+}
+
+void ShowOwnSpecials(uint8_t* base, bool mine) {
+  std::erase_if(g_script_uses, [&](const ScriptUse& u) {
+    const auto& own = kScriptOwn[u.slot];
+    const std::array<uint32_t, 8> host_words = {kScriptName0 + u.slot, 0x49, 0x2E, 8, 0, u.variable, 0x19, 0x49};
+    const std::array<uint32_t, 8> own_words = {kScriptName0 + own.list, 0x49, 0x2E, 8, 7, own.index, 0x45, 0x49};
+    std::array<uint32_t, 8> now;
+    for (uint32_t i = 0; i < 8; ++i) now[i] = PPC_LOAD_U32(u.at + i * 4);
+    if (now != host_words && now != own_words) return true;  // el guion se descargó: no se toca
+    for (uint32_t i = 0; i < 8; ++i) PPC_STORE_U32(u.at + i * 4, (mine ? own_words : host_words)[i]);
+    return false;
+  });
+}
+
 thread_local uint32_t t_row = 0;
 thread_local bool t_host_id = false;  // la consulta 228 responde el id real (5)
 
@@ -687,7 +740,7 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
       own(t, kLongDescription);
     }
   }
-  for (uint32_t k = 0; k < kOwnNames.size(); ++k) own(kPanelNames + kNamePos[kHostTypes[k]], kOwnNames[k]);
+  own(kPanelNames + kNamePos[0], u"UGBL");   // panel WEAPONS
   own(kSelectNames + kNamePos[0], u"UGBL");  // WEAPON SELECT, por tipo: la UGB del Harrier es la UGBL
 }
 
@@ -950,6 +1003,10 @@ PPC_FUNC_IMPL(rex_sub_821D1190) {
     t_row = 0;
     PPC_STORE_U32(node + 16, number);
   }
+  if (ctx.r3.s32 == 1 && state != 0 && number == kScriptResource) {
+    const uint32_t buffer = PPC_LOAD_U32(node + 4), size = PPC_LOAD_U32(node + 20);
+    if (buffer && size > 0x1000 && size < 0x4000000) FindScriptUses(base, buffer, size);
+  }
   if (number >= 2 && number <= 8 && ctx.r3.s32 == 1 && state != 0) {
     const uint32_t buffer = PPC_LOAD_U32(node + 4);
     if (buffer) PatchName(base, buffer, PPC_LOAD_U32(node + 20));
@@ -964,6 +1021,33 @@ PPC_FUNC_IMPL(rex_sub_822C16F0) {
       (std::strcmp(reinterpret_cast<const char*>(base + name), "H50000_115") == 0 ||
        (g_menu_guest && std::strcmp(reinterpret_cast<const char*>(base + name), "H50000_105") == 0)))
     ctx.r3.s64 = kFullNameText;
+  if (g_rows && REXCVAR_GET(ac6_aircraft16_log)) {  // DIAGNÓSTICO: textos que pide el menú
+    static std::set<std::pair<std::string, uint32_t>> s_seen;
+    const std::string n = reinterpret_cast<const char*>(base + name);
+    if (s_seen.size() < 4000 && s_seen.emplace(n, ctx.r3.u32).second)
+      REXLOG_WARN("AC6 avión 16: texto {} = {} (Harrier {})", n, ctx.r3.u32, g_menu_guest);
+  }
+}
+
+// Las armas que se enseñan en el suelo del hangar salen de una tabla por número de recurso del avión, donde el número
+// virtual del 16 no está (sin ellas tampoco se montan las de la casilla). Se usan las del F-15E, que lleva las
+// mismas tres: XMA4 en su casilla 0, XAGM en la 3 y UGB en la 1.
+constexpr uint32_t kStrikeEagleModel = 378;
+constexpr std::array<uint32_t, 3> kStrikeEagleSlot = {0, 3, 1};
+
+PPC_FUNC_IMPL(rex_sub_821C2B10) {
+  PPC_FUNC_PROLOGUE();
+  if (g_rows && ctx.r4.u32 == kVirtual && ctx.r5.u32 < kStrikeEagleSlot.size()) {
+    ctx.r5.u64 = kStrikeEagleSlot[ctx.r5.u32];
+    ctx.r4.u64 = kStrikeEagleModel;
+  }
+  __imp__rex_sub_821C2B10(ctx, base);
+}
+
+PPC_FUNC_IMPL(rex_sub_821C2DC8) {
+  PPC_FUNC_PROLOGUE();
+  if (g_rows && ctx.r4.u32 == kVirtual) ctx.r4.u64 = kStrikeEagleModel;
+  __imp__rex_sub_821C2DC8(ctx, base);
 }
 
 PPC_FUNC_IMPL(rex_sub_820F6778) {
@@ -972,11 +1056,18 @@ PPC_FUNC_IMPL(rex_sub_820F6778) {
   __imp__rex_sub_820F6778(ctx, base);
   if (g_rows && out) {
     const uint32_t nm = PPC_LOAD_U32(q);
+    if (REXCVAR_GET(ac6_aircraft16_log) && nm >= 0x10000) {  // DIAGNÓSTICO: datos que pide el menú
+      static std::set<std::pair<std::string, uint32_t>> s_seen;
+      const std::string n = reinterpret_cast<const char*>(base + nm);
+      if (s_seen.size() < 4000 && s_seen.emplace(n, PPC_LOAD_U32(out)).second)
+        REXLOG_WARN("AC6 avión 16: dato {} = {}", n, PPC_LOAD_U32(out));
+    }
     if (nm >= 0x10000 && std::memcmp(base + nm, "M215_se", 7) == 0) {
       // Los textos de especiales salen de una tabla del guion por id (0..14): el 16 usa los del anfitrión.
       g_menu_guest = PPC_LOAD_U32(out) == kMenuId;
       if (g_menu_guest) PPC_STORE_U32(out, kHost);
       ShowOwnDescription(base, g_menu_guest);
+      ShowOwnSpecials(base, g_menu_guest);
     } else if (g_menu_guest && nm >= 0x10000 && std::memcmp(base + nm, "M216_se", 7) == 0 && g_guest_row) {
       // Número de especiales del panel WEAPONS: las del Harrier, no las del F-2A.
       PPC_STORE_U32(out, Ld(base, g_guest_row));
