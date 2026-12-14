@@ -17,7 +17,7 @@ propio (`AC6 Vulkan.exe`) e instalador sin datos del juego («Ace Combat 6 Port 
 |---|---|
 | Proyecto | `E:\AC6\AC6Recomp-vulkan` (repo git, rama **`proyecto`**: herramientas, documentos, notas) |
 | Código del port | `E:\AC6\AC6Recomp-vulkan\Source` (repo git, rama **`vulkan-propio`**) |
-| GitHub | `https://github.com/marcoscd2203/Garuda01` (público): ramas `proyecto` y `vulkan-propio`, `proyecto` al día el 14/12; el código de hoy (`vulkan-propio`) está solo en local hasta que el usuario diga que se suba |
+| GitHub | `https://github.com/marcoscd2203/Garuda01` (público): ramas `proyecto` y `vulkan-propio`, `proyecto` al día el 14/12; las dos ramas al día el 14/12 (código del Harrier incluido, autorizado por el usuario) |
 | Instalación de prueba | `E:\AC6\Garuda-Vulkan\juego` (port instalado `4C6290E5E738`); launcher `E:\AC6\Garuda-Vulkan\AC6 Vulkan.exe` |
 | Instaladores | `E:\AC6\instaladores` (solo «Ace Combat 6 Port Setup.exe» y el zip más reciente) |
 | Mod de aviones (pruebas) | `E:\AC6\mods-locales\aviones-adicionales\aviones.pak` y `E:\AC6\Garuda-Vulkan\juego\mods\aviones-adicionales\aviones.pak` |
