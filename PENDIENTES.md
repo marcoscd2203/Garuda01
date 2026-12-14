@@ -38,6 +38,9 @@ setup y zip del 14/12 11:33; código `b39d960d` y `acea2d8a`, herramientas `6e04
   launcher del zip en una carpeta de prueba (código 0, 307 s): el paquete sale idéntico al instalado. El primer setup de
   hoy salió sin el avión porque `paquete/herramientas` era una copia vieja; `empaquetar.ps1` ahora la pone al día solo.
 
+- **Setup y zip de las 11:33 comprobados (11:55):** `Ace Combat 6 Port Setup.exe --prueba` instala (código 0, 42 s) y su
+  launcher compila desde cero con `--compilar` (código 0, 307 s); el `aviones.pak` sale idéntico al instalado (`60a8be9a5315`).
+
 **Queda, menor:**
 - Las texturas del paquete no llevan mipmaps: puede quedar algo de centelleo en piezas pequeñas vistas de lejos (la mayor
   parte del grano era el error de los 32 bytes). Solución de fondo: generarlos en `src/vk/ac6_vk_textures.cpp`.

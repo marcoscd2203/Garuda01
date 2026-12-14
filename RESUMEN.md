@@ -9,7 +9,8 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
   de los puntitos de la pintura. Paneles, emblemas y textos salen nítidos.
 - Rótulos de la cabina más grandes y teclado central con números.
 - El indicador de daños del HUD lleva la silueta del Harrier, no la del F-2A.
-- Instalado el paquete `60a8be9a5315` (el programa no cambia, `4C6290E5E738`); setup y zip rehechos a las 11:33.
+- Instalado el paquete `60a8be9a5315` (el programa no cambia, `4C6290E5E738`); setup y zip rehechos a las 11:33 y
+  comprobados instalando y compilando con ellos: el Harrier sale idéntico.
 
 ## 14/12/2026, 08:00 — Harrier terminado: ocho pinturas, cabina, tren, VTOL y sonido propios
 
