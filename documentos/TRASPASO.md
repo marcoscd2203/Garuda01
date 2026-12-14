@@ -1,6 +1,6 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **14/12/2026, 04:15**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **14/12/2026, 04:44** (commit `7974c6f1` de `proyecto`; port `555857b7` de `vulkan-propio`). Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
@@ -8,7 +8,9 @@ perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estad
 
 Port recompilado de *Ace Combat 6: Fires of Liberation* (Xbox 360) a PC (Windows) con ReXGlue y un **motor
 Vulkan propio** (sin D3D12), composición final con FSR 3.1 / DLSS / XeSS y generación de cuadros, launcher
-propio (`AC6 Vulkan.exe`) e instalador sin datos del juego («Ace Combat 6 Port Setup.exe»). Todo el contenido
+propio (se compila como `AC6 Vulkan.exe` y se instala como **`Garuda01.exe`**) e instalador sin datos del juego
+(`Garuda01-Setup-<fecha>-sin-datos.exe` y `Garuda01-<fecha>-portable-sin-datos.zip` en las versiones públicas;
+«Ace Combat 6 Port Setup.exe» solo cuando se pasa `-Nombre`). Todo el contenido
 (texturas HD, traducción al español neutro, shaders, aviones adicionales) se genera desde la ISO del jugador.
 
 ## 2. Dónde está cada cosa
@@ -17,7 +19,7 @@ propio (`AC6 Vulkan.exe`) e instalador sin datos del juego («Ace Combat 6 Port 
 |---|---|
 | Proyecto | `E:\AC6\AC6Recomp-vulkan` (repo git, rama **`proyecto`**: herramientas, documentos, notas) |
 | Código del port | `E:\AC6\AC6Recomp-vulkan\Source` (repo git, rama **`vulkan-propio`**) |
-| GitHub | `https://github.com/marcoscd2203/Garuda01` (público): ramas `proyecto` y `vulkan-propio`, subidas y al día el 14/12 04:10 |
+| GitHub | `https://github.com/marcoscd2203/Garuda01` (público): ramas `proyecto` y `vulkan-propio`, al día el 14/12 04:44 en `proyecto`; en `vulkan-propio` falta subir lo que haya en local después de `555857b7` (p. ej. `--ac6_pad_hangar_weapons`) |
 | Instalación de prueba | `E:\AC6\Garuda-Vulkan\juego` (port instalado `8FEE81F4B561`); launcher `E:\AC6\Garuda-Vulkan\AC6 Vulkan.exe` |
 | Instaladores | `E:\AC6\instaladores` (solo «Ace Combat 6 Port Setup.exe» y el zip más reciente) |
 | Mod de aviones (pruebas) | `E:\AC6\mods-locales\aviones-adicionales\aviones.pak` y `E:\AC6\Garuda-Vulkan\juego\mods\aviones-adicionales\aviones.pak` |
@@ -43,7 +45,9 @@ historial en `respaldos\desarrollo-*-20261209.bundle`).
 - **Al terminar cada trabajo, sin que lo pida:** actualizar `PENDIENTES.md` y la entrada con fecha de
   `RESUMEN.md`, commit en la rama `proyecto` (`Co-Authored-By: Claude …`), `herramientas\respaldar.ps1`
   (copia conversación, PENDIENTES, RESUMEN y memoria a `respaldo-conversacion`).
-- **No subir nada a GitHub sin que el usuario lo diga.**
+- **GitHub:** desde el 14/12 (madrugada) el usuario pidió tener los registros (PENDIENTES, RESUMEN, TRASPASO,
+  memoria) al día **en local y en GitHub** mientras se trabaja en el Harrier. Para el resto, no subir nada sin
+  que el usuario lo diga.
 - Pruebas: con `herramientas\probar.ps1`, **minimizadas y sin sonido** (desde el 13/12), pocas y cortas,
   partidas temporales, el juego solo ve el mando virtual del guion. **Saltar intro** activado por defecto
   (`ac6_skip_intro = true` en probar.ps1, desde el 14/12). `-FueraDePantalla` cuando hacen falta capturas.
@@ -51,7 +55,8 @@ historial en `respaldos\desarrollo-*-20261209.bundle`).
 - Sin cheats, sin basura (el compilador del launcher borra todo lo que no hace falta para jugar). Limpieza
   de carpeta: `herramientas\limpiar.ps1` (primero sin parámetros, luego `-Borrar`).
 - El launcher/setup compila con **llvm-mingw**: nada de internos de la STL de Microsoft.
-- Instalador: `crear-setup.ps1 -Nombre 'Ace Combat 6 Port Setup' -Zip`; en `instaladores\` solo el setup y
+- Instalador: `Source\packaging\ac6\setup\crear-setup.ps1 -Nombre 'Ace Combat 6 Port Setup' -Zip` (sin `-Nombre`
+  sale `Garuda01-Setup-<fecha>-<sufijo>.exe`, el nombre de las versiones públicas); en `instaladores\` solo el setup y
   el zip más reciente.
 - Atajos o soluciones provisionales: decirlo siempre. Solo detener procesos propios. `Garuda01.exe`
   (`C:\Garuda01`) es del usuario: no tocarlo. No borrar `E:\T`.
@@ -100,7 +105,9 @@ Cierres del juego: informe `registros\<prueba>\crash-*.txt`; traducir la pila co
   - estadísticas de PW en la receta (`estadisticas_pw`), aplicadas a los parámetros del F-16C de AC6;
   - tres especiales (XMA4, XAGM, UGBL; dos por misión, selector en vuelo con L3 + cruceta), modo VTOL con
     toberas giratorias (LT + L3 / H), llamas, nombre y textos en el hangar;
-  - jugable y probado en FREE MISSION (14/12, `prueba-20261214-035656`).
+  - jugable y probado en FREE MISSION (14/12, `prueba-20261214-035656`);
+  - **en curso (sin instalar):** cabina propia (`cabina_propia.py`) y detalles exteriores con texturas a 4096,
+    ver sección 6.
   - Código del port: `Source\src\ac6_aircraft16.cpp` (avión 16, hangar, textos, especiales, VTOL) y
     `Source\src\ac6_aircraft_mods.cpp` (sirve el paquete sin tocar el disco).
 
@@ -109,19 +116,35 @@ Cierres del juego: informe `registros\<prueba>\crash-*.txt`; traducir la pila co
 - Arreglado el **cierre al arrancar con el mod de aviones**: los textos propios iban a memoria por debajo del
   bloque de textos y el juego leía fuera de su memoria; ahora `TextAlloc` reserva en la vista física
   0xE0000000 (commit `555857b7`, instalado `8FEE81F4B561`).
-- `ndxr_escribir.py` escribe índices en **tiras largas** (hasta 65 535 índices por polígono).
+- `herramientas\modelos\ndxr_escribir.py` escribe índices en **tiras largas** (hasta 65 535 índices por polígono).
 - `vista_blender.py` + `blender_escena.py`: revisión del avión en Blender.
 - Pruebas sin intro y guiones de menú adelantados 24 s.
+
+Desde las 04:20 (commit `7974c6f1`, **en curso, nada instalado todavía**):
+
+- **Cabina propia** (paso A): `herramientas\aviones-adicionales\cabina_propia.py` (puesto, dos MFD, cúpula,
+  atlas de 2048), enganchada en `construir.py` y en `vista_blender.py` (vistas `piloto*`). Probada en vuelo con
+  R3 (`prueba-20261214-043924`): forma y HUD bien, pero **sale demasiado oscura** en el juego.
+- **Exterior** (paso C): morro y cola nuevos, LERX, rieles, marco de la cúpula, toma dorsal, aletas, antenas;
+  texturas a 4096 con paneles, compuertas de las tomas, chapa térmica y rótulos. **Visto solo en Blender**.
+- **Fallo abierto en WEAPON SELECT:** el Harrier muestra en el suelo la sombra de las cuatro armas pero no las
+  armas, y salen nombre, descripción, icono y dibujo del F-2A (LASM, QAAM, XMA4); estadísticas y cuentas sí son
+  del Harrier. El F-16C enseña las suyas bien. Mientras carga, la ficha del avión dice «Viper Zero».
+- **Herramientas de prueba nuevas:** `--ac6_pad_hangar_weapons=N` (N segundos en cada especial; en el port
+  local, no está en GitHub en `555857b7`) y `vuelo-avion.ps1 -Mas` (pasos extra, p. ej. `'!126s:RS*0.2s'`) y
+  `-Capturas`.
 
 ## 7. Qué sigue (plan guardado; detalle completo en PENDIENTES.md, «PLAN FINAL GUARDADO»)
 
 El usuario quiere el Harrier **terminado cuanto antes** y **capturas de Blender de cada avance**:
 
-- A. Cabina propia de primera persona (`cabina_propia.py`, medidas en PENDIENTES; la de PW solo de referencia).
+- A. Cabina propia de primera persona: **hecha la geometría**; falta corregir que sale demasiado oscura en el
+  juego e instalarla.
 - B. Paquete, prueba en juego de la vista de cabina, instalar.
-- C. Detalles exteriores y texturas HD, revisados en Blender.
+- C. Detalles exteriores y texturas HD: **empezados**, vistos en Blender; falta llevarlos al juego.
+- Nuevo: arreglar WEAPON SELECT (armas invisibles, datos del F-2A y «Viper Zero»).
 - D. VTOL, despegue en pista, modelo de vuelo y sonido propio.
-- E. Textos del hangar, setup y zip nuevos.
+- E. Textos del hangar (armas XMA4, XAGM y UGBL), setup y zip nuevos.
 
 Otros pendientes generales del port: ver el resto de `PENDIENTES.md`.
 
