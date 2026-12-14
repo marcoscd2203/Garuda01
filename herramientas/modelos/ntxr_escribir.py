@@ -152,9 +152,7 @@ def compactar(ntxr: bytes) -> bytes:
     que sobra ocupa la memoria que el juego reserva al avión en el hangar."""
     cs = listar(ntxr)
     fin = max(c['cab'] + c['tcab'] for c in cs)
-    primera = min(c['p'] for c in cs)
-    out = bytearray(ntxr[:primera])
-    assert primera >= fin
+    out = bytearray(ntxr[:fin])
     sitios = {}
     for c in sorted(cs, key=lambda c: c['p']):
         if c['p'] not in sitios:

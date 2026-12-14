@@ -46,14 +46,14 @@ FUSELAJE = np.array([
     [6.45, 0.570, -0.490, 0.480, 2.5],
     [5.95, 0.590, -0.525, 0.510, 2.5],
     [5.45, 0.655, -0.560, 0.545, 2.5],
-    [4.95, 0.880, -0.600, 0.590, 2.45],
-    [4.45, 1.105, -0.630, 0.650, 2.4],
-    [3.95, 1.150, -0.650, 0.710, 2.4],
-    [3.30, 1.115, -0.660, 0.745, 2.4],
-    [2.50, 1.045, -0.660, 0.740, 2.4],
-    [1.50, 0.985, -0.650, 0.700, 2.45],
-    [0.50, 0.945, -0.630, 0.640, 2.45],
-    [-0.50, 0.900, -0.600, 0.585, 2.4],
+    [4.95, 0.905, -0.600, 0.590, 2.45],
+    [4.45, 1.020, -0.630, 0.650, 2.4],
+    [3.95, 1.065, -0.650, 0.710, 2.4],
+    [3.30, 1.065, -0.660, 0.745, 2.4],
+    [2.50, 1.030, -0.660, 0.740, 2.4],
+    [1.50, 0.985, -0.665, 0.700, 2.45],
+    [0.50, 0.945, -0.675, 0.640, 2.45],
+    [-0.50, 0.900, -0.635, 0.585, 2.4],
     [-1.50, 0.855, -0.540, 0.510, 2.4],
     [-2.00, 0.825, -0.440, 0.455, 2.35],
     [-2.60, 0.795, -0.250, 0.380, 2.3],
@@ -63,17 +63,28 @@ FUSELAJE = np.array([
     [-4.75, 0.645, 0.320, 0.135, 2.0],
     [-4.87, 0.615, 0.365, 0.108, 2.0],
     [-4.90, 0.500, 0.480, 0.004, 2.0]])
-# Cúpula en gota: (z, techo, medio ancho). Nace en el parabrisas sobre el morro y se funde con el lomo.
+# Panza: entre las tomas y hasta detrás de las toberas el cuerpo es ancho y de fondo plano (z, ensanche de la mitad de
+# abajo, exponente de abajo), como en las capturas de referencia.
+PANZA = np.array([
+    [9.10, 0.0, 2.0], [7.45, 0.0, 2.4], [5.45, 0.0, 2.6], [5.20, 0.04, 2.8], [4.90, 0.17, 3.2], [4.45, 0.27, 3.5], [3.80, 0.25, 3.6],
+    [3.20, 0.15, 3.6], [2.50, 0.07, 3.5], [1.50, 0.06, 3.4], [0.60, 0.05, 3.2], [-0.30, 0.02, 2.8], [-1.50, 0.0, 2.5], [-4.90, 0.0, 2.0]])
+HUNDIDO = (0.335, 1.66, 3.72, 0.055)  # panel hundido entre las góndolas: medio ancho, z, z, fondo
+# Carlinga (z, techo, medio ancho), con la forma de las capturas de referencia: parabrisas casi recto que sale de una base
+# ancha sobre el morro, lo más alto justo detrás del arco y una cola que se afina y baja hasta el lomo.
 CUPULA = np.array([
-    [7.42, 0.53, 0.30],
-    [7.20, 0.72, 0.36],
-    [6.90, 0.95, 0.40],
-    [6.50, 1.13, 0.42],
-    [6.00, 1.23, 0.43],
-    [5.50, 1.25, 0.43],
-    [5.00, 1.22, 0.42],
-    [4.60, 1.16, 0.40],
-    [4.30, 1.10, 0.36]])
+    [7.34, 0.520, 0.235],
+    [7.20, 0.630, 0.290],
+    [7.00, 0.785, 0.338],
+    [6.80, 0.935, 0.370],
+    [6.56, 1.105, 0.395],
+    [6.35, 1.190, 0.406],
+    [6.10, 1.228, 0.410],
+    [5.85, 1.228, 0.406],
+    [5.55, 1.195, 0.388],
+    [5.25, 1.135, 0.350],
+    [4.95, 1.062, 0.285],
+    [4.72, 1.012, 0.190]])
+CUPULA_LADO, CUPULA_TECHO = 2.0, 2.35                 # exponentes de la sección: costados que caen hacia dentro, techo algo plano
 PARABRISAS = 6.56                 # arco del parabrisas (z): delante va el cristal blindado
 # Hueco de la cabina en el lomo (lo tapa la cúpula, que es algo mayor).
 HUECO = (0.37, 6.25, 1.02)
@@ -288,7 +299,7 @@ def lomo_y(z, x):
 
 
 def cupula():
-    """Cúpula en gota: arcos de superelipse apoyados en el lomo, del parabrisas a la joroba."""
+    """Carlinga: arcos de superelipse apoyados en el lomo, del parabrisas a la cola afinada."""
     zs = np.linspace(CUPULA[0, 0], CUPULA[-1, 0], 44)
     k = suave(CUPULA, zs)
     ang = np.linspace(0, np.pi, 33)
@@ -296,8 +307,8 @@ def cupula():
     for z, arr, hw in k:
         base = float(lomo_y(z, hw)) - 0.03
         c, s_ = np.cos(ang), np.sin(ang)
-        x = hw * np.sign(c) * np.abs(c) ** (2 / 2.4)
-        y = base + max(arr - base, 0.02) * np.abs(s_) ** (2 / 2.4)
+        x = hw * np.sign(c) * np.abs(c) ** (2 / CUPULA_LADO)
+        y = base + max(arr - base, 0.02) * np.abs(s_) ** (2 / CUPULA_TECHO)
         filas.append(np.stack([x, y, np.full_like(x, z)], 1))
     m, _ = rejilla(np.array(filas))
     return m
@@ -306,14 +317,21 @@ def cupula():
 def fuselaje():
     zs = np.concatenate([9.10 - 1.1 * np.linspace(0, 1, 26) ** 1.6, np.linspace(7.95, -4.80, 150), np.linspace(-4.84, -4.90, 4)])
     k = suave(FUSELAJE, zs)
-    lados = 72
+    lados = 96
     ang = np.linspace(-np.pi / 2, 3 * np.pi / 2, lados + 1)        # costura por debajo
     filas = []
-    for z, (_, arr, aba, hw, p) in zip(zs, k):
+    ensanche, pa = np.interp(zs, PANZA[::-1, 0], PANZA[::-1, 1]), np.interp(zs, PANZA[::-1, 0], PANZA[::-1, 2])
+    medio, z0, z1, fondo = HUNDIDO
+    for z, (_, arr, aba, hw, p), e, q in zip(zs, k, ensanche, pa):
         yc = aba + 0.45 * (arr - aba)
         c, s = np.cos(ang), np.sin(ang)
-        x = hw * np.sign(c) * np.abs(c) ** (2 / p)
-        y = yc + np.where(s > 0, arr - yc, yc - aba) * np.sign(s) * np.abs(s) ** (2 / p)
+        t = np.clip(-s / 0.75, 0, 1)
+        t = t * t * (3 - 2 * t)
+        ps = np.where(s > 0, p, p + (q - p) * t)
+        x = (hw + e * t) * np.sign(c) * np.abs(c) ** (2 / ps)
+        y = yc + np.where(s > 0, arr - yc, yc - aba) * np.sign(s) * np.abs(s) ** (2 / ps)
+        dentro = np.clip((medio - np.abs(x)) / 0.05, 0, 1) * np.clip((z - z0) / 0.06, 0, 1) * np.clip((z1 - z) / 0.25, 0, 1)
+        y = y + fondo * dentro * (s < 0)
         filas.append(np.stack([x, y, np.full_like(x, z)], 1))
     m, tam = rejilla(np.array(filas))
     # Hueco de la cabina: fuera los triángulos del lomo que tapa la cúpula.
@@ -392,16 +410,28 @@ def tobera(cx, cy, cz, r, x0, x1, z_fin, a, b):
     return cojinete, (boca, tam), alabes, fondo
 
 
-def gondola(x):
-    """Góndola ventral (cañón a un lado, munición al otro): caja redondeada pegada a la panza, con punta y cola largas."""
+def gondola():
+    """Góndola ventral izquierda (cañón; la otra lleva la munición): tubo angosto y alto en el borde de la panza, de frente romo y
+    cola que se mete hacia el eje."""
     ang = np.linspace(np.pi / 2, 5 * np.pi / 2, 37)
     filas = []
-    for z, a, b, y in ((4.02, 0.004, 0.004, -0.66), (3.98, 0.060, 0.045, -0.66), (3.84, 0.125, 0.095, -0.665), (3.55, 0.175, 0.140, -0.675),
-                       (3.10, 0.195, 0.165, -0.68), (2.40, 0.200, 0.172, -0.68), (1.90, 0.195, 0.165, -0.675), (1.50, 0.165, 0.135, -0.66),
-                       (1.20, 0.110, 0.090, -0.645), (1.00, 0.050, 0.045, -0.635), (0.96, 0.004, 0.004, -0.635)):
+    for z, x, a, b, y in ((3.80, 0.515, 0.004, 0.004, -0.670), (3.785, 0.515, 0.065, 0.060, -0.670), (3.72, 0.515, 0.112, 0.110, -0.672), (3.55, 0.515, 0.142, 0.152, -0.676),
+                          (3.20, 0.510, 0.150, 0.170, -0.680), (2.60, 0.500, 0.146, 0.165, -0.680), (2.10, 0.482, 0.136, 0.152, -0.678), (1.75, 0.450, 0.122, 0.132, -0.674),
+                          (1.48, 0.405, 0.100, 0.106, -0.668), (1.28, 0.365, 0.066, 0.068, -0.662), (1.20, 0.350, 0.004, 0.004, -0.660)):
         c, s_ = np.cos(ang), np.sin(ang)
-        filas.append(np.stack([x + a * np.sign(c) * np.abs(c) ** (2 / 2.9), y + b * np.sign(s_) * np.abs(s_) ** (2 / 2.9), np.full_like(c, z)], 1))
+        filas.append(np.stack([x + a * np.sign(c) * np.abs(c) ** (2 / 2.5), y + b * np.sign(s_) * np.abs(s_) ** (2 / 2.5), np.full_like(c, z)], 1))
     return rejilla(suavizar_filas(np.array(filas)))[0]
+
+
+def detalles_panza():
+    """Travesaño entre las colas de las góndolas y el bulto de la rueda de morro."""
+    ang = np.linspace(0, 2 * np.pi, 25)
+    filas = []
+    for x, f in ((-0.43, 0.02), (-0.42, 0.7), (-0.38, 1.0), (0.0, 1.0), (0.38, 1.0), (0.42, 0.7), (0.43, 0.02)):
+        filas.append(np.stack([np.full_like(ang, x), -0.665 + 0.062 * f * np.sin(ang), 1.60 + 0.10 * f * np.cos(ang)], 1))
+    barra = rejilla(np.array(filas))
+    bulto = pz.elipsoide((0, -0.612, 4.56), (0.30, 0.062, 0.19), (0, 0, 1, 1), n=(28, 12))
+    return barra, (bulto, (0.9, 0.4))
 
 
 def suavizar_filas(F, n=5):
@@ -425,9 +455,9 @@ def sensor_morro():
 
 
 def carenado(x):
-    """Carenado del apoyo de ala, debajo del ala y algo más largo que su cuerda."""
-    return pz.revolucion((x, 0.10, -1.12), (x, 0.08, 1.80),
-                         [(0, 0), (0, 0.055), (0.012, 0.080), (0.10, 0.105), (0.24, 0.165), (0.42, 0.195), (0.68, 0.195), (0.86, 0.150), (0.97, 0.060), (1, 0.01), (1, 0)],
+    """Tubo del apoyo de ala: fino, de debajo del ala a detrás del borde de salida; la rueda recogida asoma por la cola."""
+    return pz.revolucion((x, 0.055, -0.60), (x, 0.11, 1.75),
+                         [(0, 0), (0, 0.092), (0.012, 0.108), (0.10, 0.118), (0.45, 0.122), (0.70, 0.112), (0.88, 0.078), (0.97, 0.034), (1, 0.008), (1, 0)],
                          (0, 0, 1, 1), 28)
 
 
@@ -435,17 +465,17 @@ def marco_cupula():
     """Arco del parabrisas, marco trasero y cerco de la cúpula, pegados al cristal por fuera."""
     ms = []
     ang = np.linspace(0, np.pi, 33)
-    for z, r in ((PARABRISAS, 0.020), (4.72, 0.014)):
+    for z, r in ((PARABRISAS, 0.027), (PARABRISAS - 0.045, 0.020), (5.02, 0.013)):
         k = suave(CUPULA, np.array([z]))[0]
         base = float(lomo_y(z, k[2])) - 0.03
         c, s_ = np.cos(ang), np.sin(ang)
-        p = np.stack([k[2] * np.sign(c) * np.abs(c) ** (2 / 2.4), base + (k[1] - base) * np.abs(s_) ** (2 / 2.4), np.full_like(c, z)], 1)
+        p = np.stack([k[2] * np.sign(c) * np.abs(c) ** (2 / CUPULA_LADO), base + (k[1] - base) * np.abs(s_) ** (2 / CUPULA_TECHO), np.full_like(c, z)], 1)
         ms += [pz.tubo(a, b, r, (0, 0, 1, 1), lados=8) for a, b in zip(p[:-1], p[1:])]
-    zs = np.linspace(7.36, 4.36, 40)
+    zs = np.linspace(7.33, 4.74, 40)
     k = suave(CUPULA, zs)
     for s in (1, -1):
         p = [np.array([s * hw * 1.005, float(lomo_y(z, hw)) + 0.006, z]) for z, (_, _, hw) in zip(zs, k)]
-        ms += [pz.tubo(a, b, 0.016, (0, 0, 1, 1), lados=8) for a, b in zip(p[:-1], p[1:])]
+        ms += [pz.tubo(a, b, 0.019, (0, 0, 1, 1), lados=8) for a, b in zip(p[:-1], p[1:])]
     return pz.unir(*ms)
 
 
@@ -559,7 +589,7 @@ def avion() -> Avion:
                                                           lambda x: COLA_LE(x) - np.clip(x - 2.12, 0, 1) * 2.5,
                                                           lambda x: COLA_TE(x) + np.clip(x - 2.12, 0, 1) * 1.5,
                                                           COLA_Y, 0.075)))
-        q.append(('carenado', 'Ala', [(carenado(APOYO_X), (2 * np.pi * 0.2, 2.92))]))
+        q.append(('carenado', 'Ala', [(carenado(APOYO_X), (2 * np.pi * 0.12, 2.35))]))
         for x, (ymin, zm) in PILONES.items():
             q.append((f'pilon_{x:.2f}', 'Pilones', pilon(x, ymin, zm)))
             q.append((f'riel_{x:.2f}', 'Pilones', [(riel(x, ymin, zm), (0.24, 1.42))]))
@@ -595,9 +625,6 @@ def avion() -> Avion:
                                       ('antena_panza', (0, -0.42, 7.40), (0, -0.435, 7.15), (0, -0.15, -0.05), 0.30)):
         m, t = aleta(p0, p1, alto, inc, 0.035 if nombre == 'ventral' else 0.020)
         add(nombre, 'Fuselaje', [(m, t)])
-    for s, lado in ((1, 'L'), (-1, 'R')):                      # faldillas de las góndolas (LID)
-        m, t = aleta((s * 0.55, -0.80, 3.55), (s * 0.55, -0.80, 1.85), (s * 0.05, -0.13, 0), 0.06, 0.016)
-        add(f'faldilla_{lado}', 'Gondolas', [(m, t)])
     for s, lado in ((1, 'L'), (-1, 'R')):                      # sondas en L a los lados del morro
         add(f'pitot_{lado}', 'Fuselaje', [(pz.unir(pz.tubo((s * 0.36, -0.10, 7.72), (s * 0.47, -0.16, 7.74), 0.012, (0, 0, 1, 1), 0.009, 8),
                                                    pz.tubo((s * 0.47, -0.16, 7.70), (s * 0.47, -0.16, 7.90), 0.010, (0, 0, 1, 1), 0.005, 8)), None)])
@@ -618,7 +645,9 @@ def avion() -> Avion:
                 add(f'{nombre}_alabe{k}_{lado}', grupo, [(fl(a), None)])
 
     for s, nombre in ((1, 'canon'), (-1, 'municion')):
-        add(f'gondola_{nombre}', 'Gondolas', [(gondola(s * 0.40), (3.1, 1.25))])
+        add(f'gondola_{nombre}', 'Gondolas', [(gondola() if s > 0 else pz.espejo(gondola()), (3.1, 1.0))])
+    for nombre, pieza in zip(('travesano', 'bulto_morro'), detalles_panza()):
+        add(nombre, 'Gondolas', [pieza])
     sm, st = sensor_morro()
     add('sensor', 'Fuselaje', [(sm, st)])
     add('rwr_cola', 'Deriva', [(pz.revolucion((0, 2.62, -4.22), (0, 2.62, -3.80), [(0, 0), (0, 0.030), (0.2, 0.050), (0.7, 0.045), (1, 0.008), (1, 0)],

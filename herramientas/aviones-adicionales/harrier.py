@@ -404,13 +404,13 @@ def tablero() -> nw.Malla:
 def asiento_propio() -> nw.Malla:
     """Asiento eyectable sencillo detrás del piloto: bastidor, respaldo, cojines, reposacabezas y tirador."""
     M, A, K = _z('goma'), _z('arnes'), _z('aviso')
-    ms = [pz.caja((-0.21, 0.22, 5.60), (0.21, 1.12, 5.70), M),          # bastidor
+    ms = [pz.caja((-0.21, 0.22, 5.60), (0.21, 1.04, 5.70), M),          # bastidor
           pz.caja((-0.19, 0.30, 5.70), (0.19, 0.98, 5.76), A),          # respaldo
           pz.caja((-0.20, 0.22, 5.70), (0.20, 0.31, 6.18), A),          # cojín
-          pz.caja((-0.15, 1.02, 5.70), (0.15, 1.20, 5.80), A),          # reposacabezas
+          pz.caja((-0.14, 0.97, 5.70), (0.14, 1.13, 5.80), A),          # reposacabezas
           pz.caja((-0.22, 0.20, 5.62), (-0.18, 0.92, 6.14), M), pz.caja((0.18, 0.20, 5.62), (0.22, 0.92, 6.14), M)]
     ms += [pz.tubo((s * 0.06, 0.30, 6.18), (s * 0.06, 0.24, 6.23), 0.012, K, lados=8) for s in (1, -1)]
-    ms += [pz.tubo((s * 0.17, 1.12, 5.63), (s * 0.17, 1.22, 5.63), 0.03, M, lados=10) for s in (1, -1)]
+    ms += [pz.tubo((s * 0.17, 1.02, 5.63), (s * 0.17, 1.10, 5.63), 0.028, M, lados=10) for s in (1, -1)]
     return pz.unir(*ms)
 
 

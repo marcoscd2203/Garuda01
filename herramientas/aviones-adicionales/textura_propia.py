@@ -124,6 +124,8 @@ class Texturas:
         raiz = np.exp(-((x - 1.05) / 0.25) ** 2) * ala * (z > -1.5)
         ao *= 1 - 0.18 * raiz
         ao *= 1 - 0.30 * lineas - 0.10 * rem
+        m, z0, z1, _ = mp.HUNDIDO                          # el panel hundido de la panza y el rincón de las góndolas
+        ao *= 1 - 0.38 * fus * (ny < -0.2) * np.clip((m + 0.10 - x) / 0.14, 0, 1) * np.clip((z - z0) / 0.1, 0, 1) * np.clip((z1 + 0.1 - z) / 0.3, 0, 1)
         ao *= 1 - 0.45 * self.rejilla
         ao = np.where(self.fondo_toma, 0.42, ao)
         ao = ao * (1 - 0.92 * self.sombra_toma)
@@ -159,6 +161,11 @@ class Texturas:
         for z0, x0, rz, rx in ((3.35, 0.0, 0.30, 0.22), (2.30, 0.0, 0.42, 0.24), (1.10, 0.0, 0.36, 0.22), (-0.30, 0.0, 0.30, 0.20),
                                (-2.30, 0.17, 0.18, 0.08)):
             placa(fus & (N[..., 1] > 0.5), z, x, z0, x0, rz, rx)
+        # Panza: registros grandes entre las tomas, el panel hundido y los de la cola.
+        bajo = fus & (N[..., 1] < -0.5)
+        for z0, x0, rz, rx in ((4.15, 0.0, 0.20, 0.24), (4.35, 0.58, 0.28, 0.20), (3.35, 0.0, 0.28, 0.25), (2.72, 0.0, 0.30, 0.25), (2.10, 0.0, 0.28, 0.25),
+                               (-0.28, 0.0, 0.36, 0.26), (0.55, 0.47, 0.50, 0.09), (-2.25, 0.0, 0.26, 0.15), (-3.0, 0.0, 0.26, 0.11), (7.30, 0.0, 0.34, 0.16)):
+            placa(bajo, z, x, z0, x0, rz, rx)
         arriba = self.ala_sola & (np.abs(N[..., 1]) > 0.6)
         for x0, z0, rx, rz in ((1.45, 2.15, 0.22, 0.16), (2.05, 1.75, 0.18, 0.14), (3.05, 1.20, 0.22, 0.11), (3.75, 0.85, 0.16, 0.10),
                                (1.55, 1.70, 0.12, 0.08)):
@@ -245,7 +252,7 @@ class Texturas:
         col[self.reaccion] = (46, 44, 43)
         col[self.fondo_toma] = (34, 36, 39)
         col[self.liso] = (40, 42, 46)
-        col[self.metal_del] = (74, 76, 78)
+        col[self.metal_del] = (126, 125, 120)
         col[self.metal_tra] = (70, 61, 54)
         col *= 1 - 0.40 * self.hollin[..., None]
         self.oscuro_toma = self.sombra_toma ** 0.6
@@ -267,7 +274,7 @@ class Texturas:
 
     def _marcas(self, col, esquema):
         tinta, codigo, numero, rotulo, emblema, color = self.MARCAS[esquema]
-        esc = calcas.escarapela((112, 96, 46)) if esquema == 'pw' else calcas.barras(tinta)
+        esc = calcas.escarapela_rayos((150, 122, 40)) if esquema == 'pw' else calcas.barras(tinta)
         claro = (168, 166, 156) if esquema == 'pw' else tinta
         en_cola = color or tinta
         for lado, (eu, ev) in ((1, ((0, 0, -1), (0, 1, 0))), (-1, ((0, 0, 1), (0, 1, 0)))):
@@ -337,8 +344,9 @@ class Texturas:
         sucio = 1 + 0.045 * self.sucio - 0.055 * self.manchas - 0.075 * self.grasa
         col *= np.where(self.banda, 1.0, sucio)[..., None]
         if esquema == 'pw':                                    # remaches con la pintura saltada, como en las capturas
-            salto = self.remaches * np.clip(0.15 + 1.4 * self.manchas + 0.8 * self.sucio, 0, 1)
-            col += (np.array((150, 146, 134), np.float32) - col) * 0.55 * salto[..., None]
+            col *= 1 - 0.16 * self.lineas[..., None]
+            salto = self.remaches * np.clip(0.35 + 1.6 * self.manchas + 0.8 * self.sucio, 0, 1)
+            col += (np.array((190, 184, 166), np.float32) - col) * 0.85 * salto[..., None]
         col = col * (1 - self.oscuro_toma[..., None]) + 3.0 * self.oscuro_toma[..., None]
         col = rellenar(col, self.masc)
         return np.concatenate([np.clip(col, 0, 255).astype(np.uint8), np.full((TAM, TAM, 1), 255, np.uint8)], 2)

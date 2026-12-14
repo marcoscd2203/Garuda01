@@ -1,6 +1,6 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **14/12/2026, 18:59**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **14/12/2026, 19:31**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
@@ -36,13 +36,12 @@ con AMRAAM y MLAG):
   formación); la pintura `pw` (MERCENARY) copia la de las capturas con emblema propio (`calcas.ave`).
 - Cabina (`cabina_propia.py`) rehecha según las capturas 10-13.
 
-**Estado:** el C++ compila (14/12, 18:45) pero **no se probó en el juego ni se instaló**; modelo, pintura y cabina vistos solo en Blender; el paquete no se llegó a construir (la cabina no cabía en un polígono de 65 535 vértices).
+**Estado:** hechos y vistos en Blender: carlinga nueva y **panza rehecha** (pedida el 14/12 a la tarde: `PANZA`, `HUNDIDO`, `gondola`, `detalles_panza`, `carenado`). Probado en el juego: las 7 primeras pinturas en el hangar sin cierres (antes 60 MB, ahora 24,5), SELECT, HUD, MLAG y VTOL. Corregida la lista WEAPONS del hangar (falta verla). Sin instalar.
 
 **Falta, en orden:**
-1. Aligerar la cabina para que quepa en un polígono y construir el paquete (comprobar los MB por entrada que imprime).
-2. Probar con `vuelo-avion.ps1`: hangar pasando por las ocho pinturas, las dos opciones de armas, HUD, SELECT, cohetes, MLAG y VTOL.
-3. Instalar (`instalar.ps1`), copiar `aviones.pak` y `aviones.huella` a las dos carpetas de mods y rehacer launcher y setup.
-4. PENDIENTES, RESUMEN, memoria, commits en `proyecto` y `vulkan-propio`, `respaldar.ps1`. **Preguntar antes de subir el código a GitHub.**
+1. Construir el paquete con la panza nueva y probar: lista WEAPONS, octava pintura, bombas y cohetes.
+2. Instalar (`instalar.ps1`), copiar `aviones.pak` y `aviones.huella` a las dos carpetas de mods y rehacer launcher y setup.
+3. PENDIENTES, RESUMEN, memoria, commits en `proyecto` y `vulkan-propio`, `respaldar.ps1`. **Preguntar antes de subir el código a GitHub.**
 
 Vistas en Blender: `python -X utf8 vista_blender.py CARPETA --pintura N` (6 = `pw`). Paquete: `construir.py --salida ...`.
 

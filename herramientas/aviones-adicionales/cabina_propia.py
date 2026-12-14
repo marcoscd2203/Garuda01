@@ -94,8 +94,26 @@ MFD = ((-0.262, 0.190, -0.126, 0.326), (0.126, 0.190, 0.262, 0.326))     # (u0, 
 
 
 def _tubo_curvo(p, r, z, lados=10):
-    return pz.unir(*(pz.tubo(a, b, r, z, lados=lados) for a, b in zip(p[:-1], p[1:])),
-                   *(pz.elipsoide(q, (r, r, r), z, n=(lados, 6)) for q in p[1:-1]))
+    """Tubo continuo por los puntos dados (una sola rejilla: el puesto entero tiene que caber en un polígono)."""
+    p = np.asarray(p, float)
+    d = np.gradient(p, axis=0)
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    a = np.cross(d[0], (0, 0, 1.0) if abs(d[0][2]) < 0.9 else (1.0, 0, 0))
+    ang = np.linspace(0, 2 * np.pi, lados + 1)
+    filas = []
+    for q, dd in zip(p, d):
+        a = a - dd * (a @ dd)                       # el marco acompaña a la curva sin retorcerse
+        a /= np.linalg.norm(a)
+        filas.append(q + r * (np.cos(ang)[:, None] * a + np.sin(ang)[:, None] * np.cross(dd, a)))
+    F = np.array(filas)
+    m, _ = mp.rejilla(F)
+    centro = np.repeat(p, lados + 1, 0)             # normales y caras hacia fuera del tubo, también en los arcos
+    n = m.pos - centro
+    t = m.tris
+    c = np.cross(m.pos[t[:, 1]] - m.pos[t[:, 0]], m.pos[t[:, 2]] - m.pos[t[:, 0]])
+    if (c * n[t[:, 0]]).sum() < 0:
+        t = t[:, ::-1]
+    return pz.hacer(m.pos, n, pz.en_zona(m.uv, z), t)
 
 
 def _arco(z, escala=0.965, n=15):
@@ -104,8 +122,8 @@ def _arco(z, escala=0.965, n=15):
     base = float(mp.lomo_y(z, hw)) - 0.03
     a = np.linspace(0, np.pi, n)
     c, s = np.cos(a), np.sin(a)
-    return np.stack([hw * escala * np.sign(c) * np.abs(c) ** (2 / 2.4),
-                     base + (arr - base) * escala * np.abs(s) ** (2 / 2.4), np.full(n, z)], 1)
+    return np.stack([hw * escala * np.sign(c) * np.abs(c) ** (2 / mp.CUPULA_LADO),
+                     base + (arr - base) * escala * np.abs(s) ** (2 / mp.CUPULA_TECHO), np.full(n, z)], 1)
 
 
 def _tramo(puntos, radios, z, lados=20, eje=(1.0, 0, 0)):

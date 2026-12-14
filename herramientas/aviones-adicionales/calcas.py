@@ -156,6 +156,20 @@ def escarapela(color, tam=512):
     return _recorte(d, color, tam)
 
 
+def escarapela_rayos(color, tam=512):
+    """Escarapela oscura de aro fino y sol de rayos (la de la pintura MERCENARY)."""
+    def d(g, t):
+        g.ellipse((0.04 * t, 0.04 * t, 0.96 * t, 0.96 * t), fill=255)
+        g.ellipse((0.10 * t, 0.10 * t, 0.90 * t, 0.90 * t), fill=0)
+        for k in range(16):
+            a = k * np.pi / 8
+            p = [(0.5 + q * np.cos(a + e), 0.5 + q * np.sin(a + e)) for q, e in ((0.13, -0.17), (0.35, -0.055), (0.35, 0.055), (0.13, 0.17))]
+            g.polygon([(x * t, y * t) for x, y in p], fill=255)
+        g.ellipse((0.41 * t, 0.41 * t, 0.59 * t, 0.59 * t), fill=0)
+        g.ellipse((0.45 * t, 0.45 * t, 0.55 * t, 0.55 * t), fill=255)
+    return _recorte(d, color, tam)
+
+
 def fuente_letrero(alto):
     """Bahnschrift (Windows 10/11) o, si falta, la primera de reserva que haya."""
     for f in ('bahnschrift.ttf', 'arialbd.ttf', 'segoeuib.ttf'):

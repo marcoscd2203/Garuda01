@@ -93,6 +93,11 @@ def mirar(desde, hacia, orto=None, lente=50):
     cam_d.clip_start, cam_d.clip_end = 0.01, 500
 
 
+relleno = bpy.data.lights.new('relleno', 'SUN')
+ob = bpy.data.objects.new('relleno', relleno)
+ob.rotation_euler = [math.radians(a) for a in (150, 25, 0)]
+scn.collection.objects.link(ob)
+PATAS = {f'pieza{k}.obj' for k in (111, 113, 114, 116, 118, 125, 129)}
 lejos = tam * 3
 vistas = {
     'lado': (centro + Vector((-lejos, 0, 0)), tam * 1.08),
@@ -106,6 +111,7 @@ vistas = {
     'cerca_toma': (Vector((-1.9, 9.6, 0.75)), None),
     'cerca_cupula': (Vector((-2.6, 8.4, 2.0)), None),
     'cerca_tobera': (Vector((-3.1, 0.1, -0.75)), None),
+    'panza': (Vector((-5.5, 5.5, -15.0)), None),
 }
 for nombre, (desde, orto) in vistas.items():
     if nombre == 'arriba':
@@ -118,8 +124,13 @@ for nombre, (desde, orto) in vistas.items():
         cam_d.type, cam_d.ortho_scale = 'ORTHO', orto
     else:
         hacia = {'cerca_toma': Vector((-0.6, 4.6, 0.15)), 'cerca_cupula': Vector((0, 5.9, 0.8)),
-                 'cerca_tobera': Vector((-0.7, 2.4, 0.0))}.get(nombre, Vector((0, 4.2, 0.2)) if nombre.startswith('cerca') else centro)
+                 'cerca_tobera': Vector((-0.7, 2.4, 0.0)),
+                 'panza': Vector((0, 2.2, 0))}.get(nombre, Vector((0, 4.2, 0.2)) if nombre.startswith('cerca') else centro)
         mirar(desde, hacia, orto, 35 if nombre.startswith('cerca') else 62)
+    relleno.energy = 4.0 if nombre == 'panza' else 0.0          # sol de abajo, solo para ver la panza
+    for ob, n in exterior:                                        # la panza, como en vuelo: sin el tren
+        if n in PATAS:
+            ob.hide_render = nombre == 'panza'
     scn.render.filepath = str(d / f'vista_{nombre}.png')
     bpy.ops.render.render(write_still=True)
 if 'ojo' in esc:
