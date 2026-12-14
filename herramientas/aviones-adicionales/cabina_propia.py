@@ -482,10 +482,11 @@ def atlas():
     # Teclado central: pantalla de la radio y casillas.
     x, y, w, h = PIX['ufc']
     L.rect((x + 40, y + 22, x + w - 40, y + 84), (6, 14, 8), 90, 100, (90, 92, 92))
-    L.txt((x + w / 2, y + 53), '1 254.600', 36, (92, 236, 120))
+    L.txt((x + w / 2, y + 53), '254.6', 50, (92, 236, 120))
     for k, t in enumerate(('COM1', 'TMR', 'ALT', 'COM2')):
         L.txt((x + 50 + 84 * k, y + 104), t, 17)
-    out = L.dif
+    # En el juego la cabina queda casi siempre a contraluz: se aclaran los tonos oscuros para que se lea.
+    out = L.dif.point(lambda v: int(round(255 * (v / 255) ** 0.66)))
     for n, f in (('mfd_i', _radar), ('mfd_d', _cargas)):
         im, p = _pantalla(n, f)
         out.paste(im, p)

@@ -46,6 +46,8 @@ import ndxr  # noqa: E402
 import animaciones as an  # noqa: E402
 import cabina_propia  # noqa: E402
 import ficha  # noqa: E402
+import motor_propio  # noqa: E402
+import sonido  # noqa: E402
 import harrier  # noqa: E402
 import modelo_propio  # noqa: E402
 import textura_propia as tp  # noqa: E402
@@ -270,7 +272,12 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     for k, (arma, ent, hijo) in enumerate(receta.get('armas', {}).get('modelos', []), 1):
         modelo = fhm_replace(modelo, (k,), fhm_get(d.entry(ent), (hijo,)))
         print(f'  especial {k}: {arma} (entrada {ent}, hijo {hijo})')
-    # ---- Sonido: el banco de la plantilla (hijo 7) hasta que haya uno propio.
+    # ---- Sonido: motor y empuje a fondo propios en el banco de la plantilla (hijo 7); los comunes se quedan.
+    if receta.get('sonido') == 'motor_propio':
+        orig = fhm_get(modelo, (7,))
+        nub = sonido.banco(orig, motor_propio.motor(), motor_propio.empuje())
+        modelo = fhm_replace(modelo, (7,), nub)
+        print(f'  sonido: motor propio, banco {len(orig) // 1024} -> {len(nub) // 1024} KB')
     entradas = [(hueco['modelo'], modelo)]
     ext2 = hijos[EXTERIOR]
 

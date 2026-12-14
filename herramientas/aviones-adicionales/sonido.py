@@ -11,14 +11,11 @@ Cabecera de cada sonido: 0xBC bytes + extensión + relleno a 16. Campos (big-end
   (bytes), +0x28 en bucle, +0x2C con enlace, +0x30 sonido enlazado.
 Extensión wav (0x12): formato 1, canales, frecuencia, bytes/s, alineación, bits, 0. Muestras PCM big-endian.
 
-Los sonidos salen del Project Wingman instalado (unreal_datos.ogg) y se decodifican con vorbis.py.
+El motor y el empuje a fondo del Harrier se sintetizan en motor_propio.py.
 """
 import struct
 
 import numpy as np
-
-import unreal_datos as ue
-import vorbis
 
 MOTOR = (3, 4, 7, 8, 11, 12)
 POSTQUEMADOR = (6, 10, 14)
@@ -40,6 +37,8 @@ def bucle(x: np.ndarray, segundos: float, fundido: float = FUNDIDO, inicio: floa
 
 def mezcla(pak, capas: list, segundos: float, rms: float) -> bytes:
     """capas: [[ruta, volumen], ...] del cue de PW. Devuelve PCM de 16 bits big-endian con el RMS pedido."""
+    import unreal_datos as ue                              # solo para el banco con sonidos de PW (en desuso)
+    import vorbis
     pistas = [vorbis.mono(ue.ogg(pak, r), FRECUENCIA, INICIO + segundos + FUNDIDO + 0.1) * v for r, v in capas]
     n = min(len(p) for p in pistas)
     x = sum(p[:n] for p in pistas)
