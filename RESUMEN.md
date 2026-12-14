@@ -11,8 +11,8 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
   sin ella, el juego se instala sin Harrier. Los recursos de PW no se distribuyen.
 - Cuatro llamas leves en las toberas, VTOL sin «STALL» y con toberas que giran; parámetros derivados del F-16C.
   Compilado y comprobado en parte en vuelo; **sin instalar**. Falta probar el despegue desde la pista.
-- Cabina: estudiada la de PW y el formato de materiales de AC6 (MATE), y hallada la causa probable del prisma negro
-  (el hijo 16). El montaje todavía no está escrito.
+- Cabina: montada la de Project Wingman (panel, MFD, asiento y cúpula, atlas propio de 4096) y quitado el prisma
+  negro de la vista de cabina (el hijo 16 lleva solo las alas). Vista en vuelo; sin instalar.
 - El setup y el zip siguen siendo los del 12/12: sin estabilidad, sin el F4 nuevo y sin Harrier.
 
 ## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado

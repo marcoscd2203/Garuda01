@@ -10,7 +10,8 @@ propios) y del disco de AC6 del usuario (carpeta extraída o ISO): no hace falta
 Por receta:
   - modelo: el montaje (harrier.py) reparte el avión en los objetos móviles del exterior de AC6, con sus
     animaciones reescritas (animaciones.py), piezas mecánicas propias (piezas.py, mecanica.py) y cristal.
-    LOD lejano y sombras reciben una versión simplificada. Ejes: AC6 (x, y, z) = malla de PW (-Z, Y, X).
+    La cabina (hijo 15) es la de PW (cabina.py); la vista de cabina (hijo 16) lleva solo las alas; las
+    sombras, una versión simplificada. Ejes: AC6 (x, y, z) = malla de PW (-Z, Y, X).
   - texturas (remaster.py: bordes rellenos, reducción nítida, brillo y oclusión calibrados con el F-2A):
     cada pintura de PW (difusa; {"garuda": ruta} la repinta de Garuda 1, calcas.py) va a la textura 0 de una pintura de AC6 y el brillo a la 1;
     oclusión y mapa de normales a las texturas del modelo.
@@ -43,6 +44,7 @@ from disco import DISCO, Disco  # noqa: E402
 from ac6_formatos import fhm_get, fhm_replace, pac_compress  # noqa: E402
 import ndxr  # noqa: E402
 import animaciones as an  # noqa: E402
+import cabina  # noqa: E402
 import calcas  # noqa: E402
 import harrier  # noqa: E402
 import sonido  # noqa: E402
@@ -56,7 +58,7 @@ from unreal_pak import Pak  # noqa: E402
 
 PAK_PW = 'ProjectWingman/Content/Paks/pakchunk0-WindowsNoEditor.pak'
 # Hijos de la entrada del modelo (FHM (0, k)).
-EXTERIOR, CABINA, LOD, PIERNAS, SOMBRA, SOMBRA_SEL, TEXTURAS = 14, 15, 16, 17, 18, 19, 20
+EXTERIOR, CABINA, LOD, PIERNAS, SOMBRA, SOMBRA_SEL, TEXTURAS, MATE = 14, 15, 16, 17, 18, 19, 20, 21
 # Texturas del NTXR del modelo que usa el cuerpo: 1 = oclusión (DXT1), 2 = normales (DXT5: X en alfa, Y en verde).
 TEX_OCLUSION, TEX_NORMALES = 1, 2
 
@@ -163,6 +165,19 @@ def mover(m: nw.Malla, d) -> nw.Malla:
     return nw.Malla(m.pos - d, m.nrm, m.tan, m.bit, m.uv, m.tris)
 
 
+# Alas que se ven desde la cabina: triángulos del cuerpo con todos los vértices fuera del fuselaje (|x|) y a la
+# altura del ala (z), más flaps y alerones (objetos 62-65 del exterior), quietos.
+ALAS_X, ALAS_Z = 0.95, (-1.6, 2.7)
+
+
+def alas(mo) -> nw.Malla:
+    """Hijo 16: lo único que el juego dibuja del avión en la vista de cabina, además de la cabina (el F-2A
+    solo lleva ahí las alas y los pilones). Si llevara el fuselaje, rodearía el ojo del piloto."""
+    c = mo.cuerpo.pos[mo.cuerpo.tris]
+    s = (np.abs(c[..., 0]) > ALAS_X).all(1) & (c[..., 2] > ALAS_Z[0]).all(1) & (c[..., 2] < ALAS_Z[1]).all(1)
+    return pz.unir(pz.parte(mo.cuerpo, s), *(mo.piezas[ob][0][1] for ob in (62, 63, 64, 65)))
+
+
 def construir(receta: dict, d: Disco, pak: Pak, vista: Path | None):
     hueco = receta['hueco']
     prims, nombres = ue.malla_esqueleto(pak, receta['malla'])
@@ -221,8 +236,12 @@ def construir(receta: dict, d: Disco, pak: Pak, vista: Path | None):
     cup = nw.Malla(mo.cristal.pos, mo.cristal.nrm, mo.cristal.tan, mo.cristal.bit,
                    np.tile(np.array(oscuro, float), (len(mo.cristal.pos), 1)), mo.cristal.tris)
     entero = pz.unir(mo.cuerpo, cup, *movil)
-    lejano, sombra = nw.simplificar(entero, 0.10), nw.simplificar(pz.unir(mo.cuerpo, cup, mo.piezas[1][0][1], mo.piezas[4][0][1]), 0.14)
-    hijos[LOD] = nw.reconstruir(fhm_get(modelo, (0, LOD)), {(0, 0): nw.trozos(lejano)[0]})
+    sombra = nw.simplificar(pz.unir(mo.cuerpo, cup, mo.piezas[1][0][1], mo.piezas[4][0][1]), 0.14)
+    vista_alas = alas(mo)
+    trozo = nw.trozos(vista_alas)
+    if len(trozo) > 1:
+        raise SystemExit(f'las alas de la vista de cabina necesitan {len(trozo)} polígonos y hay 1')
+    hijos[LOD] = nw.reconstruir(fhm_get(modelo, (0, LOD)), {(0, 0): trozo[0]})
     nd = fhm_get(modelo, (0, SOMBRA))
     _, ob_s = ndxr.leer(nd, geometria=False)
     nuevos = {(0, 0): nw.trozos(sombra)[0]}
@@ -231,12 +250,21 @@ def construir(receta: dict, d: Disco, pak: Pak, vista: Path | None):
             ob = SOMBRA_PIEZAS[o.hueso]
             nuevos[(i, 0)] = nw.simplificar(mover(mo.piezas[ob][0][1], mo.huesos[ob]), 0.04)
     hijos[SOMBRA] = nw.reconstruir(nd, nuevos)
-    print(f'  LOD {len(lejano.tris)} triángulos, sombra {sum(len(m.tris) for m in nuevos.values())}')
+    print(f'  alas de la cabina {len(vista_alas.tris)} triángulos, sombra {sum(len(m.tris) for m in nuevos.values())}')
     nd = fhm_get(modelo, (0, SOMBRA_SEL))
     _, ob_s = ndxr.leer(nd, geometria=False)
     mat = ob_s[0].polis[0].mats[0]
     hs = [struct.unpack_from('>I', nd, mat + 0x20 + 24 * k)[0] for k in range(struct.unpack_from('>H', nd, mat + 10)[0])]
     hijos[SOMBRA_SEL] = me.cambiar_texturas(nd, mat, [H_SOMBRA] + hs[1:])
+
+    # ---- Cabina de PW (hijo 15 y su MATE): ver cabina.py.
+    extra_cabina = []
+    if 'cabina' in receta:
+        u, v, w, h = me.zona_cristal('cupula')
+        hijos[CABINA], hijos[MATE], extra_cabina, res = cabina.montar(
+            pak, receta, lambda p: malla(p, desp), (u + w / 2, v + h / 2), H_CRISTAL,
+            fhm_get(modelo, (0, CABINA)), fhm_get(modelo, (0, MATE)))
+        print(f'  {res}')
 
     # ---- Texturas del modelo: oclusión y normales del cuerpo, y las añadidas.
     tex = fhm_get(modelo, (0, TEXTURAS))
@@ -245,7 +273,7 @@ def construir(receta: dict, d: Disco, pak: Pak, vista: Path | None):
         tex = tw.poner(tex, i, im)
     extra = list(zip(H_MEC, (0, 2, 0, 0), textura_mecanica(pak, receta['asiento'])))
     cd, cb = me.pintar_cristal()
-    extra += [(H_CRISTAL[0], 2, cd), (H_CRISTAL[1], 0, cb), (H_SOMBRA, 2, silueta(entero))]
+    extra += [(H_CRISTAL[0], 2, cd), (H_CRISTAL[1], 0, cb), (H_SOMBRA, 2, silueta(entero))] + extra_cabina
     for hs_, fmt, im in extra:
         tex = me.anadir(tex, hs_, fmt, im.shape[1], im.shape[0])
         tex = tw.poner(tex, len(tw.listar(tex)) - 1, im)

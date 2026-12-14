@@ -23,21 +23,17 @@ estabilidad reforzada, menú F4 nuevo y «OPCIONES DEL PORT» en el menú nativo
   probar.
 - **Datos:** todos los parámetros del avión derivan del F-16C con las proporciones de PW, no del F-2A.
 
-**En curso: cabina (aún sin código de montaje).** Se usa `AV8Cockpit` de PW: interior, asiento, instrumentos 4096²,
-cúpula y dos MFD. Diseño decidido:
-- Ampliar NDXR y MATE insertando polígonos tras los 8 del objeto 0 de la cabina; texturas propias desde
-  `0x1000FA08`, 2048² o más; instrumentos con material sin luz para que siempre se lean.
-- MFD izquierdo = horizonte animado del F-2A; derecho = armamento. Ojo (hueso 129) en ≈ (0; 0,94; 6,0).
-- **Prisma negro en la vista de cabina:** desde la cabina el juego dibuja el hijo 16 (LOD), no el exterior (14). El
-  del F-2A solo trae alas y pilones; el del Harrier era el avión entero y rodea el ojo. Causa deducida por descarte
-  (con la sombra y el exterior originales el prisma sigue); falta corregir `construir.py` y confirmarlo en vuelo.
-- **Formatos:** hijo (0,21) = MATE, materiales de la cabina (14 materiales, 51 polígonos, 44 objetos); 22 piernas,
-  23 y 24 sombras. Cabecera `>4s4H3I`; materiales 16 B (desplazamiento absoluto), polígonos 16 B (índice, material),
-  objetos 8 B (nº, primero). En la cabina hay que cambiar las texturas en el NDXR **y** en el MATE. El NTXR admite
-  ~30 texturas más sin ampliarlo. En vuelo, la vista se cambia con R3: exterior → HUD → cabina interior.
+**Cabina montada (14/12, sin instalar):** `cabina.py` mete `AV8Cockpit` de PW en el hijo 15 (60.269 triángulos:
+puesto, paneles, asiento, cúpula y MFD) sobre los polígonos del F-2A, con atlas propio 4096 (texturas `0x1000FA08-0A`)
+y materiales cambiados en el NDXR y en el MATE. El hijo 16 lleva solo las alas: el prisma negro desapareció. Visto en
+vuelo con R3 (`registros/prueba-20261214-012721`): panel, MFD, marco del HUD y cúpula correctos. Paquete de 38 MB
+copiado a `E:/AC6/mods-locales/aviones-adicionales/aviones.pak`.
+- **Formatos:** hijo (0,21) = MATE (14 materiales, 51 polígonos, 44 objetos; materiales 16 B, polígonos (índice,
+  material), objetos (nº, primero)). Hay que cambiar las texturas en el NDXR **y** en el MATE. En vuelo, R3 cambia la
+  vista: exterior → HUD → cabina interior.
 
 **Falta, por orden:**
-1. Montar la cabina y corregir el hijo 16.
+1. ~~Montar la cabina y corregir el hijo 16~~ (hecho 14/12).
 2. Vidrio transparente de la cabina y detalles exteriores (valorar el tren `AV8Gear` de PW).
 3. Quitar lo heredado del F-2A: barras y descripción larga del hangar (candidatos: textos 2321..2340), textos de
    especiales y silueta de daños del HUD.
