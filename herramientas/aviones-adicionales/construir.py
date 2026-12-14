@@ -125,11 +125,12 @@ SOMBRA_PIEZAS = {75: 62, 76: 63, 77: 64, 78: 65, 79: 66, 80: 67, 81: 68, 164: 11
                  173: 118, 181: 125, 186: 129}
 
 
-def textura_mecanica(pak: Pak, asiento: str):
-    """Las cuatro texturas de las piezas mecánicas, 1024: mitad izquierda lo pintado en mecanica.py, mitad
-    derecha el asiento de PW."""
+def textura_mecanica(pak: Pak, asiento: str, tren: str):
+    """Las cuatro texturas de las piezas mecánicas, 1024: mitad izquierda lo pintado en mecanica.py; a la
+    derecha, arriba el asiento de PW y abajo el tren de PW."""
     def lee(q):
-        return np.array(ue.textura(pak, f'{asiento}_{q}').convert('RGB').resize((512, 1024), Image.LANCZOS))
+        return np.concatenate([np.array(ue.textura(pak, f'{b}_{q}').convert('RGB').resize((512, 512), Image.LANCZOS))
+                               for b in (asiento, tren)], 0)
     col, n, orm = lee('BaseColor'), lee('Normal'), lee('OcclusionRoughnessMetallic')
 
     def gris(x):
@@ -184,7 +185,8 @@ def construir(receta: dict, d: Disco, pak: Pak, vista: Path | None):
     pf, pc, pa = (prims[receta['primitivas'][k]] for k in ('fuselaje', 'cabina', 'asiento'))
     desp = np.array(receta['desplazamiento'], float)
     cuerpo = malla(pf, desp)
-    mo = harrier.montar(cuerpo, pf['hueso'], nombres, malla(pc, desp), malla(pa, desp))
+    tren = [(p['material'], malla(p, desp)) for p in ue.malla_estatica(pak, receta['tren'])]
+    mo = harrier.montar(cuerpo, pf['hueso'], nombres, malla(pc, desp), malla(pa, desp), tren)
 
     rm = Remaster(pf['uv'], pf['tris'], ue.textura(pak, receta['orm']), ue.textura(pak, receta['normal']))
     cache = []
@@ -271,7 +273,7 @@ def construir(receta: dict, d: Disco, pak: Pak, vista: Path | None):
     for i, im in ((TEX_OCLUSION, rm.textura_oclusion()), (TEX_NORMALES, rm.textura_normales())):
         tex = tw.redimensionar(tex, i, im.shape[1], im.shape[0])
         tex = tw.poner(tex, i, im)
-    extra = list(zip(H_MEC, (0, 2, 0, 0), textura_mecanica(pak, receta['asiento'])))
+    extra = list(zip(H_MEC, (0, 2, 0, 0), textura_mecanica(pak, receta['asiento'], receta['tren_texturas'])))
     cd, cb = me.pintar_cristal()
     extra += [(H_CRISTAL[0], 2, cd), (H_CRISTAL[1], 0, cb), (H_SOMBRA, 2, silueta(entero))] + extra_cabina
     for hs_, fmt, im in extra:

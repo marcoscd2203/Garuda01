@@ -5,6 +5,8 @@
   "cabina": "Game/Assets/Objects/Aircraft/AV8/AV8Cockpit",
   "primitivas": {"fuselaje": 0, "cabina": 1, "asiento": 2},
   "desplazamiento": [0.0, 0.719, 2.175],
+  "tren": "Game/Assets/Objects/Aircraft/AV8/AV8Gear",
+  "tren_texturas": "Game/Assets/Objects/Aircraft/AV8/Textures/Gear/AV-8_Gear_complete_Gear",
   "asiento": "Game/Assets/Objects/Aircraft/EjectionSeat/CN/ChineseEjectionSeat_HR_EjectionSeat_CN",
   "pinturas": [
     {"garuda": "Game/Assets/Objects/Aircraft/AV8/Textures/AV8Substance_Aircraft_BaseColor"},

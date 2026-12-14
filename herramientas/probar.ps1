@@ -283,7 +283,7 @@ namespace AC6Test {
         $cierre = "cerrado de forma ordenada (código $($p.ExitCode))"
     } else {
         $cierre = 'no se cerró en 15 s: matado'
-        Stop-Process -Id $p.Id -Force
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
     }
     Start-Sleep -Seconds 1
 }

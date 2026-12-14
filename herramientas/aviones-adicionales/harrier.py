@@ -2,8 +2,8 @@
 
 Parte del modelo de Project Wingman (fuselaje, cúpula y asiento) y le pone lo que AC6 anima en sus aviones:
 flaps, alerones, estabilizadores y timón con las charnelas del Harrier, aerofreno de la panza, las cuatro
-toberas giratorias, y un tren de aterrizaje de bicicleta propio (morro, principal doble y apoyos de ala) con
-sus pozos y compuertas. Cada pieza va en un objeto del exterior del F-2A (que ya cuelga de un hueso animado)
+toberas giratorias, y el tren de bicicleta de PW (AV8Gear: morro, principal doble y apoyos de ala) partido en
+patas y ruedas, con sus pozos y compuertas. Cada pieza va en un objeto del exterior del F-2A (que ya cuelga de un hueso animado)
 con su animación reescrita; los huesos de armas, luces y contactos se llevan a su sitio en el Harrier.
 
 Fotogramas del juego: tren 0 = recogido, 50 = fuera y sin peso, 100 = con la suspensión apretada (en tierra);
@@ -23,8 +23,9 @@ X = np.array([1.0, 0, 0])
 # Suelo del hangar y de la pista respecto al avión: el mismo plano en el que se apoya el F-2A.
 SUELO = lambda z: -1.57 - 0.0529 * (z - 1.09)  # noqa: E731
 
-MORRO, MORRO_X, MORRO_Z = np.array([0, -0.30, 4.95]), 0.15, (4.78, 6.55)
-PRINCIPAL, PRINCIPAL_X, PRINCIPAL_Z = np.array([0, -0.20, 0.75]), 0.33, (-0.68, 1.02)
+# Charnelas: lo alto de cada pata de AV8Gear (PW); los pozos guardan la pata recogida.
+MORRO, MORRO_X, MORRO_Z = np.array([0, -0.48, 4.89]), 0.15, (4.78, 6.55)
+PRINCIPAL, PRINCIPAL_X, PRINCIPAL_Z = np.array([0, -0.52, 1.30]), 0.33, (0.20, 1.50)
 APOYO = np.array([2.53, 0.05, 0.80])
 FRENO_X, FRENO_Z = 0.25, (-1.80, -0.78)
 PILONES = {1.88: (-0.14, 1.98), 2.55: (-0.17, 2.24), 3.19: (-0.36, 1.63), 3.94: (-0.22, 1.14)}    # x: (y mín, z media)
@@ -55,7 +56,7 @@ def separar(m: nw.Malla, dom, nombres, *quien):
     return pz.parte(m, s), s
 
 
-def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla) -> Montaje:
+def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla, tren_pw=None) -> Montaje:
     mo = Montaje()
     quita = np.zeros(len(cuerpo.tris), bool)
     grupo = {}
@@ -161,13 +162,16 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla) 
         mo.animadas[hueso] = (lambda f, c=c_: c - [0, 0.034, 0],
                               lambda f: an.cuaternion(X, -98 * np.clip((f - 50) / 50, 0, 1)))
 
-    tren(mo)
+    if tren_pw:
+        tren_de_pw(mo, tren_pw)
+    else:
+        tren(mo)
 
     # ------------------------------------------------ cabina y ventilador
     mec.append(piloto())
     mec.append(pz.disco((0, 0.10, 4.12), (0, 0, 1), 0.66, _z('alabes'), 48, hueco=-0.10))
     asi = nw.Malla(asiento.pos, asiento.nrm, asiento.tan, asiento.bit,
-                   np.stack([0.5 + (asiento.uv[:, 0] % 1.0) / 2, asiento.uv[:, 1] % 1.0], 1), asiento.tris)
+                   np.stack([0.5 + (asiento.uv[:, 0] % 1.0) / 2, (asiento.uv[:, 1] % 1.0) / 2], 1), asiento.tris)
     mo.mecanica = pz.unir(asi, *mec)
     mo.cuerpo = pz.unir(casco, hilo)
 
@@ -188,6 +192,98 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla) 
 
 # En AC6 la x positiva es el ala izquierda: luz roja.
 LUZ = {1: 'rojo', -1: 'verde'}
+
+
+def _uv_tren(m: nw.Malla) -> nw.Malla:
+    """UV de AV8Gear (se repiten) dentro del cuarto inferior derecho de la textura mecánica, triángulo a triángulo."""
+    t = m.tris.reshape(-1)
+    uv = m.uv[t].reshape(-1, 3, 2)
+    uv = np.clip(uv - np.floor(uv.mean(1, keepdims=True)), 0, 1).reshape(-1, 2)
+    return nw.Malla(m.pos[t], m.nrm[t], m.tan[t], m.bit[t], np.stack([0.5 + uv[:, 0] / 2, 0.5 + uv[:, 1] / 2], 1),
+                    np.arange(len(t)).reshape(-1, 3))
+
+
+def tren_de_pw(mo: Montaje, partes):
+    """El tren de PW (AV8Gear, una malla estática desplegada) en las piezas del tren del F-2A.
+
+    partes: [(material, Malla)] en ejes de AC6; el material 0 es el tren (textura propia). Las compuertas (material
+    1, pintadas, y las hojas largas del 0) no se montan: girarían con la pata. Cada pata se alarga lo justo para que
+    sus ruedas pisen SUELO, y su charnela es lo alto de la pata.
+    """
+    m = _uv_tren(pz.unir(*[p for mat, p in partes if mat == 0]))
+    comp = pz.componentes(m)
+    grupos = {}
+    for c in np.unique(comp):
+        sel = comp == c
+        v = m.pos[np.unique(m.tris[sel])]
+        lo, hi = v.min(0), v.max(0)
+        cx, cz = (lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2
+        plana = (hi - lo).min() < 0.06 and (hi - lo).max() > 0.3   # hoja fina y larga
+        if sel.sum() < 300 and (plana or lo[1] > -0.45 and abs(cx) < 1.5):
+            continue                                                    # compuerta
+        g = ('apoyo', 1 if cx > 0 else -1) if abs(cx) > 1.5 else ('morro',) if cz > 3 else ('principal',)
+        grupos.setdefault(g, ([], []))[0 if sel.sum() >= 300 else 1].append(sel)
+
+    def pieza(sel):
+        return pz.parte(m, np.any(sel, 0))
+
+    def ruedas(g):
+        out = []
+        for sel in grupos[g][0]:
+            w = pieza([sel])
+            lo, hi = w.pos.min(0), w.pos.max(0)
+            out.append((w, (lo + hi) / 2, (hi[1] - lo[1]) / 2))
+        return out
+
+    def estirar(pata: nw.Malla, ws, P):
+        """Baja las ruedas hasta el suelo y estira la pata entre la charnela y el eje."""
+        _, c, r = ws[0]
+        dy = SUELO(c[2]) + r - c[1]
+        f = np.clip((P[1] - pata.pos[:, 1]) / max(P[1] - c[1], 0.1), 0, 1)
+        pata = nw.Malla(pata.pos + np.outer(f, [0, dy, 0]), pata.nrm, pata.tan, pata.bit, pata.uv, pata.tris)
+        ws = [(nw.Malla(w.pos + [0, dy, 0], w.nrm, w.tan, w.bit, w.uv, w.tris), c + [0, dy, 0], r) for w, c, r in ws]
+        return pata, ws
+
+    def susp(f, d):
+        return -d * an.entre(f, 30, 48) * (1 - an.entre(f, 50, 100))
+
+    # --- Morro: recoge hacia delante.
+    P = MORRO
+    pata, ws = estirar(pieza(grupos[('morro',)][1]), ruedas(('morro',)), P)
+    (w, eje, r), = ws
+    mo.piezas[111] = [('mecanica', pata)]
+    mo.huesos[111] = P
+    mo.piezas[113] = [('mecanica', w)]
+    mo.huesos[113] = eje
+    mo.animadas[159] = (lambda f, P=P: P, lambda f: an.cuaternion(X, 0))
+    mo.animadas[164] = (lambda f: np.array([0, susp(f, 0.09), 0]), lambda f: an.cuaternion(X, -96 * (1 - an.entre(f, 11, 42))))
+    mo.animadas[166] = (lambda f, d=eje - P: d, None)
+    mo.fijos[167] = eje - P + [0, -r, 0]
+
+    # --- Principal: dos ruedas; recoge hacia atrás.
+    P = PRINCIPAL
+    pata, ws = estirar(pieza(grupos[('principal',)][1]), ruedas(('principal',)), P)
+    mo.piezas[116] = [('mecanica', pata)]
+    mo.huesos[116] = P
+    giro = lambda f: an.cuaternion(X, 98 * (1 - an.entre(f, 11, 42)))   # noqa: E731
+    baja = lambda f, P=P: P + np.array([0, susp(f, 0.08), 0])              # noqa: E731
+    for s, ob, pata_h, sin, medio, rueda_h, cont in ((1, 118, 170, 171, 172, 173, 174), (-1, 129, 183, 184, 185, 186, 187)):
+        w, c, r = next(x for x in ws if np.sign(x[1][0]) == s)
+        mo.piezas[ob] = [('mecanica', w)]
+        mo.huesos[ob] = c
+        mo.animadas[pata_h] = (baja, giro)
+        mo.fijos[sin] = np.zeros(3)
+        mo.animadas[medio] = (lambda f: np.zeros(3), lambda f: an.cuaternion(X, 0))
+        mo.animadas[rueda_h] = (lambda f, d=c - P: d, None)
+        mo.fijos[cont] = c - P + [0, -r, 0]
+
+    # --- Apoyos de ala: pata y rueda juntas; recogen hacia atrás, dentro de su carenado.
+    for s, ob, h in ((1, 114, 168), (-1, 125, 181)):
+        P = APOYO * [s, 1, 1]
+        pata, ws = estirar(pieza(grupos[('apoyo', s)][1]), ruedas(('apoyo', s)), P)
+        mo.piezas[ob] = [('mecanica', pz.unir(pata, ws[0][0]))]
+        mo.huesos[ob] = P
+        mo.animadas[h] = (lambda f, P=P: P + np.array([0, susp(f, 0.05), 0]), lambda f: an.cuaternion(X, 90 * (1 - an.entre(f, 8, 42))))
 
 
 def tren(mo: Montaje):

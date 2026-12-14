@@ -3,6 +3,14 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 14/12/2026 (tarde) — Harrier propio, sin Project Wingman; iconos de botones en el launcher
+
+- El Harrier pasa a ser un mod independiente: modelo propio generado por código con medidas del AV-8B (silueta a un
+  10 % de la referencia). Project Wingman solo como referencia visual; ya no aparece en el launcher ni en el setup.
+- Quitada la opción «Fin (End) cierra el juego» del port y del launcher.
+- El launcher elige los iconos de botones (Automático, Xbox 360, Xbox Series, PlayStation, Switch) y los guarda en la
+  configuración del port, igual que el menú F4. Instalado `11D7CE8C3012`.
+
 ## 14/12/2026 — Harrier: código propio, VTOL y llamas; cabina en curso
 
 - El mod del Harrier ya no depende de programas externos: lectores propios del pak, las mallas, las texturas y el

@@ -4,6 +4,37 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 14/12/2026 (tarde): Harrier independiente de Project Wingman y ajustes del launcher (manda sobre lo de abajo)
+
+**Decisión:** el Harrier pasa a ser un **mod independiente**: modelo propio generado por código
+(`herramientas/aviones-adicionales/modelo_propio.py`) con medidas públicas del AV-8B. PW queda solo como referencia
+visual local (siluetas y cotas); no se copia, convierte ni deriva su geometría ni sus texturas. Lo de abajo que usa
+PW (malla, cabina `AV8Cockpit`, texturas, sonido de PW, `--pw` en `generar.py`) se sustituye por piezas propias.
+
+**Hecho e instalado** (`11D7CE8C3012`, 14/12):
+- Fuera la sección de Project Wingman del launcher y del setup (`Config.cs`, `Builder.cs`, `crear-setup.ps1`,
+  `ingles.json`); al guardar se borra `project_wingman_dir` del toml.
+- Fuera la opción «Fin (End) cierra el juego» (cvar `ac6_end_quits`, su tecla y la entrada del menú F4, y la casilla
+  del launcher, que borra la línea vieja del toml al guardar). Siguen ESC y BACK mantenido.
+- **Iconos de botones en el launcher** (Controles › Mando): Automático, Xbox 360, Xbox Series, PlayStation, Switch;
+  se guarda como `ac6_pad_glyphs` en `ac6recomp.toml`, el mismo valor que el menú F4 (que ya lo guardaba con
+  `SaveConfig`). Compilado; arranque de 45 s sin fallos (`prueba-20261214-032620`).
+- Quitados los diagnósticos temporales de `ac6_aircraft16.cpp`.
+
+**Modelo propio (en curso, sin montar en el juego):** `modelo_propio.py` genera fuselaje en superelipses con hueco
+de cabina, cúpula en gota, tomas en D abiertas, alas con flaps/alerones en sus charnelas, estabilizadores, deriva y
+timón, 4 toberas con tambor y álabes, góndolas, carenados y pilones (48.000 triángulos, 14,1 × 9,13 m), atlas propio.
+Silueta comparada con la referencia: difiere en un 10 % del área (faltan el carenado dorsal de la deriva y la
+punta del radomo). Referencia de modelado del usuario: guía «Harrier · guía de modelado 3D» (secciones nariz,
+cabina, hombro con tomas y cola; toberas Pegasus delanteras frías y traseras calientes con tambor giratorio).
+
+**Siguiente:**
+1. `harrier.montar` y `construir.py` sin `--pw` (asiento propio o `asiento=None`, tren propio).
+2. Texturas exteriores propias en HD (paneles, remaches, avisos, calcas) y detalles exteriores.
+3. Cabina propia (sustituye `AV8Cockpit`), tren propio y textos del hangar (descripción larga, WEAPON SELECT).
+4. `generar.py` sin el paso de PW; setup y zip.
+5. **Provisional:** el sonido sale del banco de AC6 del disco del jugador.
+
 ## 14/12/2026: Harrier, estado actual (manda sobre la sección del 13/12)
 
 **En el juego instalado** (`055C6DA63C63`, 13/12): Harrier como 16.º avión, F-2A intacto, selector de especiales,
