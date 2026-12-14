@@ -165,6 +165,44 @@ void St(uint8_t* base, uint32_t ea, uint32_t v) { PPC_STORE_U32(ea, v); }
 
 uint32_t GuestAlloc(uint32_t size) { return REX_KERNEL_MEMORY()->SystemHeapAlloc(size, 0x20); }
 
+// Letras propias de los textos: el juego halla cada texto con bloque + desplazamiento * 2 en registros de 64
+// bits, así que la memoria tiene que quedar POR ENCIMA del bloque de textos (con el montón del sistema, por
+// debajo, el desplazamiento daba la vuelta y la lectura salía de la memoria del invitado: cierre al arrancar
+// desde el 14/12). Depósitos de 64 KiB en el montón del bloque, encima de él, repartidos de a poco.
+struct TextPool {
+  uint32_t start = 0, used = 0, size = 0;
+};
+std::vector<TextPool> g_text_pools;
+uint32_t TextAlloc(uint32_t text, uint32_t size) {
+  size = (size + 0x1F) & ~0x1Fu;
+  for (TextPool& p : g_text_pools)
+    if (p.start > text && p.used + size <= p.size) {
+      const uint32_t r = p.start + p.used;
+      p.used += size;
+      return r;
+    }
+  // La vista física de 4 KiB (0xE0000000..) está siempre por encima de los bloques de textos (montón físico
+  // de 64 KiB, 0xA0000000..), que el juego deja lleno; se mira que quede sitio antes de pedir (sin sitio, el
+  // montón aborta).
+  auto* mem = REX_KERNEL_MEMORY();
+  auto* heap = mem->LookupHeapByType(true, 0x1000);
+  if (!heap || heap->heap_base() <= text) return 0;
+  const uint32_t want = std::max<uint32_t>(0x10000, (size + 0xFFF) & ~0xFFFu);
+  const rex::memory::BaseHeap* heaps[] = {mem->GetPhysicalHeap()};  // memoria física de verdad (la comparten las vistas)
+  uint32_t unreserved = 0, reserved = 0, used = 0, bytes = 0;
+  mem->GetHeapsPageStatsSummary(heaps, 1, unreserved, reserved, used, bytes);
+  uint32_t addr = 0;
+  if (uint64_t(unreserved) * 0x1000 < want * 4ull ||
+      !heap->Alloc(want, 0x1000, rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
+                   rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, false, &addr) ||
+      addr <= text) {
+    REXLOG_WARN("AC6 avión 16: sin memoria encima del bloque de textos ({:08X})", text);
+    return 0;
+  }
+  g_text_pools.push_back({addr, size, want});
+  return addr;
+}
+
 uint32_t Context(uint8_t* base) {
   const uint32_t p = Ld(base, 0x826E4E54);
   return p ? p + 112 : 0;
@@ -564,7 +602,7 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
         return false;
       }
     }
-    const uint32_t buf = GuestAlloc(uint32_t(s.size()) * 2 + 2);
+    const uint32_t buf = TextAlloc(text, uint32_t(s.size()) * 2 + 2);
     if (!buf) return false;
     for (size_t c = 0; c < s.size(); ++c) PPC_STORE_U16(buf + uint32_t(c) * 2, codes[c]);
     PPC_STORE_U16(buf + uint32_t(s.size()) * 2, 0);
