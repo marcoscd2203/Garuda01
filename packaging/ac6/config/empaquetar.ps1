@@ -52,6 +52,22 @@ if (Test-Path "$ffx\sdk\include") { Agregar "$ffx\sdk\include" 'Source/thirdpart
 Agregar "$ffx\LICENSE.txt" 'Source/thirdparty/fidelityfx-sdk/LICENSE.txt'
 Agregar "$src\thirdparty\xenosrecomp\LICENSE.md" 'Source/thirdparty/xenosrecomp/LICENSE.md'
 
+# La copia de las herramientas en $Base se pone al día con las del proyecto (el 14/12/2026 el setup salió con un generador
+# viejo y sin el Harrier): se refresca lo que ya está y se añade lo nuevo de los aviones adicionales, menos lo que solo
+# sirve aquí (lectores de otro juego y vistas de Blender).
+$vivas = [IO.Path]::GetFullPath((Join-Path $src '..\herramientas'))
+if (Test-Path -LiteralPath $vivas) {
+    $sobra = '^aviones-adicionales\\(cabina|unreal_datos|unreal_pak|vorbis|vista_blender|blender_escena)\.py$'
+    $hay = Get-ChildItem -LiteralPath "$Base\herramientas" -Recurse -File | ForEach-Object { $_.FullName.Substring("$Base\herramientas\".Length) }
+    $av = Get-ChildItem -LiteralPath "$vivas\aviones-adicionales" -Recurse -File -Include *.py, *.json | ForEach-Object { $_.FullName.Substring("$vivas\".Length) }
+    foreach ($r in @($hay) + @($av) | Where-Object { $_ -match '\.(py|json)$' -and $_ -notmatch '__pycache__' } | Sort-Object -Unique) {
+        if ($r -match $sobra) { Remove-Item -LiteralPath "$Base\herramientas\$r" -ErrorAction SilentlyContinue; continue }
+        if (Test-Path -LiteralPath "$vivas\$r") {
+            New-Item -ItemType Directory -Force (Split-Path "$Base\herramientas\$r") | Out-Null
+            Copy-Item -LiteralPath "$vivas\$r" "$Base\herramientas\$r" -Force
+        } elseif ($r -like 'aviones-adicionales\*') { Remove-Item -LiteralPath "$Base\herramientas\$r" }
+    }
+}
 # Fuera: receta de shaders, pipelines y la herramienta que los junta.
 Agregar "$Base\herramientas" 'herramientas' '(^|/)__pycache__/|receta-shaders\.json$|\.xpso$|\.xsh$|^pack_pipelines\.py$|^stfs\.py$'
 Agregar "$Base\localizacion" 'localizacion'
