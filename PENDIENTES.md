@@ -7,7 +7,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 ## 14/12/2026 (14:05): el Harrier sale como avión nuevo en la lista del hangar (manda sobre lo de abajo)
 
 **Hecho, probado e instalado** (port `A780C920A131`, código `77c76802`, paquete `aviones.pak` `60a8be9a5315`; launcher, setup y
-zip del 14/12 14:02). El código nuevo **no está subido a GitHub** (falta el permiso del usuario).
+zip del 14/12 14:02). Código subido a GitHub (`vulkan-propio`, autorizado por el usuario).
 
 - **Fallo (lo vio el usuario):** en «ELEGIR» el Harrier no aparecía. Estaba detrás del CFA-44, pero el menú tiene 15
   renglones fijos y, al llegar a él, escribía «AV-8B» encima del renglón del F-2A.
