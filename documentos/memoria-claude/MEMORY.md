@@ -1,0 +1,17 @@
+- [probar.ps1 -Extra pitfall](probar-extra-args.md) — use & probar.ps1 with an -Extra array, no spaces inside values, plus -FueraDePantalla for composition tests
+- [PENDIENTES al terminar](pendientes-al-terminar.md) — SIEMPRE, sin que lo pida, tras CADA trabajo: actualizar PENDIENTES y RESUMEN (en AC6Recomp-vulkan), commitearlos y respaldar
+- [Sin basura y sin cheats](ac6-sin-basura-y-sin-cheats.md) — el compilador limpia todo al terminar; sin cheats; setup sin datos como AC5
+- [Pruebas mínimas](pruebas-minimas.md) — DESDE 13/12: ventana minimizada (-Minimizada), sin sonido, pocas pruebas en vuelo
+- [Comprobar conexiones](comprobar-conexiones.md) — al empezar CADA sesión: local, GitHub (gh, ramas) y nube (Remote Control) e informar
+- [Nombre del instalador](instalador-nombre.md) — un solo setup «Ace Combat 6 Port Setup.exe» + el zip más reciente
+- [Responder en español](responder-en-espanol.md) — todo el texto al usuario en español: respuestas, avisos, resúmenes y procesos
+- [Mando propio en pruebas](pruebas-mando-propio.md) — con guion el juego solo ve el mando virtual, nunca el físico del usuario
+- [Pruebas ocultas y vuelo](pruebas-hidden-autopiloto.md) — --hidden en segundo plano; autopiloto = tirones del stick; LB+RB+stick atrás = giro de alta G
+- [Limpieza del proyecto](ac6-limpieza.md) — «limpia la carpeta» = limpiar.ps1 (ver y -Borrar); lo grande que no es basura solo con permiso
+- [Launcher con llvm-mingw](launcher-llvm-mingw.md) — el launcher/setup compila con llvm-mingw, no MSVC: nada de internos de la STL de Microsoft; cómo probar --compilar
+- [Datos de aviones](ac6-datos-aviones.md) — parámetros en DATA00.PAC 347-405; velocidad = vector [1312..1320]; mod de estabilidad reforzado (k F-2A 0,10, CFA-44 0,04)
+- [Aviones adicionales](ac6-aviones-adicionales.md) — Harrier 16.º avión; desde 14/12 modelo PROPIO independiente de PW (solo referencia); VTOL LT+L3/H
+
+- Chat siempre en español
+- [Saltar intro en pruebas](pruebas-saltar-intro.md) — probar.ps1 pone ac6_skip_intro=true: directo a «Pulsa Start»
+- [Traspaso](traspaso.md) — documentos/TRASPASO.md: estado completo del port para seguir desde otra cuenta

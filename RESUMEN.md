@@ -3,6 +3,12 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 14/12/2026, 04:15 — Traspaso registrado
+
+- `documentos/TRASPASO.md`: todo el estado del port en un solo documento (qué es, carpetas, repos y GitHub,
+  reglas del usuario, comandos, qué funciona, lo último y el plan) para seguir desde otra cuenta. Copia de la
+  memoria de Claude en `documentos/memoria-claude/`. `AGENTS.md` manda leerlo primero.
+
 ## 14/12/2026 (noche) — Harrier propio jugable y Blender
 
 - Arreglado el cierre al arrancar con el mod de aviones: los textos propios del Harrier quedaban en memoria por
