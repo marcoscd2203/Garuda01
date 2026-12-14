@@ -8,6 +8,10 @@
     "modelo": 366,
     "pinturas": [367, 368, 369]
   },
+  "armas": {
+    "nota": "modelo de cada especial (entrada del avión de AC6 que la lleva, hijo), en el orden de kRepertoire de ac6_aircraft16.cpp",
+    "modelos": [["XMA4", 378, 1], ["XAGM", 378, 4], ["UGBL", 378, 2]]
+  },
   "referencia": {"pw": "F-16C", "ac6_parametros": [347, 348, 349],
                  "estadisticas_pw": {"MaxSpeed": 2500, "Acceleration": 60, "RollSpeed": 210, "TurnSpeed": 85, "YawSpeed": 15},
                  "nota": "estadísticas del AV-8 en Project Wingman frente a su F-16C, aplicadas al F-16C de AC6 para que vuele igual"},

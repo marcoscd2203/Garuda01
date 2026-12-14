@@ -229,12 +229,21 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     hijos[TEXTURAS] = tex
     for k, nd in hijos.items():
         modelo = fhm_replace(modelo, (0, *k) if isinstance(k, tuple) else (0, k), nd)
+    # ---- Armas especiales: los hijos 1-4 de la entrada son los modelos de las especiales por casilla. Los de la
+    # plantilla son los suyos (LASM, QAAM...), así que se cambian por los del repertorio de la receta.
+    for k, (arma, ent, hijo) in enumerate(receta.get('armas', {}).get('modelos', []), 1):
+        modelo = fhm_replace(modelo, (k,), fhm_get(d.entry(ent), (hijo,)))
+        print(f'  especial {k}: {arma} (entrada {ent}, hijo {hijo})')
     # ---- Sonido: el banco de la plantilla (hijo 7) hasta que haya uno propio.
     entradas = {hueco['modelo']: modelo}
     ext2 = hijos[EXTERIOR]
 
     # Pinturas: difusa y brillo; parámetros de vuelo con las proporciones de la receta.
     brillo = rm.textura_brillo()
+    # Se pinta a 4096 y se entrega a 2048: con 4096 la pintura no cabe en la memoria que el juego reserva al avión
+    # en el hangar, el recurso llega nulo y el juego se cierra (prueba-20261214-045032).
+    difusas = [a_2048(x) for x in difusas]
+    brillo = a_2048(brillo)
     for k, ent in enumerate(hueco['pinturas']):
         p = d.entry(ent)
         nt = fhm_get(p, (0, 3))
@@ -258,6 +267,13 @@ def construir(receta: dict, d: Disco, vista: Path | None):
             Image.fromarray(dfs).save(vista / f'pintura{k}.png')
         Image.fromarray(brillo).save(vista / 'brillo.png')
     return entradas
+
+
+def a_2048(im):
+    """Reduce una textura a 2048 promediando bloques (nunca agranda)."""
+    if im.shape[1] <= 2048:
+        return im
+    return np.array(Image.fromarray(im).resize((2048, im.shape[0] * 2048 // im.shape[1]), Image.BOX))
 
 
 def empaquetar(entradas: dict, d: Disco, salida: Path, en_hueco=False):
