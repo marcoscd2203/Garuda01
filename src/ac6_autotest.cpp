@@ -78,6 +78,8 @@ REXCVAR_DEFINE_INT32(ac6_pad_hangar, 0, "AC6/Testing",
                      "mueve el cursor N puestos (negativo = arriba) y sigue");
 REXCVAR_DEFINE_BOOL(ac6_pad_hangar_description, false, "AC6/Testing",
                     "Con ac6_pad_hangar: tras mover el cursor abre la descripción (Y) 6 s y la cierra");
+REXCVAR_DEFINE_INT32(ac6_pad_hangar_paint, 0, "AC6/Testing",
+                     "Con ac6_pad_hangar: tras mover el cursor pasa N pinturas a la derecha, una cada 4 s");
 REXCVAR_DEFINE_INT32(ac6_pad_hangar_weapons, 0, "AC6/Testing",
                      "Con ac6_pad_hangar: confirma el avión y se queda N segundos en cada una de las tres primeras "
                      "armas especiales antes de seguir");
@@ -601,7 +603,8 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
       REXLOG_ERROR("AC6 autotest: hangar a los {:.1f}s, cursor {:+d}", secs, moves);
     }
     const int n = moves < 0 ? -moves : moves;
-    const double desc = REXCVAR_GET(ac6_pad_hangar_description) ? 7.0 : 0.0;
+    const double paint = 4.0 * std::max(0, REXCVAR_GET(ac6_pad_hangar_paint));
+    const double desc = (REXCVAR_GET(ac6_pad_hangar_description) ? 7.0 : 0.0) + paint;
     const double each = std::max(0, REXCVAR_GET(ac6_pad_hangar_weapons));
     const double show = each > 0 ? 6.0 + 3 * each : 0.0;  // 6 s: confirmar el avión y su cambio de cámara
     if (s_hangar_at >= 0 && secs < s_hangar_at + 2.5 + 0.5 * n + desc + show) {
@@ -609,8 +612,10 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
       const double t = secs - s_hangar_at - 1.5;
       if (t >= 0 && t < 0.5 * n && std::fmod(t, 0.5) < 0.2) buttons = moves < 0 ? 0x0001 : 0x0002;
       // Y abre la descripción y, 6 s después, la cierra.
-      const double ty = t - 0.5 * n - 0.5;
-      if (desc > 0 && ((ty >= 0 && ty < 0.2) || (ty >= 6 && ty < 6.2))) buttons = 0x8000;
+      const double ty = t - 0.5 * n - 0.5 - paint;
+      if (desc > paint && ((ty >= 0 && ty < 0.2) || (ty >= 6 && ty < 6.2))) buttons = 0x8000;
+      const double tp = t - 0.5 * n - 0.5;
+      if (tp >= 0 && tp < paint && std::fmod(tp, 4.0) < 0.2) buttons = 0x0008;
       // Armas especiales: A pasa a su elección y la cruceta a la derecha recorre las tres.
       const double tw = t - 0.5 * n - 0.5 - desc - 3.0;
       if (show > 0 && tw >= 0 && tw < 0.2) buttons = 0x1000;

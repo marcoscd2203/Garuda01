@@ -447,10 +447,13 @@ void BuildRow(uint8_t* base, uint32_t hangar) {
   const uint32_t rows = g_guest_row - kMenuId * kRowSize;
   if (table != rows) std::memcpy(base + rows, base + table, kMenuId * kRowSize);
   std::memcpy(base + g_guest_row, base + rows + kHost * kRowSize, kRowSize);
-  // Repertorio propio: 3 especiales (cuenta en +0, tipos en +16..19 y munición por dificultad en los bloques de 52).
+  // Repertorio propio: 3 especiales (cuenta en +0, tipos en +16..19) y, desde +20, un bloque de 52 bytes por pintura con
+  // sus estadísticas y su munición (+32 misiles, +36.. especiales). Los del F-2A solo están llenos en sus tres pinturas.
   St(base, g_guest_row, uint32_t(kRepertoire.size()));
   St(base, g_guest_row + 16, kRepertoire[0] << 24 | kRepertoire[1] << 16 | kRepertoire[2] << 8 | 0xFF);
-  for (uint32_t d = 0; d < 3; ++d)
+  for (uint32_t d = kDiscPaints; d < Paints(); ++d)
+    std::memcpy(base + g_guest_row + 20 + 52 * d, base + g_guest_row + 20, 52);
+  for (uint32_t d = 0; d < Paints(); ++d)
     for (uint32_t k = 0; k < 4; ++k) St(base, g_guest_row + 20 + 52 * d + 36 + 4 * k, k < 3 ? kRepCount[k] : 0);
   // Mientras el juego ve el avión 16 en el sitio del F-2A (AsSixteen), el panel del hangar lee la fila del
   // anfitrión (5): esa copia lleva el Harrier en las dos.
@@ -967,13 +970,16 @@ PPC_FUNC_IMPL(rex_sub_821D1190) {
   const uint32_t node = ctx.r3.u32;
   const uint32_t number = PPC_LOAD_U32(node + 16);
   const bool mine = number >= kVirtual && number < kVirtual + g_rows;
-  if (mine) {
-    PPC_STORE_U32(node + 16, kHostModel + std::min(number - kVirtual, kDiscPaints));
-    t_row = kDiscRows + number - kVirtual;
+  // En misión, las pinturas 4.ª en adelante piden un recurso por encima de 925, que el juego busca en el contenido
+  // descargable: se lee como una pintura del disco con la fila propia.
+  const bool extra = !mine && number >= kExtraPaints && OwnRow(number) && Selected(base);
+  if (mine || extra) {
+    PPC_STORE_U32(node + 16, extra ? kHostModel + kDiscPaints : kHostModel + std::min(number - kVirtual, kDiscPaints));
+    t_row = extra ? OwnRow(number) : kDiscRows + number - kVirtual;
   }
   const uint32_t state = PPC_LOAD_U32(node + 12);
   __imp__rex_sub_821D1190(ctx, base);
-  if (mine) {
+  if (mine || extra) {
     t_row = 0;
     PPC_STORE_U32(node + 16, number);
   }
@@ -1193,7 +1199,17 @@ PPC_FUNC_IMPL(rex_sub_822275C0) {
 
 PPC_FUNC_IMPL(rex_sub_821B7620) {
   PPC_FUNC_PROLOGUE();
+  // Las pinturas 4.ª en adelante traen su munición del contenido descargable (aquí, ceros): con la primera, la de la tabla.
+  uint32_t paint_at = 0, paint = 0;
+  if (g_rows && Context(base) && Selected(base)) {
+    const uint32_t mode = Ld(base, Context(base) + 8);
+    paint_at = Record(base) + kChoice + 4 + 12 * (mode == 4 ? 5 : mode == 3 || mode == 5 ? 2 : 0);
+    paint = Ld(base, paint_at);
+    if (paint >= kDiscPaints && paint < Paints()) St(base, paint_at, 0);
+    else paint_at = 0;
+  }
   __imp__rex_sub_821B7620(ctx, base);
+  if (paint_at) St(base, paint_at, paint);
   g_mission.actor = 0;
   if (!g_rows || !Context(base) || !Selected(base)) return;
   // Munición del Harrier con el ajuste de dificultad que la misión dio a las casillas del F-2A.

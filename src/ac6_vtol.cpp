@@ -62,6 +62,7 @@ void Sw(uint8_t* base, uint32_t ea, uint32_t v) { rex::memory::store_and_swap<ui
 // Tren: estado en actor+10108 (1 dentro, 2 recogiendo, 3 sacando, 4 fuera) y tiempo en +10104, que el juego mueve solo.
 constexpr uint32_t kGear = 10108;
 constexpr float kGearMaxSpeed = 420.0f;   // km/h: por encima se recoge solo
+constexpr float kGearManualSpeed = 650.0f;  // km/h: igual, si se sacó a mano (por encima, L3 no lo saca)
 constexpr float kGearDownTime = 0.8f;     // s bajando en estacionario para sacarlo
 std::atomic<bool> g_gear_toggle{false};
 
@@ -69,7 +70,7 @@ bool GearOut(uint8_t* base, uint32_t actor) { return Lw(base, actor + kGear) >= 
 void MoveGear(uint8_t* base, uint32_t actor, bool out) {
   if (GearOut(base, actor) == out) return;
   Sw(base, actor + kGear, out ? 3u : 2u);
-  REXLOG_INFO("AC6 VTOL: tren {}", out ? "fuera" : "dentro");
+  REXLOG_WARN("AC6 VTOL: tren {}", out ? "fuera" : "dentro");
 }
 
 std::atomic<float> g_nozzle{0};
@@ -93,6 +94,7 @@ struct StepState {
   bool stalling = false;  // el juego iba a poner la pérdida en vuelo normal
   float auto_time = 0;    // s que lleva cumpliéndose la entrada automática
   float down_time = 0;    // s bajando despacio en estacionario
+  bool gear_manual = false;  // sacado con L3: aguanta hasta kGearManualSpeed
   uint32_t fm = 0;
   float min_speed = 0;
   float pos[3] = {};
@@ -236,9 +238,16 @@ void Tick(uint8_t* base, uint32_t fm, uint32_t actor) {
     const bool sinking = on && s.active && g_vert.load(std::memory_order_relaxed) < -0.2f &&
                          std::hypot(s.vel[0], s.vel[2]) < 20.0f;
     s.down_time = sinking ? s.down_time + dt : 0.0f;
-    if (toggle_gear) MoveGear(base, actor, !GearOut(base, actor));
-    else if (s.down_time >= kGearDownTime) MoveGear(base, actor, true);
-    else if ((s.active && !on && !s.leaving) || -Ld(base, fm + 1320) > kGearMaxSpeed) MoveGear(base, actor, false);
+    const float speed = -Ld(base, fm + 1320);
+    if (toggle_gear) {
+      s.gear_manual = !GearOut(base, actor) && speed < kGearManualSpeed;
+      MoveGear(base, actor, s.gear_manual);
+    } else if (s.down_time >= kGearDownTime) {
+      MoveGear(base, actor, true);
+    } else if ((s.active && !on && !s.leaving) || speed > (s.gear_manual ? kGearManualSpeed : kGearMaxSpeed)) {
+      s.gear_manual = false;
+      MoveGear(base, actor, false);
+    }
   }
   if (on && !s.active) {
     s.active = true;
