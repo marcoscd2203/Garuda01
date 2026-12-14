@@ -3,6 +3,16 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 14/12/2026 (noche) — Harrier propio jugable y Blender
+
+- Arreglado el cierre al arrancar con el mod de aviones: los textos propios del Harrier quedaban en memoria por
+  debajo del bloque de textos del juego. Ahora van siempre por encima. Instalado `8FEE81F4B561`.
+- El Harrier propio (sin archivos de Project Wingman) se elige en el hangar y vuela con sus armas, con la densidad
+  original del modelo; tres pinturas propias con el diseño de los skins de PW y las estadísticas de PW.
+- Las pruebas saltan la intro y van directo a «Pulsa Start».
+- Blender instalado: vistas renderizadas del avión para revisar el modelo. Falta la cabina propia, los detalles
+  exteriores, las pruebas de VTOL y el setup nuevo.
+
 ## 14/12/2026 (tarde) — Harrier propio, sin Project Wingman; iconos de botones en el launcher
 
 - El Harrier pasa a ser un mod independiente: modelo propio generado por código con medidas del AV-8B (silueta a un

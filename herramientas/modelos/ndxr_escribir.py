@@ -3,7 +3,8 @@
 Se conserva todo lo que no es geometría (objetos, huesos, materiales y nombres). Los polígonos que
 reciben malla nueva llevan sus vértices al final de la zona de vértices; el resto se queda con un
 triángulo degenerado (0, 0, 0), así que no se dibuja. Índices en tiras con 0xFFFF como corte, como en
-todo el disco: cada triángulo va suelto ("a b c FFFF"), hasta 16383 por polígono.
+todo el disco: las mallas se recorren en tiras largas (tiras()), así que un polígono admite hasta 65535
+índices (en una rejilla, unos 60 000 triángulos; si todo fuera suelto, 16383).
 """
 import struct
 from dataclasses import dataclass
@@ -12,7 +13,9 @@ import numpy as np
 
 import ndxr
 
-MAX_TRIS = 16383
+MAX_TRIS = 16383        # triángulos sueltos por polígono (cabina.py reparte con esto)
+MAX_IND = 65535         # índices por polígono (campo de 16 bits)
+MAX_VERT = 65535
 
 
 @dataclass
@@ -41,14 +44,87 @@ def orientar(m: Malla) -> Malla:
     return Malla(m.pos, m.nrm, m.tan, m.bit, m.uv, t)
 
 
-def trozos(m: Malla, n=MAX_TRIS):
-    """Parte la malla en trozos de hasta n triángulos, cada uno con sus vértices."""
+def tiras(tris) -> list:
+    """Tiras de triángulos (codicioso) con la orientación de cada triángulo intacta: en la tira s, el
+    triángulo i es (s[i], s[i+1], s[i+2]) si i es par y (s[i+1], s[i], s[i+2]) si es impar."""
+    t = np.asarray(tris, np.int64).reshape(-1, 3)
+    arista = {}
+    vivo = np.ones(len(t), bool)
+    for k, (a, b, c) in enumerate(t.tolist()):
+        if a == b or b == c or a == c:
+            vivo[k] = False
+            continue
+        for e, x in (((a, b), c), ((b, c), a), ((c, a), b)):
+            arista.setdefault(e, []).append((k, x))
+
+    def siguiente(u, v):
+        for k, x in arista.get((u, v), ()):
+            if vivo[k]:
+                return k, x
+        return None
+
+    def crecer(s, usados):
+        while True:
+            i = len(s) - 2                          # índice del triángulo que se añadiría
+            u, v = (s[-1], s[-2]) if i % 2 else (s[-2], s[-1])
+            r = siguiente(u, v)
+            if r is None or r[0] in usados:
+                return s
+            usados.add(r[0])
+            vivo[r[0]] = False
+            s.append(r[1])
+
     out = []
-    for s in range(0, len(m.tris), n):
-        t = m.tris[s:s + n]
+    for k in range(len(t)):
+        if not vivo[k]:
+            continue
+        a, b, c = t[k].tolist()
+        mejor = None
+        for s0 in ((a, b, c), (b, c, a), (c, a, b)):
+            vivo[k] = False
+            usados = {k}
+            s = crecer(list(s0), usados)
+            for q in usados:
+                vivo[q] = True
+            if mejor is None or len(s) > len(mejor[0]):
+                mejor = (s, usados)
+        for q in mejor[1]:
+            vivo[q] = False
+        out.append(mejor[0])
+    return out
+
+
+def _de_tiras(ts) -> np.ndarray:
+    out = []
+    for s in ts:
+        for i in range(len(s) - 2):
+            out.append((s[i], s[i + 1], s[i + 2]) if i % 2 == 0 else (s[i + 1], s[i], s[i + 2]))
+    return np.array(out, np.int64).reshape(-1, 3)
+
+
+def trozos(m: Malla, n=None):
+    """Parte la malla en trozos que caben en un polígono (65535 índices en tiras y 65535 vértices), cada
+    uno con sus vértices. n: como mucho n triángulos por trozo (opcional)."""
+    out, grupo, ind, vs, nt = [], [], 0, set(), 0
+
+    def cerrar():
+        t = _de_tiras(grupo)
         usados, local = np.unique(t, return_inverse=True)
         out.append(Malla(m.pos[usados], m.nrm[usados], m.tan[usados], m.bit[usados], m.uv[usados],
                          local.reshape(-1, 3)))
+    for s in tiras(m.tris):
+        nuevo = set(s) - vs
+        if grupo and (ind + len(s) + 1 > MAX_IND - 64 or len(vs) + len(nuevo) > MAX_VERT
+                      or (n and nt + len(s) - 2 > n)):
+            cerrar()
+            grupo, ind, vs, nt = [], 0, set(), 0
+            nuevo = set(s)
+        grupo.append(s)
+        ind += len(s) + 1
+        vs |= nuevo
+        nt += len(s) - 2
+    if grupo:
+        cerrar()
     return out
 
 
@@ -106,13 +182,13 @@ def vertices(m: Malla, tipo_vert: int, tipo_uv: int) -> bytes:
 
 
 def indices(tris: np.ndarray) -> list:
-    if len(tris) > MAX_TRIS:
-        raise ValueError(f'{len(tris)} triángulos en un polígono (máximo {MAX_TRIS})')
     out = []
-    for t in tris.tolist():
+    for s in tiras(tris):
         if out:
             out.append(0xFFFF)
-        out += t
+        out += s
+    if len(out) > MAX_IND:
+        raise ValueError(f'{len(out)} índices en un polígono (máximo {MAX_IND})')
     return out
 
 

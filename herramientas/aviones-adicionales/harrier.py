@@ -56,7 +56,9 @@ def separar(m: nw.Malla, dom, nombres, *quien):
     return pz.parte(m, s), s
 
 
-def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla, tren_pw=None) -> Montaje:
+def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla = None, tren_pw=None,
+           propio=False) -> Montaje:
+    """propio=True: cuerpo de modelo_propio (sin las limpiezas que necesitaba la malla de PW)."""
     mo = Montaje()
     quita = np.zeros(len(cuerpo.tris), bool)
     grupo = {}
@@ -68,9 +70,9 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla, 
             raise SystemExit(f'el glTF no tiene la pieza {g}: {nombres}')
         quita |= s
     # Rueda de apoyo de ala de PW (recogida dentro del carenado): sale del cuerpo (la pata lleva la suya).
-    k = pz.componentes(cuerpo)
+    k = pz.componentes(cuerpo) if not propio else np.zeros(len(cuerpo.tris), int)
     c = cuerpo.pos[cuerpo.tris]
-    for lado in (1, -1):
+    for lado in (() if propio else (1, -1)):
         rueda = np.zeros(len(quita), bool)
         for u in np.unique(k[(c[:, :, 0] * lado > 2.40).all(1) & (c[:, :, 0] * lado < 2.66).all(1)]):
             s = k == u
@@ -80,7 +82,7 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla, 
         quita |= rueda
     # Cordón detonante de la cúpula: muchísimos triángulos para un hilo.
     cordon = np.zeros(len(quita), bool)
-    for u in np.unique(k):
+    for u in (() if propio else np.unique(k)):
         s = k == u
         a, b = c[s].reshape(-1, 3).min(0), c[s].reshape(-1, 3).max(0)
         if s.sum() > 2000 and a[1] > 1.0 and b[1] < 1.3 and a[2] > 5 and b[2] < 6.6:
@@ -170,8 +172,11 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla, 
     # ------------------------------------------------ cabina y ventilador
     mec.append(piloto())
     mec.append(pz.disco((0, 0.10, 4.12), (0, 0, 1), 0.66, _z('alabes'), 48, hueco=-0.10))
-    asi = nw.Malla(asiento.pos, asiento.nrm, asiento.tan, asiento.bit,
-                   np.stack([0.5 + (asiento.uv[:, 0] % 1.0) / 2, (asiento.uv[:, 1] % 1.0) / 2], 1), asiento.tris)
+    if asiento is None:
+        asi = asiento_propio()
+    else:
+        asi = nw.Malla(asiento.pos, asiento.nrm, asiento.tan, asiento.bit,
+                       np.stack([0.5 + (asiento.uv[:, 0] % 1.0) / 2, (asiento.uv[:, 1] % 1.0) / 2], 1), asiento.tris)
     mo.mecanica = pz.unir(asi, *mec)
     mo.cuerpo = pz.unir(casco, hilo)
 
@@ -373,6 +378,19 @@ def tren(mo: Montaje):
         mo.piezas[ob] = [('mecanica', pz.suavizar(pz.unir(*pata), 30))]
         mo.huesos[ob] = P
         mo.animadas[h] = (lambda f, P=P: P + np.array([0, susp(f, 0.05), 0]), lambda f: an.cuaternion(X, 90 * (1 - an.entre(f, 8, 42))))
+
+
+def asiento_propio() -> nw.Malla:
+    """Asiento eyectable sencillo detrás del piloto: bastidor, respaldo, cojines, reposacabezas y tirador."""
+    M, A, K = _z('metal'), _z('arnes'), _z('aviso')
+    ms = [pz.caja((-0.21, 0.22, 5.60), (0.21, 1.12, 5.70), M),          # bastidor
+          pz.caja((-0.19, 0.30, 5.70), (0.19, 0.98, 5.76), A),          # respaldo
+          pz.caja((-0.20, 0.22, 5.70), (0.20, 0.31, 6.18), A),          # cojín
+          pz.caja((-0.15, 1.02, 5.70), (0.15, 1.20, 5.80), A),          # reposacabezas
+          pz.caja((-0.22, 0.20, 5.62), (-0.18, 0.92, 6.14), M), pz.caja((0.18, 0.20, 5.62), (0.22, 0.92, 6.14), M)]
+    ms += [pz.tubo((s * 0.06, 0.30, 6.18), (s * 0.06, 0.24, 6.23), 0.012, K, lados=8) for s in (1, -1)]
+    ms += [pz.tubo((s * 0.17, 1.12, 5.63), (s * 0.17, 1.22, 5.63), 0.03, M, lados=10) for s in (1, -1)]
+    return pz.unir(*ms)
 
 
 def piloto() -> nw.Malla:

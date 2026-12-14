@@ -4,6 +4,41 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 14/12/2026 (noche): Harrier propio jugable, arreglo del cierre al arrancar y Blender (manda sobre lo de abajo)
+
+**Hecho, compilado, probado e instalado** (port `8FEE81F4B561`, paquete propio de 14,3 MB en
+`Garuda-Vulkan/juego/mods/aviones-adicionales/` y `mods-locales/`):
+- **Cierre al arrancar con cualquier `aviones.pak`** (viejo o nuevo; sin paquete arrancaba bien). Causa: los textos
+  propios del Harrier (nombre, descripción, nombres de armas) iban al montón del sistema (0x3xxxxxxx), POR DEBAJO
+  del bloque de textos (0xA33A0000); el desplazamiento quedaba negativo y el juego, que suma en 64 bits, leía en
+  0x1300D0000 (fuera de la memoria del invitado). Arreglo (`TextAlloc` en `ac6_aircraft16.cpp`): depósitos de 64 KiB
+  en la vista física de 4 KiB (0xE0000000..), siempre por encima; se comprueba que haya memoria física libre antes
+  de pedir (el montón aborta si no la hay). El montón físico de 64 KiB por encima del bloque está lleno.
+- **Modelo propio a densidad original** (48 516 triángulos en el cuerpo, sin recortes): `ndxr_escribir` escribe los
+  índices en tiras largas (`tiras()`, conserva la orientación) en vez de un triángulo suelto por tira: hasta 65 535
+  índices por polígono (unos 60 000 triángulos). El cuerpo montado (39 821) entra en un polígono. Cada avión del mod
+  va en filas propias (926+), sin pisar a otro avión; todos los aviones del mod en el mismo `aviones.pak`.
+- **Pinturas con el diseño de los skins de PW, hechas por código** (`textura_propia.py`): `garuda` (predeterminada),
+  `pw` (gris de serie, franja amarilla de aviso en el borde de salida y triángulos blancos en la deriva) y `blanco`
+  (blanco, bordes de ataque y tomas en verde y rayas negras en abanico en el ala derecha).
+- **Estadísticas de PW** en la receta (`estadisticas_pw` AV-8 2500/75/200/100/12,5 frente al F-16C de PW
+  2500/60/210/85/15, aplicadas al F-16C de AC6). `generar.py` ya no pide Project Wingman.
+- **Pruebas sin intro:** `probar.ps1` pone `ac6_skip_intro = true` (pedido del usuario); `vuelo-avion.ps1` y
+  `vuelo-vtol.ps1` adelantados 24 s. Prueba `prueba-20261214-035656`: FREE MISSION, Harrier propio en vuelo con
+  armas colgadas, 174 s sin cierre.
+- **Blender 5.3.1** (instalado por el usuario, Microsoft Store): `vista_blender.py CARPETA` exporta el avión montado
+  y renderiza vistas (lado, arriba, abajo, frente, tres cuartos, atrás, piloto) y `escena.blend` con
+  `blender_escena.py`.
+
+**Siguiente, en orden (avión jugable y terminado cuanto antes):**
+1. Cabina propia de primera persona (hijo 15) con la de PW como referencia (arco de la cúpula, panel con dos MFD y
+   teclado central, HUD, palanca, gases, consolas y asiento), geometría y atlas propios; hoy queda la de la
+   plantilla y la vista del piloto muestra la bañera vacía.
+2. Detalles exteriores y texturas HD (paneles, remaches, calcas, tomas con anillos de succión, sondas, antenas) y
+   revisar en Blender; armas colgadas en pilones propios.
+3. Probar VTOL (`vuelo-vtol.ps1`), despegue en pista y modelo de vuelo; sonido propio (hoy el de la plantilla).
+4. Textos del hangar (descripción larga, «LASM» en vez de XMA4), setup y zip nuevos.
+
 ## 14/12/2026 (tarde): Harrier independiente de Project Wingman y ajustes del launcher (manda sobre lo de abajo)
 
 **Decisión:** el Harrier pasa a ser un **mod independiente**: modelo propio generado por código

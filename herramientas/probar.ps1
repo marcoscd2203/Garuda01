@@ -197,6 +197,7 @@ $conf = @(
     "draw_resolution_scale_y = $Escala"
     "resolution_scale = $Escala"
     'log_level = "warn"'
+    'ac6_skip_intro = true'   # pedido del usuario (14/12): directo a «Pulsa Start»; --ac6_skip_intro=false lo anula
     'headless = true'   # los diálogos del sistema (guardado, perfil) eligen solos la opción por defecto
     "ac6_screenshot_dir = `"$(($tmp -replace '\\','/'))/capturas`""
     "ac6_screenshot_seconds = $Capturas"

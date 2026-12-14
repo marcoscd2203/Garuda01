@@ -12,9 +12,11 @@ param([int]$Segundos = 185, [string]$Paquete = 'E:/AC6/mods-locales/aviones-adic
       [string[]]$Extra = @(), [switch]$Visible, [switch]$FueraDePantalla, [int]$Escala = 1, [double]$Capturas = 4,
       [string[]]$Guion = @())
 $ErrorActionPreference = 'Stop'
-$g = @('^6s-36s/2s:START', '^10s-43.6s/1.5s:A', '^9.6s-43.6s/1.5s:LEFT*0.2s', '^54s:A',
-       '^58s:DOWN*0.15s', '^59s:DOWN*0.15s', '^60s:DOWN*0.15s', '^62s:A', '^67s:A',
-       '^74s-600s/1.2s:A', '^99s-600s/4s:START')
+# Tiempos para el arranque sin intro (probar.ps1 pone ac6_skip_intro, 14/12): «Pulsa Start» y la carga de la
+# partida enseguida; antes, con la intro, el menú llegaba 24 s más tarde.
+$g = @('^6s-13s/2s:START', '^10s-13.5s/1.5s:A', '^9.6s-13.5s/1.5s:LEFT*0.2s', '^30s:A',
+       '^34s:DOWN*0.15s', '^35s:DOWN*0.15s', '^36s:DOWN*0.15s', '^38s:A', '^43s:A',
+       '^50s-600s/1.2s:A', '^75s-600s/4s:START')
 $g += if ($Guion) { $Guion } else {
     '!112s:LT=100+LS*0.4s', '!118s:RT=100*10s', '!130s:LT=60*5s', '!137s:LY=100*5s', '!143s:LX=100*4s',
     '!148s:LB*3s', '!153s:LT=100+LS*0.4s', '!160s:RT=100*8s' }

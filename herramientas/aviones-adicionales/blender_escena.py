@@ -1,0 +1,121 @@
+"""Se ejecuta DENTRO de Blender (modo -b): importa las mallas que deja vista_blender.py, les pone sus
+texturas y renderiza vistas de comprobación (frente, lado, arriba, abajo, tres cuartos y la del piloto).
+Guarda también un .blend para abrirlo a mano.
+
+    blender -b --factory-startup --python blender_escena.py -- CARPETA
+CARPETA tiene escena.json (mallas, texturas, ojo del piloto) y recibe vista_*.png, escena.blend y listo.txt.
+"""
+import json
+import math
+import sys
+from pathlib import Path
+
+import bpy
+from mathutils import Vector
+
+d = Path(sys.argv[sys.argv.index('--') + 1])
+esc = json.loads((d / 'escena.json').read_text(encoding='utf-8'))
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scn = bpy.context.scene
+
+
+def material(nombre, imagen, cristal=False):
+    m = bpy.data.materials.new(nombre)
+    m.use_nodes = True
+    nt = m.node_tree
+    bsdf = nt.nodes['Principled BSDF']
+    if imagen:
+        tex = nt.nodes.new('ShaderNodeTexImage')
+        tex.image = bpy.data.images.load(str(d / imagen))
+        tex.interpolation = 'Linear'
+        nt.links.new(tex.outputs['Color'], bsdf.inputs['Base Color'])
+    bsdf.inputs['Roughness'].default_value = 0.45
+    bsdf.inputs['Metallic'].default_value = 0.15
+    if cristal:
+        bsdf.inputs['Alpha'].default_value = 0.35
+        m.blend_method = 'BLEND' if hasattr(m, 'blend_method') else None
+    return m
+
+
+objetos = []
+for o in esc['mallas']:
+    antes = set(bpy.data.objects)
+    bpy.ops.wm.obj_import(filepath=str(d / o['obj']), forward_axis='Y', up_axis='Z')
+    for ob in set(bpy.data.objects) - antes:
+        ob.data.materials.clear()
+        ob.data.materials.append(material(o['obj'], o.get('textura'), o.get('cristal', False)))
+        for p in ob.data.polygons:
+            p.use_smooth = True
+        objetos.append(ob)
+
+# Caja del avión (ejes de Blender: x derecha, y morro, z arriba).
+pts = [ob.matrix_world @ Vector(c) for ob in objetos for c in ob.bound_box]
+lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+centro, tam = (lo + hi) / 2, max(hi - lo)
+
+mundo = bpy.data.worlds.new('mundo')
+mundo.use_nodes = True
+mundo.node_tree.nodes['Background'].inputs['Color'].default_value = (0.42, 0.47, 0.55, 1)
+mundo.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.9
+scn.world = mundo
+for ang, fuerza in (((50, 10, 35), 3.5), ((-60, 0, -140), 1.2)):
+    luz = bpy.data.lights.new('sol', 'SUN')
+    luz.energy = fuerza
+    ob = bpy.data.objects.new('sol', luz)
+    ob.rotation_euler = [math.radians(a) for a in ang]
+    scn.collection.objects.link(ob)
+
+cam_d = bpy.data.cameras.new('cam')
+cam = bpy.data.objects.new('cam', cam_d)
+scn.collection.objects.link(cam)
+scn.camera = cam
+scn.render.engine = 'BLENDER_EEVEE' if 'BLENDER_EEVEE' in [e.identifier for e in
+    bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items] else 'BLENDER_EEVEE_NEXT'
+scn.render.resolution_x, scn.render.resolution_y = esc.get('resolucion', [1600, 900])
+scn.render.film_transparent = False
+
+
+def mirar(desde, hacia, orto=None, lente=50):
+    cam.location = desde
+    cam.rotation_euler = (Vector(hacia) - Vector(desde)).to_track_quat('-Z', 'Y').to_euler()
+    if orto:
+        cam_d.type, cam_d.ortho_scale = 'ORTHO', orto
+    else:
+        cam_d.type, cam_d.lens = 'PERSP', lente
+    cam_d.clip_start, cam_d.clip_end = 0.01, 500
+
+
+lejos = tam * 3
+vistas = {
+    'lado': (centro + Vector((-lejos, 0, 0)), tam * 1.08),
+    'arriba': (centro + Vector((0, 0, lejos)), tam * 1.08),
+    'abajo': (centro + Vector((0, 0, -lejos)), tam * 1.08),
+    'frente': (centro + Vector((0, lejos, 0)), tam * 0.75),
+    'tres_cuartos': (centro + Vector((-0.55, 0.75, 0.35)) * lejos * 0.6, None),
+    'atras': (centro + Vector((0.5, -0.8, 0.3)) * lejos * 0.6, None),
+}
+for nombre, (desde, orto) in vistas.items():
+    if nombre == 'arriba':
+        cam.location = desde
+        cam.rotation_euler = (0, 0, 0)
+        cam_d.type, cam_d.ortho_scale = 'ORTHO', orto
+    elif nombre == 'abajo':
+        cam.location = desde
+        cam.rotation_euler = (math.pi, 0, 0)
+        cam_d.type, cam_d.ortho_scale = 'ORTHO', orto
+    else:
+        mirar(desde, centro, orto, 35)
+    scn.render.filepath = str(d / f'vista_{nombre}.png')
+    bpy.ops.render.render(write_still=True)
+if 'ojo' in esc:
+    x, y, z = esc['ojo']
+    ojo = Vector((-x, z, y))
+    for nombre, mira in (('piloto', ojo + Vector((0, 3, -0.35))), ('piloto_izq', ojo + Vector((-3, 1.2, -0.6)))):
+        mirar(ojo, mira, None, 16)
+        scn.render.filepath = str(d / f'vista_{nombre}.png')
+        bpy.ops.render.render(write_still=True)
+
+bpy.ops.wm.save_as_mainfile(filepath=str(d / 'escena.blend'))
+(d / 'listo.txt').write_text('ok', encoding='utf-8')

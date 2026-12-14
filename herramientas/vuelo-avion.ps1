@@ -14,13 +14,15 @@ param([int]$Pasos = 0, [int]$Segundos = 245, [string[]]$Extra = @(), [switch]$Vi
 $ErrorActionPreference = 'Stop'
 # Paquete local del mod Aviones adicionales (el avión 16 no existe sin él).
 if ($Paquete -and (Test-Path $Paquete)) { $Extra = @("--ac6_aviones_adicionales_file=$Paquete") + $Extra }
-$g = @('^6s-36s/2s:START', '^10s-43.6s/1.5s:A', '^9.6s-43.6s/1.5s:LEFT*0.2s', '^54s:A',
-       '^58s:DOWN*0.15s', '^59s:DOWN*0.15s', '^60s:DOWN*0.15s', '^62s:A', '^67s:A',
-       '^74s-600s/1.2s:A')
+# Tiempos para el arranque sin intro (probar.ps1 pone ac6_skip_intro, 14/12): «Pulsa Start» y la carga de la
+# partida enseguida; antes, con la intro, el menú llegaba 24 s más tarde.
+$g = @('^6s-13s/2s:START', '^10s-13.5s/1.5s:A', '^9.6s-13.5s/1.5s:LEFT*0.2s', '^30s:A',
+       '^34s:DOWN*0.15s', '^35s:DOWN*0.15s', '^36s:DOWN*0.15s', '^38s:A', '^43s:A',
+       '^50s-600s/1.2s:A')
 # Ciclo de 25 s desde el segundo 102: 8 s con el acelerador a fondo para ganar velocidad, giro de alta G de 5 s
 # (LB+RB+stick atrás) y, tras soltar 0,5 s, piloto automático del juego (LB+RB sin stick) 4 s para sacar el avión
 # de la pérdida y nivelarlo antes del giro siguiente. Antes, solo los tirones suaves que lo mantienen en el aire.
-$g += '^99s-600s/4s:START', '!0s-100s/12s:LY=-40*1s', '!102s-3600s/25s:RT=100*8s', '!110s-3600s/25s:LB+RB+LY=-100*5s',
+$g += '^75s-600s/4s:START', '!0s-100s/12s:LY=-40*1s', '!102s-3600s/25s:RT=100*8s', '!110s-3600s/25s:LB+RB+LY=-100*5s',
       '!115.5s-3600s/25s:LB+RB*4s'
 # Por defecto con la ventana minimizada (pedido del usuario, 13/12); -Visible la muestra. Minimizada desde
 # el arranque no hay capturas (la composición Vulkan no empieza sin superficie): -FueraDePantalla las da sin mostrar nada.
