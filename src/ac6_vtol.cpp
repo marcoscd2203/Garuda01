@@ -18,6 +18,7 @@
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 
+#include "ac6_aircraft16.h"
 #include "render_hooks.h"
 
 namespace ac6::vtol {
@@ -76,6 +77,7 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
   const bool available = NowMs() - g_harrier_ms.load(std::memory_order_relaxed) < 500;
   uint16_t btn = rex::memory::load_and_swap<uint16_t>(st + 4);
   const uint8_t lt = st[6], rt = st[7];
+  ac6::aircraft16::PadSelector(btn, lt);  // selector de especiales: L3 sin LT y la cruceta
   const bool l3 = (btn & 0x0040) != 0;
   static bool s_l3 = false, s_key = false;
   bool toggle = false;

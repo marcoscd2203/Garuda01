@@ -337,6 +337,7 @@ PPC_FUNC_IMPL(rex_sub_822322E0) {
 PPC_FUNC_IMPL(rex_sub_82233E18) {
   PPC_FUNC_PROLOGUE();
   const uint32_t actor = ctx.r3.u32;
+  if (actor != 0 && actor == PlayerActor(base)) ac6::aircraft16::BeforeWeaponUpdate(ctx, base, actor);
   const bool log = REXCVAR_GET(ac6_ammo_log);
   const std::array infinite = {REXCVAR_GET(ac6_ammo_infinite_gun),
                                REXCVAR_GET(ac6_ammo_infinite_missiles),
