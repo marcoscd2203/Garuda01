@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -124,11 +125,12 @@ uint32_t g_guest_row = 0;
 uint32_t g_swap_rows = 0;    // copia de la tabla con la fila del avión 16 también en la del anfitrión
 uint32_t g_node = 0;         // nodo del avión 16 en la lista actual (0 = no está)
 uint32_t g_hangar = 0;       // hangar al que pertenece g_node
+constexpr uint32_t kShortNameText = 978 + kMenuId;  // ídem, el nombre corto de la lista
 constexpr uint32_t kFullNameText = 2252;  // texto que lleva el nombre completo del avión 16
 bool g_full_name = false;
 // El guion del menú pidió el id del avión elegido y era el 16: se le dio el del anfitrión (sus especiales).
 bool g_menu_guest = false;
-// Textos por id que el guion carga todos al entrar y elige por id, como el nombre corto (2253..2267, H50000_3xx). El
+// Textos por id que el guion carga todos al entrar y elige por id, como los nombres de especiales. El
 // registro del texto del anfitrión se cambia por el del Harrier mientras el menú lo tiene elegido. El nombre de la
 // pintura y la descripción no van aquí: están en cada entrada de pintura (aviones-adicionales/ficha.py).
 constexpr std::u16string_view kShortName = u"AV-8B";
@@ -202,6 +204,135 @@ void ShowOwnSpecials(uint8_t* base, bool mine) {
     for (uint32_t i = 0; i < 8; ++i) now[i] = PPC_LOAD_U32(u.at + i * 4);
     if (now != host_words && now != own_words) return true;  // el guion se descargó: no se toca
     for (uint32_t i = 0; i < 8; ++i) PPC_STORE_U32(u.at + i * 4, (mine ? own_words : host_words)[i]);
+    return false;
+  });
+}
+
+// Renglón 16 de la lista «SELECT» del hangar. El menú (recurso 227, película «acSelect») trae 15 renglones fijos: las
+// piezas sel_0..sel_14 de dos grupos (marcadores y textos) y cinco bucles de 0 a 14. Aquí se añade otro en memoria, al
+// cargarlo, en el hueco que queda detrás de la película (relleno hasta la primera textura). El juego busca los nombres
+// en tablas ordenadas, donde «sel_15» no está ni se puede añadir al final: los 16 renglones pasan a llamarse txt_A_0..15,
+// nombres que la película ya trae (los usa otro grupo, así que no chocan). Desplazamientos desde «SWG».
+constexpr uint32_t kMovieSize = 207884, kMovieCode = 0x5A4, kMovieCodeEnd = 0xDBCC;
+constexpr uint32_t kConstRoot = 0x79, kConstAcId = 0x7F, kConstI = 0xD0, kConstSel = 0xF2, kConstH = 0xC8;
+constexpr uint32_t kConstRowName = 0x11A;  // «txt_A_»
+constexpr uint32_t kInstances = 144, kNames = 0x3244C, kMatrices = 686, kRowNameUses = 19;
+struct ScriptPatch {
+  uint32_t at;
+  std::vector<uint32_t> host, mine;
+};
+// Usos del número de avión elegido que deciden el renglón: con el Harrier elegido valen 15 (el resto del guion
+// trabaja con el 5, el anfitrión, porque sus tablas solo tienen 15 aviones).
+std::vector<ScriptPatch> g_row_uses;
+
+void AddMenuRow(uint8_t* base, uint32_t buffer, uint32_t size) {
+  g_row_uses.clear();
+  auto u32 = [&](uint32_t ea) { return PPC_LOAD_U32(ea); };
+  auto fail = [](const char* why) { REXLOG_WARN("AC6 avión 16: la lista del hangar queda con 15 renglones ({})", why); };
+  // Recurso (FHM) -> hijo 0 (FHM) -> hijo 0 (película); el hijo 1 es la primera textura.
+  if (u32(buffer) != 0x46484D20) return fail("recurso");
+  const uint32_t inner = buffer + u32(buffer + 0x14);
+  if (inner + 0x1000 > buffer + size || u32(inner) != 0x46484D20) return fail("recurso interior");
+  const uint32_t children = u32(inner + 0x10), m = inner + u32(inner + 0x14), limit = inner + u32(inner + 0x18);
+  if (children < 2 || children > 4096 || limit > buffer + size || limit < m + kMovieSize) return fail("tamaño");
+  if (u32(m) != 0x53574700 || std::memcmp(base + m + 8, "acSelect", 8) != 0 || u32(m + 0x54) != 0x25070 ||
+      u32(m + 0x58) != kMatrices || u32(m + 0xB8) != kInstances || u32(m + 0xBC) != kNames)
+    return fail("película distinta");
+
+  // Las dos piezas: {profundidades, etiquetas, cuentas, cuadros, n}; su único cuadro es {lista, 15} y cada orden de la
+  // lista, {4 poner, profundidad, pieza, nombre, matriz}.
+  struct Group {
+    uint32_t sprite, frame, tags, piece, matrix, step;
+  };
+  constexpr Group kGroups[] = {{0x23EC8, 0x1350C, 0x133E0, 119, 0x1CC, 5}, {0x23FF4, 0x14C14, 0x14AE8, 133, 0x21B, 1}};
+  for (const Group& g : kGroups)
+    if (u32(m + g.sprite + 12) != g.frame || u32(m + g.frame) != g.tags || u32(m + g.frame + 4) != 15 ||
+        u32(m + g.tags + 8) != g.piece || u32(m + g.tags + 14 * 20 + 16) != g.matrix)
+      return fail("grupo de renglones distinto");
+  constexpr uint32_t kLoops[] = {0x84D4, 0x8C48, 0xA00C, 0xBC30, 0xC378};
+  for (uint32_t at : kLoops)
+    if (u32(m + at) != 0x2E || u32(m + at + 8) != 7 || u32(m + at + 12) != 14 || u32(m + at + 16) != 0x5C)
+      return fail("bucle distinto");
+
+  std::array<uint32_t, 16> names{};
+  for (uint32_t row = 0; row < 16; ++row) {
+    const std::string name = "txt_A_" + std::to_string(row);
+    uint32_t i = 0;
+    while (i < kInstances && std::strcmp(reinterpret_cast<const char*>(base + m + u32(m + kNames + 4 * i)), name.c_str()) != 0) ++i;
+    if (i == kInstances) return fail("nombres");
+    names[row] = i;
+  }
+  std::vector<uint32_t> prefixes;
+  for (uint32_t ea = m + kMovieCode; ea < m + kMovieCodeEnd; ea += 4)
+    if (u32(ea) == 0 && u32(ea + 4) == kConstSel) prefixes.push_back(ea + 4);
+  if (prefixes.size() != kRowNameUses) return fail("usos del nombre");
+
+  uint32_t at = (kMovieSize + 15) & ~15u;
+  const uint32_t need = (kMatrices + 2) * 64 + 2 * 16 * 20;
+  if (m + at + need > limit) return fail("sin hueco");
+  auto table = [&](uint32_t from, uint32_t count, uint32_t entry, uint32_t extra) {
+    const uint32_t to = at;
+    std::memcpy(base + m + to, base + m + from, count * entry);
+    at += (count + extra) * entry;
+    return to;
+  };
+  // Posiciones: la del renglón 15 más el paso entre los dos últimos (la altura es la palabra 13 de la matriz).
+  const uint32_t matrices = table(0x25070, kMatrices, 64, 2);
+  for (uint32_t i = 0; i < 2; ++i) {
+    const uint32_t last = m + matrices + kGroups[i].matrix * 64, now = m + matrices + (kMatrices + i) * 64;
+    std::memcpy(base + now, base + last, 64);
+    const float y = std::bit_cast<float>(u32(last + 52)), before = std::bit_cast<float>(u32(last - 64 + 52));
+    PPC_STORE_U32(now + 52, std::bit_cast<uint32_t>(2 * y - before));
+  }
+  // Profundidades más juntas: con 16 renglones siguen dentro de las que cada grupo ya tenía, sin pisar otras piezas.
+  for (uint32_t i = 0; i < 2; ++i) {
+    const Group& g = kGroups[i];
+    const uint32_t tags = table(g.tags, 15, 20, 1), last = m + tags + 15 * 20;
+    for (uint32_t k = 0; k < 15; ++k) {
+      PPC_STORE_U32(m + tags + k * 20 + 4, k * g.step);
+      PPC_STORE_U32(m + tags + k * 20 + 12, names[k]);
+    }
+    const uint32_t tag[] = {4, 15 * g.step, g.piece, names[15], kMatrices + i};
+    for (uint32_t k = 0; k < 5; ++k) PPC_STORE_U32(last + k * 4, tag[k]);
+    PPC_STORE_U32(m + g.frame, tags);
+    PPC_STORE_U32(m + g.frame + 4, 16);
+  }
+  PPC_STORE_U32(m + 0x54, matrices);
+  PPC_STORE_U32(m + 0x58, kMatrices + 2);
+  PPC_STORE_U32(inner + 0x14 + 4 * children, at);  // tamaño del hijo 0
+  for (uint32_t l : kLoops) PPC_STORE_U32(m + l + 12, 15);
+  for (uint32_t ea : prefixes) PPC_STORE_U32(ea, kConstRowName);
+
+  // Usos que cambian con la elección (45 = pasar a número: no hace nada sobre un entero y rellena el hueco).
+  const std::vector<uint32_t> tail = {0, kConstRoot, 0x19, 0x2E, 8, 0, kConstAcId, 0x49};
+  const std::vector<uint32_t> fixed = {7, kMenuId, 0x45, 0x45, 0x45, 0x45, 0x45, 0x45};
+  const std::vector<uint32_t> h = {0, kConstH, 0x19}, h_fixed = {7, kMenuId, 0x45};
+  auto is = [&](uint32_t ea, const std::vector<uint32_t>& w) {
+    for (uint32_t i = 0; i < w.size(); ++i)
+      if (u32(ea + i * 4) != w[i]) return false;
+    return true;
+  };
+  for (uint32_t ea = m + kMovieCode; ea < m + kMovieCodeEnd - 64; ea += 4) {
+    // sel_ + _root.acID (renglón que se deja o se marca) y _root.acID == i (renglón resaltado).
+    if (is(ea, tail) && ((u32(ea - 8) == 0 && u32(ea - 4) == kConstRowName) ||
+                         is(ea + 32, {0x2E, 8, 0, kConstI, 0x19, 0x44})))
+      g_row_uses.push_back({ea, tail, fixed});
+  }
+  for (uint32_t ea : {m + 0xBD68, m + 0xBE38})  // WEAPON SELECT: sel_ + h y su nombre (300 + h)
+    if (is(ea, h)) g_row_uses.push_back({ea, h, h_fixed});
+  REXLOG_WARN("AC6 avión 16: renglón 16 en la lista del hangar ({} usos)", g_row_uses.size());
+}
+
+void ShowOwnRow(uint8_t* base, bool mine) {
+  std::erase_if(g_row_uses, [&](const ScriptPatch& p) {
+    auto is = [&](const std::vector<uint32_t>& w) {
+      for (uint32_t i = 0; i < w.size(); ++i)
+        if (PPC_LOAD_U32(p.at + i * 4) != w[i]) return false;
+      return true;
+    };
+    if (!is(p.host) && !is(p.mine)) return true;  // el guion se descargó: no se toca
+    const auto& w = mine ? p.mine : p.host;
+    for (uint32_t i = 0; i < w.size(); ++i) PPC_STORE_U32(p.at + i * 4, w[i]);
     return false;
   });
 }
@@ -662,8 +793,11 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
     PPC_STORE_U32(rec + txt * 32 + 4, (buf - text) / 2);  // en letras (aritmética de 32 bits, como el juego)
     return true;
   };
-  // Lista del hangar: mismo nombre que el resto de la ficha.
-  if (!put(id, u"AV-8B Harrier II", PPC_LOAD_U16(text + u32(rec + id * 32 + 4) * 2))) return;
+  // Nombre corto del renglón 16 de la lista (H50000_315, que se redirige aquí): mismo formato que el del CFA-44 (2267).
+  const bool english = rec_len >= (kFullNameText + 16) * 32 && PPC_LOAD_U16(rec + 2237 * 32) == 21;
+  if (english)
+    for (uint32_t b = 0; b < 32; b += 4) PPC_STORE_U32(rec + id * 32 + b, u32(rec + 2267 * 32 + b));
+  if (!put(id, english ? kShortName : u"AV-8B Harrier II", PPC_LOAD_U16(text + u32(rec + id * 32 + 4) * 2))) return;
   REXLOG_INFO("AC6 avión 16: nombre puesto en el menú");
 
   // Nombre completo (pantalla de espera y ficha): el juego lo pide con la etiqueta H50000_1xx
@@ -703,7 +837,6 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
     o.rec = d;
     g_own.push_back(o);
   };
-  own(2253 + kHost, kShortName);
   own(kPanelNames + kNamePos[0], u"UGBL");   // panel WEAPONS
   own(kSelectNames + kNamePos[0], u"UGBL");  // WEAPON SELECT, por tipo: la UGB del Harrier es la UGBL
 }
@@ -985,7 +1118,10 @@ PPC_FUNC_IMPL(rex_sub_821D1190) {
   }
   if (ctx.r3.s32 == 1 && state != 0 && number == kScriptResource) {
     const uint32_t buffer = PPC_LOAD_U32(node + 4), size = PPC_LOAD_U32(node + 20);
-    if (buffer && size > 0x1000 && size < 0x4000000) FindScriptUses(base, buffer, size);
+    if (buffer && size > 0x1000 && size < 0x4000000) {
+      FindScriptUses(base, buffer, size);
+      AddMenuRow(base, buffer, size);
+    }
   }
   if (number >= 2 && number <= 8 && ctx.r3.s32 == 1 && state != 0) {
     const uint32_t buffer = PPC_LOAD_U32(node + 4);
@@ -1001,6 +1137,8 @@ PPC_FUNC_IMPL(rex_sub_822C16F0) {
       (std::strcmp(reinterpret_cast<const char*>(base + name), "H50000_115") == 0 ||
        (g_menu_guest && std::strcmp(reinterpret_cast<const char*>(base + name), "H50000_105") == 0)))
     ctx.r3.s64 = kFullNameText;
+  if (g_rows && g_full_name && std::strcmp(reinterpret_cast<const char*>(base + name), "H50000_315") == 0)
+    ctx.r3.s64 = kShortNameText;
   if (g_rows && REXCVAR_GET(ac6_aircraft16_log)) {  // DIAGNÓSTICO: textos que pide el menú
     static std::set<std::pair<std::string, uint32_t>> s_seen;
     const std::string n = reinterpret_cast<const char*>(base + name);
@@ -1048,6 +1186,7 @@ PPC_FUNC_IMPL(rex_sub_820F6778) {
       if (g_menu_guest) PPC_STORE_U32(out, kHost);
       ShowOwnDescription(base, g_menu_guest);
       ShowOwnSpecials(base, g_menu_guest);
+      ShowOwnRow(base, g_menu_guest);
     } else if (g_menu_guest && nm >= 0x10000 && std::memcmp(base + nm, "M216_se", 7) == 0 && g_guest_row) {
       // Número de especiales del panel WEAPONS: las del Harrier, no las del F-2A.
       PPC_STORE_U32(out, Ld(base, g_guest_row));
