@@ -40,6 +40,8 @@ setup y zip del 14/12 11:33; código `b39d960d` y `acea2d8a`, herramientas `6e04
 
 - **Setup y zip de las 11:33 comprobados (11:55):** `Ace Combat 6 Port Setup.exe --prueba` instala (código 0, 42 s) y su
   launcher compila desde cero con `--compilar` (código 0, 307 s); el `aviones.pak` sale idéntico al instalado (`60a8be9a5315`).
+- **Subido a GitHub (14/12, autorizado por el usuario):** código del Harrier en `vulkan-propio` (`acea2d8a`) y herramientas en
+  `proyecto` (`761fee52`).
 
 **Queda, menor:**
 - Las texturas del paquete no llevan mipmaps: puede quedar algo de centelleo en piezas pequeñas vistas de lejos (la mayor
