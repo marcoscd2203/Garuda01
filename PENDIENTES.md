@@ -4,7 +4,31 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## 14/12/2026 (mañana): Harrier terminado, ocho pinturas (manda sobre lo de abajo)
+## 14/12/2026 (14:05): el Harrier sale como avión nuevo en la lista del hangar (manda sobre lo de abajo)
+
+**Hecho, probado e instalado** (port `A780C920A131`, código `77c76802`, paquete `aviones.pak` `60a8be9a5315`; launcher, setup y
+zip del 14/12 14:02). El código nuevo **no está subido a GitHub** (falta el permiso del usuario).
+
+- **Fallo (lo vio el usuario):** en «ELEGIR» el Harrier no aparecía. Estaba detrás del CFA-44, pero el menú tiene 15
+  renglones fijos y, al llegar a él, escribía «AV-8B» encima del renglón del F-2A.
+- **Arreglo** (`AddMenuRow` y `ShowOwnRow` en `ac6_aircraft16.cpp`): al cargar el menú se le añade en memoria el renglón 16
+  (marcador y texto), los cinco bucles del guion recorren 16 y el resaltado usa el 15. El F-2A conserva el suyo.
+- **Formato del menú** (recurso 227, hijo (0,0), película «SWG» `acSelect`): matrices en +0x54/+0x58 (64 B), constantes
+  del guion en +0xDC (348), nombres de pieza en +0xBC (144), piezas en +0x7C. Grupos de renglones: pieza 120 (marcadores) y
+  135 (textos); orden de poner = {4, profundidad, pieza, nombre, matriz}. Los nombres se buscan en tablas ordenadas: uno
+  añadido al final no se encuentra, así que los renglones usan `txt_A_0..15`, que ya existían (hay hasta `txt_A_23`: sirven
+  para 8 aviones más). Detrás de la película hay unos 52 KB libres; la copia de las matrices ocupa 44.
+- **Probado:** en inglés (`prueba-20261214-135554`) y con los ajustes, DLC, traducción y una copia de la partida del usuario
+  (`prueba-20261214-135802`): lista, WEAPON SELECT, compañero y vuelo, sin cierre.
+- **Paquete viejo reinstalado:** a las 12:24 el launcher instalado (de las 07:56) recompiló el juego y repuso su paquete, sin
+  los arreglos de las 11:30. Regla: **tras cambiar herramientas o código, rehacer también `AC6 Vulkan.exe`**
+  (`instalar.ps1` lo hace). Comprobado que el nuevo lleva el código y las herramientas al día.
+
+**Queda, menor:** las cifras SALIDAS, USO y DERRIBOS del Harrier son las del F-2A (comparten registro en la partida). La
+tienda usa otro menú (recurso 228, `hangar`): ahí el Harrier no sale a propósito, y no se ha revisado. El setup de las 14:02
+no se ha probado instalando (mismo procedimiento que el de las 11:33, que sí).
+
+## 14/12/2026 (mañana): Harrier terminado, ocho pinturas
 
 **Hecho, probado en el juego e instalado** (port `4C6290E5E738`, paquete `aviones.pak` de 32,0 MB `60a8be9a5315`;
 setup y zip del 14/12 11:33; código `b39d960d` y `acea2d8a`, herramientas `6e0417c1`).

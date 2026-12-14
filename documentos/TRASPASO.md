@@ -17,8 +17,8 @@ propio (`AC6 Vulkan.exe`) e instalador sin datos del juego («Ace Combat 6 Port 
 |---|---|
 | Proyecto | `E:\AC6\AC6Recomp-vulkan` (repo git, rama **`proyecto`**: herramientas, documentos, notas) |
 | Código del port | `E:\AC6\AC6Recomp-vulkan\Source` (repo git, rama **`vulkan-propio`**) |
-| GitHub | `https://github.com/marcoscd2203/Garuda01` (público): ramas `proyecto` y `vulkan-propio`, `proyecto` al día el 14/12; las dos ramas al día el 14/12 (código del Harrier incluido, autorizado por el usuario) |
-| Instalación de prueba | `E:\AC6\Garuda-Vulkan\juego` (port instalado `4C6290E5E738`); launcher `E:\AC6\Garuda-Vulkan\AC6 Vulkan.exe` |
+| GitHub | `https://github.com/marcoscd2203/Garuda01` (público): ramas `proyecto` y `vulkan-propio`, `proyecto` al día el 14/12; código del Harrier subido el 14/12 (hasta `acea2d8a`); el renglón 16 del hangar (`77c76802`) está solo en local, falta permiso |
+| Instalación de prueba | `E:\AC6\Garuda-Vulkan\juego` (port instalado `A780C920A131`); launcher `E:\AC6\Garuda-Vulkan\AC6 Vulkan.exe` |
 | Instaladores | `E:\AC6\instaladores` (solo «Ace Combat 6 Port Setup.exe» y el zip más reciente) |
 | Mod de aviones (pruebas) | `E:\AC6\mods-locales\aviones-adicionales\aviones.pak` y `E:\AC6\Garuda-Vulkan\juego\mods\aviones-adicionales\aviones.pak` |
 | Python del proyecto | `E:\AC6\AC6Recomp-vulkan\herramientas-compilador\python\python.exe` |
@@ -112,6 +112,8 @@ Cierres del juego: informe `registros\<prueba>\crash-*.txt`; traducir la pila co
   - materiales del exterior: tabla MATE de cada pintura, hijo (0,1), no los del NDXR;
   - pinturas 0-2: recurso 346+4·avión+1+p; 3 en adelante: 923+32·avión+p (vía de contenido descargable);
   - ficha de texto del avión: hijo 1 «ACC» de cada pintura (`ficha.py`);
+  - lista del hangar: menú «SWG» del recurso 227, 15 renglones fijos; el 16 se añade en memoria (`AddMenuRow`). Cada avión
+    nuevo necesita su renglón (formato en PENDIENTES, primera sección);
   - tren: actor+10108; sonido: banco nub en el hijo 7 del modelo (`sonido.py`);
   - velocidad de fm+1320 en km/h; el HUD la enseña en nudos.
 - Pruebas: `vuelo-vtol.ps1` y `--ac6_pad_hangar_paint=N`; los pasos con `!` solo cuentan en vuelo; en pista, RB acelera.

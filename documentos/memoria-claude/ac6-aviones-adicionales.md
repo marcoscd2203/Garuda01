@@ -54,3 +54,5 @@ Relacionado: [[ac6-datos-aviones]]
 - NTXR: los datos de cada textura empiezan en cabecera + campo +0x20 (múltiplo de 4096), SIN sumar 32; el error se corrigió el 14/12 11:30 (daba puntitos y textos ilegibles). Silueta de daños del HUD = hijo 5 del modelo (128x128 ARGB, dibujo en el alfa), `silueta_hud.py`.
 - Para ver la cabina en pruebas: `vuelo-avion.ps1 -Mas '90s:RS*0.3s','92s:RS*0.3s'` (segundos sin prefijo; con ^ no entra en vuelo) y `--ac6_screenshot_full=true`.
 - Controles: L3 corto = selector de especiales; L3 mantenido = tren; LT+L3 o H = VTOL; en la partida de pruebas, en pista acelera RB.
+- Lista del hangar (14/12, 14:05): el menú (recurso 227, «SWG» acSelect) trae 15 renglones fijos; el del Harrier se añade en memoria (`AddMenuRow`). Cada avión nuevo necesita su renglón: mirar SIEMPRE la lista entera en una captura, no solo el avión elegido (el Harrier pisaba el renglón del F-2A y se dio por bueno). Formato en PENDIENTES.
+- El launcher instalado puede recompilar y reponer un `aviones.pak` viejo: rehacerlo siempre (instalar.ps1) tras tocar código o herramientas.

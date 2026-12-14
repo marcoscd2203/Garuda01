@@ -3,6 +3,13 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 14/12/2026, 14:05 — El Harrier aparece como avión nuevo en la lista del hangar
+
+- El menú del hangar solo tenía 15 renglones y el Harrier escribía su nombre encima del F-2A. Ahora la lista tiene 16: el
+  AV-8B sale detrás del CFA-44 y el F-2A conserva su lugar. Probado con los ajustes del usuario, en español y en vuelo.
+- Instalado `A780C920A131` con el paquete `60a8be9a5315` (el launcher anterior había repuesto uno viejo). Launcher, setup y
+  zip rehechos a las 14:02.
+
 ## 14/12/2026, 11:35 — Harrier: rótulos legibles, silueta propia en el HUD y texturas nítidas
 
 - Encontrado y corregido un error de 32 bytes al escribir texturas: era la causa de los rótulos ilegibles de la cabina y
