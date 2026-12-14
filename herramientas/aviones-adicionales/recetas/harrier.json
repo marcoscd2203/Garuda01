@@ -24,6 +24,15 @@
     "pinturas": [367, 368, 369]
   },
   "referencia": {"pw": "F-16C", "ac6_parametros": [347, 348, 349]},
+  "sonido": {
+    "carpeta": "sonido/Game/Assets/Audio/Engines",
+    "nota": "PlayerAircraft_Cue y AfterBurner_Cue de PW (todos sus aviones comparten el motor)",
+    "motor": [["AircraftExternalClose2.ogg", 1.0], ["IdleEngine3.ogg", 0.7]],
+    "postquemador": [["AircraftAfterburner.ogg", 1.0], ["exterior_bounce.ogg", 0.5]],
+    "segundos": 8.0,
+    "rms_motor": 5900,
+    "rms_postquemador": 7000
+  },
   "vtol": true,
   "velocidad_minima": 60.0
 }

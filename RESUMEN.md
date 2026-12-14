@@ -5,6 +5,9 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
 ## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado
 
+- Noche (sonido): el Harrier suena con el motor y el postquemador de Project Wingman (PW no tiene uno propio del
+  Harrier: es el motor común de sus aviones), metidos en el banco de sonidos del avión dentro de `aviones.pak`.
+
 - Noche (selector): el Harrier tiene 3 especiales (XMA4, XAGM y bombas UGB) y lleva 2: en el hangar se eligen
   dos seguidas y en vuelo L3 abre un selector en el que la cruceta cambia de arma, cada una con su munición.
   Instalado `055C6DA63C63`. Pendiente: llamas en las 4 toberas y la descripción larga del hangar.

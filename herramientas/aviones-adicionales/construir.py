@@ -42,6 +42,7 @@ import ndxr  # noqa: E402
 import animaciones as an  # noqa: E402
 import calcas  # noqa: E402
 import harrier  # noqa: E402
+import sonido  # noqa: E402
 import mecanica as me  # noqa: E402
 import piezas as pz  # noqa: E402
 import ndxr_escribir as nw  # noqa: E402
@@ -283,6 +284,16 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     hijos[TEXTURAS] = tex
     for k, nd in hijos.items():
         modelo = fhm_replace(modelo, (0, *k) if isinstance(k, tuple) else (0, k), nd)
+    # ---- Sonido del motor (y del postquemador) de PW en el banco del avión (hijo 7).
+    if 'sonido' in receta:
+        so = receta['sonido']
+        rs = raiz / so['carpeta']
+        orig = fhm_get(modelo, (7,))
+        motor = sonido.mezcla(rs, so['motor'], so['segundos'], so['rms_motor'])
+        pq = sonido.mezcla(rs, so['postquemador'], so['segundos'], so['rms_postquemador']) if 'postquemador' in so else None
+        nub = sonido.banco(orig, motor, pq)
+        modelo = fhm_replace(modelo, (7,), nub)
+        print(f'  sonido: motor {len(motor) / 2 / sonido.FRECUENCIA:.1f} s, banco {len(orig) // 1024} -> {len(nub) // 1024} KB')
     entradas = {hueco['modelo']: modelo}
     ext2 = hijos[EXTERIOR]
 

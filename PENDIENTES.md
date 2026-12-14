@@ -31,6 +31,17 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   activo, un compañero con F-2A podría ver el nombre del Harrier. El arreglo de 221-223 con `t_host_id` sigue en
   el código (inofensivo, no hizo falta): quitarlo en el próximo cambio del avión 16. Diagnósticos (VirtualQuery,
   pila, «dato», «especial q», textos) quitados; instalado `048F573F16C7`.
+- **Sonido del motor de PW en el Harrier (13/12, noche, en `aviones.pak`, sin cambios en C++):** PW no tiene sonido
+  propio del Harrier: todos sus aviones usan `PlayerAircraft_Cue` (AircraftExternalClose2 + IdleEngine3, más
+  interior y rumble) y `AfterBurner_Cue` (AircraftAfterburner + exterior_bounce), exportados con umodel `-sounds`
+  a `mods-locales/harrier-pw/sonido` (solo local). Cada avión de AC6 lleva un banco nub v2.1 de 19 sonidos en el
+  **hijo 7 de su modelo**: huecos 3, 4, 7, 8, 11 y 12 = bucle del motor (PCM 22 050 Hz mono, big-endian, propio de
+  cada avión); 6, 10 y 14 = bucle del postquemador (XMA, enlazado con 16-18); el resto, comunes.
+  `herramientas/aviones-adicionales/sonido.py` mezcla las capas del cue (receta `"sonido"`), hace un bucle de 8 s
+  con fundido, lo iguala al volumen del F-2A (RMS 5900) y rehace el banco (ida y vuelta del F-2A idéntica);
+  el postquemador pasa de XMA a PCM conservando los enlaces. Muestras para escuchar en
+  `mods-locales/harrier-pw/sonido/muestras`. Sin verificar de oído en el juego (las pruebas son sin sonido): si el
+  postquemador en PCM fallara, quitar `"postquemador"` de la receta.
 - **Selector de especiales del Harrier (13/12, noche, hecho e instalado `055C6DA63C63`):** repertorio de 3
   especiales — XMA4 (52), XAGM (32) y UGB (40, bombas medianas) —, de los que se llevan 2 a la misión («LAGM» no
   existe en AC6: se usó XAGM). Ids de arma (tabla de `822275C0`): 0 UGB, 1 FAEB, 2 XLAA, 3 XMA6, 4 XMA4, 5 SAAM,
