@@ -10,7 +10,7 @@
 - [Limpieza del proyecto](ac6-limpieza.md) — «limpia la carpeta» = limpiar.ps1 (ver y -Borrar); lo grande que no es basura solo con permiso
 - [Launcher con llvm-mingw](launcher-llvm-mingw.md) — el launcher/setup compila con llvm-mingw, no MSVC: nada de internos de la STL de Microsoft; cómo probar --compilar
 - [Datos de aviones](ac6-datos-aviones.md) — parámetros en DATA00.PAC 347-405; velocidad = vector [1312..1320]; mod de estabilidad reforzado (k F-2A 0,10, CFA-44 0,04)
-- [Aviones adicionales](ac6-aviones-adicionales.md) — Harrier 16.º avión; desde 14/12 modelo PROPIO independiente de PW (solo referencia); VTOL LT+L3/H
+- [Aviones adicionales](ac6-aviones-adicionales.md) — Harrier TERMINADO 14/12 (8 pinturas, VTOL, tren L3); datos para el próximo avión; el usuario traerá ideas
 
 - Chat siempre en español
 - [Saltar intro en pruebas](pruebas-saltar-intro.md) — probar.ps1 pone ac6_skip_intro=true: directo a «Pulsa Start»

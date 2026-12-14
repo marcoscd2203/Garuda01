@@ -13,3 +13,4 @@ metadata:
 **Why:** el usuario compila desde el launcher; `compilar.ps1` no detecta código exclusivo de MSVC.
 
 **How to apply:** nada de internos de la STL de Microsoft sin `#if defined(_MSVC_STL_VERSION)`. Para probar: `build-config.ps1 -Vulkan -Destino pruebas\compilar-launcher`, crear `juego\herramientas-compilador` (junction al kit del proyecto), `AC6 Vulkan.exe --fijar-iso "<iso>"` y `AC6 Vulkan.exe --compilar` (código 0 = bien; registro en `juego\registro-compilacion`). Un archivo suelto: `x86_64-w64-mingw32-clang++ -fsyntax-only` con las opciones del registro. Ver [[pruebas-minimas]].
+- 14/12/2026: el setup empaqueta las herramientas desde `AC6Recomp-vulkan/paquete/herramientas` (copia); `empaquetar.ps1` la sincroniza solo. Tras cada setup que toque el contenido, comprobar con `--compilar` que aparece `mods/aviones-adicionales/aviones.pak`: un código 0 no basta, los aviones fallan sin detener la instalación.

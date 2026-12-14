@@ -31,7 +31,7 @@ Mod pedido el 13/12/2026: aviones de Project Wingman en AC6, extensible (una rec
 - Cabina montada 14/12 con `cabina.py` (AV8Cockpit, atlas 4096 en 0x1000FA08-0A); vista en vuelo, falta instalar.
 - Especiales (decidido 13/12 noche): repertorio XMA4/XAGM/UGB, se llevan 2; en vuelo L3 sin LT abre el selector y
   la cruceta elige (sustituye a las órdenes al compañero). Hecho e instalado. Las llamas están hechas (14/12), sin instalar.
-- Despegue vertical desde la pista: escrito el 14/12, sin probar. Estado al día en `AC6Recomp-vulkan/PENDIENTES.md`, sección 14/12.
+- Despegue vertical desde la pista: probado el 14/12. Estado al día en `AC6Recomp-vulkan/PENDIENTES.md`, sección 14/12.
 
 - **Decisión del usuario (14/12 tarde): mod INDEPENDIENTE, sin Project Wingman instalado.** Fuera la sección de PW
   del launcher y del setup. Modelo propio por código (`modelo_propio.py`, medidas del AV-8B); PW y la guía de
@@ -47,6 +47,8 @@ Mod pedido el 13/12/2026: aviones de Project Wingman en AC6, extensible (una rec
   añadido el selector de iconos de botones en el launcher (`ac6_pad_glyphs`, compartido con el menú F4).
 
 Relacionado: [[ac6-datos-aviones]]
-- Sonido (13/12): banco nub de 19 sonidos en el hijo 7 del modelo; motor = huecos 3,4,7,8,11,12 (PCM 22050 BE), postquemador 6,10,14. `sonido.py` + receta "sonido" meten el motor común de PW (PW no tiene uno propio del Harrier).
+- Sonido (13/12): banco nub de 19 sonidos en el hijo 7 del modelo; motor = huecos 3,4,7,8,11,12 (PCM 22050 BE), postquemador 6,10,14. Desde el 14/12 mañana el motor es sintetizado (`motor_propio.py`), sin PW.
 - 14/12 (noche): el usuario recordó que es el mod «Aviones adicionales»: TODOS los aviones que se agreguen van en ese mismo mod/paquete (una receta por avión en `recetas/`, un solo `aviones.pak`), cada uno con su propio espacio (filas nuevas, sin pisar otro avión). Densidad original del modelo (nada de recortar mallas): desde el 14/12 `ndxr_escribir` escribe tiras largas (65535 índices por polígono). Blender 5.3.1 instalado por el usuario (Microsoft Store: `C:\Program Files\WindowsApps\BlenderFoundation.Blender_5.3.1.0_x64__ppwjx1n5r4v9t\Blender\blender.exe`, se usa en modo -b con guiones Python) para revisar y refinar modelos, texturas y vistas.
-- 14/12 04:10: plan final del Harrier (cabina propia con medidas, enganche, pasos B-E) guardado en PENDIENTES.md («PLAN FINAL GUARDADO»); al retomar, seguirlo y subir capturas de Blender de cada avance (pedido del usuario).
+- **14/12 08:00: Harrier TERMINADO** (8 pinturas, cabina, tren, VTOL, sonido propios; instalado y en el setup). El usuario tiene ideas de OTROS aviones: esperar a que las diga.
+- Para el próximo avión: materiales del exterior = MATE de cada pintura, hijo (0,1), no el NDXR; pinturas 4.ª+ = recurso 923+32·avión+p (vía DLC, hay que servirlas en hangar y misión, y su munición); tren actor+10108; ficha ACC = hijo 1; fm+1320 en km/h y el HUD en nudos.
+- Controles: L3 corto = selector de especiales; L3 mantenido = tren; LT+L3 o H = VTOL; en la partida de pruebas, en pista acelera RB.
