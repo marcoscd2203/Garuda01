@@ -4,6 +4,24 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 14/12/2026 (madrugada, desde las 04:20): terminar el Harrier (en curso, manda sobre lo de abajo)
+
+Pedido del usuario: cabina, detalles, armas especiales visibles en el hangar con lo acordado (**XMA4** aire-aire,
+**XAGM** aire-tierra y **UGBL** bombas), VTOL, sonido, textos, setup y zip; capturas de cada avance en el chat y
+registros (PENDIENTES, RESUMEN, TRASPASO, memoria) al día **en local y en GitHub** mientras se trabaja.
+
+- **Cabina propia:** `cabina_propia.py` (puesto, dos MFD, cúpula, atlas de 2048), enganchada en `construir.py` y en
+  `vista_blender.py` (vistas `piloto*`). Vista en vuelo con R3 (`prueba-20261214-043924`): forma y HUD bien, pero
+  **sale demasiado oscura** en el juego. Sin instalar.
+- **Exterior:** morro y cola nuevos, LERX, rieles, marco de la cúpula, toma dorsal, aletas, antenas, lenguas en las
+  ranuras de los mandos; texturas a 4096 con registros, compuertas de las tomas, chapa térmica y rótulos. Visto solo
+  en Blender, falta en el juego.
+- **Armas en el hangar, lo averiguado:** en WEAPON SELECT el Harrier muestra en el suelo la SOMBRA de las cuatro
+  armas pero no las armas, y salen nombre, descripción, icono y dibujo del F-2A (LASM, QAAM, XMA4); las
+  estadísticas y las cuentas sí son las del Harrier. El F-16C sí enseña las suyas. Mientras carga, la ficha del avión dice «Viper Zero».
+- **Herramientas de prueba:** `--ac6_pad_hangar_weapons=N` (N segundos en cada especial) y `vuelo-avion.ps1 -Mas`
+  (pasos extra, p. ej. `'!126s:RS*0.2s'`) y `-Capturas`.
+
 ## 14/12/2026 (noche): Harrier propio jugable, arreglo del cierre al arrancar y Blender (manda sobre lo de abajo)
 
 **Hecho, compilado, probado e instalado** (port `8FEE81F4B561`, paquete propio de 14,3 MB en

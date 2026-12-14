@@ -20,7 +20,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 scn = bpy.context.scene
 
 
-def material(nombre, imagen, cristal=False):
+def material(nombre, imagen, cristal=False, emite=False):
     m = bpy.data.materials.new(nombre)
     m.use_nodes = True
     nt = m.node_tree
@@ -32,22 +32,27 @@ def material(nombre, imagen, cristal=False):
         nt.links.new(tex.outputs['Color'], bsdf.inputs['Base Color'])
     bsdf.inputs['Roughness'].default_value = 0.45
     bsdf.inputs['Metallic'].default_value = 0.15
+    if emite:
+        nt.links.new(tex.outputs['Color'], bsdf.inputs['Emission Color'])
+        bsdf.inputs['Emission Strength'].default_value = 1.0
     if cristal:
         bsdf.inputs['Alpha'].default_value = 0.35
         m.blend_method = 'BLEND' if hasattr(m, 'blend_method') else None
     return m
 
 
-objetos = []
+objetos, cabina, exterior = [], [], []
 for o in esc['mallas']:
     antes = set(bpy.data.objects)
     bpy.ops.wm.obj_import(filepath=str(d / o['obj']), forward_axis='Y', up_axis='Z')
     for ob in set(bpy.data.objects) - antes:
         ob.data.materials.clear()
-        ob.data.materials.append(material(o['obj'], o.get('textura'), o.get('cristal', False)))
+        ob.data.materials.append(material(o['obj'], o.get('textura'), o.get('cristal', False), o.get('emite', False)))
         for p in ob.data.polygons:
             p.use_smooth = True
         objetos.append(ob)
+        ob.hide_render = o.get('cabina', False)
+        (cabina if o.get('cabina') else exterior).append((ob, o['obj']))
 
 # Caja del avión (ejes de Blender: x derecha, y morro, z arriba).
 pts = [ob.matrix_world @ Vector(c) for ob in objetos for c in ob.bound_box]
@@ -58,7 +63,7 @@ centro, tam = (lo + hi) / 2, max(hi - lo)
 mundo = bpy.data.worlds.new('mundo')
 mundo.use_nodes = True
 mundo.node_tree.nodes['Background'].inputs['Color'].default_value = (0.42, 0.47, 0.55, 1)
-mundo.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.9
+mundo.node_tree.nodes['Background'].inputs['Strength'].default_value = 1.6
 scn.world = mundo
 for ang, fuerza in (((50, 10, 35), 3.5), ((-60, 0, -140), 1.2)):
     luz = bpy.data.lights.new('sol', 'SUN')
@@ -95,6 +100,8 @@ vistas = {
     'frente': (centro + Vector((0, lejos, 0)), tam * 0.75),
     'tres_cuartos': (centro + Vector((-0.55, 0.75, 0.35)) * lejos * 0.6, None),
     'atras': (centro + Vector((0.5, -0.8, 0.3)) * lejos * 0.6, None),
+    'cerca': (Vector((-5.2, 9.5, 2.6)), None),
+    'cerca_abajo': (Vector((-5.0, 6.0, -2.2)), None),
 }
 for nombre, (desde, orto) in vistas.items():
     if nombre == 'arriba':
@@ -106,14 +113,21 @@ for nombre, (desde, orto) in vistas.items():
         cam.rotation_euler = (math.pi, 0, 0)
         cam_d.type, cam_d.ortho_scale = 'ORTHO', orto
     else:
-        mirar(desde, centro, orto, 35)
+        hacia = Vector((0, 4.2, 0.2)) if nombre.startswith('cerca') else centro
+        mirar(desde, hacia, orto, 35 if nombre.startswith('cerca') else 62)
     scn.render.filepath = str(d / f'vista_{nombre}.png')
     bpy.ops.render.render(write_still=True)
 if 'ojo' in esc:
     x, y, z = esc['ojo']
     ojo = Vector((-x, z, y))
-    for nombre, mira in (('piloto', ojo + Vector((0, 3, -0.35))), ('piloto_izq', ojo + Vector((-3, 1.2, -0.6)))):
-        mirar(ojo, mira, None, 16)
+    # Dentro: la cabina propia, sin el fuselaje, el piloto ni el asiento del exterior (como el hijo 16).
+    for ob, _ in cabina:
+        ob.hide_render = False
+    for ob, n in exterior:
+        ob.hide_render = n in ('mecanica.obj', 'cuerpo.obj')
+    for nombre, mira in (('piloto', (0, 3, -0.35)), ('piloto_abajo', (0, 1.4, -0.9)), ('piloto_izq', (-2, 1.2, -1.3)),
+                         ('piloto_der', (2, 1.2, -1.3)), ('piloto_atras', (0.5, -3, -0.5))):
+        mirar(ojo, ojo + Vector(mira), None, 18)
         scn.render.filepath = str(d / f'vista_{nombre}.png')
         bpy.ops.render.render(write_still=True)
 

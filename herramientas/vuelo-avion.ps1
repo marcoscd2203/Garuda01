@@ -9,7 +9,7 @@
     herramientas\vuelo-avion.ps1 -Pasos -3          (F-2A)
     herramientas\vuelo-avion.ps1 -Pasos 6 -Extra @('--ac6_flight_stability=true')
 #>
-param([int]$Pasos = 0, [int]$Segundos = 245, [string[]]$Extra = @(), [switch]$Visible, [switch]$FueraDePantalla, [int]$Escala = 1,
+param([int]$Pasos = 0, [int]$Segundos = 245, [string[]]$Extra = @(), [switch]$Visible, [switch]$FueraDePantalla, [int]$Escala = 1, [string[]]$Mas = @(), [double]$Capturas = 4,
       [string]$Paquete = 'E:/AC6/mods-locales/aviones-adicionales/aviones.pak')
 $ErrorActionPreference = 'Stop'
 # Paquete local del mod Aviones adicionales (el avión 16 no existe sin él).
@@ -26,6 +26,7 @@ $g += '^75s-600s/4s:START', '!0s-100s/12s:LY=-40*1s', '!102s-3600s/25s:RT=100*8s
       '!115.5s-3600s/25s:LB+RB*4s'
 # Por defecto con la ventana minimizada (pedido del usuario, 13/12); -Visible la muestra. Minimizada desde
 # el arranque no hay capturas (la composición Vulkan no empieza sin superficie): -FueraDePantalla las da sin mostrar nada.
+$g += $Mas    # pasos añadidos al guion (p. ej. -Mas '!125s:RS*0.2s' para cambiar de vista)
 $ventana = if ($Visible) { @{ Visible = $true } } elseif ($FueraDePantalla) { @{ FueraDePantalla = $true } } else { @{ Minimizada = $true } }
 & (Join-Path $PSScriptRoot 'probar.ps1') -Partida misiones -Guion ($g -join '; ') -Segundos $Segundos @ventana `
-    -Capturas 4 -Escala $Escala -Extra (@('--ac6_flight_probe=true', "--ac6_pad_hangar=$Pasos") + $Extra)
+    -Capturas $Capturas -Escala $Escala -Extra (@('--ac6_flight_probe=true', "--ac6_pad_hangar=$Pasos") + $Extra)

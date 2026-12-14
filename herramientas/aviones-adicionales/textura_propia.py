@@ -15,14 +15,15 @@ import calcas
 import modelo_propio as mp
 from remaster import BRILLO_AC6, OCLUSION_AC6, grano, igualar, rellenar
 
-TAM = 2048
+TAM = 4096
+ESC = TAM / 2048            # los desenfoques se pensaron a 2048
 ESQUEMAS = ('garuda', 'pw', 'blanco')
 
 
 def _blur(a, r):
     lo, hi = float(a.min()), float(a.max())
     k = 255.0 / max(hi - lo, 1e-6)
-    im = Image.fromarray(np.clip((a - lo) * k, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(r))
+    im = Image.fromarray(np.clip((a - lo) * k, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(r * ESC))
     return np.array(im, np.float32) / k + lo
 
 
@@ -79,6 +80,10 @@ class Texturas:
         rem = np.where(fus, _franja(np.arctan2(y - 0.45, x) * 0.85, 0.045, w * 0.8), _franja(x, 0.045, w * 0.8))
         rem = rem * np.clip(np.where(fus, 1 - np.min(np.abs(z[..., None] - est), -1) / (w * 3 + 0.012), 0), 0, 1)
         rem = rem * self.pintura
+        self.riel = empieza(nom, 'riel', 'antena', 'veleta')
+        self._detalles(x, y, z, N, fus & ~self.riel & ~self.toma, px)
+        lineas = np.maximum(lineas * ~self.riel, self.registro_borde)
+        rem = np.maximum(rem * ~self.riel, self.registro_rem) * (1 - self.compuerta)
         self.lineas, self.remaches = lineas, rem
         # Tono de cada panel (hash de su celda) para que la chapa no salga de un solo color.
         cel = np.floor(np.where(fus, z / 0.9, z / 0.62)) * 7.3 + np.floor(np.where(fus, np.arctan2(y - 0.45, x) * 2.0,
@@ -91,6 +96,7 @@ class Texturas:
         raiz = np.exp(-((x - 1.05) / 0.25) ** 2) * ala * (z > -1.5)
         ao *= 1 - 0.18 * raiz
         ao *= 1 - 0.30 * lineas - 0.10 * rem
+        ao *= 1 - 0.45 * self.rejilla
         ao = np.where(self.fondo_toma, 0.42, ao)
         ao = np.where(self.liso, 0.70, ao)
         ao = _blur(ao, 1.0)
@@ -98,6 +104,55 @@ class Texturas:
         # Hollín detrás de las toberas calientes (costados y panza).
         h = np.exp(-((z - 0.2) / 1.25) ** 2) * np.exp(-((x - 0.85) / 0.35) ** 2) * (y < 0.45) * fus
         self.hollin = np.clip(h, 0, 1) * self.pintura
+
+    def _detalles(self, x, y, z, N, fus, px):
+        """Registros, compuertas auxiliares de las tomas, rejillas, chapa térmica y bandas de formación."""
+        w = np.maximum(0.005, 0.7 * px)
+        cero = np.zeros_like(x)
+        self.registro_borde, self.registro_rem, self.compuerta, self.rejilla = cero, cero.copy(), cero.copy(), cero.copy()
+
+        def placa(donde, a, b, a0, b0, ra, rb, remaches=True):
+            """Registro rectangular de esquinas redondas en las coordenadas (a, b)."""
+            r = min(ra, rb) * 0.30
+            q = np.hypot(np.maximum(np.abs(a - a0) - ra + r, 0), np.maximum(np.abs(b - b0) - rb + r, 0)) - r
+            q = np.maximum(q, np.maximum(np.abs(a - a0) - ra, np.abs(b - b0) - rb))
+            self.registro_borde = np.maximum(self.registro_borde, np.clip(1 - np.abs(q) / w, 0, 1) * donde)
+            if remaches:
+                anillo = np.clip(1 - np.abs(q + 0.018) / (w * 0.9), 0, 1)
+                paso = np.maximum(_franja(a, 0.035, w * 0.9), _franja(b, 0.035, w * 0.9))
+                self.registro_rem = np.maximum(self.registro_rem, anillo * paso * donde)
+            return (q < 0) & donde
+
+        lado = np.abs(N[..., 0]) > 0.55
+        for z0, y0, rz, ry in ((8.05, -0.02, 0.17, 0.10), (7.45, -0.10, 0.20, 0.12), (6.60, -0.18, 0.26, 0.13), (-0.55, 0.45, 0.28, 0.15),
+                               (-1.30, 0.10, 0.22, 0.14), (-2.10, 0.42, 0.26, 0.13), (-2.95, 0.40, 0.20, 0.10), (-3.60, 0.45, 0.16, 0.08)):
+            placa(fus & lado, z, y, z0, y0, rz, ry)
+        for z0, x0, rz, rx in ((3.35, 0.0, 0.30, 0.22), (2.30, 0.0, 0.42, 0.24), (1.10, 0.0, 0.36, 0.22), (-0.30, 0.0, 0.30, 0.20),
+                               (-2.30, 0.17, 0.18, 0.08)):
+            placa(fus & (N[..., 1] > 0.5), z, x, z0, x0, rz, rx)
+        arriba = self.ala_sola & (np.abs(N[..., 1]) > 0.6)
+        for x0, z0, rx, rz in ((1.45, 2.15, 0.22, 0.16), (2.05, 1.75, 0.18, 0.14), (3.05, 1.20, 0.22, 0.11), (3.75, 0.85, 0.16, 0.10),
+                               (1.55, 1.70, 0.12, 0.08)):
+            placa(arriba, x, z, x0, z0, rx, rz)
+        # Compuertas auxiliares: una fila de hojas alrededor de cada toma, justo detrás del labio.
+        a = np.arctan2(y - 0.17, x - 0.74)
+        for k in range(8):
+            g = np.radians(-68 + 22.5 * k)
+            d = np.abs((a - g + np.pi) % (2 * np.pi) - np.pi) * 0.46
+            dentro = placa(self.toma & (z > 4.6), z, d, 5.12, 0.0, 0.17, 0.078, False)
+            self.compuerta = np.maximum(self.compuerta, dentro.astype(np.float32))
+        # Rejillas: salida de aire del lomo y de los equipos de la cola.
+        for z0, y0, rz, ry in ((3.98, 0.78, 0.16, 0.07), (-2.55, 0.16, 0.13, 0.06)):
+            dentro = placa(fus & lado, z, y, z0, y0, rz, ry, False)
+            self.rejilla = np.maximum(self.rejilla, dentro * (0.35 + 0.65 * _franja(z, 0.035, 0.012)))
+        # Chapa térmica detrás de las toberas calientes, con su borde remachado.
+        self.termica = placa(fus & (x > 0.2), z, y, 0.42, 0.02, 0.92, 0.36)
+        # Bandas de formación (verdosas) y salidas del mando de reacción.
+        self.banda = (fus & lado & (np.abs(z - 7.72) < 0.26) & (np.abs(y - 0.20) < 0.032)) | \
+            (fus & lado & (np.abs(z + 1.95) < 0.30) & (np.abs(y - 0.63) < 0.032)) | \
+            (self.deriva & (np.abs(N[..., 0]) > 0.6) & (np.abs(y - 2.00) < 0.035) & (np.abs(z + 3.40) < 0.20))
+        self.reaccion = (self.ala_sola & (N[..., 1] < -0.4) & (np.abs(x - 4.36) < 0.07) & (np.abs(z - 0.42) < 0.11)) | \
+            (fus & (N[..., 1] < -0.3) & (x < 0.06) & (np.abs(z - 8.05) < 0.09)) | (fus & (z < -4.70) & (N[..., 1] < 0.2))
 
     # ------------------------------------------------------------------ salidas
 
@@ -143,6 +198,13 @@ class Texturas:
             raise ValueError(f'esquema desconocido: {esquema}')
         col *= self.tono[..., None]
         # Piezas que no son pintura.
+        radomo = self.pintura & (z > 8.55) & (y < 0.4)
+        col[radomo] *= 0.90
+        col[self.riel] = col[self.riel] * 0.45 + np.array((118, 122, 124), np.float32) * 0.55
+        col *= 1 - (0.10 * self.compuerta + 0.62 * self.rejilla)[..., None]
+        col[self.termica] = np.array((104, 98, 90), np.float32) * self.tono[self.termica][:, None]
+        col[self.banda] = (126, 138, 104)
+        col[self.reaccion] = (46, 44, 43)
         col[self.fondo_toma] = (34, 36, 39)
         col[self.liso] = (40, 42, 46)
         col[self.metal_del] = (96, 98, 100)
@@ -156,7 +218,15 @@ class Texturas:
             I, D = ((0, 0, -1), (0, 1, 0)), ((0, 0, 1), (0, 1, 0))
             s = calcas.estrella()
             peq = calcas.letrero('028', (34, 38, 44))
+            claro = (134, 142, 148)
             for lado, (eu, ev) in ((1, I), (-1, D)):
+                for t, p_, an_ in (('EMMERIA AIR FORCE', (lado * 0.5, 0.60, -0.55), 1.15), ('RESCUE', (lado * 0.5, 0.38, 6.05), 0.26),
+                                   ('DANGER  JET INTAKE', (lado * 1.2, 0.10, 4.35), 0.62), ('NO STEP', (lado * 0.5, 0.44, 4.95), 0.20)):
+                    calcas.proyectar(col, self.mapa, calcas.letrero(t, claro, 128), p_, eu, ev, an_, 0.7)
+                calcas.proyectar(col, self.mapa, calcas.letrero('GM', claro), (0, 1.62, -3.20), eu, ev, 0.46, 0.3)
+                calcas.proyectar(col, self.mapa, calcas.letrero('AV-8B  028', claro, 128), (0, 1.18, -3.10), eu, ev, 0.50, 0.3)
+                for x_ in (1.35, 3.6):
+                    calcas.proyectar(col, self.mapa, calcas.letrero('NO STEP', claro, 128), (lado * x_, 0.3, 0.45), (-1, 0, 0), (0, 0, 1), 0.26, 0.8)
                 calcas.proyectar(col, self.mapa, peq, (lado * 0.45, 0.22, 6.95), eu, ev, 0.36, 0.6)
                 calcas.proyectar(col, self.mapa, s, (lado * 0.62, 0.30, -1.55), eu, ev, 0.46, 0.6)
                 calcas.proyectar(col, self.mapa, s, (lado * 3.02, 0.25, 1.02), (-1, 0, 0), (0, 0, 1), 0.72, 0.6)
@@ -168,7 +238,7 @@ class Texturas:
 
     def textura_brillo(self) -> np.ndarray:
         liso = 150.0 + grano(TAM, semilla=6) * 7.0
-        liso += 60 * (self.metal_del | self.metal_tra) - 70 * self.fondo_toma - 40 * self.lineas - 25 * self.hollin
+        liso += 60 * (self.metal_del | self.metal_tra) + 45 * self.termica - 70 * self.fondo_toma - 40 * self.lineas - 25 * self.hollin
         b = igualar(liso, self.masc, BRILLO_AC6)
         b = rellenar(b[..., None], self.masc)[..., 0].astype(np.uint8)[..., None]
         return np.concatenate([np.repeat(b, 3, 2), np.full((TAM, TAM, 1), 255, np.uint8)], 2)
@@ -181,10 +251,10 @@ class Texturas:
 
     def textura_normales(self) -> np.ndarray:
         """DXT5 de AC6: X en alfa, Y en verde. Ranuras de panel y cabezas de remache como relieve."""
-        h = -1.0 * self.lineas + 0.5 * self.remaches
+        h = -1.0 * self.lineas + 0.5 * self.remaches - 0.9 * self.rejilla - 0.5 * self.compuerta
         h = _blur(h, 0.8)
-        nx = -np.gradient(h, axis=1) * 2.2
-        ny = -np.gradient(h, axis=0) * 2.2
+        nx = -np.gradient(h, axis=1) * 2.2 * ESC
+        ny = -np.gradient(h, axis=0) * 2.2 * ESC
         n = np.stack([nx, ny, np.ones_like(nx)], -1)
         n /= np.linalg.norm(n, axis=-1, keepdims=True)
         nm = np.zeros((TAM, TAM, 4), np.uint8)

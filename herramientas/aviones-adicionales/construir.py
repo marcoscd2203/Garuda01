@@ -11,8 +11,8 @@ Por receta:
   - modelo: modelo_propio.py (AV-8B con medidas públicas) y el montaje (harrier.py), que reparte el avión en
     los objetos móviles del exterior de AC6, con sus animaciones reescritas (animaciones.py), piezas
     mecánicas propias (piezas.py, mecanica.py) y cristal. La vista de cabina (hijo 16) lleva solo las alas;
-    las sombras, una versión simplificada. La cabina (hijo 15) y el sonido siguen siendo los de la plantilla
-    hasta que estén los propios.
+    las sombras, una versión simplificada. La cabina (hijo 15) es propia (cabina_propia.py); el sonido
+    sigue siendo el de la plantilla.
   - texturas (textura_propia.py, pintura propia con el diseño de los skins de PW): cada esquema de pintura va a la textura 0 de una pintura de AC6 y el brillo a
     la 1; oclusión y mapa de normales a las texturas del modelo.
   - estadísticas: las de Project Wingman (números copiados en la receta) frente a su avión de referencia,
@@ -44,6 +44,7 @@ from disco import DISCO, Disco  # noqa: E402
 from ac6_formatos import fhm_get, fhm_replace, pac_compress  # noqa: E402
 import ndxr  # noqa: E402
 import animaciones as an  # noqa: E402
+import cabina_propia  # noqa: E402
 import harrier  # noqa: E402
 import modelo_propio  # noqa: E402
 import textura_propia as tp  # noqa: E402
@@ -208,8 +209,11 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     hs = [struct.unpack_from('>I', nd, mat + 0x20 + 24 * k)[0] for k in range(struct.unpack_from('>H', nd, mat + 10)[0])]
     hijos[SOMBRA_SEL] = me.cambiar_texturas(nd, mat, [H_SOMBRA] + hs[1:])
 
-    # ---- Cabina (hijo 15 y su MATE): de momento la de la plantilla; la propia está pendiente.
-    extra_cabina = []
+    # ---- Cabina propia de primera persona (hijo 15 y su MATE, hijo 21).
+    u, v, w, h = me.zona_cristal('cupula')
+    hijos[CABINA], hijos[MATE], extra_cabina, resumen = cabina_propia.montar(
+        (u + w / 2, v + h / 2), H_CRISTAL, fhm_get(modelo, (0, CABINA)), fhm_get(modelo, (0, MATE)))
+    print(f'  {resumen}')
 
     # ---- Texturas del modelo: oclusión y normales del cuerpo, y las añadidas.
     tex = fhm_get(modelo, (0, TEXTURAS))

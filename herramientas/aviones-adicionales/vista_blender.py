@@ -21,6 +21,7 @@ from PIL import Image
 AQUI = Path(__file__).resolve().parent
 sys.path[:0] = [str(AQUI), str(AQUI.parent / 'modelos'), str(AQUI.parent / 'traduccion')]
 
+import cabina_propia  # noqa: E402
 import harrier  # noqa: E402
 import modelo_propio  # noqa: E402
 import textura_propia as tp  # noqa: E402
@@ -78,6 +79,12 @@ def main():
     if mo.cristal is not None:
         a_obj(mo.cristal, d / 'cristal.obj')
         mallas.append({'obj': 'cristal.obj', 'textura': 'cristal.png', 'cristal': True})
+    # Cabina: solo se ve en las vistas del piloto (como en el juego, donde el exterior no la lleva).
+    g = cabina_propia.mallas()
+    Image.fromarray(cabina_propia.atlas()[0]).save(d / 'cabina.png')
+    for n in ('puesto', 'mfd'):
+        a_obj(g[n], d / f'cabina_{n}.obj')
+        mallas.append({'obj': f'cabina_{n}.obj', 'textura': 'cabina.png', 'cabina': True, 'emite': n == 'mfd'})
     (d / 'escena.json').write_text(json.dumps({'mallas': mallas, 'ojo': [0.0, 0.94, 6.0]}), encoding='utf-8')
 
     subprocess.Popen(blender(a.blender) + ['-b', '--factory-startup', '--python', str(AQUI / 'blender_escena.py'),
