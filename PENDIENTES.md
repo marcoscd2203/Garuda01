@@ -30,6 +30,41 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   y renderiza vistas (lado, arriba, abajo, frente, tres cuartos, atrás, piloto) y `escena.blend` con
   `blender_escena.py`.
 
+**PLAN FINAL GUARDADO (14/12, 04:10) para retomar: terminar el Harrier cuanto antes, subiendo capturas de
+Blender de cada avance al usuario (SendUserFile, `vista_blender.py`).**
+
+Paso A. **Cabina propia** — nuevo `herramientas/aviones-adicionales/cabina_propia.py` (sin importar `cabina.py`,
+que lee PW): `mallas()` -> {puesto, mfd, cupula} en ejes de AC6 (x izquierda, y arriba, z morro) y `atlas()` ->
+(difusa DXT1, normales DXT5 planas, brillo DXT1) de 2048 con zonas pintadas con PIL; `montar(av, cristal_uv,
+cristal_hashes, nd, mate)` copia la lógica de `cabina.montar` (polígono 0 tipo 7 = puesto; 4 = MFD sin luz;
+1-3 degenerados; objeto 1 = cúpula con el UV del cristal) y los hashes `H_CABINA` 0x1000FA08/09/0A.
+Medidas (ojo del piloto (0, 0.94, 6.0); hueco del lomo a=0.37, z 5.23-7.27; lomo a z=6: 0.58 al centro, 0.46 a
+x=0.35; cúpula `CUPULA`/`PARABRISAS` 7.02 de modelo_propio; PW de referencia: panel z≈6.73, MFD x 0.11-0.23 y
+y 0.53-0.66, asiento z 5.49-6.62):
+  - bañera: paredes x ±0.36, y 0-0.50, z 5.2-7.2 (vistas por dentro) y suelo y=0;
+  - consolas laterales x 0.18-0.34, y 0.36-0.44, z 5.5-6.5 (tapa con interruptores) y rieles de la cúpula;
+  - panel inclinado x ±0.30, de (y 0.25, z 6.75) a (y 0.72, z 6.92), con bisel de los MFD, relojes y luces;
+    MFD izq./der. x ±(0.11-0.25), y 0.45-0.60, 1 cm delante del panel (polígono 4, sin luz, radar verde);
+    teclado central (UFC) x ±0.07, y 0.50-0.66, saliente 4 cm;
+  - visera x ±0.32, y 0.72-0.78, z 6.80-7.15; HUD: dos postes x ±0.07 hasta y 1.00 y combinador (cristal);
+  - palanca (0,0.05,6.30)->(0,0.38,6.42) r 0.018 con empuñadura; gases y palanca de toberas a la izquierda
+    (x +0.27); pedales x ±0.10, y 0.10-0.20, z 6.70;
+  - arco del parabrisas siguiendo la sección de la cúpula en z 7.02 (tubos r 0.02, escala 0.97), 3 espejos;
+  - asiento: cojín x ±0.20 y 0.28-0.36 z 5.65-6.05, respaldo y 0.36-1.05 z 5.50-5.62, caja de cabeza hasta
+    y≈1.18, tirador de eyección amarillo y negro, arnés;
+  - zonas del atlas: gris de cabina, negro, panel, consola, mfd, asiento, arnés, aviso amarillo/negro, suelo,
+    metal. La cúpula por dentro: `av.cupula` más su copia con caras y normales al revés.
+  Enganche en `construir.py` (bloque «Cabina (hijo 15…)»): `u,v,w,h = me.zona_cristal('cupula')`;
+  `hijos[CABINA], hijos[MATE], extra_cabina, res = cabina_propia.montar(av, (u+w/2, v+h/2), H_CRISTAL, ...)`.
+  `vista_blender.py`: exportar también la cabina con su atlas (vista del piloto) y mandar captura.
+Paso B. Paquete, prueba en juego con la vista de cabina (`vuelo-avion.ps1 -Pasos 7 -FueraDePantalla`, sin intro)
+  e instalar en `Garuda-Vulkan/juego/mods/aviones-adicionales` y `mods-locales`.
+Paso C. Detalles exteriores y texturas HD (paneles, remaches, calcas, anillos de las tomas, sondas, antenas,
+  pilones y armas), revisados en Blender con capturas al usuario.
+Paso D. `vuelo-vtol.ps1`, despegue en pista y modelo de vuelo; sonido propio.
+Paso E. Textos del hangar (descripción larga, «LASM» en vez de XMA4), setup y zip nuevos; PENDIENTES, RESUMEN,
+  commits, `respaldar.ps1`.
+
 **Siguiente, en orden (avión jugable y terminado cuanto antes):**
 1. Cabina propia de primera persona (hijo 15) con la de PW como referencia (arco de la cúpula, panel con dos MFD y
    teclado central, HUD, palanca, gases, consolas y asiento), geometría y atlas propios; hoy queda la de la
