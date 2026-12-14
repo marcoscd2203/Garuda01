@@ -103,27 +103,59 @@ uint32_t g_player = 0;       // último jugador del hangar (4 = tienda)
 uint32_t g_rows = 0;         // filas nuevas en la tabla
 uint32_t g_guest_nodes = 0;  // memoria propia del invitado: nodos y fila de datos
 uint32_t g_guest_row = 0;
+uint32_t g_swap_rows = 0;    // copia de la tabla con la fila del avión 16 también en la del anfitrión
 uint32_t g_node = 0;         // nodo del avión 16 en la lista actual (0 = no está)
 uint32_t g_hangar = 0;       // hangar al que pertenece g_node
 constexpr uint32_t kFullNameText = 2252;  // texto que lleva el nombre completo del avión 16
 bool g_full_name = false;
 // El guion del menú pidió el id del avión elegido y era el 16: se le dio el del anfitrión (sus especiales).
 bool g_menu_guest = false;
-// Nombre corto (textos 2253..2267, H50000_3xx por id): el guion los carga todos al entrar y elige por id, así
-// que el registro del texto del anfitrión se cambia por el del Harrier mientras el menú lo tiene elegido.
-constexpr std::u16string_view kDescription = u"AV-8B";
-constexpr uint32_t kDescText = 2253 + kHost;
-uint32_t g_desc_rec = 0;
-uint8_t g_desc_host[32], g_desc_mine[32];
+// Textos por id que el guion carga todos al entrar y elige por id: nombre corto (2253..2267, H50000_3xx) y
+// descripción larga (2363..2377). El registro del texto del anfitrión se cambia por el del Harrier
+// mientras el menú lo tiene elegido.
+constexpr std::u16string_view kShortName = u"AV-8B";
+constexpr std::u16string_view kLongDescription =
+    u"The AV-8B Harrier II is a V/STOL attack aircraft. Its\n"
+    u"four swiveling nozzles let it take off and land\n"
+    u"vertically and hover in place. Agile at low speed, it\n"
+    u"excels at close air support and ground attack.";
+struct OwnText {
+  uint32_t rec = 0;
+  uint8_t host[32], mine[32];
+  // El menú guarda la descripción al entrar (dirección y longitud): sus letras se cambian en el sitio,
+  // rellenas con espacios hasta la longitud del anfitrión.
+  std::vector<uint32_t> chars;  // todas las copias de las letras del anfitrión en el bloque de textos
+  std::vector<uint16_t> host_chars, mine_chars;
+};
+// Uno por texto y tabla: el juego tiene más de una copia de la tabla de textos cargada a la vez.
+std::vector<OwnText> g_own;
+// Panel WEAPONS del hangar: el guion pone los nombres de las especiales del anfitrión por id (LASM, QAAM, XMA4,
+// UGB), con las cuentas de la fila del Harrier; sus textos (2342.., en orden de lista) dicen los del Harrier.
+constexpr uint32_t kPanelNames = 2342, kSelectNames = 2387;  // juegos de nombres del panel y de WEAPON SELECT
+constexpr std::array<uint32_t, 17> kNamePos = {5, 7, 2, 4, 3, 1, 0, 9, 11, 10, 13, 14, 12, 17, 16, 8, 15};
+constexpr std::array<uint32_t, 4> kHostTypes = {10, 6, 4, 0};  // especiales del F-2A por casilla
+constexpr std::array<std::u16string_view, 3> kOwnNames = {u"XMA4", u"XAGM", u"UGBL"};
 
 void ShowOwnDescription(uint8_t* base, bool mine) {
-  if (!g_desc_rec) return;
-  uint8_t* r = base + g_desc_rec;
-  if (std::memcmp(r, g_desc_host, 32) != 0 && std::memcmp(r, g_desc_mine, 32) != 0) {
-    g_desc_rec = 0;  // la tabla de textos se volvió a cargar o se liberó: no se toca
-    return;
+  for (OwnText& o : g_own) {
+    if (!o.rec) continue;
+    uint8_t* r = base + o.rec;
+    if (std::memcmp(r, o.host, 32) != 0 && std::memcmp(r, o.mine, 32) != 0) {
+      o.rec = 0;  // la tabla de textos se volvió a cargar o se liberó: no se toca
+      continue;
+    }
+    const size_t bytes = o.host_chars.size() * 2;
+    bool ok = true;
+    for (uint32_t ea : o.chars)
+      ok = ok && (std::memcmp(base + ea, o.host_chars.data(), bytes) == 0 ||
+                  std::memcmp(base + ea, o.mine_chars.data(), bytes) == 0);
+    if (!ok) {
+      o.rec = 0;
+      continue;
+    }
+    for (uint32_t ea : o.chars) std::memcpy(base + ea, mine ? o.mine_chars.data() : o.host_chars.data(), bytes);
+    std::memcpy(r, mine ? o.mine : o.host, 32);
   }
-  std::memcpy(r, mine ? g_desc_mine : g_desc_host, 32);
 }
 thread_local uint32_t t_row = 0;
 thread_local bool t_host_id = false;  // la consulta 228 responde el id real (5)
@@ -265,7 +297,7 @@ void SwapIn(uint8_t* base, uint32_t hangar) {
     }
   }
   const uint32_t table = Ld(base, hangar + kRowTable);
-  if (table && g_guest_row) St(base, hangar + kRowTable, g_guest_row - kMenuId * kRowSize);
+  if (table && g_swap_rows) St(base, hangar + kRowTable, g_swap_rows);
   else g_swap.hangar = 0;
 }
 
@@ -333,6 +365,13 @@ void BuildRow(uint8_t* base, uint32_t hangar) {
   St(base, g_guest_row + 16, kRepertoire[0] << 24 | kRepertoire[1] << 16 | kRepertoire[2] << 8 | 0xFF);
   for (uint32_t d = 0; d < 3; ++d)
     for (uint32_t k = 0; k < 4; ++k) St(base, g_guest_row + 20 + 52 * d + 36 + 4 * k, k < 3 ? kRepCount[k] : 0);
+  // Mientras el juego ve el avión 16 en el sitio del F-2A (AsSixteen), el panel del hangar lee la fila del
+  // anfitrión (5): esa copia lleva el Harrier en las dos.
+  if (!g_swap_rows) g_swap_rows = GuestAlloc((kMenuId + 1) * kRowSize);
+  if (g_swap_rows) {
+    std::memcpy(base + g_swap_rows, base + rows, (kMenuId + 1) * kRowSize);
+    std::memcpy(base + g_swap_rows + kHost * kRowSize, base + g_guest_row, kRowSize);
+  }
   // La tabla queda puesta para siempre: la elección de arma y STANDBY leen la fila 15 fuera del intercambio.
   St(base, hangar + kRowTable, rows);
   if (REXCVAR_GET(ac6_aircraft16_log)) {
@@ -548,37 +587,70 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
   g_full_name = true;
   REXLOG_INFO("AC6 avión 16: nombre completo puesto");
 
-  // Descripción propia en el registro del anfitrión, guardada aparte (ShowOwnDescription la pone y la quita).
-  g_desc_rec = 0;
-  if (rec_len < (kDescText + 1) * 32) return;
-  const uint32_t d = rec + kDescText * 32;
-  const uint32_t d_text = text + u32(d + 4) * 2;
-  if (REXCVAR_GET(ac6_aircraft16_log)) {
-    std::string s;
-    for (uint32_t c = 0; c < PPC_LOAD_U16(d); ++c) {
+  // Textos propios en los registros del anfitrión, guardados aparte (ShowOwnDescription los pone y los quita).
+  auto own = [&](uint32_t txt, std::u16string_view str) {
+    if (rec_len < (txt + 1) * 32) return;
+    std::erase_if(g_own, [&](const OwnText& o) { return o.rec == rec + txt * 32 || !o.rec; });
+    OwnText o;
+    const uint32_t d = rec + txt * 32;
+    const uint32_t d_text = text + u32(d + 4) * 2;
+    // Salto de línea: el código del texto original que no es una letra imprimible.
+    uint32_t newline = ~0u;
+    for (uint32_t c = 0; c < PPC_LOAD_U16(d) && newline == ~0u; ++c) {
       const uint32_t code = PPC_LOAD_U16(d_text + c * 2);
       const uint32_t ch = code < n ? PPC_LOAD_U16(map + code * 8) : 0xFFFF;
-      s += ch >= 0x20 && ch < 0x7F ? std::string(1, char(ch)) : fmt::format("<{:04X}>", ch);
+      if (ch < 0x20 || ch == 0xFFFF) newline = code;
     }
-    REXLOG_WARN("AC6 avión 16: nombre corto del anfitrión ({} letras): {}", PPC_LOAD_U16(d), s);
-  }
-  // Salto de línea: el código de la descripción original que no es una letra imprimible.
-  uint32_t newline = ~0u;
-  for (uint32_t c = 0; c < PPC_LOAD_U16(d) && newline == ~0u; ++c) {
-    const uint32_t code = PPC_LOAD_U16(d_text + c * 2);
-    const uint32_t ch = code < n ? PPC_LOAD_U16(map + code * 8) : 0xFFFF;
-    if (ch < 0x20 || ch == 0xFFFF) newline = code;
-  }
-  uint8_t host[32];
-  std::memcpy(host, base + d, 32);
-  if (!put(kDescText, kDescription, PPC_LOAD_U16(d_text), newline)) {
+    uint8_t host[32];
+    std::memcpy(host, base + d, 32);
+    if (!put(txt, str, PPC_LOAD_U16(d_text), newline)) {
+      std::memcpy(base + d, host, 32);
+      return;
+    }
+    std::memcpy(o.mine, base + d, 32);
+    const uint32_t mine_text = text + u32(d + 4) * 2;
+    std::memcpy(o.host, host, 32);
     std::memcpy(base + d, host, 32);
-    return;
+    // Letras propias en el sitio de las del anfitrión (copias en bytes, tal cual están en memoria).
+    const uint32_t host_len = PPC_LOAD_U16(d), mine_len = uint32_t(str.size());
+    if (str == kLongDescription && mine_len <= host_len) {
+      uint32_t space = ~0u, best = ~0u;
+      for (uint32_t i = 0; i < n; ++i) {
+        if (PPC_LOAD_U16(map + i * 8) != u' ') continue;
+        const uint32_t ref = PPC_LOAD_U16(d_text), dist = i > ref ? i - ref : ref - i;
+        if (dist < best) best = dist, space = i;
+      }
+      if (space != ~0u) {
+        o.host_chars.resize(host_len);
+        o.mine_chars.resize(host_len);
+        std::memcpy(o.host_chars.data(), base + d_text, host_len * 2);
+        // El texto está dos veces en el bloque (el menú usa la otra copia): se cambian todas.
+        const uint8_t* first = base + text;
+        const uint8_t* last = first + text_len;
+        const uint8_t* pat = reinterpret_cast<const uint8_t*>(o.host_chars.data());
+        for (const uint8_t* q = first; (q = std::search(q, last, pat, pat + host_len * 2)) != last; q += 2)
+          if ((q - first) % 2 == 0) o.chars.push_back(uint32_t(q - base));
+        std::memcpy(o.mine_chars.data(), base + mine_text, mine_len * 2);
+        for (uint32_t c = mine_len; c < host_len; ++c) o.mine_chars[c] = uint16_t((space >> 8) | (space << 8));
+      }
+    }
+    o.rec = d;
+    g_own.push_back(o);
+  };
+  own(2253 + kHost, kShortName);
+  own(2363 + kHost, kLongDescription);
+  // La ficha usa otra entrada con el mismo texto (empieza igual): se cambia también.
+  if (rec_len >= (2363 + kHost + 1) * 32) {
+    const uint32_t h = rec + (2363 + kHost) * 32, h_text = text + u32(h + 4) * 2;
+    for (uint32_t t = 0; t < rec_len / 32; ++t) {
+      const uint32_t r = rec + t * 32;
+      if (t == 2363 + kHost || PPC_LOAD_U16(r) < 8) continue;
+      if (std::memcmp(base + text + u32(r + 4) * 2, base + h_text, 16) != 0) continue;
+      own(t, kLongDescription);
+    }
   }
-  std::memcpy(g_desc_mine, base + d, 32);
-  std::memcpy(g_desc_host, host, 32);
-  std::memcpy(base + d, host, 32);
-  g_desc_rec = d;
+  for (uint32_t k = 0; k < kOwnNames.size(); ++k) own(kPanelNames + kNamePos[kHostTypes[k]], kOwnNames[k]);
+  own(kSelectNames + kNamePos[0], u"UGBL");  // WEAPON SELECT, por tipo: la UGB del Harrier es la UGBL
 }
 
 // --- Dos especiales de tres ----------------------------------------------------------------------
@@ -867,6 +939,9 @@ PPC_FUNC_IMPL(rex_sub_820F6778) {
       g_menu_guest = PPC_LOAD_U32(out) == kMenuId;
       if (g_menu_guest) PPC_STORE_U32(out, kHost);
       ShowOwnDescription(base, g_menu_guest);
+    } else if (g_menu_guest && nm >= 0x10000 && std::memcmp(base + nm, "M216_se", 7) == 0 && g_guest_row) {
+      // Número de especiales del panel WEAPONS: las del Harrier, no las del F-2A.
+      PPC_STORE_U32(out, Ld(base, g_guest_row));
     }
   }
 }

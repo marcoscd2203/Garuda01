@@ -61,9 +61,6 @@ REXCVAR_DEFINE_INT32(ac6_menu_test_page, -1, "AC6/Testing",
 REXCVAR_DEFINE_BOOL(ac6_escape_quits, true, "AC6",
                     "ESC cierra el juego (no con el menú F4 abierto ni con teclado y ratón, "
                     "donde ESC es la pausa)");
-REXCVAR_DEFINE_BOOL(ac6_end_quits, true, "AC6",
-                    "Fin (End) cierra el juego siempre, también con teclado y ratón (no con el "
-                    "menú F4 abierto)");
 REXCVAR_DEFINE_BOOL(ac6_pad_quit_combo, true, "AC6",
                     "Mando: BACK (Select) mantenido 3 s cierra el juego");
 REXCVAR_DEFINE_BOOL(ac6_menu_in_game, true, "AC6",
@@ -653,9 +650,6 @@ const std::vector<Item>& Items() {
       {"Juega con teclado y ratón aunque no haya mando.",
        "Play with keyboard and mouse even without a gamepad."});
     when("ac6_kbm_enabled", "true");
-    b("ac6_end_quits", {"Fin cierra el juego", "End quits the game"},
-      {"La tecla Fin (End) cierra el juego siempre, también con teclado y ratón.",
-       "The End key always quits the game, also with keyboard and mouse."});
     b("ac6_menu_in_game", {"Opciones del port en los menús del juego", "Port options in the game menus"},
       {"«OPCIONES DEL PORT» en el menú principal, y BACK (Select) en los menús del juego (campaña, informe, hangar) abre este menú.",
        "«PORT OPTIONS» on the main menu; BACK (Select) opens this menu on the game menus (campaign, briefing, hangar)."});
@@ -929,7 +923,7 @@ bool Advanced(const Item& it) {
       "ac6_texture_swaps_replace_enabled", "ac6_effect_mode_fix", "present_dither",
       "ac6_fix_scaling", "ac6_fix_deswizzle", "ac6_fix_dof", "ac6_fix_water_line",
       "ac6_fix_trails", "ac6_fix_flare_flicker", "ac6_flare_drop_quad2", "ac6_frame_handoff_order", "ac6_crash_guards",
-      "ac6_quick_slots_max", "ac6_pad_trigger_deadzone", "ac6_kbm_padless", "ac6_end_quits",
+      "ac6_quick_slots_max", "ac6_pad_trigger_deadzone", "ac6_kbm_padless",
       "ac6_pad_quit_combo", "ac6_escape_quits", "ac6_cursor_hide_seconds"};
   return it.cvar && names.count(it.cvar);
 }
@@ -1769,7 +1763,7 @@ SettingsMenu::SettingsMenu(rex::ui::ImGuiDrawer* drawer, std::filesystem::path c
   rex::ui::RegisterBind("bind_ac6_menu", "F4", "Menú de ajustes de AC6",
                         [] { g_visible.store(!g_visible.load()); });
   // ESC: cierre normal de la ventana (guarda y apaga como el botón de cerrar). Con teclado y
-  // ratón ESC es la pausa: Fin cierra siempre.
+  // ratón ESC es la pausa.
   rex::ui::RegisterBind("bind_ac6_quit", "Escape", "Cerrar el juego", [] {
     if (!REXCVAR_GET(ac6_escape_quits) || g_visible.load() || REXCVAR_GET(ac6_kbm_enabled))
       return;
@@ -1777,16 +1771,11 @@ SettingsMenu::SettingsMenu(rex::ui::ImGuiDrawer* drawer, std::filesystem::path c
   });
   ac6::quick::RegisterBinds();
   ac6::media::RegisterBinds();
-  rex::ui::RegisterBind("bind_ac6_quit_end", "End", "Cerrar el juego (siempre)", [] {
-    if (!REXCVAR_GET(ac6_end_quits) || g_visible.load()) return;
-    QuitGame("Fin");
-  });
 }
 
 SettingsMenu::~SettingsMenu() {
   rex::ui::UnregisterBind("bind_ac6_menu");
   rex::ui::UnregisterBind("bind_ac6_quit");
-  rex::ui::UnregisterBind("bind_ac6_quit_end");
   ac6::quick::UnregisterBinds();
   ac6::media::UnregisterBinds();
 }

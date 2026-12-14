@@ -1064,11 +1064,6 @@ class BuildJob
                       + (soloXex ? " --solo disco --sin-datos"
                          : Builder.WantsSpanish() ? " --solo disco traduccion texturas remaster shaders aviones" : " --solo disco texturas remaster shaders aviones")
                       ;
-        string pw = soloXex ? null : Launcher.FindWingman(Builder.Root);
-        if (pw != null) args += " --pw " + Q(pw);
-        if (!soloXex)
-            Log(pw != null ? L.T("Project Wingman: ") + pw
-                           : L.T("Sin Project Wingman: no se crea el avión adicional (Harrier). Se puede añadir después compilando otra vez."));
         if (!soloXex)
             Log(Builder.WantsSpanish() ? L.T("Idioma: español neutro, se prepara la traducción.")
                                        : L.T("Idioma distinto de «Español (neutro)»: no se crea la traducción."));
@@ -1158,7 +1153,7 @@ class BuildJob
         string fuentes = Path.Combine(dev, "traduccion", "es-419", "ac6_es419.fuentes");
         if (File.Exists(fuentes) && Directory.Exists(Path.Combine(Builder.Root, "traduccion", "es-419")))
             CopyIfNew(fuentes, Path.Combine(Builder.Root, "traduccion", "es-419", "ac6_es419.fuentes"));
-        // Avión adicional (Harrier): solo se genera si está Project Wingman en esta PC.
+        // Avión adicional (Harrier): se instala si el paso «aviones» lo ha generado.
         string av = Path.Combine(dev, "extraido", "aviones-adicionales");
         if (File.Exists(Path.Combine(av, "aviones.huella")))
         {

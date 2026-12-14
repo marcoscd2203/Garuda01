@@ -361,7 +361,9 @@ partial class ConfigForm
     readonly Dictionary<string, List<string>> binds = new Dictionary<string, List<string>>();
     readonly Dictionary<string, Button[]> bindButtons = new Dictionary<string, Button[]>();
     TrackBar tbDzL, tbDzR, tbPadSens, tbTrigDz;
-    ComboBox cbInvL, cbInvR;
+    ComboBox cbInvL, cbInvR, cbGlyphs;
+    // Valores de ac6_pad_glyphs (los mismos que el menú F4 del juego y la carpeta glifos/<estilo>).
+    static readonly string[] GlyphValues = { "auto", "xbox360", "xboxseries", "playstation", "switch" };
     static readonly string[] PadButtons = { "A", "B", "X", "Y", "LB", "RB", "BACK", "START", "LS", "RS", "UP", "DOWN", "LEFT", "RIGHT" };
     static readonly string[] PadNames = { "A", "B", "X", "Y", "LB", "RB", "Back", "Start", L.T("Clic stick izq. (LS)"), L.T("Clic stick der. (RS)"),
                                           L.T("Cruceta arriba"), L.T("Cruceta abajo"), L.T("Cruceta izquierda"), L.T("Cruceta derecha") };
@@ -382,6 +384,8 @@ partial class ConfigForm
         t.Anchor = AnchorStyles.Left | AnchorStyles.Right;   // la columna de controles se estira
         Header(t, L.T("Mando"));
         Note(t, L.T("Los mandos XInput (Xbox) funcionan sin configurar nada. Esto ajusta cómo los lee el juego."));
+        cbGlyphs = Combo(new[] { L.T("Automático (el mando en uso)"), L.T("Xbox 360 (originales)"), "Xbox Series", "PlayStation", "Nintendo Switch" });
+        Row(t, L.T("Iconos de botones"), cbGlyphs, L.T("Automático: los del mando que estés usando; un mando de Xbox 360 o el teclado dejan los originales."));
         tbDzL = Slider(0, 50); Row(t, L.T("Zona muerta stick izquierdo"), tbDzL, L.T("0 = la del juego. Súbela si el avión se mueve solo."));
         tbDzR = Slider(0, 50); Row(t, L.T("Zona muerta stick derecho"), tbDzR, L.T("0 = la del juego. Súbela si la cámara se mueve sola."));
         tbPadSens = Slider(50, 200); Row(t, L.T("Sensibilidad de los sticks"), tbPadSens, "100 = original.");
@@ -409,7 +413,6 @@ partial class ConfigForm
         k.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         Header(k, L.T("Teclado y ratón"));
         ckKbm = Check(L.T("Activar teclado y ratón (controles estilo AC7)")); Row(k, "", ckKbm, L.T("Vuela con el ratón y el teclado; las teclas se eligen más abajo."));
-        ckEndQuit = Check(L.T("Fin (End) cierra el juego, también con teclado y ratón")); Row(k, "", ckEndQuit, L.T("Salida rápida del juego, con guardado normal."));
         ckPadQuit = Check(L.T("Mando: BACK (Select) mantenido 3 s cierra el juego")); Row(k, "", ckPadQuit, L.T("Salir sin soltar el mando."));
         ckEscQuit = Check(L.T("ESC cierra el juego")); Row(k, "", ckEscQuit, L.T("Con teclado y ratón activado, ESC es la pausa y no cierra el juego."));
         ckPadless = Check(L.T("Mando virtual si no hay ninguno conectado")); Row(k, "", ckPadless, L.T("Necesario para jugar solo con teclado y ratón."));
@@ -487,6 +490,7 @@ partial class ConfigForm
         tbDzR.Value = Math.Max(0, Math.Min(50, cfg.GetInt("ac6_pad_deadzone_right", 0)));
         tbPadSens.Value = Math.Max(50, Math.Min(200, cfg.GetInt("ac6_pad_sensitivity", 100)));
         tbTrigDz.Value = Math.Max(0, Math.Min(50, cfg.GetInt("ac6_pad_trigger_deadzone", 0)));
+        cbGlyphs.SelectedIndex = Math.Max(0, Array.IndexOf(GlyphValues, cfg.GetString("ac6_pad_glyphs", "auto").Trim().ToLowerInvariant()));
         cbInvL.SelectedIndex = Math.Max(0, Math.Min(3, cfg.GetInt("ac6_pad_invert_left", 0)));
         cbInvR.SelectedIndex = Math.Max(0, Math.Min(3, cfg.GetInt("ac6_pad_invert_right", 0)));
         for (int i = 0; i < remapBoxes.Length; i++) remapBoxes[i].SelectedIndex = i;
@@ -507,6 +511,7 @@ partial class ConfigForm
         cfg.SetInt("ac6_pad_deadzone_right", tbDzR.Value);
         cfg.SetInt("ac6_pad_sensitivity", tbPadSens.Value);
         cfg.SetInt("ac6_pad_trigger_deadzone", tbTrigDz.Value);
+        cfg.SetString("ac6_pad_glyphs", GlyphValues[Math.Max(0, cbGlyphs.SelectedIndex)]);
         cfg.SetInt("ac6_pad_invert_left", cbInvL.SelectedIndex);
         cfg.SetInt("ac6_pad_invert_right", cbInvR.SelectedIndex);
         var remap = new List<string>();

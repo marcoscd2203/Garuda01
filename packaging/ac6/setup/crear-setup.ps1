@@ -91,9 +91,6 @@ https://github.com/marcoscd2203/Garuda01
    procesador (unos 10 minutos) y genera desde el disco las texturas HD y la traducción.
 3. JUGAR. F4 abre los ajustes dentro del juego.
 
-Avión adicional (Harrier, opcional): si tienes Project Wingman instalado, se crea solo al compilar a partir de tu
-copia (Steam, o la carpeta que elijas en Juego > Project Wingman). Sin él, el juego es el mismo sin ese avión.
-
 Idioma: el de Windows la primera vez (español = el texto en español de la ISO; inglés = el de la ISO). Se cambia
 en el launcher (Juego > Idioma del juego) o en el menú F4; el launcher y el menú F4 se ven en ese idioma.
 Requisitos: Windows 10/11 de 64 bits, procesador con AVX2, tarjeta gráfica NVIDIA GTX 600, AMD
@@ -108,9 +105,6 @@ Garuda01 (Ace Combat 6 for PC) - portable version, no game data
 2. Open "Garuda01.exe". The first time it asks for your Ace Combat 6 ISO (USA), builds the game for your
    processor (about 10 minutes) and generates the HD textures from the disc.
 3. PLAY. F4 opens the settings in game.
-
-Extra aircraft (Harrier, optional): if Project Wingman is installed, it is created from your own copy when
-compiling (Steam, or the folder chosen in Game > Project Wingman). Without it, the game is the same minus that aircraft.
 
 Language: Windows' language the first time (English = the ISO's English; Spanish = the ISO's Spanish text).
 Change it in the launcher (Game > Game language) or in the F4 menu; the launcher and the F4 menu follow it.
