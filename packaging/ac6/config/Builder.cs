@@ -1062,12 +1062,17 @@ class BuildJob
                       // sin el pack de shaders de D3D12; con los shaders del disco para el motor Vulkan (se traducen en la
                       // precarga); la traducción, solo con «Español (neutro)»
                       + (soloXex ? " --solo disco --sin-datos"
-                         : Builder.WantsSpanish() ? " --solo disco traduccion texturas remaster shaders" : " --solo disco texturas remaster shaders")
+                         : Builder.WantsSpanish() ? " --solo disco traduccion texturas remaster shaders aviones" : " --solo disco texturas remaster shaders aviones")
                       ;
+        string pw = soloXex ? null : Launcher.FindWingman(Builder.Root);
+        if (pw != null) args += " --pw " + Q(pw);
+        if (!soloXex)
+            Log(pw != null ? L.T("Project Wingman: ") + pw
+                           : L.T("Sin Project Wingman: no se crea el avión adicional (Harrier). Se puede añadir después compilando otra vez."));
         if (!soloXex)
             Log(Builder.WantsSpanish() ? L.T("Idioma: español neutro, se prepara la traducción.")
                                        : L.T("Idioma distinto de «Español (neutro)»: no se crea la traducción."));
-        string[] pasos = { "Disco", "Traducción", "Texturas", "Remasterización", "Pack", "Shaders" };
+        string[] pasos = { "Disco", "Traducción", "Texturas", "Remasterización", "Pack", "Shaders", "Aviones" };
         string fase = "";
         double en = contentBase;
         var cuenta = new Regex(@"^\s+(\d+)/(\d+)$");
@@ -1153,6 +1158,15 @@ class BuildJob
         string fuentes = Path.Combine(dev, "traduccion", "es-419", "ac6_es419.fuentes");
         if (File.Exists(fuentes) && Directory.Exists(Path.Combine(Builder.Root, "traduccion", "es-419")))
             CopyIfNew(fuentes, Path.Combine(Builder.Root, "traduccion", "es-419", "ac6_es419.fuentes"));
+        // Avión adicional (Harrier): solo se genera si está Project Wingman en esta PC.
+        string av = Path.Combine(dev, "extraido", "aviones-adicionales");
+        if (File.Exists(Path.Combine(av, "aviones.huella")))
+        {
+            string d = Path.Combine(Builder.Root, "mods", "aviones-adicionales");
+            Directory.CreateDirectory(d);
+            foreach (string n in new[] { "aviones.pak", "aviones.huella" }) CopyIfNew(Path.Combine(av, n), Path.Combine(d, n));
+            Log(L.T("Avión adicional instalado (Harrier)."));
+        }
         Log(L.T("Contenido instalado (texturas HD y traducción)."));
     }
 

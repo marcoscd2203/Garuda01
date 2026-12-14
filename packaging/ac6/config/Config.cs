@@ -1,4 +1,4 @@
-﻿// AC6Recomp -- "Configurar AC6.exe".
+// AC6Recomp -- "Configurar AC6.exe".
 // Edita ac6recomp.toml (el mismo archivo que escribe el menú F4 del juego) y
 // ac6_input.toml (teclado y ratón), y arranca Garuda.exe. Diseño y tema de
 // Blaze (port de AC5). C# 5 / .NET Framework 4.x: ver build-config.ps1.
@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("AC6Recomp - Ace Combat 6")]
@@ -319,6 +320,35 @@ static class Launcher
     }
 
     // ISO elegida en el configurador (ac6recomp.toml) o buscada junto al juego; null si no hay.
+    // Carpeta de Project Wingman (de ahí sale el avión adicional): la elegida en el launcher o la de Steam.
+    public static bool IsWingman(string dir)
+    {
+        try { return !string.IsNullOrEmpty(dir) && Directory.Exists(Path.Combine(dir, "ProjectWingman", "Content", "Paks")); }
+        catch { return false; }
+    }
+
+    public static string FindWingman(string root)
+    {
+        try
+        {
+            string elegida = new Toml(TomlPath(root)).GetString("project_wingman_dir", "").Replace('/', '\\');
+            if (IsWingman(elegida)) return elegida;
+        }
+        catch { }
+        try
+        {
+            string steam = SteamLink.SteamDir();
+            if (steam == null) return null;
+            var bibliotecas = new List<string> { steam };
+            string vdf = Path.Combine(steam, "steamapps", "libraryfolders.vdf");
+            if (File.Exists(vdf))
+                foreach (Match m in Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\""))
+                    bibliotecas.Add(m.Groups[1].Value.Replace("\\\\", "\\"));
+            return bibliotecas.Select(b => Path.Combine(b, "steamapps", "common", "Project Wingman")).FirstOrDefault(IsWingman);
+        }
+        catch { return null; }
+    }
+
     public static string ConfiguredIso(string root)
     {
         string iso = null;
@@ -855,6 +885,7 @@ partial class ConfigForm : Form
     // juego
     readonly TextBox tbIso = new TextBox { ReadOnly = true, Width = 330 };
     readonly TextBox tbDlc = new TextBox { ReadOnly = true, Width = 330 };
+    readonly TextBox tbPw = new TextBox { ReadOnly = true, Width = 330 };
     readonly TextBox tbSaves = new TextBox { ReadOnly = true, Width = 330 };
     ComboBox cbLang, cbWait;
     CheckBox ckPerf, ckStamp, ckFps, ckLossless, ckSkipIntro, ckQuickSlots, ckQuickRetry, ckMedia, ckSession;
@@ -1706,6 +1737,8 @@ partial class ConfigForm : Form
         Row(t, L.T("Carpeta de DLC"), PathRow(tbDlc, L.T("Elegir…"), delegate { PickFolder(tbDlc, L.T("Carpeta con los paquetes de DLC")); },
                                          delegate { tbDlc.Text = ""; }),
             L.T("Paquetes de DLC (aviones, misiones). Vacío = carpeta 'dlc' junto al exe."));
+        Row(t, L.T("Project Wingman"), PathRow(tbPw, L.T("Elegir…"), PickWingman, delegate { tbPw.Text = ""; }),
+            L.T("Opcional: de tu copia sale el avión adicional (Harrier) al compilar. Vacío = se busca en Steam."));
         // Abrir, Cambiar y Por defecto en la misma fila que la carpeta (antes Cambiar y Por defecto salían sueltos,
         // sin etiqueta, al final de «En partida»).
         var saves = (TableLayoutPanel)PathRow(tbSaves, L.T("Abrir"), OpenSaves, null);
@@ -1971,6 +2004,16 @@ partial class ConfigForm : Form
         if (cbRes.SelectedIndex != want) cbRes.SelectedIndex = want;
     }
 
+    void PickWingman()
+    {
+        string antes = tbPw.Text;
+        PickFolder(tbPw, L.T("Carpeta de Project Wingman"));
+        if (tbPw.Text == antes || tbPw.Text.Length == 0 || Launcher.IsWingman(tbPw.Text)) return;
+        MessageBox.Show(this, L.T("En esa carpeta no está Project Wingman (falta ProjectWingman\\Content\\Paks)."), Text,
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+        tbPw.Text = antes;
+    }
+
     void PickIso()
     {
         using (var d = new OpenFileDialog { Filter = L.T("Imagen de disco (*.iso)|*.iso|Todos los archivos|*.*"), Title = L.T("ISO de Ace Combat 6") })
@@ -2080,6 +2123,7 @@ partial class ConfigForm : Form
         tbIso.Text = cfg.GetString("game_iso", "").Replace('/', '\\');
         if (tbIso.Text.Length == 0) tbIso.Text = Launcher.FindIso(root) ?? "";
         tbDlc.Text = cfg.GetString("dlc_dir", "").Replace('/', '\\');
+        tbPw.Text = cfg.GetString("project_wingman_dir", "").Replace('/', '\\');
         tbSaves.Text = SavesRoot();
         {
             int ul = (int)cfg.GetInt("user_language", 1);
@@ -2185,6 +2229,7 @@ partial class ConfigForm : Form
         {
             if (tbIso.Text.Length > 0) cfg.SetString("game_iso", tbIso.Text); else cfg.Remove("game_iso");
             if (tbDlc.Text.Length > 0) cfg.SetString("dlc_dir", tbDlc.Text); else cfg.Remove("dlc_dir");
+            if (tbPw.Text.Length > 0) cfg.SetString("project_wingman_dir", tbPw.Text); else cfg.Remove("project_wingman_dir");
             cfg.SetInt("user_language", Langs[cbLang.SelectedIndex]);
             if (DiscLangs[cbLang.SelectedIndex].Length > 0) cfg.SetString("ac6_disc_text_language", DiscLangs[cbLang.SelectedIndex]);
             else cfg.Remove("ac6_disc_text_language");

@@ -1,4 +1,12 @@
 {
+ "Project Wingman": "Project Wingman",
+ "Project Wingman: ": "Project Wingman: ",
+ "Opcional: de tu copia sale el avión adicional (Harrier) al compilar. Vacío = se busca en Steam.": "Optional: the extra aircraft (Harrier) is built from your copy when compiling. Empty = look in Steam.",
+ "Carpeta de Project Wingman": "Project Wingman folder",
+ "En esa carpeta no está Project Wingman (falta ProjectWingman\\Content\\Paks).": "Project Wingman is not in that folder (ProjectWingman\\Content\\Paks is missing).",
+ "Sin Project Wingman: no se crea el avión adicional (Harrier). Se puede añadir después compilando otra vez.": "No Project Wingman: the extra aircraft (Harrier) is not created. It can be added later by compiling again.",
+ "Avión adicional instalado (Harrier).": "Extra aircraft installed (Harrier).",
+ "Aviones adicionales": "Extra aircraft",
  "Salida HDR10": "HDR10 output",
  "Necesita una pantalla HDR y el HDR de Windows activado. Las luces fuertes del juego se expanden hasta el brillo máximo.": "Needs an HDR display with Windows HDR turned on. The game's bright highlights are expanded up to the peak brightness.",
  "Brillo del blanco": "Paper white",

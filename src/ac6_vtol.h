@@ -2,20 +2,33 @@
 // Modo VTOL del Harrier (mod «Aviones adicionales»): vuelo estacionario, subida y bajada verticales.
 //
 // Se activa y desactiva con LT a fondo + clic del stick izquierdo (L3) o con la tecla de la acción «vtol» del
-// teclado (H por defecto). Con el modo activo:
+// teclado (H por defecto). También entra solo, como el AV-8 de Project Wingman, al frenar por debajo de 300 km/h con
+// el tren recogido o al quedarse sin velocidad (el Harrier no entra en pérdida). Con el modo activo:
 //   - RT sube y LT baja; el stick izquierdo desplaza el avión adelante, atrás y a los lados; LB/RB lo giran.
-//   - El juego recibe el stick y los gatillos en reposo y LB+RB (su piloto automático, que nivela el avión) mientras
-//     no se pulse LB o RB.
+//   - El juego recibe el stick, los gatillos y LB/RB en reposo, sea cual sea su tipo de control.
 //   - El paso de fuerzas del jugador fija la posición (actor+80) y la velocidad ([1312..1320]) a las del vuelo
-//     estacionario, y anula la velocidad mínima ([1280]). Al salir, el avión vuelve al vuelo normal con impulso.
+//     estacionario, con inercia, y anula la velocidad mínima ([1280]) y el aviso de pérdida.
+//   - Funciona también en la pista: con RT el avión despega en vertical aunque esté parado.
+//   - Se sale con la misma combinación o con RT y el stick adelante a fondo durante 0,7 s.
+//   - Al salir en el aire, las toberas vuelven atrás y el avión acelera recto hasta la velocidad de vuelo.
 #include <cstdint>
 
 namespace ac6::vtol {
 // Cada lectura del mando del jugador 1 (después del teclado y del guion de pruebas).
 void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held);
-// Paso de fuerzas del avión del jugador cuando es el Harrier (antes y después del paso del juego).
-void BeforeStep(uint8_t* base, uint32_t fm);
+// Cada actualización del modelo de vuelo del Harrier del jugador (también parado y en la pista), antes del juego.
+void Tick(uint8_t* base, uint32_t fm, uint32_t actor);
+// Después del paso de fuerzas: posición, actitud y velocidad del vuelo estacionario.
 void AfterStep(uint8_t* base, uint32_t fm, uint32_t actor);
+// Después del paso en tierra: true si el avión está subiendo en vertical (hay que llamar a AfterStep).
+bool GroundStep(uint8_t* base, uint32_t fm, uint32_t actor);
+// Después del mantenimiento del contacto con la pista.
+void AfterGroundState(uint8_t* base, uint32_t fm, uint32_t actor);
+// Después del cálculo de la pérdida: sin aviso «STALL» en vuelo estacionario.
+void AfterStall(uint8_t* base, uint32_t fm);
+// Giro de las toberas en grados (0 = atrás, 98 = abajo) y empuje de sustentación 0-1 (0 con las toberas atrás).
+float NozzleAngle();
+float Lift();
 // Llamado en cada paso del jugador que no es el Harrier: desactiva el modo.
 void NotHarrier(uint8_t* base, uint32_t fm);
 }  // namespace ac6::vtol

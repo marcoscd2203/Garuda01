@@ -220,16 +220,17 @@ static void FlightProbe(uint8_t* base, uint32_t self, float pre1320) {
     REXLOG_WARN("[AC6-DUMP] f={} ac{}", frame, ac);
   }
   REXLOG_WARN("[AC6-FLY] v={:.1f} m24={:.1f} g348={:.3f} f1320={:.2f} d1320={:+.3f} min1280={:.1f} r1264={:.1f} "
-              "r1268={:.1f} m332={:08X} a340={:.3f} a344={:.3f} a356={:.3f} p128={:.3f},{:.3f},{:.3f}",
+              "r1268={:.1f} m332={:08X} a340={:.3f} a344={:.3f} a356={:.3f} p128={:.3f},{:.3f},{:.3f} "
+              "acel={:.2f}/{:.2f} freno={:.2f}/{:.2f} t368={:.2f}",
               F(32), std::sqrt(F(24) * F(24) + F(28) * F(28) + F(32) * F(32)), F(348), F(1320), F(1320) - pre1320, F(1280), F(1264), F(1268),
               rex::memory::load_and_swap<uint32_t>(base + self + 332), F(340), F(344), F(356),
-              F(128), F(132), F(136));
+              F(128), F(132), F(136), F(48), F(360), F(52), F(364), F(368));
 }
 
 // Mod de estabilidad (ac6_flight_stability). Los parámetros de cada avión vienen de DATA00.PAC (entradas
 // 347-405, 4 por avión en el orden del hangar) y se copian al modelo de vuelo desde el campo 900. Frente a los
 // otros 13 aviones, dos tienen poca estabilidad de base:
-//   - F-2A: sustentación [980] = 12, la más baja de todos (resto 14-25; sus pares ligeros F-16C 14, M2000 15).
+//   - F-2A: [980] (speedRollDownerR, velocidad que se pierde al alabear) = 12, la más baja de todos (resto 14-25; sus pares ligeros F-16C 14, M2000 15).
 //   - CFA-44: la tabla de giro más alta ([1036..1072] = 14-17) y la mayor frenada [976] = -1.
 // En un giro LB+RB a fondo de 5 s ambos pierden ~70 % de velocidad y quedan ~6 s en el límite de ángulo de
 // ataque. El mod, solo para el modelo de vuelo del jugador y reconocido por su huella de parámetros:
@@ -246,7 +247,7 @@ enum class StableKind { kNone, kF2A, kCFA44, kHarrier };
 constexpr uint32_t kVelOff = 1312;
 constexpr double kF2aBleedScale = 0.10;
 constexpr double kCfa44BleedScale = 0.04;
-// Harrier (mod «Aviones adicionales», en el puesto del F-2A): la misma estabilidad que el F-2A.
+// Harrier (avión 16 del mod «Aviones adicionales»): estabilidad propia; sus parámetros derivan del F-16C.
 constexpr double kHarrierBleedScale = 0.10;
 
 StableKind StabilityKind(uint8_t* base, uint32_t self) {
@@ -296,8 +297,6 @@ PPC_FUNC_IMPL(rex_sub_823046A0) {
   const bool player = self != 0 && self == PlayerFlightModel(base);
   // Modo VTOL (ac6_vtol.cpp): solo el Harrier del jugador.
   const bool harrier = player && StabilityKind(base, self) == StableKind::kHarrier;
-  if (harrier) ac6::vtol::BeforeStep(base, self);
-  else if (player) ac6::vtol::NotHarrier(base, self);
   if (player && REXCVAR_GET(ac6_flight_stability)) {
     stable = StabilityKind(base, self);
     static StableKind s_logged_kind = StableKind::kNone;
@@ -373,7 +372,30 @@ PPC_FUNC_IMPL(rex_sub_82305278) {
   PPC_FUNC_PROLOGUE();
 
   ac6KbmNotifyFlightStep();
+  const uint32_t self = ctx.r3.u32;
   __imp__rex_sub_82305278(ctx, base);
+  // Harrier en modo VTOL: despegue vertical desde la pista.
+  if (self != 0 && self == PlayerFlightModel(base)) {
+    const uint32_t actor = PlayerActor(base);
+    if (ac6::vtol::GroundStep(base, self, actor)) ac6::vtol::AfterStep(base, self, actor);
+  }
+}
+
+// Cálculo de la pérdida (aviso «STALL», [340]/[344] y bits 0xC de [332]): en vuelo estacionario no hay pérdida.
+PPC_EXTERN_FUNC(__imp__rex_sub_82281750);
+PPC_FUNC_IMPL(rex_sub_82281750) {
+  PPC_FUNC_PROLOGUE();
+  const uint32_t self = ctx.r3.u32;
+  __imp__rex_sub_82281750(ctx, base);
+  ac6::vtol::AfterStall(base, self);
+}
+
+PPC_EXTERN_FUNC(__imp__rex_sub_82281F40);
+PPC_FUNC_IMPL(rex_sub_82281F40) {
+  PPC_FUNC_PROLOGUE();
+  const uint32_t self = ctx.r3.u32;
+  __imp__rex_sub_82281F40(ctx, base);
+  ac6::vtol::AfterStall(base, self);
 }
 
 // Flight-model master updates: run once per frame per aircraft from the actor
@@ -396,6 +418,8 @@ PPC_FUNC_IMPL(rex_sub_82305278) {
 static void MasterUpdateEnter(uint8_t* base, uint32_t self) {
   if (self != 0 && self == PlayerFlightModel(base)) {
     ac6KbmNotifyFlightStep();
+    if (StabilityKind(base, self) == StableKind::kHarrier) ac6::vtol::Tick(base, self, PlayerActor(base));
+    else ac6::vtol::NotHarrier(base, self);
     if (REXCVAR_GET(ac6_speed_bar)) {
       ac6::ammo::SampleSpeedBar(base, self);
     }
@@ -429,7 +453,9 @@ PPC_FUNC_IMPL(rex_sub_82233208) {
   PPC_FUNC_PROLOGUE();
 
   ac6KbmNotifyFlightStep();
+  const uint32_t actor = ctx.r3.u32;
   __imp__rex_sub_82233208(ctx, base);
+  if (actor != 0 && actor == PlayerActor(base)) ac6::vtol::AfterGroundState(base, PlayerFlightModel(base), actor);
 }
 
 // Mid-asm hook (registered in ac6recomp_config.toml at 0x82304F40, the

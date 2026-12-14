@@ -1,0 +1,214 @@
+// Harrier del mod «Aviones adicionales»: llamas por las cuatro toberas y giro de las toberas en VTOL.
+//
+// Llama: el juego crea un efecto por motor (0x822B32C8) con un nodo (matriz local respecto al avión) y uno o
+// varios generadores; el de tipo 9 es la llama. El Harrier solo tiene el hueso de una tobera central, así que aquí
+// se crean tres efectos más y los cuatro nodos se colocan en las bocas de las toberas. Las copias terminan cuando
+// termina el original (0x822B7F18 = apagar, 0x822B7330 = liberar). La clase del nodo 0 dibuja
+// matriz local × avión; la matriz local se puede cambiar cada cuadro (el juego lo hace con otros aviones en
+// 0x822B9FD0).
+// Toberas: el canal 14 («nzln», -1..1) de la animación del avión del jugador (0x8229D868); el paquete tiene la
+// animación del giro: 0 = atrás, 1 = abajo (98°).
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <mutex>
+#include <vector>
+
+#include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <rex/ppc.h>
+
+#include "ac6_aircraft16.h"
+#include "ac6_vtol.h"
+
+PPC_EXTERN_FUNC(__imp__rex_sub_822B32C8);  // crear efecto (gestor, petición) -> ranura o -1
+PPC_EXTERN_FUNC(__imp__rex_sub_822B7F18);  // apagar efecto
+PPC_EXTERN_FUNC(__imp__rex_sub_822B7330);  // liberar efecto
+PPC_EXTERN_FUNC(__imp__rex_sub_822B9FD0);  // actualizar el generador de la llama
+PPC_EXTERN_FUNC(__imp__rex_sub_8229D868);  // aplicar los canales de animación al modelo
+
+namespace {
+
+uint32_t Lw(uint8_t* base, uint32_t ea) { return rex::memory::load_and_swap<uint32_t>(base + ea); }
+void Sw(uint8_t* base, uint32_t ea, uint32_t v) { rex::memory::store_and_swap<uint32_t>(base + ea, v); }
+float Lf(uint8_t* base, uint32_t ea) { return rex::memory::load_and_swap<float>(base + ea); }
+void Sf(uint8_t* base, uint32_t ea, float v) { rex::memory::store_and_swap<float>(base + ea, v); }
+
+constexpr float kDeg = 3.14159265f / 180.0f;
+
+uint32_t PlayerActor(uint8_t* base) {
+  const uint32_t sys = Lw(base, 0x826E4E54);
+  const uint32_t mgr = sys ? Lw(base, sys + 0x29FC4) : 0;
+  return mgr ? Lw(base, mgr + 0x1008) : 0;
+}
+
+// Bocas en ejes del avión (x derecha, y arriba, z atrás; metros): eje de giro y desfase de la boca con la tobera
+// hacia atrás. Delanteras (aire frío del fan) y traseras (gases calientes).
+struct Nozzle {
+  float x, pivot_y, pivot_z, dy, dz;
+  float length, power;  // llama corta y tenue: es un motor sin poscombustión
+};
+constexpr Nozzle kNozzles[4] = {
+    {-0.864f, -0.004f, -1.741f, 0.017f, 0.181f, 0.34f, 0.38f},
+    {0.864f, -0.004f, -1.741f, 0.017f, 0.181f, 0.34f, 0.38f},
+    {-1.027f, 0.102f, -3.509f, -0.089f, 0.453f, 0.22f, 0.22f},
+    {1.027f, 0.102f, -3.509f, -0.089f, 0.453f, 0.22f, 0.22f},
+};
+constexpr float kIdle = 0.3f;   // brillo mínimo con el motor en marcha
+constexpr float kWidth = 0.5f;  // la llama del juego es para una tobera de ~1 m
+
+constexpr uint32_t kNodeLocal = 16, kNodeBone = 104, kNodeClass = 108;
+constexpr uint32_t kEffNode = 36, kEffGen = 44, kEffUsed = 101;
+constexpr uint32_t kGenNode = 44, kGenType = 80, kGenLength = 192, kGenPower = 196, kGenNext = 320;
+
+struct Part {
+  uint32_t effect = 0, node = 0;
+};
+struct Group {
+  std::array<Part, 4> parts;  // [0] = el efecto del juego
+};
+std::recursive_mutex g_mutex;
+std::vector<Group> g_groups;
+thread_local bool t_creating = false;
+
+bool Alive(uint8_t* base, const Part& p) {
+  return p.effect != 0 && base[p.effect + kEffUsed] != 0 && Lw(base, p.effect + kEffNode) == p.node;
+}
+
+void PlaceNode(uint8_t* base, uint32_t node, const Nozzle& n) {
+  const float a = ac6::vtol::NozzleAngle() * kDeg;
+  const float c = std::cos(a), sn = std::sin(a);
+  const float m[4][4] = {{kWidth, 0, 0, 0},
+                         {0, c * kWidth, sn * kWidth, 0},
+                         {0, -sn, c, 0},
+                         {n.x, n.pivot_y + n.dy * c - n.dz * sn, n.pivot_z + n.dy * sn + n.dz * c, 1}};
+  for (int i = 0; i < 4; ++i)
+    for (int j = 0; j < 4; ++j) Sf(base, node + kNodeLocal + 16 * i + 4 * j, m[i][j]);
+  Sw(base, node + kNodeBone, 0);
+  Sw(base, node + kNodeClass, 0);
+}
+
+uint32_t EffectOf(uint8_t* base, uint32_t mgr, uint32_t slot) {
+  const uint32_t idx = Lw(base, mgr + 65636);
+  return Lw(base, mgr + (idx * 2048 + slot + 172241) * 4);
+}
+
+bool HasFlame(uint8_t* base, uint32_t effect) {
+  for (uint32_t g = Lw(base, effect + kEffGen), i = 0; g != 0 && i < 64; ++i, g = Lw(base, g + kGenNext))
+    if (Lw(base, g + kGenType) == 9) return true;
+  return false;
+}
+
+// Repite en las copias lo que el juego hace con el efecto original.
+void Mirror(PPCContext& ctx, uint8_t* base, uint32_t effect, void (*fn)(PPCContext&, uint8_t*), bool release) {
+  std::lock_guard lock(g_mutex);
+  for (size_t i = 0; i < g_groups.size(); ++i) {
+    if (g_groups[i].parts[0].effect != effect) continue;
+    const Group g = g_groups[i];
+    if (release) g_groups.erase(g_groups.begin() + i);
+    if (Lw(base, effect + kEffNode) == g.parts[0].node || release)
+      for (int k = 1; k < 4; ++k) {
+        if (!Alive(base, g.parts[k])) continue;
+        PPCContext call = ctx;
+        call.r3.u64 = g.parts[k].effect;
+        fn(call, base);
+      }
+    return;
+  }
+}
+
+}  // namespace
+
+PPC_FUNC_IMPL(rex_sub_822B32C8) {
+  PPC_FUNC_PROLOGUE();
+  const uint32_t mgr = ctx.r3.u32, req = ctx.r4.u32;
+  const uint32_t actor = req ? Lw(base, req + 8) : 0;
+  if (t_creating || actor == 0 || actor != PlayerActor(base) || !ac6::aircraft16::Selected(base)) {
+    __imp__rex_sub_822B32C8(ctx, base);
+    return;
+  }
+  uint32_t saved[16];
+  for (int i = 0; i < 16; ++i) saved[i] = Lw(base, req + 4 * i);
+  const PPCContext entry = ctx;
+  __imp__rex_sub_822B32C8(ctx, base);
+  const int32_t slot = ctx.r3.s32;
+  if (slot < 0) return;
+  Group g;
+  g.parts[0].effect = EffectOf(base, mgr, slot);
+  if (g.parts[0].effect == 0 || !HasFlame(base, g.parts[0].effect)) return;
+  g.parts[0].node = Lw(base, g.parts[0].effect + kEffNode);
+  if (g.parts[0].node == 0) return;
+  static int s_logs = 0;
+  if (s_logs < 6) {
+    ++s_logs;
+    const uint32_t n = g.parts[0].node;
+    REXLOG_WARN("AC6 Harrier: llama original clase {} hueso {:08X} b112 {} z=({:.2f},{:.2f},{:.2f}) pos=({:.2f},{:.2f},{:.2f})",
+                Lw(base, n + kNodeClass), Lw(base, n + kNodeBone), base[n + 112], Lf(base, n + 48), Lf(base, n + 52),
+                Lf(base, n + 56), Lf(base, n + 64), Lf(base, n + 68), Lf(base, n + 72));
+  }
+  const PPCContext result = ctx;
+  t_creating = true;
+  uint32_t after[16];
+  for (int i = 0; i < 16; ++i) after[i] = Lw(base, req + 4 * i);
+  for (int k = 1; k < 4; ++k) {
+    for (int i = 0; i < 16; ++i) Sw(base, req + 4 * i, saved[i]);
+    PPCContext call = entry;
+    __imp__rex_sub_822B32C8(call, base);
+    if (call.r3.s32 < 0) continue;
+    g.parts[k].effect = EffectOf(base, mgr, call.r3.s32);
+    g.parts[k].node = g.parts[k].effect ? Lw(base, g.parts[k].effect + kEffNode) : 0;
+    if (g.parts[k].node == 0) g.parts[k].effect = 0;
+  }
+  t_creating = false;
+  for (int i = 0; i < 16; ++i) Sw(base, req + 4 * i, after[i]);
+  ctx = result;
+  std::lock_guard lock(g_mutex);
+  std::erase_if(g_groups, [&](const Group& o) { return !Alive(base, o.parts[0]) || o.parts[0].effect == g.parts[0].effect; });
+  for (int k = 0; k < 4; ++k)
+    if (g.parts[k].node) PlaceNode(base, g.parts[k].node, kNozzles[k]);
+  g_groups.push_back(g);
+}
+
+PPC_FUNC_IMPL(rex_sub_822B7F18) {
+  PPC_FUNC_PROLOGUE();
+  Mirror(ctx, base, ctx.r3.u32, __imp__rex_sub_822B7F18, false);
+  __imp__rex_sub_822B7F18(ctx, base);
+}
+
+PPC_FUNC_IMPL(rex_sub_822B7330) {
+  PPC_FUNC_PROLOGUE();
+  Mirror(ctx, base, ctx.r3.u32, __imp__rex_sub_822B7330, true);
+  __imp__rex_sub_822B7330(ctx, base);
+}
+
+PPC_FUNC_IMPL(rex_sub_822B9FD0) {
+  PPC_FUNC_PROLOGUE();
+  const uint32_t gen = ctx.r3.u32;
+  __imp__rex_sub_822B9FD0(ctx, base);
+  const uint32_t node = gen ? Lw(base, gen + kGenNode) : 0;
+  if (node == 0) return;
+  std::lock_guard lock(g_mutex);
+  for (const Group& g : g_groups)
+    for (int k = 0; k < 4; ++k) {
+      if (g.parts[k].node != node || !Alive(base, g.parts[k])) continue;
+      PlaceNode(base, node, kNozzles[k]);
+      // En vuelo estacionario el juego cree que el motor está al ralentí: la llama sigue al empuje vertical.
+      const float power = std::max({Lf(base, gen + kGenPower), ac6::vtol::Lift(), kIdle});
+      const uint32_t def = Lw(base, gen + 52);
+      const float l0 = def ? Lf(base, def + 108) : 0.0f, l1 = def ? Lf(base, def + 112) : 0.0f;
+      Sf(base, gen + kGenLength, (l0 + (l1 - l0) * power) * kNozzles[k].length);
+      Sf(base, gen + kGenPower, power * kNozzles[k].power);
+      return;
+    }
+}
+
+PPC_FUNC_IMPL(rex_sub_8229D868) {
+  PPC_FUNC_PROLOGUE();
+  const uint32_t anim = ctx.r3.u32, values = ctx.r5.u32;
+  if (anim != 0 && values != 0) {
+    const float angle = ac6::vtol::NozzleAngle();
+    const uint32_t actor = PlayerActor(base);
+    if (actor != 0 && anim == actor + 9460 && ac6::aircraft16::Selected(base)) Sf(base, values + 52, angle / 98.0f);
+  }
+  __imp__rex_sub_8229D868(ctx, base);
+}
