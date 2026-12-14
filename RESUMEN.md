@@ -13,7 +13,8 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
   Compilado y comprobado en parte en vuelo; **sin instalar**. Falta probar el despegue desde la pista.
 - Cabina: montada la de Project Wingman (panel, MFD, asiento y cúpula, atlas propio de 4096) y quitado el prisma
   negro de la vista de cabina (el hijo 16 lleva solo las alas). Vista en vuelo; sin instalar.
-- El setup y el zip siguen siendo los del 12/12: sin estabilidad, sin el F4 nuevo y sin Harrier.
+- Setup y zip rehechos (14/12): llevan la estabilidad del F-2A y el CFA-44, el menú F4 nuevo y el paso que crea el
+  Harrier si el jugador tiene Project Wingman. Comprobado: el juego compila desde el setup (981 s, código 0).
 
 ## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado
 

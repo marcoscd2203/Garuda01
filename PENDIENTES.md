@@ -41,9 +41,12 @@ copiado a `E:/AC6/mods-locales/aviones-adicionales/aviones.pak`.
    oído (lo tiene que escuchar el usuario).
 5. Quitar el registro «AC6 Harrier: llama original clase…» y poner al día los valores por defecto de `vuelo-vtol.ps1`.
 6. Instalar exe, `aviones.pak` y `aviones.huella`.
-7. Copiar `aviones-adicionales` y `modelos` a `paquete/herramientas` y **rehacer setup y zip**. Los de
-   `E:/AC6/instaladores` son del 12/12: llevan «OPCIONES DEL PORT» y BACK, pero **no** la estabilidad (F-2A y CFA-44),
-   el F4 nuevo ni el Harrier. El usuario pidió que el nuevo lleve las tres cosas.
+7. ~~Rehacer setup y zip~~ (hecho 14/12 con `c914fa14` + la cabina en `paquete/herramientas`): `E:/AC6/instaladores/
+   Ace Combat 6 Port Setup.exe` (396 MB) y `Garuda01-20261214-portable-sin-datos.zip` (391 MB); borrado el del 12/12.
+   Llevan «OPCIONES DEL PORT», BACK, la estabilidad (F-2A y CFA-44, en el configurador y en F4), el F4 nuevo y el
+   paso del Harrier. Probado `--prueba` en `E:/T/sp` (53 s) y `Garuda01.exe --compilar` con llvm-mingw: código 0,
+   981 s, y generó `mods/aviones-adicionales/aviones.pak` solo (encontró Project Wingman). Carpeta de prueba borrada.
+   Cuando cambie el Harrier (tren, textos), volver a copiar `aviones-adicionales` y `modelos` y rehacer el setup.
 
 ## 13/12/2026: mod «Aviones adicionales» (Harrier de Project Wingman) y modo VTOL
 
