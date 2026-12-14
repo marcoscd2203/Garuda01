@@ -35,7 +35,7 @@ PILONES = {1.88: (-0.14, 1.98), 2.55: (-0.17, 2.24), 3.19: (-0.36, 1.63), 3.94: 
 @dataclass
 class Montaje:
     cuerpo: nw.Malla = None                      # textura de la pintura
-    mecanica: nw.Malla = None                    # fijo, textura «mecánica» (pozos, piloto, asiento, ventilador)
+    mecanica: nw.Malla = None                    # fijo, textura «mecánica» (pozos, piloto, asiento)
     cristal: nw.Malla = None                     # cúpula
     luces: nw.Malla = None                       # lentes de las luces de posición (también cristal)
     piezas: dict = field(default_factory=dict)   # objeto del exterior -> (textura, Malla en ejes del avión)
@@ -171,9 +171,8 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
     else:
         tren(mo)
 
-    # ------------------------------------------------ cabina y ventilador
+    # ------------------------------------------------ cabina
     mec.append(piloto())
-    mec.append(ventilador())
     mec.append(tablero())
     if asiento is None:
         asi = asiento_propio()
@@ -381,57 +380,6 @@ def tren(mo: Montaje):
         mo.piezas[ob] = [('mecanica', pz.suavizar(pz.unir(*pata), 30))]
         mo.huesos[ob] = P
         mo.animadas[h] = (lambda f, P=P: P + np.array([0, susp(f, 0.05), 0]), lambda f: an.cuaternion(X, 90 * (1 - an.entre(f, 8, 42))))
-
-
-def ventilador() -> nw.Malla:
-    """Primera etapa del Pegasus vista por cada toma: 23 palas torcidas con su nervadura, el cono y el aro. El eje
-    del motor queda en el plano central, así que cada toma enseña su media cara, recortada por el conducto."""
-    R0, R1, N, z = 0.17, 0.80, 23, 4.42
-    metal, oscuro, cromo = _z('metal'), _z('goma'), _z('cromo')
-    ms = []
-    for s in (1, -1):
-        eje = np.array([s * 0.30, 0.16])
-        dentro = lambda p, s=s: ((p[..., 0] - s * 0.715) / 0.350) ** 2 + ((p[..., 1] - 0.16) / 0.415) ** 2 < 1   # noqa: E731
-        radios = np.linspace(R0, R1, 15)
-        for k in range(N):
-            a0 = 2 * np.pi * k / N
-            filas = []
-            for r in radios:
-                f = (r - R0) / (R1 - R0)
-                a = a0 + 0.32 * f ** 1.4                       # barrido
-                c = (0.10 + 0.075 * f)                          # cuerda
-                paso = np.radians(38 + 26 * f)                  # la punta casi tumbada
-                t = np.array([-np.sin(a), np.cos(a)])
-                q = eje + r * np.array([np.cos(a), np.sin(a)])
-                fila = []
-                for u in (-0.5, 0.0, 0.5):
-                    d = t * u * c * np.sin(paso)
-                    fila.append([q[0] + d[0], q[1] + d[1], z - u * c * np.cos(paso) + 0.012 * (1 - 4 * u * u)])
-                filas.append(fila)
-            G = np.array(filas)
-            n_, m_ = G.shape[:2]
-            idx = np.arange(n_ * m_).reshape(n_, m_)
-            a_, b_, c_, d_ = idx[:-1, :-1].ravel(), idx[1:, :-1].ravel(), idx[1:, 1:].ravel(), idx[:-1, 1:].ravel()
-            tris = np.concatenate([np.stack([a_, b_, c_], 1), np.stack([a_, c_, d_], 1)])
-            pos = G.reshape(-1, 3)
-            tris = tris[dentro(pos[tris]).all(1)]
-            if not len(tris):
-                continue
-            nrm = np.zeros_like(pos)
-            cara = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
-            cara *= np.where(cara[:, 2:] < 0, -1, 1)            # se ven desde delante
-            for j in range(3):
-                np.add.at(nrm, tris[:, j], cara)
-            uv = np.stack([np.tile([0.0, 0.5, 1.0], n_), np.repeat(np.linspace(0, 1, n_), m_)], 1)
-            ms.append(pz.parte(pz.hacer(pos, nrm, pz.en_zona(uv, metal), tris), slice(None)))
-        # Cono central (la parte que asoma) y aro de la carcasa.
-        cono = pz.revolucion((eje[0], eje[1], z - 0.02), (eje[0], eje[1], z + 0.26), [(0, R0), (0.35, R0 * 0.92), (0.75, R0 * 0.55), (1, 0.01)],
-                             metal, 28)
-        ms.append(pz.parte(cono, dentro(cono.pos[cono.tris]).all(1)))
-        ang = np.linspace(0, 2 * np.pi, 41)
-        aro = [np.array([s * 0.715 + 0.342 * np.cos(q), 0.16 + 0.407 * np.sin(q), 4.50]) for q in ang]
-        ms += [pz.tubo(a, b, 0.010, cromo, lados=6) for a, b in zip(aro[:-1], aro[1:])]
-    return pz.unir(*ms)
 
 
 def tablero() -> nw.Malla:

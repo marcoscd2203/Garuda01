@@ -256,7 +256,8 @@ def construir(receta: dict, d: Disco, vista: Path | None):
 
     # ---- Texturas del modelo: oclusión y normales del cuerpo, y las añadidas.
     tex = fhm_get(modelo, (0, TEXTURAS))
-    for i, im in ((TEX_OCLUSION, rm.textura_oclusion()), (TEX_NORMALES, a_2048(rm.textura_normales()))):
+    # El F-2A ocupa 8 MB y el hangar reserva poco más por avión: la oclusión, que es suave, va a 1024.
+    for i, im in ((TEX_OCLUSION, a_tam(rm.textura_oclusion(), 1024)), (TEX_NORMALES, a_tam(rm.textura_normales()))):
         tex = tw.redimensionar(tex, i, im.shape[1], im.shape[0])
         tex = tw.poner(tex, i, im)
     extra = list(zip(H_MEC, (0, 2, 0, 0), textura_mecanica()))
@@ -265,7 +266,8 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     for hs_, fmt, im in extra:
         tex = me.anadir(tex, hs_, fmt, im.shape[1], im.shape[0])
         tex = tw.poner(tex, len(tw.listar(tex)) - 1, im)
-    hijos[TEXTURAS] = tex
+    hijos[TEXTURAS] = tw.compactar(tex)
+    print(f'  texturas del modelo {len(hijos[TEXTURAS]) / 1048576:.1f} MB')
     for k, nd in hijos.items():
         modelo = fhm_replace(modelo, (0, *k) if isinstance(k, tuple) else (0, k), nd)
     # ---- Armas especiales: los hijos 1-4 de la entrada son los modelos de las especiales por casilla. Los de la
@@ -285,11 +287,12 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     ext2 = hijos[EXTERIOR]
 
     # Pinturas: difusa y brillo; parámetros de vuelo con las proporciones de la receta.
-    brillo = rm.textura_brillo()
+    brillo = a_tam(rm.textura_brillo(), 1024)
     # Se pinta a 4096 y se entrega a 2048: con 4096 la pintura no cabe en la memoria que el juego reserva al avión
     # en el hangar, el recurso llega nulo y el juego se cierra (prueba-20261214-045032).
-    difusas = [a_2048(x) for x in difusas]
-    brillo = a_2048(brillo)
+    # Va en DXT1 (2 MB): en ARGB, como la del juego pero a 2048, eran 16 MB por pintura y con el modelo de 36 MB el
+    # hangar se quedaba sin memoria al pasar de una a otra (cierres del 14/12/2026).
+    difusas = [a_tam(x) for x in difusas]
     # Las pinturas de más repiten la última plantilla: el juego admite hasta 35 por avión.
     for k in range(len(difusas)):
         j = min(k, len(hueco['pinturas']) - 1)
@@ -297,9 +300,9 @@ def construir(receta: dict, d: Disco, vista: Path | None):
         p = d.entry(ent)
         nt = fhm_get(p, (0, 3))
         for i, im in ((0, difusas[k]), (1, brillo)):
-            nt = tw.redimensionar(nt, i, im.shape[1], im.shape[0])
+            nt = tw.redimensionar(nt, i, im.shape[1], im.shape[0], 0)
             nt = tw.poner(nt, i, im)
-        p = fhm_replace(p, (0, 3), nt)
+        p = fhm_replace(p, (0, 3), tw.compactar(nt))
         p = fhm_replace(p, (0, 1), materiales_exterior(fhm_get(p, (0, 1)), objs, mecanicos))
         if 'ficha' in receta:
             p = ficha.poner(p, d, receta['ficha']['pinturas'][k], receta['ficha']['descripcion'])
@@ -321,11 +324,11 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     return entradas
 
 
-def a_2048(im):
-    """Reduce una textura a 2048 promediando bloques (nunca agranda)."""
-    if im.shape[1] <= 2048:
+def a_tam(im, lado=2048):
+    """Reduce una textura al lado dado promediando bloques (nunca agranda)."""
+    if im.shape[1] <= lado:
         return im
-    return np.array(Image.fromarray(im).resize((2048, im.shape[0] * 2048 // im.shape[1]), Image.BOX))
+    return np.array(Image.fromarray(im).resize((lado, im.shape[0] * lado // im.shape[1]), Image.BOX))
 
 
 def empaquetar(entradas: list, d: Disco, salida: Path, en_hueco=False):
@@ -337,6 +340,7 @@ def empaquetar(entradas: list, d: Disco, salida: Path, en_hueco=False):
     for n, (plantilla, datos) in enumerate(entradas):
         i = plantilla if en_hueco else len(d.entries) + n
         c = pac_compress(datos, i)
+        print(f'  entrada {i}: {len(datos) / 1048576:.1f} MB en memoria')
         e = d.entries[plantilla]
         grupo = (e.group | 0x01000000) & ~0x00020000
         filas.append(struct.pack('<4IQ', i, grupo, len(c), len(datos), len(blob)))

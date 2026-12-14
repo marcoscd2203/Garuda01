@@ -14,7 +14,7 @@
   },
   "armas": {
     "nota": "modelo de cada especial (entrada del avión de AC6 que la lleva, hijo), en el orden de kRepertoire de ac6_aircraft16.cpp",
-    "modelos": [["XMA4", 378, 1], ["XAGM", 378, 4], ["UGBL", 378, 2]]
+    "modelos": [["UGBL", 378, 2], ["XMA4", 378, 1], ["RCL", 346, 3], ["XAGM", 378, 4]]
   },
   "referencia": {"pw": "F-16C", "ac6_parametros": [347, 348, 349],
                  "estadisticas_pw": {"MaxSpeed": 2500, "Acceleration": 60, "RollSpeed": 210, "TurnSpeed": 85, "YawSpeed": 15},

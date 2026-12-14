@@ -127,6 +127,35 @@ def carnero(color, tam=512):
     return _recorte(d, color, tam)
 
 
+def ave(color, tam=512):
+    """Emblema del mercenario: ave de presa que sube con las alas abiertas (dibujo propio)."""
+    def d(g, t):
+        for s in (1, -1):
+            p = lambda q: [((0.5 + s * x) * t, y * t) for x, y in q]                      # noqa: E731
+            # Cinco plumas por ala, cada una más corta y más abierta.
+            for k in range(5):
+                a = np.radians(34 + 16 * k)
+                L = 0.50 - 0.050 * k
+                b = np.array([0.035 + 0.022 * k, 0.50 + 0.035 * k])
+                e = b + L * np.array([np.sin(a), -np.cos(a)])
+                n = np.array([np.cos(a), np.sin(a)]) * 0.040
+                m = (b + e) / 2
+                g.polygon(p([b - n * 0.7, m - n, e, m + n * 0.8, b + n * 0.9]), fill=255)
+            g.polygon(p([(0, 0.42), (0.075, 0.50), (0.070, 0.66), (0, 0.80)]), fill=255)
+            g.polygon(p([(0.00, 0.74), (0.045, 0.78), (0.13, 0.97), (0.035, 0.90)]), fill=255)
+        g.polygon([(x * t, y * t) for x, y in ((0.46, 0.46), (0.47, 0.36), (0.53, 0.32), (0.60, 0.345), (0.555, 0.385), (0.545, 0.46))], fill=255)
+    return _recorte(d, color, tam)
+
+
+def escarapela(color, tam=512):
+    """Escarapela de baja visibilidad: aro y punto."""
+    def d(g, t):
+        g.ellipse((0.04 * t, 0.04 * t, 0.96 * t, 0.96 * t), fill=255)
+        g.ellipse((0.16 * t, 0.16 * t, 0.84 * t, 0.84 * t), fill=0)
+        g.ellipse((0.34 * t, 0.34 * t, 0.66 * t, 0.66 * t), fill=255)
+    return _recorte(d, color, tam)
+
+
 def fuente_letrero(alto):
     """Bahnschrift (Windows 10/11) o, si falta, la primera de reserva que haya."""
     for f in ('bahnschrift.ttf', 'arialbd.ttf', 'segoeuib.ttf'):

@@ -124,14 +124,14 @@ def poner(ntxr: bytes, i: int, img: np.ndarray) -> bytes:
     return bytes(b)
 
 
-def redimensionar(ntxr: bytes, i: int, w: int, h: int) -> bytes:
-    """NTXR con la textura i de otro tamaño (mismo formato, un solo nivel): sus datos pasan a un bloque nuevo
+def redimensionar(ntxr: bytes, i: int, w: int, h: int, fmt: int | None = None) -> bytes:
+    """NTXR con la textura i de otro tamaño (y de otro formato si se da; un solo nivel): sus datos pasan a un bloque nuevo
     al final (alineado como los de mecanica.anadir) y la cabecera apunta allí. Los datos viejos se quedan sin
-    usar."""
+    usar: compactar() los quita."""
     c = listar(ntxr)[i]
-    if (c['w'], c['h']) == (w, h):
+    fmt = c['fmt'] if fmt is None else fmt
+    if (c['w'], c['h'], c['fmt']) == (w, h, fmt):
         return ntxr
-    fmt = c['fmt']
     aw, ah = (max(w, 32), max(h, 32)) if fmt == 0x13 else (max(w, 128), max(h, 128))
     datos = {0: aw * ah // 2, 2: aw * ah, 0x13: aw * ah * 4}[fmt]
     datos = (datos + 4095) & ~4095
@@ -141,7 +141,25 @@ def redimensionar(ntxr: bytes, i: int, w: int, h: int) -> bytes:
     o = c['cab']
     struct.pack_into('>I', out, o, datos + c['tcab'])
     struct.pack_into('>I', out, o + 8, datos)
-    out[o + 0x11] = 1
+    out[o + 0x11], out[o + 0x13] = 1, fmt
     struct.pack_into('>HH', out, o + 0x14, w, h)
     struct.pack_into('>I', out, o + 0x20, p - o)
     return bytes(out + b'\0' * datos)
+
+
+def compactar(ntxr: bytes) -> bytes:
+    """El mismo NTXR sin los bloques de datos que ya no usa ninguna textura, cada una alineada a 4096. Importa: todo lo
+    que sobra ocupa la memoria que el juego reserva al avión en el hangar."""
+    cs = listar(ntxr)
+    fin = max(c['cab'] + c['tcab'] for c in cs)
+    primera = min(c['p'] for c in cs)
+    out = bytearray(ntxr[:primera])
+    assert primera >= fin
+    sitios = {}
+    for c in sorted(cs, key=lambda c: c['p']):
+        if c['p'] not in sitios:
+            out += b'\0' * (-len(out) % 4096)
+            sitios[c['p']] = len(out)
+            out += ntxr[c['p']:c['p'] + c['datos']]
+        struct.pack_into('>I', out, c['cab'] + 0x20, sitios[c['p']] - c['cab'])
+    return bytes(out)

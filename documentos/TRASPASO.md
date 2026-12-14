@@ -1,8 +1,50 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **14/12/2026, 08:00**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **14/12/2026, 18:59**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
+
+## 0. TRABAJO EN CURSO (14/12/2026, tarde): segunda vuelta del Harrier — empezar por aquí
+
+Encargo del usuario (sobre 14 capturas de Project Wingman, guardadas en
+`respaldo-conversacion\capturas-referencia-harrier\1..14.jpg`: 1-9 exterior con UGBL y cohetes, 10-13 cabina, 14 exterior
+con AMRAAM y MLAG):
+
+1. Refinar el modelo como en las capturas (pilones incluidos) y trabajar en Blender, mandando capturas al chat.
+2. Quitar el selector de armas del stick LS. En el hangar, **una sola elección** de especial, con **dos conjuntos**:
+   aire-tierra = UGBL + cohetes (RCL); aire-aire / aire-tierra = AMRAAM (XMA4) + MLAG (XAGM).
+3. Segunda especial en el panel de armas del HUD original y cambio de arma con **SELECT (BACK)**.
+4. Revisar los cierres del hangar al elegir el Harrier.
+5. VTOL menos rígido, que el avión se incline y se mueva con naturalidad, con una combinación fácil.
+6. Texturas como las de los demás aviones de AC6. Cabina en primera persona como las capturas.
+7. Toma de aire como las capturas: **interior en sombra, sin motor a la vista** (se descartó hacer girar el ventilador).
+8. Mantener este archivo al día mientras se trabaja.
+
+**Hecho (en disco; ver «Estado» para lo verificado):**
+- C++ (`Source/src`): `ac6_aircraft16.cpp/.h` (repertorio por casilla {UGB, XMA4, RCL, XAGM}, munición {40, 52, 24, 32};
+  conjunto c = casillas c y c^2; `PadWeapon` = SELECT corto; `BeforeWeaponUpdate`/`AfterWeaponUpdate`/`OnRearm`; `Mount`
+  guarda y repone munición y recargas; gancho `82223C50` para ver los dos modelos; panel del HUD con ganchos de `82238948`,
+  `8224F010` (cifras), `8224EBD0` (rótulos) y `8224E590` (recuadro); aviso de memoria en `82222D80`), `ac6_ammo.cpp/.h`
+  (llamadas y `ExtraSpecial`), `ac6_native_graphics_overlay.cpp` (fuera los avisos «SP L3»), `ac6_vtol.cpp/.h` (toque de L3 =
+  entrar y salir; L3 mantenido 0,5 s = tren; actitud con muelle, empuje según la inclinación). BACK mantenido 3 s sigue
+  cerrando el juego.
+- Causa de los cierres del hangar: **memoria**. El modelo ocupaba 36 MB y cada pintura 24 MB (los de AC6, 8 y 5). Arreglo:
+  `ntxr_escribir.compactar`, difusa en DXT1 2048, oclusión y brillo a 1024, relieve y brillo de la cabina a 1024.
+- Modelo (`modelo_propio.py`, `harrier.py`): cuerpo más ancho, tomas grandes en diagonal con sombra, deriva alta y curva, toberas
+  en codo, góndolas integradas, pilones con volumen y brazos, visor sobre el morro, sondas en L.
+- Pintura (`textura_propia.py`, `calcas.py`): estilo AC6 (líneas tenues, suciedad en el brillo, rótulos chicos, franjas de
+  formación); la pintura `pw` (MERCENARY) copia la de las capturas con emblema propio (`calcas.ave`).
+- Cabina (`cabina_propia.py`) rehecha según las capturas 10-13.
+
+**Estado:** el C++ compila (14/12, 18:45) pero **no se probó en el juego ni se instaló**; modelo, pintura y cabina vistos solo en Blender; el paquete no se llegó a construir (la cabina no cabía en un polígono de 65 535 vértices).
+
+**Falta, en orden:**
+1. Aligerar la cabina para que quepa en un polígono y construir el paquete (comprobar los MB por entrada que imprime).
+2. Probar con `vuelo-avion.ps1`: hangar pasando por las ocho pinturas, las dos opciones de armas, HUD, SELECT, cohetes, MLAG y VTOL.
+3. Instalar (`instalar.ps1`), copiar `aviones.pak` y `aviones.huella` a las dos carpetas de mods y rehacer launcher y setup.
+4. PENDIENTES, RESUMEN, memoria, commits en `proyecto` y `vulkan-propio`, `respaldar.ps1`. **Preguntar antes de subir el código a GitHub.**
+
+Vistas en Blender: `python -X utf8 vista_blender.py CARPETA --pintura N` (6 = `pw`). Paquete: `construir.py --salida ...`.
 
 ## 1. Qué es
 
