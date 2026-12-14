@@ -59,12 +59,28 @@ void St(uint8_t* base, uint32_t ea, float v) { rex::memory::store_and_swap<float
 uint32_t Lw(uint8_t* base, uint32_t ea) { return rex::memory::load_and_swap<uint32_t>(base + ea); }
 void Sw(uint8_t* base, uint32_t ea, uint32_t v) { rex::memory::store_and_swap<uint32_t>(base + ea, v); }
 
+// Tren: estado en actor+10108 (1 dentro, 2 recogiendo, 3 sacando, 4 fuera) y tiempo en +10104, que el juego mueve solo.
+constexpr uint32_t kGear = 10108;
+constexpr float kGearMaxSpeed = 420.0f;   // km/h: por encima se recoge solo
+constexpr float kGearDownTime = 0.8f;     // s bajando en estacionario para sacarlo
+std::atomic<bool> g_gear_toggle{false};
+
+bool GearOut(uint8_t* base, uint32_t actor) { return Lw(base, actor + kGear) >= 3; }
+void MoveGear(uint8_t* base, uint32_t actor, bool out) {
+  if (GearOut(base, actor) == out) return;
+  Sw(base, actor + kGear, out ? 3u : 2u);
+  REXLOG_INFO("AC6 VTOL: tren {}", out ? "fuera" : "dentro");
+}
+
 std::atomic<float> g_nozzle{0};
 std::atomic<bool> g_auto{false};  // la simulación pide entrar en el modo (frenada o falta de velocidad)
 
 // Entrada automática, como el AV-8 de Project Wingman (sin pérdida y con una velocidad mínima de 40 km/h): frenando
-// por debajo de esta velocidad (km/h) con el tren recogido, o al llegar a la pérdida.
-constexpr float kAutoSpeed = 300.0f;
+// a propósito (freno solo, sin acelerador, mantenido) por debajo de esta velocidad (km/h) con el tren recogido, o al
+// quedarse de verdad sin velocidad. Un giro de alta G (freno y acelerador a la vez) no cuenta: antes dejaba el avión
+// parado en pleno combate.
+constexpr float kAutoSpeed = 300.0f, kAutoStallSpeed = 170.0f;
+constexpr float kAutoHold = 1.0f;       // s seguidos con la condición
 constexpr int64_t kAutoPauseMs = 5000;  // tras salir no vuelve a entrar solo (recupera la velocidad sin pérdida)
 constexpr int64_t kLeaveMs = 700;  // subida y stick adelante a fondo durante este tiempo: vuelve al vuelo normal
 
@@ -75,6 +91,8 @@ struct StepState {
   bool grounded = false;  // en contacto con la pista (bit 0x40) mientras el modo está activo
   int64_t left_ms = -1000000;  // última salida del modo
   bool stalling = false;  // el juego iba a poner la pérdida en vuelo normal
+  float auto_time = 0;    // s que lleva cumpliéndose la entrada automática
+  float down_time = 0;    // s bajando despacio en estacionario
   uint32_t fm = 0;
   float min_speed = 0;
   float pos[3] = {};
@@ -123,6 +141,8 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
   static bool s_lt_held = false;
   static uint16_t s_btn_held = 0;
   static int64_t s_leave_ms = 0;
+  // Se salió empujando el stick adelante: el juego no lo ve hasta soltarlo (si no, el avión pica nada más salir).
+  static bool s_push_held = false;
   bool toggle = false;
   if (available && lt >= 200) {
     if (l3 && !s_l3) toggle = true;
@@ -142,6 +162,10 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
   }
   g_on.store(on, std::memory_order_relaxed);
   if (!on) {
+    if (s_push_held) {
+      if (Axis(rex::memory::load_and_swap<int16_t>(st + 10)) > 0.05f) rex::memory::store_and_swap<int16_t>(st + 10, 0);
+      else s_push_held = false;
+    }
     rex::memory::store_and_swap<uint16_t>(st + 4, btn);
     return;
   }
@@ -153,7 +177,10 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
   g_vert.store(vert, std::memory_order_relaxed);
   if (vert > 0.85f && fwd > 0.85f) {
     if (s_leave_ms == 0) s_leave_ms = NowMs();
-    if (NowMs() - s_leave_ms >= kLeaveMs) g_on.store(false, std::memory_order_relaxed);
+    if (NowMs() - s_leave_ms >= kLeaveMs) {
+      g_on.store(false, std::memory_order_relaxed);
+      s_push_held = true;
+    }
   } else {
     s_leave_ms = 0;
   }
@@ -169,6 +196,8 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
   rex::memory::store_and_swap<int16_t>(st + 8, 0);
   rex::memory::store_and_swap<int16_t>(st + 10, 0);
 }
+
+void ToggleGear() { g_gear_toggle.store(true, std::memory_order_relaxed); }
 
 void NotHarrier(uint8_t* base, uint32_t fm) {
   if (s.active && s.fm == fm) Finish(base);
@@ -187,13 +216,30 @@ void Tick(uint8_t* base, uint32_t fm, uint32_t actor) {
   const float dt = StepDt();
   const bool on = g_on.load(std::memory_order_relaxed);
   const bool ground = (Lw(base, fm + kMode) & kModeGround) != 0;
-  if (!on && !s.active && !ground && Lw(base, actor + 10108) != 4 &&
+  if (!on && !s.active && !ground && !GearOut(base, actor) &&
       NowMs() - s.left_ms > kAutoPauseMs) {
     const float speed = -Ld(base, fm + 1320);
     const bool braking = Ld(base, fm + 364) > 0.3f && Ld(base, fm + 360) < 0.1f;
-    if ((braking && speed < kAutoSpeed) || s.stalling) g_auto.store(true, std::memory_order_relaxed);
+    const bool slow = (braking && speed < kAutoSpeed) || (s.stalling && speed < kAutoStallSpeed);
+    s.auto_time = slow ? s.auto_time + dt : 0.0f;
+    if (s.auto_time >= kAutoHold) {
+      s.auto_time = 0.0f;
+      g_auto.store(true, std::memory_order_relaxed);
+    }
+  } else {
+    s.auto_time = 0.0f;
   }
   s.stalling = false;
+  // Tren: a mano (L3 mantenido), solo al bajar despacio en estacionario, y dentro al salir del modo o al correr.
+  const bool toggle_gear = g_gear_toggle.exchange(false, std::memory_order_relaxed);
+  if (!ground) {
+    const bool sinking = on && s.active && g_vert.load(std::memory_order_relaxed) < -0.2f &&
+                         std::hypot(s.vel[0], s.vel[2]) < 20.0f;
+    s.down_time = sinking ? s.down_time + dt : 0.0f;
+    if (toggle_gear) MoveGear(base, actor, !GearOut(base, actor));
+    else if (s.down_time >= kGearDownTime) MoveGear(base, actor, true);
+    else if ((s.active && !on && !s.leaving) || -Ld(base, fm + 1320) > kGearMaxSpeed) MoveGear(base, actor, false);
+  }
   if (on && !s.active) {
     s.active = true;
     s.min_speed = Ld(base, fm + 1280);
@@ -253,12 +299,9 @@ void AfterGroundState(uint8_t* base, uint32_t fm, uint32_t actor) {
 void AfterStall(uint8_t* base, uint32_t fm) {
   if (s.fm != fm || fm == 0) return;
   if (!s.active) {
-    // El Harrier no entra en pérdida: pasa al vuelo estacionario (con el tren fuera manda el juego).
+    // El Harrier no entra en pérdida: sigue volando y, si de verdad se queda sin velocidad, pasa al estacionario.
     if (!(Lw(base, fm + kMode) & kModeStall)) return;
-    if (NowMs() - s.left_ms > kAutoPauseMs) {
-      s.stalling = true;
-      return;
-    }
+    s.stalling = true;
   }
   St(base, fm + 340, 0.0f);
   St(base, fm + 344, 0.0f);
@@ -307,7 +350,7 @@ void AfterStep(uint8_t* base, uint32_t fm, uint32_t actor) {
     const float f = g_fwd.load(std::memory_order_relaxed) * kFwd;
     const float l = g_lat.load(std::memory_order_relaxed) * kLat;
     const float v = g_vert.load(std::memory_order_relaxed);
-    const bool gear = Lw(base, actor + 10108) == 4;
+    const bool gear = GearOut(base, actor);
     want[0] = fx * f + rx * l;
     want[1] = v * (v > 0.0f ? kVert : gear ? kDownGear : kDown);
     want[2] = fz * f + rz * l;
