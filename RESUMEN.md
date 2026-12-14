@@ -5,6 +5,10 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
 ## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado
 
+- Noche (selector): el Harrier tiene 3 especiales (XMA4, XAGM y bombas UGB) y lleva 2: en el hangar se eligen
+  dos seguidas y en vuelo L3 abre un selector en el que la cruceta cambia de arma, cada una con su munición.
+  Instalado `055C6DA63C63`. Pendiente: llamas en las 4 toberas y la descripción larga del hangar.
+
 - Noche (final): el Harrier aparece como «AV-8B Harrier II» en la lista del hangar y en STANDBY, con sus especiales
   (los del F-2A) en lugar de «----»; vidrio de la cabina transparente como en los demás aviones y texturas a 2048.
   Diagnósticos quitados. `vuelo-avion.ps1` admite `-FueraDePantalla` y `-Escala` para capturas sin mostrar la

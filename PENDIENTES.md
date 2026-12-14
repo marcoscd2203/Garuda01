@@ -31,6 +31,30 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   activo, un compañero con F-2A podría ver el nombre del Harrier. El arreglo de 221-223 con `t_host_id` sigue en
   el código (inofensivo, no hizo falta): quitarlo en el próximo cambio del avión 16. Diagnósticos (VirtualQuery,
   pila, «dato», «especial q», textos) quitados; instalado `048F573F16C7`.
+- **Selector de especiales del Harrier (13/12, noche, hecho e instalado `055C6DA63C63`):** repertorio de 3
+  especiales — XMA4 (52), XAGM (32) y UGB (40, bombas medianas) —, de los que se llevan 2 a la misión («LAGM» no
+  existe en AC6: se usó XAGM). Ids de arma (tabla de `822275C0`): 0 UGB, 1 FAEB, 2 XLAA, 3 XMA6, 4 XMA4, 5 SAAM,
+  6 QAAM, 7 SOD, 8 SFFS, 9 BDSP, 10 LASM, 11 XAGM, 12 RCL, 13 ADMM, 14 EML, 15 GPB, 16 ECMP.
+  - Hangar: fila propia con cuenta 3 y tipos [4,11,0]; la primera elección (A) se apunta (`first[]` en
+    `avion16.txt`, 3.er campo) y el cursor pasa a la siguiente; la segunda la guarda el juego; B deshace. Aviso
+    ImGui «Especial 1: …». Comprobado: «primera especial XMA4» / «especiales del jugador 0: XMA4 y XAGM».
+  - Misión: `821B7620` escala la munición de cada casilla con la proporción del F-2A por dificultad. En vuelo,
+    **L3 sin LT** abre/cierra el selector (L3 ya no saca el tren con el Harrier; LT a fondo + L3 sigue siendo
+    VTOL) y la cruceta elige (arriba/izquierda = 1.ª, abajo/derecha = 2.ª) en lugar de las órdenes al compañero.
+    El cambio (`BeforeWeaponUpdate`, desde el gancho `82233E18`) guarda la munición, monta la otra casilla con
+    `82230A68` + `822322E0` + `8222CF38` y devuelve la elección de la partida. Las dos especiales se fijan al
+    empezar la misión. Comprobado (prueba-20261213-221851): XAGM→XMA4 (52)→XAGM (32)→XMA4, sin caídas.
+  - Arreglado: el mando pasa más de una vez por `OnPad` ya sin L3, que se contaba dos veces; ahora una
+    pulsación cuenta si el botón no se vio en 150 ms.
+  - Sin verificar con imagen: el texto del selector en el HUD (ImGui, no sale en las capturas) y los rótulos del
+    anillo de especiales del hangar. Atajos provisionales: los textos de especiales del menú siguen siendo los del
+    F-2A.
+  - **Descripción del hangar:** 2253..2267 (H50000_300+id) son los **nombres cortos**, no la descripción; ahora
+    se pone «AV-8B» ahí. La descripción larga sigue sin localizar (candidatos: H50000_5xx = textos 2321..2340).
+- **Llamas desde las 4 toberas (pedido de nuevo el 13/12, noche): pendiente.** La llama la genera
+  `CEffectGeneratorAfterBurner`. Los huesos de la tobera cambian de índice por avión (F-2A 109/130 en la cola,
+  F-15E 109/130 a ±0,66) y sus hashes no coinciden entre aviones (solo 7 comunes): falta averiguar cómo elige el
+  juego el punto y cuántos admite.
 - **Cabina (13/12 noche):** vidrio transparente como los demás aviones (DXT5 con alfa ~35, material del vidrio
   del F-2A; `mecanica.pintar_cristal`); texturas a 2048. Paquete local de 28,1 MB copiado al mod.
 - **Pruebas:** minimizada desde el arranque el juego no compone y no hay capturas; para verlas,
