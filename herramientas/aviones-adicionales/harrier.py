@@ -16,6 +16,7 @@ import numpy as np
 
 import animaciones as an
 import mecanica as me
+import modelo_propio as mp
 import ndxr_escribir as nw
 import piezas as pz
 
@@ -35,7 +36,8 @@ PILONES = {1.88: (-0.14, 1.98), 2.55: (-0.17, 2.24), 3.19: (-0.36, 1.63), 3.94: 
 class Montaje:
     cuerpo: nw.Malla = None                      # textura de la pintura
     mecanica: nw.Malla = None                    # fijo, textura «mecánica» (pozos, piloto, asiento, ventilador)
-    cristal: nw.Malla = None
+    cristal: nw.Malla = None                     # cúpula
+    luces: nw.Malla = None                       # lentes de las luces de posición (también cristal)
     piezas: dict = field(default_factory=dict)   # objeto del exterior -> (textura, Malla en ejes del avión)
     huesos: dict = field(default_factory=dict)   # objeto -> posición del hueso con la que se restó la malla
     animadas: dict = field(default_factory=dict)  # hueso -> (traslación(f), giro(f) o None para conservarlo)
@@ -138,9 +140,9 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
         mo.huesos[ob] = centro
         mo.animadas[hueso] = (lambda f, c=centro: c, lambda f, e=eje, l=ley: an.cuaternion(e, l(f)))
 
-    flap = lambda f: -32 * np.clip((f - 50) / 50, 0, 1)          # noqa: E731
-    mando = lambda f: 0.4 * (f - 50)                             # noqa: E731
-    cola = lambda f: 0.3 * (f - 50)                              # noqa: E731
+    flap = lambda f: -50 * np.clip((f - 50) / 50, 0, 1)          # noqa: E731
+    mando = lambda f: 0.5 * (f - 50)                             # noqa: E731
+    cola = lambda f: 0.36 * (f - 50)                              # noqa: E731
     e = np.array([-1.0, 1, 1])
     f0, f1 = np.array([0.942, 0.609, 1.443]), np.array([2.442, 0.369, 0.919])
     a0, a1 = np.array([2.659, 0.322, 0.758]), np.array([4.164, 0.031, 0.28])
@@ -154,7 +156,7 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
     t = np.array([0, 1.527, -3.707])
     mo.piezas[68] = [('pintura', grupo['Rudder'])]
     mo.huesos[68] = t
-    mo.animadas[81] = (lambda f: t, lambda f: an.cuaternion((0, 0.97, -0.24), -0.4 * (f - 50)))
+    mo.animadas[81] = (lambda f: t, lambda f: an.cuaternion((0, 0.97, -0.24), -0.5 * (f - 50)))
 
     # ------------------------------------------------ toberas Pegasus (delanteras frías, traseras calientes)
     for ob, hueso, g, c_ in ((1, 3, 'EngineFront', (0, 0.102, 3.509)), (4, 6, 'EngineRear', (0, -0.004, 1.741))):
@@ -171,7 +173,8 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
 
     # ------------------------------------------------ cabina y ventilador
     mec.append(piloto())
-    mec.append(pz.disco((0, 0.10, 4.12), (0, 0, 1), 0.66, _z('alabes'), 48, hueco=-0.10))
+    mec.append(ventilador())
+    mec.append(tablero())
     if asiento is None:
         asi = asiento_propio()
     else:
@@ -188,7 +191,7 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
     caj = cabina.pos
     f = np.stack([(caj[:, 0] - caj[:, 0].min()) / np.ptp(caj[:, 0]), (caj[:, 2] - caj[:, 2].min()) / np.ptp(caj[:, 2])], 1)
     cab = nw.Malla(cabina.pos, cabina.nrm, cabina.tan, cabina.bit, pz.en_zona(f, me.zona_cristal('cupula')), cabina.tris)
-    mo.cristal = pz.unir(cab, *luces)
+    mo.cristal, mo.luces = cab, pz.unir(*luces)
 
     # ------------------------------------------------ huesos de armas, contactos y luces
     mo.fijos.update(puntos())
@@ -380,9 +383,79 @@ def tren(mo: Montaje):
         mo.animadas[h] = (lambda f, P=P: P + np.array([0, susp(f, 0.05), 0]), lambda f: an.cuaternion(X, 90 * (1 - an.entre(f, 8, 42))))
 
 
+def ventilador() -> nw.Malla:
+    """Primera etapa del Pegasus vista por cada toma: 23 palas torcidas con su nervadura, el cono y el aro. El eje
+    del motor queda en el plano central, así que cada toma enseña su media cara, recortada por el conducto."""
+    R0, R1, N, z = 0.17, 0.80, 23, 4.42
+    metal, oscuro, cromo = _z('metal'), _z('goma'), _z('cromo')
+    ms = []
+    for s in (1, -1):
+        eje = np.array([s * 0.30, 0.16])
+        dentro = lambda p, s=s: ((p[..., 0] - s * 0.715) / 0.350) ** 2 + ((p[..., 1] - 0.16) / 0.415) ** 2 < 1   # noqa: E731
+        radios = np.linspace(R0, R1, 15)
+        for k in range(N):
+            a0 = 2 * np.pi * k / N
+            filas = []
+            for r in radios:
+                f = (r - R0) / (R1 - R0)
+                a = a0 + 0.32 * f ** 1.4                       # barrido
+                c = (0.10 + 0.075 * f)                          # cuerda
+                paso = np.radians(38 + 26 * f)                  # la punta casi tumbada
+                t = np.array([-np.sin(a), np.cos(a)])
+                q = eje + r * np.array([np.cos(a), np.sin(a)])
+                fila = []
+                for u in (-0.5, 0.0, 0.5):
+                    d = t * u * c * np.sin(paso)
+                    fila.append([q[0] + d[0], q[1] + d[1], z - u * c * np.cos(paso) + 0.012 * (1 - 4 * u * u)])
+                filas.append(fila)
+            G = np.array(filas)
+            n_, m_ = G.shape[:2]
+            idx = np.arange(n_ * m_).reshape(n_, m_)
+            a_, b_, c_, d_ = idx[:-1, :-1].ravel(), idx[1:, :-1].ravel(), idx[1:, 1:].ravel(), idx[:-1, 1:].ravel()
+            tris = np.concatenate([np.stack([a_, b_, c_], 1), np.stack([a_, c_, d_], 1)])
+            pos = G.reshape(-1, 3)
+            tris = tris[dentro(pos[tris]).all(1)]
+            if not len(tris):
+                continue
+            nrm = np.zeros_like(pos)
+            cara = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
+            cara *= np.where(cara[:, 2:] < 0, -1, 1)            # se ven desde delante
+            for j in range(3):
+                np.add.at(nrm, tris[:, j], cara)
+            uv = np.stack([np.tile([0.0, 0.5, 1.0], n_), np.repeat(np.linspace(0, 1, n_), m_)], 1)
+            ms.append(pz.parte(pz.hacer(pos, nrm, pz.en_zona(uv, metal), tris), slice(None)))
+        # Cono central (la parte que asoma) y aro de la carcasa.
+        cono = pz.revolucion((eje[0], eje[1], z - 0.02), (eje[0], eje[1], z + 0.26), [(0, R0), (0.35, R0 * 0.92), (0.75, R0 * 0.55), (1, 0.01)],
+                             metal, 28)
+        ms.append(pz.parte(cono, dentro(cono.pos[cono.tris]).all(1)))
+        ang = np.linspace(0, 2 * np.pi, 41)
+        aro = [np.array([s * 0.715 + 0.342 * np.cos(q), 0.16 + 0.407 * np.sin(q), 4.50]) for q in ang]
+        ms += [pz.tubo(a, b, 0.010, cromo, lados=6) for a, b in zip(aro[:-1], aro[1:])]
+    return pz.unir(*ms)
+
+
+def tablero() -> nw.Malla:
+    """Tablero y visera antirreflejos vistos desde fuera, con el bloque del HUD y su cristal de apoyo."""
+    G, M = _z('goma'), _z('metal')
+    ang = np.linspace(0, np.pi, 17)
+    filas = []
+    for z, alto, medio in ((6.66, 0.755, 0.335), (6.72, 0.765, 0.335), (6.90, 0.745, 0.315), (7.08, 0.680, 0.260), (7.20, 0.600, 0.200), (7.26, 0.540, 0.120)):
+        base = min(float(mp.lomo_y(z, medio)), alto) - 0.10
+        c, s = np.cos(ang), np.sin(ang)
+        filas.append(np.stack([medio * np.sign(c) * np.abs(c) ** 0.6, base + (alto - base) * np.abs(s) ** 0.6, np.full_like(c, z)], 1))
+    visera, _ = mp.rejilla(np.array(filas))
+    visera = nw.Malla(visera.pos, visera.nrm, visera.tan, visera.bit, pz.en_zona(visera.uv, G), visera.tris)
+    ms = [visera, pz.caja((-0.31, 0.12, 6.70), (0.31, 0.70, 6.74), G),
+          pz.caja((-0.085, 0.73, 6.70), (0.085, 0.80, 6.90), G),                                    # HUD
+          pz.caja((-0.15, 0.52, 6.692), (-0.04, 0.63, 6.702), M), pz.caja((0.04, 0.52, 6.692), (0.15, 0.63, 6.702), M)]
+    ms += [pz.tubo((s * 0.08, 0.79, 6.74), (s * 0.08, 0.95, 6.80), 0.006, G, lados=6) for s in (1, -1)]
+    ms += [pz.caja((min(s * 0.24, s * 0.335), 0.18, 5.80), (max(s * 0.24, s * 0.335), 0.46, 6.68), G) for s in (1, -1)]   # consolas
+    return pz.unir(*ms)
+
+
 def asiento_propio() -> nw.Malla:
     """Asiento eyectable sencillo detrás del piloto: bastidor, respaldo, cojines, reposacabezas y tirador."""
-    M, A, K = _z('metal'), _z('arnes'), _z('aviso')
+    M, A, K = _z('goma'), _z('arnes'), _z('aviso')
     ms = [pz.caja((-0.21, 0.22, 5.60), (0.21, 1.12, 5.70), M),          # bastidor
           pz.caja((-0.19, 0.30, 5.70), (0.19, 0.98, 5.76), A),          # respaldo
           pz.caja((-0.20, 0.22, 5.70), (0.20, 0.31, 6.18), A),          # cojín

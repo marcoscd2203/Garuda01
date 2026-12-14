@@ -1,7 +1,11 @@
 {
   "nombre": "AV-8 Harrier",
-  "origen": "modelo propio (modelo_propio.py, medidas públicas del AV-8B) y texturas propias (textura_propia.py) con el diseño de los skins de Project Wingman",
-  "pinturas": ["garuda", "pw", "blanco"],
+  "origen": "modelo propio (modelo_propio.py, medidas públicas del AV-8B) y texturas propias (textura_propia.py) con ocho pinturas; las dos últimas, inspiradas en las del Harrier de Project Wingman",
+  "pinturas": ["garuda", "usmc", "noche", "carneros", "picas", "desierto", "pw", "blanco"],
+  "ficha": {
+    "pinturas": ["GARUDA", "USMC GRAY", "NIGHT ATTACK", "BLACK SHEEP", "ACE OF SPADES", "DESERT", "MERCENARY", "WHITE MERC"],
+    "descripcion": "The AV-8B Harrier II is a V/STOL attack aircraft. The four\nrotating nozzles of its single turbofan let it take off from\nshort strips, hover in place and land vertically, far from any\nrunway. Its composite wing carries a wide range of stores,\nincluding medium-range air-to-air missiles, air-to-ground\nmissiles and laser-guided bombs. Although it is not a fast\naircraft, it is very agile at low speed, which makes it an\noutstanding machine for close air support. Reduce speed and\nrotate the nozzles to hover over the battlefield."
+  },
   "estadisticas_pw": {"MaxSpeed": 2500, "Acceleration": 75, "RollSpeed": 200, "TurnSpeed": 100, "YawSpeed": 12.5},
   "hueco": {
     "avion": "F-2A",

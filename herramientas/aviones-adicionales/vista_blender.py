@@ -22,10 +22,12 @@ AQUI = Path(__file__).resolve().parent
 sys.path[:0] = [str(AQUI), str(AQUI.parent / 'modelos'), str(AQUI.parent / 'traduccion')]
 
 import cabina_propia  # noqa: E402
+import construir  # noqa: E402
 import harrier  # noqa: E402
 import modelo_propio  # noqa: E402
 import textura_propia as tp  # noqa: E402
 import mecanica as me  # noqa: E402
+import piezas as pz  # noqa: E402
 
 
 def a_obj(m, ruta: Path):
@@ -64,7 +66,7 @@ def main():
     mo = harrier.montar(av.cuerpo, av.dom, av.nombres, av.cupula, propio=True)
     tex = tp.Texturas(av)
     Image.fromarray(tex.difusa(receta['pinturas'][a.pintura])).save(d / 'difusa.png')
-    dif_mec = me.pintar()[0]
+    dif_mec = construir.textura_mecanica()[0]
     Image.fromarray(dif_mec).save(d / 'mecanica.png')
     cd, _ = me.pintar_cristal()
     Image.fromarray(cd[..., :3]).save(d / 'cristal.png')
@@ -73,11 +75,11 @@ def main():
     if mo.mecanica is not None:
         a_obj(mo.mecanica, d / 'mecanica.obj')
         mallas.append({'obj': 'mecanica.obj', 'textura': 'mecanica.png'})
-    for ob, ((_, m),) in mo.piezas.items():
+    for ob, ((tex_, m),) in mo.piezas.items():
         a_obj(m, d / f'pieza{ob}.obj')
-        mallas.append({'obj': f'pieza{ob}.obj', 'textura': 'difusa.png'})
+        mallas.append({'obj': f'pieza{ob}.obj', 'textura': 'difusa.png' if tex_ == 'pintura' else 'mecanica.png'})
     if mo.cristal is not None:
-        a_obj(mo.cristal, d / 'cristal.obj')
+        a_obj(pz.unir(mo.cristal, mo.luces), d / 'cristal.obj')
         mallas.append({'obj': 'cristal.obj', 'textura': 'cristal.png', 'cristal': True})
     # Cabina: solo se ve en las vistas del piloto (como en el juego, donde el exterior no la lleva).
     g = cabina_propia.mallas()

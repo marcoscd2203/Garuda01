@@ -45,6 +45,7 @@ from ac6_formatos import fhm_get, fhm_replace, pac_compress  # noqa: E402
 import ndxr  # noqa: E402
 import animaciones as an  # noqa: E402
 import cabina_propia  # noqa: E402
+import ficha  # noqa: E402
 import harrier  # noqa: E402
 import modelo_propio  # noqa: E402
 import textura_propia as tp  # noqa: E402
@@ -103,8 +104,13 @@ def textura_mecanica():
     """Las cuatro texturas de las piezas mecánicas (difusa, normales, brillo, oclusión), 1024: lo pintado en
     mecanica.py en la mitad izquierda (harrier._z); la derecha queda libre (copia)."""
     out = []
-    for izq in (lambda t: (t[0], t[2], t[1], t[3]))(me.pintar()):
-        izq = np.array(Image.fromarray(izq).resize((512, 1024), Image.BOX))
+    for k, izq in enumerate((lambda t: (t[0], t[2], t[1], t[3]))(me.pintar())):
+        im = Image.fromarray(izq)
+        if k in (1, 2):        # sin niveles reducidos, el relieve y el brillo finos centellean de lejos
+            im = im.resize((256, 512), Image.BOX)
+        else:
+            im = im.resize((512, 1024), Image.BOX)
+        izq = np.array(im)
         out.append(np.concatenate([izq, izq], 1))
     return out
 
@@ -121,6 +127,32 @@ def silueta(m: nw.Malla) -> np.ndarray:
     k = np.maximum(a, np.array(Image.fromarray(a.astype(np.uint8)).filter(ImageFilter.GaussianBlur(4)), np.float32))
     k = np.array(Image.fromarray(k.astype(np.uint8)).filter(ImageFilter.GaussianBlur(2.5)))
     return np.stack([np.zeros_like(k)] * 3 + [k], -1)
+
+
+# Materiales del exterior: el juego no usa los del NDXR sino los de una tabla (MATE) que va en cada entrada de pintura
+# (hijo (0, 1)), con una fila por polígono del exterior en orden. De los siete de la plantilla se aprovechan tres.
+MAT_PINTURA, MAT_MECANICA, MAT_CRISTAL = 0, 3, 5
+CUPULA_OBJ = 61                                   # objeto «canp» de la plantilla: polígono 1 = cristal
+
+
+def materiales_exterior(mate: bytes, objs, mecanicos) -> bytes:
+    """MATE del exterior con cada polígono en su material: los de `mecanicos` {(objeto, polígono)} con las texturas
+    mecánicas, los de cristal con las del cristal y los demás opacos con la pintura."""
+    b = bytearray(mate)
+    n_pol, (om, op) = struct.unpack_from('>H', b, 6)[0], struct.unpack_from('>2I', b, 12)
+    if n_pol != sum(len(o.polis) for o in objs):
+        raise SystemExit('la tabla de materiales de la pintura no es la del exterior')
+    k = 0
+    for i, o in enumerate(objs):
+        for q, pol in enumerate(o.polis):
+            if pol.tipo_vert == 7:
+                struct.pack_into('>H', b, op + 16 * k + 2, MAT_MECANICA if (i, q) in mecanicos else MAT_PINTURA)
+            k += 1
+    for mat, hs in ((MAT_MECANICA, H_MEC), (MAT_CRISTAL, H_CRISTAL)):
+        o = struct.unpack_from('>I', b, om + 16 * mat)[0]
+        for j, h in enumerate(hs):
+            struct.pack_into('>I', b, o + 0x20 + 24 * j, h)
+    return bytes(b)
 
 
 def mover(m: nw.Malla, d) -> nw.Malla:
@@ -146,7 +178,7 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     mo = harrier.montar(av.cuerpo, av.dom, av.nombres, av.cupula, propio=True)
     rm = tp.Texturas(av)
     difusas = [rm.difusa(e) for e in receta['pinturas']]
-    oscuro = punto_oscuro(difusas[-2])
+    oscuro = punto_oscuro(difusas[0])
 
     modelo = d.entry(hueco['modelo'])
     hijos = {}
@@ -158,9 +190,12 @@ def construir(receta: dict, d: Disco, vista: Path | None):
         raise SystemExit(f'el fuselaje necesita {len(partes)} polígonos y el hueco tiene 2')
     nuevos = {(0, i): m for i, m in zip((0, 2), partes)}
     (nuevos[(0, 3)],) = nw.trozos(mo.mecanica)
-    nuevos[(0, 5)] = mo.cristal
+    nuevos[(0, 5)] = mo.luces
+    nuevos[(CUPULA_OBJ, 1)] = mo.cristal
+    mecanicos = {(0, 3)}
     ext = me.cambiar_texturas(ext, objs[0].polis[3].mats[0], H_MEC)
-    ext = me.cambiar_texturas(ext, objs[0].polis[5].mats[0], H_CRISTAL)
+    for ob, q in ((0, 5), (CUPULA_OBJ, 1)):
+        ext = me.cambiar_texturas(ext, objs[ob].polis[q].mats[0], H_CRISTAL)
     for ob, ((tex, m),) in mo.piezas.items():
         pol = objs[ob].polis[0]
         if pol.tipo_vert != 7:
@@ -168,6 +203,7 @@ def construir(receta: dict, d: Disco, vista: Path | None):
         nuevos[(ob, 0)] = mover(m, mo.huesos[ob])
         if tex == 'mecanica':
             ext = me.cambiar_texturas(ext, pol.mats[0], H_MEC)
+            mecanicos.add((ob, 0))
     hijos[EXTERIOR] = nw.reconstruir(ext, nuevos)
     print(f"  {receta['nombre']}: {sum(len(m.tris) for m in nuevos.values())} triángulos en {len(mo.piezas) + 1} objetos")
 
@@ -217,7 +253,7 @@ def construir(receta: dict, d: Disco, vista: Path | None):
 
     # ---- Texturas del modelo: oclusión y normales del cuerpo, y las añadidas.
     tex = fhm_get(modelo, (0, TEXTURAS))
-    for i, im in ((TEX_OCLUSION, rm.textura_oclusion()), (TEX_NORMALES, rm.textura_normales())):
+    for i, im in ((TEX_OCLUSION, rm.textura_oclusion()), (TEX_NORMALES, a_2048(rm.textura_normales()))):
         tex = tw.redimensionar(tex, i, im.shape[1], im.shape[0])
         tex = tw.poner(tex, i, im)
     extra = list(zip(H_MEC, (0, 2, 0, 0), textura_mecanica()))
@@ -235,7 +271,7 @@ def construir(receta: dict, d: Disco, vista: Path | None):
         modelo = fhm_replace(modelo, (k,), fhm_get(d.entry(ent), (hijo,)))
         print(f'  especial {k}: {arma} (entrada {ent}, hijo {hijo})')
     # ---- Sonido: el banco de la plantilla (hijo 7) hasta que haya uno propio.
-    entradas = {hueco['modelo']: modelo}
+    entradas = [(hueco['modelo'], modelo)]
     ext2 = hijos[EXTERIOR]
 
     # Pinturas: difusa y brillo; parámetros de vuelo con las proporciones de la receta.
@@ -244,17 +280,23 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     # en el hangar, el recurso llega nulo y el juego se cierra (prueba-20261214-045032).
     difusas = [a_2048(x) for x in difusas]
     brillo = a_2048(brillo)
-    for k, ent in enumerate(hueco['pinturas']):
+    # Las pinturas de más repiten la última plantilla: el juego admite hasta 35 por avión.
+    for k in range(len(difusas)):
+        j = min(k, len(hueco['pinturas']) - 1)
+        ent = hueco['pinturas'][j]
         p = d.entry(ent)
         nt = fhm_get(p, (0, 3))
-        for i, im in ((0, difusas[k % len(difusas)]), (1, brillo)):
+        for i, im in ((0, difusas[k]), (1, brillo)):
             nt = tw.redimensionar(nt, i, im.shape[1], im.shape[0])
             nt = tw.poner(nt, i, im)
         p = fhm_replace(p, (0, 3), nt)
-        ref = fhm_get(d.entry(receta['referencia']['ac6_parametros'][k]), (3,))
+        p = fhm_replace(p, (0, 1), materiales_exterior(fhm_get(p, (0, 1)), objs, mecanicos))
+        if 'ficha' in receta:
+            p = ficha.poner(p, d, receta['ficha']['pinturas'][k], receta['ficha']['descripcion'])
+        ref = fhm_get(d.entry(receta['referencia']['ac6_parametros'][j]), (3,))
         par, r = parametros(ref, receta['estadisticas_pw'], receta['referencia']['estadisticas_pw'])
         p = fhm_replace(p, (3,), par)
-        entradas[ent] = p
+        entradas.append((ent, p))
     huella = struct.unpack_from('>4f', par, 968 - 544)
     print(f"  proporciones: " + ', '.join(f'{k} {v:.3f}' for k, v in r.items()))
     print(f'  huella de parámetros [968..980] = {[round(x, 4) for x in huella]}')
@@ -276,15 +318,18 @@ def a_2048(im):
     return np.array(Image.fromarray(im).resize((2048, im.shape[0] * 2048 // im.shape[1]), Image.BOX))
 
 
-def empaquetar(entradas: dict, d: Disco, salida: Path, en_hueco=False):
-    """entradas: {fila de la plantilla: datos}. Cada una va en una fila nueva tras las del disco, en orden."""
+def empaquetar(entradas: list, d: Disco, salida: Path, en_hueco=False):
+    """entradas: [(fila de la plantilla, datos)], el modelo y detrás sus pinturas. Cada una va en una fila nueva tras
+    las del disco, en orden."""
     filas, blob = [], bytearray()
-    for n, plantilla in enumerate(sorted(entradas)):
+    if en_hueco:
+        entradas = list({p: (p, x) for p, x in reversed(entradas)}.values())[::-1]   # la primera de cada fila
+    for n, (plantilla, datos) in enumerate(entradas):
         i = plantilla if en_hueco else len(d.entries) + n
-        c = pac_compress(entradas[plantilla], i)
+        c = pac_compress(datos, i)
         e = d.entries[plantilla]
         grupo = (e.group | 0x01000000) & ~0x00020000
-        filas.append(struct.pack('<4IQ', i, grupo, len(c), len(entradas[plantilla]), len(blob)))
+        filas.append(struct.pack('<4IQ', i, grupo, len(c), len(datos), len(blob)))
         blob += c
         blob += b'\0' * ((-len(blob)) % 0x800)
     cab = b'AC6AV001' + struct.pack('<II', len(filas), 0) + hashlib.sha256(d.tbl_raw).digest() + b''.join(filas)
@@ -306,15 +351,12 @@ def main():
     a = ap.parse_args()
     recetas = a.recetas or sorted((AQUI / 'recetas').glob('*.json'))
     d = Disco(a.disco, a.iso)
-    entradas = {}
+    entradas = []
     for r in recetas:
         receta = json.loads(r.read_text(encoding='utf-8'))
         print(f'{r.name}:')
         nuevas = construir(receta, d, a.vista)
-        choque = set(nuevas) & set(entradas)
-        if choque:
-            raise SystemExit(f'{r.name} usa entradas que ya ocupa otra receta: {sorted(choque)}')
-        entradas.update(nuevas)
+        entradas += nuevas
     empaquetar(entradas, d, a.salida, a.prueba_en_hueco)
 
 

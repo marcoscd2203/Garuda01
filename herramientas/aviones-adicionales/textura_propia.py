@@ -17,7 +17,7 @@ from remaster import BRILLO_AC6, OCLUSION_AC6, grano, igualar, rellenar
 
 TAM = 4096
 ESC = TAM / 2048            # los desenfoques se pensaron a 2048
-ESQUEMAS = ('garuda', 'pw', 'blanco')
+ESQUEMAS = ('garuda', 'usmc', 'noche', 'carneros', 'picas', 'desierto', 'pw', 'blanco')
 
 
 def _blur(a, r):
@@ -52,7 +52,7 @@ class Texturas:
             return np.isin(self.parte, [k for k, n in enumerate(nombres) if n and n.startswith(pre)])
         nom = None
         self.liso = empieza(nom, 'liso')
-        self.fondo_toma = empieza(nom, 'fondo_toma')
+        self.fondo_toma = empieza(nom, 'fondo_toma', 'fondo_tobera')
         self.metal_del = empieza(nom, 'tobera_del_L', 'tobera_del_R')
         self.metal_tra = empieza(nom, 'tobera_tra_L', 'tobera_tra_R')
         self.ala_sola = empieza(nom, 'ala_', 'flap', 'aleron')
@@ -194,6 +194,25 @@ class Texturas:
             fil = self.ala_sola & (ny > 0.3) & (P[..., 0] < -1.0)
             ang = np.arctan2(-P[..., 0] - 0.9, z - 1.7)
             col[fil & (np.sin(ang * 14) > 0.35) & (z < mp.ALA_LE(x) - 0.30)] = (24, 24, 26)
+        elif esquema in ('usmc', 'carneros', 'picas'):
+            # Gris táctico de dos tonos: lomo y alas por arriba oscuros, costados y panza claros, con borde difuso.
+            col = self._dos_tonos((104, 112, 120), (138, 146, 152), x, y, z, ny)
+            if esquema != 'usmc':
+                negro = np.array((24, 25, 28), np.float32)
+                col[self.deriva & (y > 0.98)] = negro
+                if esquema == 'carneros':        # antifaz negro delante de la cabina
+                    col[self.pintura & ~self.ala_sola & (z > 7.02) & (z < 8.30) & (y > 0.30 - 0.10 * (8.3 - z)) & (ny > 0.12)] = negro
+        elif esquema == 'noche':
+            # Dos verdes y gris muy oscuro en manchas envolventes, como los primeros Harrier II de ataque nocturno.
+            m = np.sin(1.35 * z + 0.9 * np.sin(1.7 * x + 0.6)) + 0.55 * np.sin(2.6 * x - 0.8 * z + 1.3) + 0.35 * np.sin(1.9 * y + z)
+            t = np.clip((m - 0.10) / 0.10, 0, 1)[..., None]
+            col = np.array((55, 66, 50), np.float32) * (1 - t) + np.array((66, 70, 70), np.float32) * t
+            col = col * (1 - 0.6 * abajo[..., None]) + np.array((78, 84, 82), np.float32) * 0.6 * abajo[..., None]
+        elif esquema == 'desierto':
+            m = np.sin(1.15 * z + 1.1 * np.sin(1.5 * x) + 0.4) + 0.6 * np.sin(2.2 * x + 0.9 * z) + 0.3 * np.sin(2.4 * y - z)
+            t = np.clip((m - 0.35) / 0.12, 0, 1)[..., None]
+            col = np.array((172, 148, 112), np.float32) * (1 - t) + np.array((122, 96, 70), np.float32) * t
+            col = col * (1 - 0.75 * abajo[..., None]) + np.array((150, 156, 158), np.float32) * 0.75 * abajo[..., None]
         else:
             raise ValueError(f'esquema desconocido: {esquema}')
         col *= self.tono[..., None]
@@ -212,8 +231,46 @@ class Texturas:
         col *= 1 - 0.40 * self.hollin[..., None]
         return col
 
+    def _dos_tonos(self, oscuro, claro, x, y, z, ny):
+        onda = 0.05 * np.sin(1.8 * z) + 0.03 * np.sin(4.1 * z + 1.0)
+        arriba = np.where(self.ala_sola | self.estab, np.clip((ny + 0.05) / 0.15, 0, 1), np.clip((y - 0.40 - onda) / 0.16, 0, 1))
+        arriba = np.where(self.deriva & (y > 0.9), 0.35, arriba)[..., None]
+        return (np.array(oscuro, np.float32) * arriba + np.array(claro, np.float32) * (1 - arriba)).astype(np.float32)
+
+    # Marcas de cada pintura: color de los rótulos, código de cola, número, rótulo del costado, emblema de la deriva y su color.
+    MARCAS = {'usmc': ((62, 68, 76), 'CG', '07', 'MARINES', None, None),
+              'noche': ((20, 24, 20), 'WL', '12', 'MARINES', None, None),
+              'carneros': ((46, 50, 56), 'WE', '01', 'MARINES', calcas.carnero, (222, 222, 214)),
+              'picas': ((46, 50, 56), 'CG', '31', 'MARINES', calcas.pica, (222, 222, 214)),
+              'desierto': ((70, 54, 40), 'VL', '21', 'MARINES', None, None)}
+
+    def _marcas(self, col, esquema):
+        tinta, codigo, numero, rotulo, emblema, color = self.MARCAS[esquema]
+        esc = calcas.barras(tinta)
+        en_cola = color or tinta
+        for lado, (eu, ev) in ((1, ((0, 0, -1), (0, 1, 0))), (-1, ((0, 0, 1), (0, 1, 0)))):
+            def pon(c, p, ancho, prof=0.6, e=(eu, ev)):
+                calcas.proyectar(col, self.mapa, c, p, e[0], e[1], ancho, prof)
+            pon(calcas.letrero(numero, tinta), (lado * 0.45, 0.13, 7.00), 0.30)
+            pon(esc, (lado * 0.62, 0.28, -1.45), 0.62)
+            pon(calcas.letrero(rotulo, tinta, 128), (lado * 0.5, 0.62, -0.55), 0.80)
+            pon(calcas.letrero('RESCUE', tinta, 128), (lado * 0.5, 0.38, 6.05), 0.24)
+            pon(calcas.letrero('DANGER  JET INTAKE', tinta, 128), (lado * 1.2, 0.10, 4.35), 0.62, 0.7)
+            pon(esc, (lado * 3.02, 0.25, 1.02), 0.80, 0.6, ((-1, 0, 0), (0, 0, 1)))
+            pon(esc, (lado * 3.55, 0.10, 0.85), 0.70, 0.6, ((1, 0, 0), (0, 0, 1)))
+            if emblema:
+                pon(emblema(color), (0, 1.80, -3.52), 0.44, 0.3)
+                pon(calcas.letrero(codigo, color), (0, 1.36, -3.30), 0.42, 0.3)
+                for k in range(4):                                            # fila de estrellas bajo la punta
+                    pon(calcas.estrella5(color), (0, 2.22, -3.52 - 0.15 * k), 0.10, 0.3)
+            else:
+                pon(calcas.letrero(codigo, en_cola), (0, 1.66, -3.20), 0.50, 0.3)
+            pon(calcas.letrero(f'AV-8B  {numero}', en_cola, 128), (0, 1.12, -3.05), 0.44, 0.3)
+
     def difusa(self, esquema='garuda') -> np.ndarray:
         col = self._base(esquema)
+        if esquema in self.MARCAS:
+            self._marcas(col, esquema)
         if esquema == 'garuda':
             I, D = ((0, 0, -1), (0, 1, 0)), ((0, 0, 1), (0, 1, 0))
             s = calcas.estrella()

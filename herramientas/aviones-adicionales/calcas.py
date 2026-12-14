@@ -69,6 +69,64 @@ def estrella(color=CLARO, tam=512):
     return out
 
 
+def _recorte(dibuja, color, tam=512):
+    """Silueta de un dibujo en coordenadas 0..1 (suavizada) del color dado."""
+    k = 3
+    im = Image.new('L', (tam * k, tam * k), 0)
+    dibuja(ImageDraw.Draw(im), tam * k)
+    a = np.array(im.resize((tam, tam), Image.LANCZOS))
+    out = np.zeros((tam, tam, 4), np.uint8)
+    out[..., :3], out[..., 3] = color, a
+    return out
+
+
+def _estrella5(c, r, giro=0.0):
+    return [(c[0] + (r if k % 2 == 0 else r * 0.382) * np.sin(giro + k * np.pi / 5),
+             c[1] - (r if k % 2 == 0 else r * 0.382) * np.cos(giro + k * np.pi / 5)) for k in range(10)]
+
+
+def barras(color, tam=512):
+    """Escarapela de baja visibilidad: estrella en un círculo con dos barras, en un solo tono."""
+    def d(g, t):
+        g.rectangle((0.02 * t, 0.42 * t, 0.98 * t, 0.62 * t), fill=255)
+        g.rectangle((0.05 * t, 0.485 * t, 0.95 * t, 0.555 * t), fill=0)
+        g.ellipse((0.26 * t, 0.26 * t, 0.74 * t, 0.74 * t), fill=255)
+        g.polygon([(x * t, y * t) for x, y in _estrella5((0.5, 0.5), 0.235)], fill=0)
+    return _recorte(d, color, tam)
+
+
+def estrella5(color, tam=256):
+    return _recorte(lambda g, t: g.polygon([(x * t, y * t) for x, y in _estrella5((0.5, 0.52), 0.49)], fill=255), color, tam)
+
+
+def pica(color, tam=512):
+    def d(g, t):
+        u = np.linspace(0, np.pi, 60)
+        g.ellipse((0.06 * t, 0.34 * t, 0.52 * t, 0.78 * t), fill=255)
+        g.ellipse((0.48 * t, 0.34 * t, 0.94 * t, 0.78 * t), fill=255)
+        izq = [(0.5 - 0.42 * np.sin(q / 2) ** 1.6, 0.02 + 0.50 * (q / np.pi)) for q in u]
+        g.polygon([(x * t, y * t) for x, y in izq + [(1 - x, y) for x, y in izq[::-1]]], fill=255)
+        g.polygon([(x * t, y * t) for x, y in ((0.47, 0.60), (0.53, 0.60), (0.57, 0.84), (0.68, 0.97), (0.32, 0.97), (0.43, 0.84))], fill=255)
+    return _recorte(d, color, tam)
+
+
+def carnero(color, tam=512):
+    """Cabeza de carnero de frente, con los cuernos en espiral."""
+    def d(g, t):
+        for s in (1, -1):
+            q = np.linspace(0, 1.7 * np.pi, 90)
+            r = 0.235 * (1 - 0.62 * q / q[-1])
+            x, y = 0.5 + s * (0.27 + r * np.sin(q - 0.9)), 0.40 - r * np.cos(q - 0.9)
+            for a, b, w in zip(x, y, np.linspace(0.062, 0.020, 90)):
+                g.ellipse(((a - w) * t, (b - w) * t, (a + w) * t, (b + w) * t), fill=255)
+        g.polygon([(x * t, y * t) for x, y in ((0.36, 0.26), (0.64, 0.26), (0.66, 0.42), (0.60, 0.74), (0.55, 0.88), (0.45, 0.88), (0.40, 0.74),
+                                               (0.34, 0.42))], fill=255)
+        for s in (1, -1):
+            g.polygon([((0.5 + s * x) * t, y * t) for x, y in ((0.045, 0.49), (0.125, 0.43), (0.115, 0.50))], fill=0)
+            g.ellipse(((0.5 + s * 0.028 - 0.014) * t, 0.80 * t, (0.5 + s * 0.028 + 0.014) * t, 0.83 * t), fill=0)
+    return _recorte(d, color, tam)
+
+
 def fuente_letrero(alto):
     """Bahnschrift (Windows 10/11) o, si falta, la primera de reserva que haya."""
     for f in ('bahnschrift.ttf', 'arialbd.ttf', 'segoeuib.ttf'):

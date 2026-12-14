@@ -315,34 +315,40 @@ def fuselaje():
         filas.append(np.stack([x, y, np.full_like(x, z)], 1))
     m, tam = rejilla(np.array(filas))
     # Hueco de la cabina: fuera los triángulos del lomo que tapa la cúpula.
-    c = m.pos[m.tris].mean(1)
     a, zc, b = HUECO
-    dentro = ((c[:, 0] / a) ** 2 + ((c[:, 2] - zc) / b) ** 2 < 1) & (c[:, 1] > 0.3)
-    return pz.parte(m, ~dentro), tam
+    planos = []
+    for q in np.arange(24) * 2 * np.pi / 24:
+        n = np.array([np.cos(q), 0, np.sin(q)])
+        planos.append((tuple(-n), -(zc * n[2] + np.hypot(a * n[0], b * n[2]))))
+    _, resto = pz.recortar(m, planos, lambda t: t.pos[t.tris][:, :, 1].mean(1) > 0.3)
+    return resto, tam
 
 
 def cabina_interior():
-    """Bañera de la cabina (paredes y suelo vistos por dentro) y el panel de instrumentos: zona lisa oscura."""
+    """Bañera de la cabina (paredes y suelo vistos por dentro): zona lisa oscura. Las paredes llegan al borde del
+    hueco del lomo. El tablero y su visera van con las piezas mecánicas (harrier.tablero)."""
     a, zc, b = HUECO
     ang = np.linspace(0, 2 * np.pi, 49)
-    filas = [np.stack([a * 1.02 * np.cos(ang), np.full_like(ang, y), zc + b * 1.02 * np.sin(ang)], 1) for y in (0.70, 0.05)]
+    x_, z_ = a * 1.015 * np.cos(ang), zc + b * 1.015 * np.sin(ang)
+    borde = np.array([float(lomo_y(w, u)) for u, w in zip(x_, z_)])
+    filas = [np.stack([x_, y, z_], 1) for y in (borde, np.full_like(ang, 0.05))]
     m, _ = rejilla(np.array(filas), normales=lambda p, n: -(p - [0, p[:, 1].mean(), zc]) * [1, 0, 1])
     suelo = elipse((0, 0, 0), a, b, (0, 0, 1))
     suelo = pz.mover(suelo, pz.giro((1, 0, 0), -90), d=(0, 0.06, zc))
-    panel = pz.caja((-0.30, 0.50, 6.80), (0.30, 0.74, 7.05), (0, 0, 1, 1))
-    return [m, suelo, panel]
+    return [m, suelo]
 
 
 def tomas():
-    """Tomas de aire semicirculares a los lados de la cabina, abiertas, con su fondo oscuro."""
-    filas = [(4.55, 0.74, 0.16, 0.34, 0.40), (5.50, 0.78, 0.18, 0.37, 0.44), (5.64, 0.78, 0.18, 0.405, 0.475),
+    """Tomas de aire a los lados de la cabina: conducto abierto que se estrecha hacia el ventilador (las palas, en
+    harrier.ventilador), con el fondo oscuro detrás de ellas."""
+    filas = [(4.22, 0.71, 0.16, 0.335, 0.405), (4.55, 0.725, 0.16, 0.345, 0.41), (5.00, 0.76, 0.17, 0.350, 0.415), (5.50, 0.78, 0.18, 0.37, 0.44), (5.64, 0.78, 0.18, 0.405, 0.475),
              (5.68, 0.78, 0.18, 0.425, 0.495), (5.60, 0.78, 0.18, 0.445, 0.515), (5.10, 0.765, 0.172, 0.445, 0.515),
              (4.50, 0.72, 0.155, 0.415, 0.49), (3.80, 0.63, 0.13, 0.36, 0.44), (3.05, 0.52, 0.11, 0.28, 0.38),
              (2.40, 0.42, 0.10, 0.20, 0.32)]
     out = []
     for s in (1, -1):
         m, tam = conducto([(z, s * cx, cy, a, b) for z, cx, cy, a, b in filas])
-        out.append((s, m, tam, elipse((s * 0.74, 0.16, 4.55), 0.34, 0.40, (0, 0, 1))))
+        out.append((s, m, tam, elipse((s * 0.71, 0.16, 4.22), 0.335, 0.405, (0, 0, 1))))
     return out
 
 
@@ -355,7 +361,9 @@ def tobera(cx, cy, cz, r, x0, x1, z_fin, a, b):
                           (cz + 0.02, cx, cy, a * 0.7, b * 0.7)], 32)
     alabes = [pz.caja((cx - a * 0.85, cy + h - 0.008, z_fin + 0.01), (cx + a * 0.85, cy + h + 0.008, z_fin + 0.16), (0, 0, 1, 1))
               for h in (-b * 0.33, b * 0.33)]
-    return tambor, (boca, tam), alabes
+    # Fondo del codo: sin él se veía el paisaje a través de la tobera.
+    fondo = elipse((cx, cy, cz - 0.20), a * 0.80, b * 0.80, (0, 0, -1), 32)
+    return tambor, (boca, tam), alabes, fondo
 
 
 def gondola(x):
@@ -489,8 +497,8 @@ def avion() -> Avion:
                                                  lambda x: ALA_LE(x) - np.clip(x - 4.50, 0, 1) * 1.5,
                                                  lambda x: ALA_TE(x) + np.clip(x - 4.50, 0, 1) * 1.2, ALA_Y,
                                                  lambda x: esp(x) * (0.55 if x > ALA_PUNTA - 0.01 else 1.0))))
-        q.append(('flap', 'Flaps', superficie(tramos(0.95, 2.435), ALA_LE, ALA_TE, ALA_Y, esp, s0=lambda x: sf(x) + 0.006)))
-        q.append(('aleron', 'Aileron', superficie(tramos(2.667, 4.156), ALA_LE, ALA_TE, ALA_Y, esp, s0=lambda x: sa(x) + 0.006)))
+        q.append(('flap', 'Flaps', superficie(tramos(0.9435, 2.4405), ALA_LE, ALA_TE, ALA_Y, esp, s0=lambda x: sf(x) + 0.006)))
+        q.append(('aleron', 'Aileron', superficie(tramos(2.6605, 4.1625), ALA_LE, ALA_TE, ALA_Y, esp, s0=lambda x: sa(x) + 0.006)))
         q.append(('estabilizador', 'Elevator', superficie(np.concatenate([tramos(0.07, 2.16), [2.20]]),
                                                           lambda x: COLA_LE(x) - np.clip(x - 2.12, 0, 1) * 2.5,
                                                           lambda x: COLA_TE(x) + np.clip(x - 2.12, 0, 1) * 1.5,
@@ -543,10 +551,11 @@ def avion() -> Avion:
                                 ('tobera_tra', 'EngineRear', (0.80, 0.0, 1.74, 0.225, 0.52, 0.97, 1.23, 0.17, 0.205))):
         for s in (1, -1):
             lado = 'L' if s > 0 else 'R'
-            tambor, boca, alabes = tobera(*args)
+            tambor, boca, alabes, fondo = tobera(*args)
             fl = (lambda m: m) if s > 0 else pz.espejo
             add(f'{nombre}_tambor_{lado}', grupo, [(fl(tambor), (2 * np.pi * args[3], args[5] - args[4]))])
             add(f'{nombre}_{lado}', grupo, [(fl(boca[0]), boca[1])])
+            add(f'fondo_{nombre}_{lado}', grupo, [(fl(fondo), (0.3, 0.3))])
             for k, a in enumerate(alabes):
                 add(f'{nombre}_alabe{k}_{lado}', grupo, [(fl(a), None)])
 
