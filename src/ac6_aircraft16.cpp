@@ -174,7 +174,7 @@ constexpr uint32_t kScriptResource = 227;
 constexpr uint32_t kScriptName0 = 0x140;  // constante «wp_0_list»; las otras tres van detrás
 constexpr struct {
   uint32_t list, index;
-} kScriptOwn[] = {{2, 12}, {0, 0}};  // UGB (6, aquí «UGBL») y XMA4 (4): la primera arma de cada conjunto
+} kScriptOwn[] = {{2, 12}, {0, 0}, {2, 0}, {2, 2}};  // UGB (aquí «UGBL»), XMA4, RCL y XAGM, como kRepertoire
 struct ScriptUse {
   uint32_t at, slot, variable;
 };
@@ -838,10 +838,9 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
     g_own.push_back(o);
   };
   // Cada opción del hangar es un conjunto de dos armas.
-  for (uint32_t names : {kPanelNames, kSelectNames}) {  // panel WEAPONS y WEAPON SELECT
-    own(names + kNamePos[0], u"UGBL+RCL");
-    own(names + kNamePos[4], u"XMA4+XAGM");
-  }
+  own(kPanelNames + kNamePos[0], u"UGBL");       // panel WEAPONS: las cuatro, cada una con su munición
+  own(kSelectNames + kNamePos[0], u"UGBL+RCL");  // WEAPON SELECT: el conjunto entero
+  own(kSelectNames + kNamePos[4], u"XMA4+XAGM");
 }
 
 // --- Las dos especiales del conjunto ---------------------------------------------------------------

@@ -15,11 +15,14 @@
 #include <chrono>
 #include <cmath>
 
+#include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 
 #include "ac6_aircraft16.h"
 #include "render_hooks.h"
+
+REXCVAR_DECLARE(bool, ac6_flight_probe);
 
 namespace ac6::vtol {
 namespace {
@@ -435,6 +438,14 @@ void AfterStep(uint8_t* base, uint32_t fm, uint32_t actor) {
     s.vel[1] += std::clamp((want_v - s.vel[1]) * (1.0f - std::exp(-dt / kTauV)), -kAccV * dt, kAccV * dt);
   }
   const float* vw = s.vel;
+  if (REXCVAR_GET(ac6_flight_probe)) {
+    static double s_log = 0;
+    if (s.t < s_log || s.t - s_log > 0.5) {
+      s_log = s.t;
+      REXLOG_WARN("AC6 VTOL: delante {:.1f} lado {:.1f} arriba {:.1f} m/s, morro {:.1f} alabeo {:.1f} grados", ahead, side,
+                  s.vel[1], s.pitch * 57.3f, s.roll * 57.3f);
+    }
+  }
   for (int i = 0; i < 3; ++i) {
     St(base, actor + 160 + 4 * i, s.pos[i]);
     s.pos[i] += vw[i] * dt;
