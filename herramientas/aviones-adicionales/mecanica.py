@@ -233,19 +233,19 @@ def anadir(ntxr: bytes, hash_: int, fmt: int, w: int, h: int) -> bytes:
     for _ in range(n):
         cabs.append(o)
         o += struct.unpack_from('>H', ntxr, o + 0xC)[0]
-    primera = min(c + 0x20 + struct.unpack_from('>I', ntxr, c + 0x20)[0] for c in cabs)
-    if o + 0x50 > primera - 0x20:
+    primera = min(c + struct.unpack_from('>I', ntxr, c + 0x20)[0] for c in cabs)
+    if o + 0x50 > primera:
         raise ValueError('no cabe otra cabecera de textura')
     aw, ah = max(w, 128) if fmt != 0x13 else max(w, 32), max(h, 128) if fmt != 0x13 else max(h, 32)
     datos = {0: aw * ah // 2, 2: aw * ah, 0x13: aw * ah * 4}[fmt]
     datos = (datos + 4095) & ~4095
     out = bytearray(ntxr)
-    out += b'\0' * ((32 - len(out)) % 4096)     # los datos empiezan en múltiplos de 4096 más 32
+    out += b'\0' * (-len(out) % 4096)           # los datos empiezan en múltiplos de 4096
     p = len(out)
     cab = bytearray(0x50)
     struct.pack_into('>4I', cab, 0, datos + 0x50, 0, datos, 0x00500000)
     struct.pack_into('>2I', cab, 0x10, 0x00010000 | fmt, (w << 16) | h)
-    struct.pack_into('>I', cab, 0x20, p - (o + 0x20))
+    struct.pack_into('>I', cab, 0x20, p - o)
     cab[0x30:0x50] = struct.pack('>4s3I4s3I', b'eXt\0', 0x20, 0x10, 0, b'GIDX', 0x10, hash_, 0)
     out[o:o + 0x50] = cab
     struct.pack_into('>H', out, 6, n + 1)

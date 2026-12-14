@@ -32,6 +32,9 @@ PIX = dict(panel=(0, 0, 1024, 800), consola_i=(1032, 0, 320, 1016), consola_d=(1
            tela=(1688, 760, 160, 160), arnes=(1856, 760, 160, 160), aviso=(1688, 928, 160, 80),
            espejo=(1856, 928, 160, 80), pared=(1040, 1024, 1000, 400), goma=(0, 1328, 128, 128),
            marco=(136, 1328, 128, 128), rojo=(272, 1328, 64, 64))
+# Teclas del teclado central, por filas de abajo arriba: cada una con su zona.
+TECLAS = (('CLR', '0', 'ENT'), ('7', '8', '9'), ('4', '5', '6'), ('1', '2', '3'))
+PIX.update({f'tecla{f}{c}': (136 * (3 * f + c), 1472, 128, 112) for f in range(4) for c in range(3)})
 
 
 def zona(n, margen=3):
@@ -176,7 +179,7 @@ def mallas() -> dict:
     for f in range(4):
         for c in range(3):
             u, v = -0.030 + 0.030 * c, 0.275 + 0.026 * f
-            ms.append(P.bloque(u - 0.010, v - 0.009, u + 0.010, v + 0.009, 0.040, 0.0455, G, G))
+            ms.append(P.bloque(u - 0.0125, v - 0.011, u + 0.0125, v + 0.011, 0.040, 0.0455, zona(f'tecla{f}{c}'), G))
     # Aros de los relojes analógicos (las esferas van pintadas en el panel).
     for u, v, r in RELOJES:
         ms.append(pz.revolucion(P.p(u, v, 0.0), P.p(u, v, 0.010), [(0, r + 0.006), (1, r + 0.004), (1, r), (0, r)], N, 28))
@@ -305,8 +308,8 @@ def _reloj(L, c, r, titulo, marcas, aguja, color=(222, 224, 218)):
         L.d.line((c[0] + q * np.cos(a), c[1] + q * np.sin(a), c[0] + r * 0.94 * np.cos(a), c[1] + r * 0.94 * np.sin(a)),
                  fill=color, width=3 if k % 2 == 0 else 2)
         if k % 2 == 0:
-            L.txt((c[0] + r * 0.60 * np.cos(a), c[1] + r * 0.60 * np.sin(a)), str(k // 2), max(10, int(r * 0.21)), color)
-    L.txt((c[0], c[1] + r * 0.40), titulo, max(9, int(r * 0.17)), color)
+            L.txt((c[0] + r * 0.60 * np.cos(a), c[1] + r * 0.60 * np.sin(a)), str(k // 2), max(12, int(r * 0.27)), color)
+    L.txt((c[0], c[1] + r * 0.36), titulo, max(12, int(r * (0.23 if len(titulo) < 5 else 0.18))), color)
     a = np.radians(-225 + 270 * aguja)
     n = np.array([-np.sin(a), np.cos(a)]) * r * 0.05
     p, q = np.array(c) + r * 0.84 * np.array([np.cos(a), np.sin(a)]), np.array(c) - r * 0.2 * np.array([np.cos(a), np.sin(a)])
@@ -344,7 +347,7 @@ def _panel(L):
         L.rect((*a, *b), (46, 49, 52), 32, 134, (26, 27, 29))
         for q in ((a[0] + 12, a[1] + 12), (b[0] - 12, a[1] + 12), (a[0] + 12, b[1] - 12), (b[0] - 12, b[1] - 12)):
             L.tornillo(q)
-    for (u, v, r), (t, n, ag) in zip(RELOJES, (('FUEL', 6, .72), ('RPM %', 10, .61), ('ALT', 9, .35), ('KNOTS', 8, .5),
+    for (u, v, r), (t, n, ag) in zip(RELOJES, (('FUEL', 6, .72), ('RPM', 10, .61), ('ALT', 9, .35), ('KNOTS', 8, .5),
                                                ('AOA', 6, .4), ('', 0, 0))):
         c, R = px(u, v), int(r * ex)
         if t:
@@ -354,15 +357,15 @@ def _panel(L):
     # Luces de aviso encima de las pantallas y rótulos.
     for s, ts in ((-1, ('MASTER', 'CAUTION', 'L FIRE', 'BINGO')), (1, ('R FIRE', 'APU', 'SAM', 'AAA'))):
         for k, t in enumerate(ts):
-            u = s * 0.192 + (k - 1.5) * 0.046
-            a, b = px(u - 0.021, 0.447), px(u + 0.021, 0.425)
+            u = s * 0.1995 + (k - 1.5) * 0.0515
+            a, b = px(u - 0.0245, 0.450), px(u + 0.0245, 0.422)
             col = (86, 22, 16) if 'FIRE' in t or t in ('SAM', 'AAA') else (104, 72, 12)
             L.rect((*a, *b), col, 60, 140, (18, 18, 19))
-            L.txt(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), t, 13, (232, 222, 196))
-    L.txt(px(-0.192, 0.470), 'WARNING / CAUTION', 13)
-    L.txt(px(0.192, 0.470), 'THREAT / FIRE', 13)
-    L.txt(px(-0.286, 0.155), 'GEAR', 13)
-    L.txt(px(0.286, 0.155), 'FLAPS', 13)
+            L.txt(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), t, 19, (250, 242, 220))
+    L.txt(px(-0.1995, 0.404), 'WARNING / CAUTION', 22)
+    L.txt(px(0.1995, 0.404), 'THREAT / FIRE', 22)
+    L.txt(px(-0.262, 0.147), 'GEAR', 22)
+    L.txt(px(0.258, 0.147), 'FLAPS', 22)
     L.txt(px(0.0, 0.455), 'AV-8B', 16)
     L.rect((*px(-0.085, 0.428), *px(0.085, 0.243)), (14, 14, 15), 12)
 
@@ -375,7 +378,7 @@ def _consola(L, n, titulos, semilla):
     for k, t in enumerate(titulos):
         a, b = y + k * alto + 5, y + (k + 1) * alto - 5
         L.rect((x + 8, a, x + w - 8, b), (42, 45, 48), 26, 136, (22, 23, 24))
-        L.txt((x + w / 2, a + 14), t, 17, (206, 210, 206))
+        L.txt((x + w / 2, a + 14), t, 22, (222, 226, 222))
         L.d.line((x + 24, a + 27, x + w - 24, a + 27), fill=(150, 154, 150), width=1)
         for q in ((x + 18, a + 12), (x + w - 18, a + 12), (x + 18, b - 12), (x + w - 18, b - 12)):
             L.tornillo(q)
@@ -383,18 +386,18 @@ def _consola(L, n, titulos, semilla):
         filas = max(1, int((alto - 50) // 48))
         for f in range(filas):
             for c in range(cols):
-                cx, cy = x + w * (c + 0.5 + 0.12) / (cols + 0.24), a + 56 + f * 48
+                cx, cy = x + w * (c + 0.5 + 0.12) / (cols + 0.24), a + 66 + f * 48
                 tipo = az.integers(0, 4)
                 if tipo == 0:
                     L.circ((cx, cy), 14, (20, 20, 21), 46, 150, (120, 122, 120), 1)
                     L.d.line((cx, cy, cx + 8, cy - 10), fill=(226, 226, 220), width=2)
                 elif tipo == 1:
                     L.rect((cx - 12, cy - 10, cx + 12, cy + 10), (28, 46, 34), 60, 140, (16, 16, 17))
-                    L.txt((cx, cy), 'ON', 11, (120, 206, 130))
+                    L.txt((cx, cy), 'ON', 14, (130, 220, 140))
                 else:
                     L.circ((cx, cy), 8, (112, 115, 118), 90, 150, (30, 30, 31), 2)
                     L.circ((cx, cy), 3, (210, 212, 214), 130, 190)
-                L.txt((cx, cy - 22), str(az.choice(['OFF', 'ARM', 'AUTO', 'TEST', 'BIT', 'NORM', 'HI', 'SEL'])), 10, (170, 174, 170))
+                L.txt((cx, cy - 22), str(az.choice(['OFF', 'ARM', 'AUTO', 'TEST', 'BIT', 'NORM', 'HI', 'SEL'])), 15, (206, 210, 206))
 
 
 def _pantalla(n, dibuja) -> None:
@@ -411,7 +414,7 @@ VERDE = (70, 226, 110)
 
 
 def _bordes(d, w, h, arriba, abajo):
-    f = _letra(20)
+    f = _letra(26)
     for k, (t, b) in enumerate(zip(arriba, abajo)):
         cx = w * (0.17 + 0.165 * k)
         d.text((cx, 18), t, font=f, fill=VERDE, anchor='mm')
@@ -436,7 +439,7 @@ def _radar(d, w, h):
 
 def _cargas(d, w, h):
     _bordes(d, w, h, ('STRS', 'A/A', 'A/G', 'GUN', 'NAV'), ('SMS', 'FUEL', 'MENU', 'ENG', 'BIT'))
-    f, cx, cy = _letra(22), w / 2, h * 0.36
+    f, cx, cy = _letra(28), w / 2, h * 0.36
     # Planta del avión con sus siete puntos de carga.
     d.polygon([(cx, cy - 96), (cx + 18, cy - 40), (cx + 24, cy - 8), (cx + 170, cy + 56), (cx + 170, cy + 74), (cx + 22, cy + 60),
                (cx + 14, cy + 104), (cx + 58, cy + 132), (cx - 58, cy + 132), (cx - 14, cy + 104), (cx - 22, cy + 60),
@@ -445,7 +448,7 @@ def _cargas(d, w, h):
         x = cx + k * 50
         d.ellipse((x - 8, cy + 70, x + 8, cy + 86), outline=VERDE, width=3)
     for k, t in enumerate(('XMA4   RDY', 'XAGM   RDY', 'UGBL   RDY', 'GUN    300')):
-        d.text((w * 0.30, h * 0.68 + 30 * k), t, font=f, fill=VERDE, anchor='lm')
+        d.text((w * 0.27, h * 0.68 + 33 * k), t, font=f, fill=VERDE, anchor='lm')
 
 
 def atlas():
@@ -461,9 +464,10 @@ def atlas():
                        ('ufc', (38, 40, 42), 30, 3)):
         L.fondo(n, c, b, 4, r)
     x, y, w, h = PIX['aviso']
+    im = L.dif.crop((x, y, x + w, y + h))             # aparte, para que las franjas no se salgan de su zona
     for k in range(-2, 8):
-        L.d.polygon([(x + 26 * k, y + h), (x + 26 * k + 13, y + h), (x + 26 * k + 13 + h // 2, y), (x + 26 * k + h // 2, y)], fill=(18, 18, 18))
-    L.d.rectangle((x + w, y, x + w + 7, y + h), fill=(52, 55, 58))
+        ImageDraw.Draw(im).polygon([(26 * k, h), (26 * k + 13, h), (26 * k + 13 + h // 2, 0), (26 * k + h // 2, 0)], fill=(18, 18, 18))
+    L.dif.paste(im, (x, y))
     # Costuras de la tela y del arnés.
     for n, paso in (('tela', 40), ('arnes', 26)):
         x, y, w, h = PIX[n]
@@ -484,7 +488,13 @@ def atlas():
     L.rect((x + 40, y + 22, x + w - 40, y + 84), (6, 14, 8), 90, 100, (90, 92, 92))
     L.txt((x + w / 2, y + 53), '254.6', 50, (92, 236, 120))
     for k, t in enumerate(('COM1', 'TMR', 'ALT', 'COM2')):
-        L.txt((x + 50 + 84 * k, y + 104), t, 17)
+        L.txt((x + 50 + 84 * k, y + 106), t, 24)
+    for f, fila in enumerate(TECLAS):
+        for c, t in enumerate(fila):
+            n = f'tecla{f}{c}'
+            L.fondo(n, (44, 47, 50), 34, 3, 2)
+            x, y, w, h = PIX[n]
+            L.txt((x + w / 2, y + h / 2), t, 76 if len(t) == 1 else 50, (236, 238, 232))
     # En el juego la cabina queda casi siempre a contraluz: se aclaran los tonos oscuros para que se lea.
     out = L.dif.point(lambda v: int(round(255 * (v / 255) ** 0.66)))
     for n, f in (('mfd_i', _radar), ('mfd_d', _cargas)):

@@ -136,12 +136,12 @@ def redimensionar(ntxr: bytes, i: int, w: int, h: int) -> bytes:
     datos = {0: aw * ah // 2, 2: aw * ah, 0x13: aw * ah * 4}[fmt]
     datos = (datos + 4095) & ~4095
     out = bytearray(ntxr)
-    out += b'\0' * ((32 - len(out)) % 4096)
+    out += b'\0' * (-len(out) % 4096)
     p = len(out)
     o = c['cab']
     struct.pack_into('>I', out, o, datos + c['tcab'])
     struct.pack_into('>I', out, o + 8, datos)
     out[o + 0x11] = 1
     struct.pack_into('>HH', out, o + 0x14, w, h)
-    struct.pack_into('>I', out, o + 0x20, p - (o + 0x20))
+    struct.pack_into('>I', out, o + 0x20, p - o)
     return bytes(out + b'\0' * datos)

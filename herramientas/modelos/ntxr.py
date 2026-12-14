@@ -4,7 +4,8 @@ Cabecera 0x10: 'NTXR', version u16 (0x020c), n u16, relleno.
 Cada textura: cabecera (tam_cab, normalmente 0x50) y datos en mosaico de Xbox 360:
   +0 tam_total u32, +4 0, +8 tam_datos u32, +0xC tam_cab u16, +0xE 0,
   +0x10 ? u16, n_mips u16? (byte), formato u8, ..., ancho u16 (+0x14), alto u16 (+0x16),
-  +0x20 desplazamiento de datos u32 (desde esta cabecera + algo), 'eXt', 'GIDX' + hash u32.
+  +0x20 desplazamiento de datos u32 desde el principio de esta cabecera (los datos quedan en múltiplos de 4096),
+  'eXt', 'GIDX' + hash u32.
 Formatos vistos: 0 = DXT1, 2 = DXT5, 0x13 = ARGB 8888.
 """
 import struct, sys
@@ -32,9 +33,10 @@ def listar(b):
         hsh = u32(b, g + 8) if g >= 0 else None
         cab.append(dict(i=i, cab=o, tot=tot, datos=datos, tcab=tcab, mips=mips, fmt=fmt, w=w, h=h, rel=rel, hash=hsh))
         o += tcab
-    # los datos van despues de todas las cabeceras, alineados; 'rel' es relativo al campo
+    # 'rel' es relativo al principio de la cabecera. Hasta el 14/12/2026 se sumaban 32 bytes de más y cada textura
+    # escrita salía con los bloques de 4x4 corridos (grano en la pintura y rótulos ilegibles).
     for c in cab:
-        c['p'] = c['cab'] + 0x20 + c['rel']
+        c['p'] = c['cab'] + c['rel']
     return cab
 
 def _swap16(a): return a.reshape(-1, 2)[:, ::-1].reshape(-1)

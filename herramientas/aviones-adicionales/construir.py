@@ -53,6 +53,7 @@ import modelo_propio  # noqa: E402
 import textura_propia as tp  # noqa: E402
 import mecanica as me  # noqa: E402
 import piezas as pz  # noqa: E402
+import silueta_hud  # noqa: E402
 import ndxr_escribir as nw  # noqa: E402
 import ntxr_escribir as tw  # noqa: E402
 
@@ -272,6 +273,8 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     for k, (arma, ent, hijo) in enumerate(receta.get('armas', {}).get('modelos', []), 1):
         modelo = fhm_replace(modelo, (k,), fhm_get(d.entry(ent), (hijo,)))
         print(f'  especial {k}: {arma} (entrada {ent}, hijo {hijo})')
+    # ---- Silueta del indicador de daños del HUD (hijo 5).
+    modelo = fhm_replace(modelo, (5,), tw.poner(fhm_get(modelo, (5,)), 0, silueta_hud.silueta(av)))
     # ---- Sonido: motor y empuje a fondo propios en el banco de la plantilla (hijo 7); los comunes se quedan.
     if receta.get('sonido') == 'motor_propio':
         orig = fhm_get(modelo, (7,))
