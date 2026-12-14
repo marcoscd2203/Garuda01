@@ -4,23 +4,41 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## 14/12/2026 (madrugada, desde las 04:20): terminar el Harrier (en curso, manda sobre lo de abajo)
+## 14/12/2026 (mañana): Harrier terminado, ocho pinturas (manda sobre lo de abajo)
 
-Pedido del usuario: cabina, detalles, armas especiales visibles en el hangar con lo acordado (**XMA4** aire-aire,
-**XAGM** aire-tierra y **UGBL** bombas), VTOL, sonido, textos, setup y zip; capturas de cada avance en el chat y
-registros (PENDIENTES, RESUMEN, TRASPASO, memoria) al día **en local y en GitHub** mientras se trabaja.
+**Hecho, probado en el juego e instalado** (port `4C6290E5E738`, paquete `aviones.pak` de 31,7 MB `7ccdf6d812f9`;
+setup y zip del 14/12 07:56; código `b39d960d` y `acea2d8a`, herramientas `6e0417c1`).
 
-- **Cabina propia:** `cabina_propia.py` (puesto, dos MFD, cúpula, atlas de 2048), enganchada en `construir.py` y en
-  `vista_blender.py` (vistas `piloto*`). Vista en vuelo con R3 (`prueba-20261214-043924`): forma y HUD bien, pero
-  **sale demasiado oscura** en el juego. Sin instalar.
-- **Exterior:** morro y cola nuevos, LERX, rieles, marco de la cúpula, toma dorsal, aletas, antenas, lenguas en las
-  ranuras de los mandos; texturas a 4096 con registros, compuertas de las tomas, chapa térmica y rótulos. Visto solo
-  en Blender, falta en el juego.
-- **Armas en el hangar, lo averiguado:** en WEAPON SELECT el Harrier muestra en el suelo la SOMBRA de las cuatro
-  armas pero no las armas, y salen nombre, descripción, icono y dibujo del F-2A (LASM, QAAM, XMA4); las
-  estadísticas y las cuentas sí son las del Harrier. El F-16C sí enseña las suyas. Mientras carga, la ficha del avión dice «Viper Zero».
-- **Herramientas de prueba:** `--ac6_pad_hangar_weapons=N` (N segundos en cada especial) y `vuelo-avion.ps1 -Mas`
-  (pasos extra, p. ej. `'!126s:RS*0.2s'`) y `-Capturas`.
+- **Vidrio transparente y piezas bien pintadas:** el exterior no usa los materiales del NDXR, sino la tabla **MATE de
+  cada pintura, hijo (0,1)** (7 materiales, 153 polígonos). `materiales_exterior()` de `construir.py` reparte pintura (0),
+  mecánica (3) y cristal (5).
+- **Tomas de aire y motor:** conducto hasta el ventilador, 23 álabes en 3D, cono y aro; toberas con fondo.
+- **Cabina propia** (`cabina_propia.py`): panel, visera, HUD, pantallas, consolas, asiento y palanca; más clara. R3 pasa
+  por exterior, solo HUD y cabina.
+- **Superficies móviles:** alerones, flaps, estabilizadores y timón se mueven en vuelo.
+- **Tren animado:** actor+10108 (1 dentro, 2 recogiendo, 3 sacando, 4 fuera). **L3 mantenido** medio segundo lo saca o
+  recoge (hasta 650 km/h, unos 350 nudos del HUD); sale solo al bajar en estacionario y se recoge al salir del VTOL o
+  por encima de 420 km/h.
+- **VTOL:** despegue vertical y normal desde la pista de la misión 2, «Takeoff complete». Entra solo si se mantiene el
+  freno 1 s por debajo de 300 km/h, o en pérdida. Se sale con RT + stick adelante (el avión ya no pica al salir).
+- **Ocho pinturas:** GARUDA, USMC GRAY, NIGHT ATTACK, BLACK SHEEP, ACE OF SPADES, DESERT, MERCENARY, WHITE MERC. El juego
+  trata la 4.ª en adelante como descargable (recurso 923+32·avión+p): `ac6_aircraft16.cpp` las sirve desde el paquete
+  también en misión, con la munición de la primera. Probadas en misión todas menos la 2 (USMC GRAY), vista solo en el hangar.
+- **Armas en el hangar:** XMA4, XAGM y UGBL con modelo, nombre, icono y descripción propios.
+- **Sonido propio** (`motor_propio.py`): chorro y aullido del ventilador sintetizados, sin grabaciones. El hueco del
+  postquemador lleva el empuje a fondo. **Sin oír en el juego** (las pruebas van sin sonido): lo tiene que juzgar el usuario.
+- **Setup:** genera el avión en el PC del jugador desde su ISO, sin Project Wingman. Comprobado compilando desde el
+  launcher del zip en una carpeta de prueba (código 0, 307 s): el paquete sale idéntico al instalado. El primer setup de
+  hoy salió sin el avión porque `paquete/herramientas` era una copia vieja; `empaquetar.ps1` ahora la pone al día solo.
+
+**Queda, menor:**
+- Las texturas del paquete no llevan mipmaps: algo de grano en piezas pequeñas vistas de lejos (mitigado). Solución de
+  fondo: generarlos en `src/vk/ac6_vk_textures.cpp`.
+- El panel de la cabina tiene rótulos que no se leen del todo desde el asiento.
+- El icono de daños del HUD sigue siendo el del F-2A (provisional).
+- Guiones de prueba: `ac6_pad_hangar_paint=N` elige pintura; en la partida de pruebas se acelera en pista con RB, no RT.
+
+El usuario quiere agregar **más aviones** después: una receta por avión, en el mismo paquete.
 
 ## 14/12/2026 (noche): Harrier propio jugable, arreglo del cierre al arrancar y Blender (manda sobre lo de abajo)
 
@@ -47,50 +65,6 @@ registros (PENDIENTES, RESUMEN, TRASPASO, memoria) al día **en local y en GitHu
 - **Blender 5.3.1** (instalado por el usuario, Microsoft Store): `vista_blender.py CARPETA` exporta el avión montado
   y renderiza vistas (lado, arriba, abajo, frente, tres cuartos, atrás, piloto) y `escena.blend` con
   `blender_escena.py`.
-
-**PLAN FINAL GUARDADO (14/12, 04:10) para retomar: terminar el Harrier cuanto antes, subiendo capturas de
-Blender de cada avance al usuario (SendUserFile, `vista_blender.py`).**
-
-Paso A. **Cabina propia** — nuevo `herramientas/aviones-adicionales/cabina_propia.py` (sin importar `cabina.py`,
-que lee PW): `mallas()` -> {puesto, mfd, cupula} en ejes de AC6 (x izquierda, y arriba, z morro) y `atlas()` ->
-(difusa DXT1, normales DXT5 planas, brillo DXT1) de 2048 con zonas pintadas con PIL; `montar(av, cristal_uv,
-cristal_hashes, nd, mate)` copia la lógica de `cabina.montar` (polígono 0 tipo 7 = puesto; 4 = MFD sin luz;
-1-3 degenerados; objeto 1 = cúpula con el UV del cristal) y los hashes `H_CABINA` 0x1000FA08/09/0A.
-Medidas (ojo del piloto (0, 0.94, 6.0); hueco del lomo a=0.37, z 5.23-7.27; lomo a z=6: 0.58 al centro, 0.46 a
-x=0.35; cúpula `CUPULA`/`PARABRISAS` 7.02 de modelo_propio; PW de referencia: panel z≈6.73, MFD x 0.11-0.23 y
-y 0.53-0.66, asiento z 5.49-6.62):
-  - bañera: paredes x ±0.36, y 0-0.50, z 5.2-7.2 (vistas por dentro) y suelo y=0;
-  - consolas laterales x 0.18-0.34, y 0.36-0.44, z 5.5-6.5 (tapa con interruptores) y rieles de la cúpula;
-  - panel inclinado x ±0.30, de (y 0.25, z 6.75) a (y 0.72, z 6.92), con bisel de los MFD, relojes y luces;
-    MFD izq./der. x ±(0.11-0.25), y 0.45-0.60, 1 cm delante del panel (polígono 4, sin luz, radar verde);
-    teclado central (UFC) x ±0.07, y 0.50-0.66, saliente 4 cm;
-  - visera x ±0.32, y 0.72-0.78, z 6.80-7.15; HUD: dos postes x ±0.07 hasta y 1.00 y combinador (cristal);
-  - palanca (0,0.05,6.30)->(0,0.38,6.42) r 0.018 con empuñadura; gases y palanca de toberas a la izquierda
-    (x +0.27); pedales x ±0.10, y 0.10-0.20, z 6.70;
-  - arco del parabrisas siguiendo la sección de la cúpula en z 7.02 (tubos r 0.02, escala 0.97), 3 espejos;
-  - asiento: cojín x ±0.20 y 0.28-0.36 z 5.65-6.05, respaldo y 0.36-1.05 z 5.50-5.62, caja de cabeza hasta
-    y≈1.18, tirador de eyección amarillo y negro, arnés;
-  - zonas del atlas: gris de cabina, negro, panel, consola, mfd, asiento, arnés, aviso amarillo/negro, suelo,
-    metal. La cúpula por dentro: `av.cupula` más su copia con caras y normales al revés.
-  Enganche en `construir.py` (bloque «Cabina (hijo 15…)»): `u,v,w,h = me.zona_cristal('cupula')`;
-  `hijos[CABINA], hijos[MATE], extra_cabina, res = cabina_propia.montar(av, (u+w/2, v+h/2), H_CRISTAL, ...)`.
-  `vista_blender.py`: exportar también la cabina con su atlas (vista del piloto) y mandar captura.
-Paso B. Paquete, prueba en juego con la vista de cabina (`vuelo-avion.ps1 -Pasos 7 -FueraDePantalla`, sin intro)
-  e instalar en `Garuda-Vulkan/juego/mods/aviones-adicionales` y `mods-locales`.
-Paso C. Detalles exteriores y texturas HD (paneles, remaches, calcas, anillos de las tomas, sondas, antenas,
-  pilones y armas), revisados en Blender con capturas al usuario.
-Paso D. `vuelo-vtol.ps1`, despegue en pista y modelo de vuelo; sonido propio.
-Paso E. Textos del hangar (descripción larga, «LASM» en vez de XMA4), setup y zip nuevos; PENDIENTES, RESUMEN,
-  commits, `respaldar.ps1`.
-
-**Siguiente, en orden (avión jugable y terminado cuanto antes):**
-1. Cabina propia de primera persona (hijo 15) con la de PW como referencia (arco de la cúpula, panel con dos MFD y
-   teclado central, HUD, palanca, gases, consolas y asiento), geometría y atlas propios; hoy queda la de la
-   plantilla y la vista del piloto muestra la bañera vacía.
-2. Detalles exteriores y texturas HD (paneles, remaches, calcas, tomas con anillos de succión, sondas, antenas) y
-   revisar en Blender; armas colgadas en pilones propios.
-3. Probar VTOL (`vuelo-vtol.ps1`), despegue en pista y modelo de vuelo; sonido propio (hoy el de la plantilla).
-4. Textos del hangar (descripción larga, «LASM» en vez de XMA4), setup y zip nuevos.
 
 ## 14/12/2026 (tarde): Harrier independiente de Project Wingman y ajustes del launcher (manda sobre lo de abajo)
 

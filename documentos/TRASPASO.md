@@ -1,6 +1,6 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **14/12/2026, 04:15**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **14/12/2026, 08:00**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
@@ -17,8 +17,8 @@ propio (`AC6 Vulkan.exe`) e instalador sin datos del juego («Ace Combat 6 Port 
 |---|---|
 | Proyecto | `E:\AC6\AC6Recomp-vulkan` (repo git, rama **`proyecto`**: herramientas, documentos, notas) |
 | Código del port | `E:\AC6\AC6Recomp-vulkan\Source` (repo git, rama **`vulkan-propio`**) |
-| GitHub | `https://github.com/marcoscd2203/Garuda01` (público): ramas `proyecto` y `vulkan-propio`, subidas y al día el 14/12 04:10 |
-| Instalación de prueba | `E:\AC6\Garuda-Vulkan\juego` (port instalado `8FEE81F4B561`); launcher `E:\AC6\Garuda-Vulkan\AC6 Vulkan.exe` |
+| GitHub | `https://github.com/marcoscd2203/Garuda01` (público): ramas `proyecto` y `vulkan-propio`, `proyecto` al día el 14/12; el código de hoy (`vulkan-propio`) está solo en local hasta que el usuario diga que se suba |
+| Instalación de prueba | `E:\AC6\Garuda-Vulkan\juego` (port instalado `4C6290E5E738`); launcher `E:\AC6\Garuda-Vulkan\AC6 Vulkan.exe` |
 | Instaladores | `E:\AC6\instaladores` (solo «Ace Combat 6 Port Setup.exe» y el zip más reciente) |
 | Mod de aviones (pruebas) | `E:\AC6\mods-locales\aviones-adicionales\aviones.pak` y `E:\AC6\Garuda-Vulkan\juego\mods\aviones-adicionales\aviones.pak` |
 | Python del proyecto | `E:\AC6\AC6Recomp-vulkan\herramientas-compilador\python\python.exe` |
@@ -96,7 +96,8 @@ Cierres del juego: informe `registros\<prueba>\crash-*.txt`; traducir la pila co
   a otro): **AV-8B Harrier II** como 16.º avión del hangar:
   - modelo **propio** por código (`modelo_propio.py`, medidas públicas del AV-8B, densidad original), montado
     en los objetos móviles de AC6 (`harrier.py`, `animaciones.py`, `piezas.py`, `mecanica.py`);
-  - tres pinturas propias con el diseño de los skins de PW (`textura_propia.py`: garuda, pw gris, blanco);
+  - cabina propia, ventilador, tren y mandos animados, sonido de motor propio (`cabina_propia.py`, `motor_propio.py`);
+  - ocho pinturas propias (`textura_propia.py`, `calcas.py`; nombres en la receta), también en misión;
   - estadísticas de PW en la receta (`estadisticas_pw`), aplicadas a los parámetros del F-16C de AC6;
   - tres especiales (XMA4, XAGM, UGBL; dos por misión, selector en vuelo con L3 + cruceta), modo VTOL con
     toberas giratorias (LT + L3 / H), llamas, nombre y textos en el hangar;
@@ -106,22 +107,20 @@ Cierres del juego: informe `registros\<prueba>\crash-*.txt`; traducir la pila co
 
 ## 6. Lo último que se hizo (14/12/2026)
 
-- Arreglado el **cierre al arrancar con el mod de aviones**: los textos propios iban a memoria por debajo del
-  bloque de textos y el juego leía fuera de su memoria; ahora `TextAlloc` reserva en la vista física
-  0xE0000000 (commit `555857b7`, instalado `8FEE81F4B561`).
-- `ndxr_escribir.py` escribe índices en **tiras largas** (hasta 65 535 índices por polígono).
-- `vista_blender.py` + `blender_escena.py`: revisión del avión en Blender.
-- Pruebas sin intro y guiones de menú adelantados 24 s.
+- **Harrier terminado** e instalado, con setup y zip nuevos (detalle en PENDIENTES, primera sección). Datos que costó
+  averiguar y sirven para el próximo avión:
+  - materiales del exterior: tabla MATE de cada pintura, hijo (0,1), no los del NDXR;
+  - pinturas 0-2: recurso 346+4·avión+1+p; 3 en adelante: 923+32·avión+p (vía de contenido descargable);
+  - ficha de texto del avión: hijo 1 «ACC» de cada pintura (`ficha.py`);
+  - tren: actor+10108; sonido: banco nub en el hijo 7 del modelo (`sonido.py`);
+  - velocidad de fm+1320 en km/h; el HUD la enseña en nudos.
+- Pruebas: `vuelo-vtol.ps1` y `--ac6_pad_hangar_paint=N`; los pasos con `!` solo cuentan en vuelo; en pista, RB acelera.
 
-## 7. Qué sigue (plan guardado; detalle completo en PENDIENTES.md, «PLAN FINAL GUARDADO»)
+## 7. Qué sigue
 
-El usuario quiere el Harrier **terminado cuanto antes** y **capturas de Blender de cada avance**:
-
-- A. Cabina propia de primera persona (`cabina_propia.py`, medidas en PENDIENTES; la de PW solo de referencia).
-- B. Paquete, prueba en juego de la vista de cabina, instalar.
-- C. Detalles exteriores y texturas HD, revisados en Blender.
-- D. VTOL, despegue en pista, modelo de vuelo y sonido propio.
-- E. Textos del hangar, setup y zip nuevos.
+- Que el usuario juegue y opine, sobre todo del **sonido** (nadie lo ha oído en el juego).
+- Más aviones para el mismo mod: el usuario tiene ideas y las dirá.
+- Menores: mipmaps de las texturas del paquete, rótulos de la cabina, icono de daños propio en el HUD.
 
 Otros pendientes generales del port: ver el resto de `PENDIENTES.md`.
 

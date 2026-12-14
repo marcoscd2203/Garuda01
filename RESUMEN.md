@@ -3,6 +3,14 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 14/12/2026, 08:00 — Harrier terminado: ocho pinturas, cabina, tren, VTOL y sonido propios
+
+- Vidrio transparente, tomas de aire con ventilador en 3D, cabina propia en primera persona, mandos que se mueven y
+  tren animado (L3 mantenido, o solo en estacionario).
+- Ocho pinturas elegibles en el hangar y utilizables en misión; armas XMA4, XAGM y UGBL visibles en el hangar.
+- Despegue vertical y normal probados en pista. Motor con sonido propio sintetizado (falta juzgarlo de oído).
+- Instalado `4C6290E5E738`; setup y zip nuevos, sin Project Wingman.
+
 ## 14/12/2026, 04:15 — Traspaso registrado
 
 - `documentos/TRASPASO.md`: todo el estado del port en un solo documento (qué es, carpetas, repos y GitHub,
