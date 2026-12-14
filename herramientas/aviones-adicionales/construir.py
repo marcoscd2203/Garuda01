@@ -1,13 +1,16 @@
 """Constructor del mod «Aviones adicionales»: aviones de Project Wingman como aviones nuevos del hangar de AC6.
 
-Cada avión es una receta (recetas/*.json): de dónde salen su modelo glTF (exportado con UE Viewer),
-sus pinturas y sus estadísticas de Project Wingman, y qué avión de AC6 le sirve de plantilla (entrada del
-modelo y de las tres pinturas). Para añadir otro avión basta con exportarlo y escribir su receta.
+Cada avión es una receta (recetas/*.json): qué modelo, pinturas y sonidos usa de Project Wingman, sus
+estadísticas y qué avión de AC6 le sirve de plantilla (entrada del modelo y de las tres pinturas). Para añadir
+otro avión basta con escribir su receta.
+
+Todo se lee, sin modificarlo, del Project Wingman instalado (unreal_pak.py, unreal_datos.py, vorbis.py: lectores
+propios) y del disco de AC6 del usuario (carpeta extraída o ISO): no hace falta ningún programa externo.
 
 Por receta:
   - modelo: el montaje (harrier.py) reparte el avión en los objetos móviles del exterior de AC6, con sus
     animaciones reescritas (animaciones.py), piezas mecánicas propias (piezas.py, mecanica.py) y cristal.
-    LOD lejano y sombras reciben una versión simplificada. Ejes: AC6 (x, y, z) = glTF (-Z, Y, X).
+    LOD lejano y sombras reciben una versión simplificada. Ejes: AC6 (x, y, z) = malla de PW (-Z, Y, X).
   - texturas (remaster.py: bordes rellenos, reducción nítida, brillo y oclusión calibrados con el F-2A):
     cada pintura de PW (difusa; {"garuda": ruta} la repinta de Garuda 1, calcas.py) va a la textura 0 de una pintura de AC6 y el brillo a la 1;
     oclusión y mapa de normales a las texturas del modelo.
@@ -19,9 +22,9 @@ pinturas): es el 16.º de la lista del hangar (Source/src/ac6_aircraft16.cpp) y 
 intacto. --prueba-en-hueco lo escribe encima de la plantilla, solo para pruebas locales.
 
 Salida: un paquete AC6AV001 que el port sirve sin tocar el disco (Source/src/ac6_aircraft_mods.cpp).
-Los recursos de PW son del usuario: el paquete se queda en su equipo, nunca en el repositorio.
+Los recursos de PW son del usuario: el paquete se queda en su equipo, nunca en el repositorio ni en el instalador.
 
-    python construir.py [--salida RUTA] [--vista CARPETA]
+    python construir.py --pw CARPETA_DE_PROJECT_WINGMAN [--iso AC6.iso] [--salida RUTA] [--vista CARPETA]
 """
 import argparse
 import hashlib
@@ -36,7 +39,7 @@ from PIL import Image, ImageDraw, ImageFilter
 AQUI = Path(__file__).resolve().parent
 sys.path[:0] = [str(AQUI), str(AQUI.parent / 'modelos'), str(AQUI.parent / 'traduccion')]
 
-from disco import Disco  # noqa: E402
+from disco import DISCO, Disco  # noqa: E402
 from ac6_formatos import fhm_get, fhm_replace, pac_compress  # noqa: E402
 import ndxr  # noqa: E402
 import animaciones as an  # noqa: E402
@@ -47,45 +50,21 @@ import mecanica as me  # noqa: E402
 import piezas as pz  # noqa: E402
 import ndxr_escribir as nw  # noqa: E402
 import ntxr_escribir as tw  # noqa: E402
+import unreal_datos as ue  # noqa: E402
 from remaster import Remaster  # noqa: E402
+from unreal_pak import Pak  # noqa: E402
 
-SALIDA = Path('E:/AC6/mods-locales/aviones-adicionales/aviones.pak')
+PAK_PW = 'ProjectWingman/Content/Paks/pakchunk0-WindowsNoEditor.pak'
 # Hijos de la entrada del modelo (FHM (0, k)).
 EXTERIOR, CABINA, LOD, PIERNAS, SOMBRA, SOMBRA_SEL, TEXTURAS = 14, 15, 16, 17, 18, 19, 20
 # Texturas del NTXR del modelo que usa el cuerpo: 1 = oclusión (DXT1), 2 = normales (DXT5: X en alfa, Y en verde).
 TEX_OCLUSION, TEX_NORMALES = 1, 2
 
 
-# ------------------------------------------------------------------ glTF
-
-def leer_gltf(ruta: Path):
-    g = json.loads(ruta.read_text())
-    buf = (ruta.parent / g['buffers'][0]['uri']).read_bytes()
-
-    def acc(i):
-        a = g['accessors'][i]
-        bv = g['bufferViews'][a['bufferView']]
-        dt = {5126: np.float32, 5123: np.uint16, 5125: np.uint32, 5121: np.uint8}[a['componentType']]
-        n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
-        off = bv.get('byteOffset', 0) + a.get('byteOffset', 0)
-        return np.frombuffer(buf, dt, a['count'] * n, off).reshape(a['count'], n)
-
-    prims = []
-    for p in g['meshes'][0]['primitives']:
-        at = p['attributes']
-        hueso = None
-        if 'JOINTS_0' in at:
-            j, w = acc(at['JOINTS_0']), acc(at['WEIGHTS_0']).astype(float)
-            hueso = j[np.arange(len(j)), w.argmax(1)]
-        prims.append(dict(hueso=hueso, pos=acc(at['POSITION']).astype(np.float64), nrm=acc(at['NORMAL']).astype(np.float64),
-                          tan=acc(at['TANGENT']).astype(np.float64), uv=acc(at['TEXCOORD_0']).astype(np.float64),
-                          tris=acc(p['indices']).reshape(-1, 3).astype(np.int64)))
-    nombres = [g['nodes'][j]['name'] for j in g['skins'][0]['joints']] if g.get('skins') else []
-    return prims, nombres
-
+# ------------------------------------------------------------------ malla
 
 def a_ac6(v):
-    """glTF (X morro, Y arriba, Z derecha) -> AC6 (x IZQUIERDA, y arriba, z morro): un giro, sin espejo (con
+    """PW (X morro, Y arriba, Z derecha) -> AC6 (x IZQUIERDA, y arriba, z morro): un giro, sin espejo (con
     el eje x al revés los letreros salían invertidos y el cañón en el lado contrario)."""
     return v[:, [2, 1, 0]] * (-1.0, 1.0, 1.0)
 
@@ -99,18 +78,12 @@ def malla(p, desplazamiento) -> nw.Malla:
 
 # ------------------------------------------------------------------ texturas
 
-def imagen(ruta: Path, tam: int) -> np.ndarray:
-    im = Image.open(ruta).convert('RGB').resize((tam, tam), Image.LANCZOS)
-    a = np.array(im)
-    return np.concatenate([a, np.full(a.shape[:2] + (1,), 255, np.uint8)], 2)
-
-
-def difusa(rm: Remaster, raiz: Path, p, mapa) -> np.ndarray:
+def difusa(rm: Remaster, pak: Pak, p, mapa) -> np.ndarray:
     """Una pintura de la receta (remasterizada): ruta de PW, o {"garuda": ruta} para repintarla con los
     colores y las insignias de Garuda 1."""
     if isinstance(p, dict):
-        return rm.difusa(calcas.garuda(rm.fuente(raiz / p['garuda']), mapa()))
-    return rm.difusa(rm.fuente(raiz / p))
+        return rm.difusa(calcas.garuda(rm.fuente(ue.textura(pak, p['garuda'])), mapa()))
+    return rm.difusa(rm.fuente(ue.textura(pak, p)))
 
 
 def punto_oscuro(img: np.ndarray):
@@ -123,7 +96,7 @@ def punto_oscuro(img: np.ndarray):
 
 # ------------------------------------------------------------------ estadísticas
 
-def parametros(ref: bytes, pw: dict, pw_ref: dict, receta: dict) -> bytes:
+def parametros(ref: bytes, pw: dict, pw_ref: dict):
     """Bloque de parámetros de AC6 (campos 544-1295) con las proporciones de PW."""
     b = bytearray(ref)
 
@@ -134,12 +107,10 @@ def parametros(ref: bytes, pw: dict, pw_ref: dict, receta: dict) -> bytes:
 
     r = {k: pw[k] / pw_ref[k] for k in ('MaxSpeed', 'Acceleration', 'RollSpeed', 'TurnSpeed', 'YawSpeed')}
     esc([928, 932], r['MaxSpeed'])                 # velocidades máximas
-    esc([968], r['Acceleration'])                  # empuje
+    esc([964, 968], r['Acceleration'])             # aceleración y frenado
     esc(range(544, 556, 4), r['RollSpeed'])        # alabeo
     esc(range(1036, 1076, 4), r['TurnSpeed'])      # tabla de giro por velocidad
     esc(range(592, 604, 4), r['YawSpeed'])         # guiñada
-    if receta.get('velocidad_minima'):
-        struct.pack_into('>f', b, 1280 - 544, receta['velocidad_minima'])
     return bytes(b), r
 
 
@@ -152,12 +123,11 @@ SOMBRA_PIEZAS = {75: 62, 76: 63, 77: 64, 78: 65, 79: 66, 80: 67, 81: 68, 164: 11
                  173: 118, 181: 125, 186: 129}
 
 
-def textura_mecanica(asiento: Path):
+def textura_mecanica(pak: Pak, asiento: str):
     """Las cuatro texturas de las piezas mecánicas, 1024: mitad izquierda lo pintado en mecanica.py, mitad
     derecha el asiento de PW."""
     def lee(q):
-        f = next(asiento.parent.glob(f'*_{q}.png'))
-        return np.array(Image.open(f).convert('RGB').resize((512, 1024), Image.LANCZOS))
+        return np.array(ue.textura(pak, f'{asiento}_{q}').convert('RGB').resize((512, 1024), Image.LANCZOS))
     col, n, orm = lee('BaseColor'), lee('Normal'), lee('OcclusionRoughnessMetallic')
 
     def gris(x):
@@ -193,23 +163,22 @@ def mover(m: nw.Malla, d) -> nw.Malla:
     return nw.Malla(m.pos - d, m.nrm, m.tan, m.bit, m.uv, m.tris)
 
 
-def construir(receta: dict, d: Disco, vista: Path | None):
-    raiz = Path(receta['raiz'])
+def construir(receta: dict, d: Disco, pak: Pak, vista: Path | None):
     hueco = receta['hueco']
-    prims, nombres = leer_gltf(raiz / receta['gltf'])
+    prims, nombres = ue.malla_esqueleto(pak, receta['malla'])
     pf, pc, pa = (prims[receta['primitivas'][k]] for k in ('fuselaje', 'cabina', 'asiento'))
     desp = np.array(receta['desplazamiento'], float)
     cuerpo = malla(pf, desp)
     mo = harrier.montar(cuerpo, pf['hueso'], nombres, malla(pc, desp), malla(pa, desp))
 
-    rm = Remaster(pf['uv'], pf['tris'], raiz / receta['orm'], raiz / receta['normal'])
+    rm = Remaster(pf['uv'], pf['tris'], ue.textura(pak, receta['orm']), ue.textura(pak, receta['normal']))
     cache = []
 
     def mapa():
         if not cache:
             cache.append(calcas.mapa_uv(cuerpo, 4096))
         return cache[0]
-    difusas = [difusa(rm, raiz, p, mapa) for p in receta['pinturas']]
+    difusas = [difusa(rm, pak, p, mapa) for p in receta['pinturas']]
     oscuro = punto_oscuro(difusas[-2])
 
     modelo = d.entry(hueco['modelo'])
@@ -274,8 +243,7 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     for i, im in ((TEX_OCLUSION, rm.textura_oclusion()), (TEX_NORMALES, rm.textura_normales())):
         tex = tw.redimensionar(tex, i, im.shape[1], im.shape[0])
         tex = tw.poner(tex, i, im)
-    asiento = raiz / receta['asiento']
-    extra = list(zip(H_MEC, (0, 2, 0, 0), textura_mecanica(asiento)))
+    extra = list(zip(H_MEC, (0, 2, 0, 0), textura_mecanica(pak, receta['asiento'])))
     cd, cb = me.pintar_cristal()
     extra += [(H_CRISTAL[0], 2, cd), (H_CRISTAL[1], 0, cb), (H_SOMBRA, 2, silueta(entero))]
     for hs_, fmt, im in extra:
@@ -287,10 +255,9 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     # ---- Sonido del motor (y del postquemador) de PW en el banco del avión (hijo 7).
     if 'sonido' in receta:
         so = receta['sonido']
-        rs = raiz / so['carpeta']
         orig = fhm_get(modelo, (7,))
-        motor = sonido.mezcla(rs, so['motor'], so['segundos'], so['rms_motor'])
-        pq = sonido.mezcla(rs, so['postquemador'], so['segundos'], so['rms_postquemador']) if 'postquemador' in so else None
+        motor = sonido.mezcla(pak, so['motor'], so['segundos'], so['rms_motor'])
+        pq = sonido.mezcla(pak, so['postquemador'], so['segundos'], so['rms_postquemador']) if 'postquemador' in so else None
         nub = sonido.banco(orig, motor, pq)
         modelo = fhm_replace(modelo, (7,), nub)
         print(f'  sonido: motor {len(motor) / 2 / sonido.FRECUENCIA:.1f} s, banco {len(orig) // 1024} -> {len(nub) // 1024} KB')
@@ -298,8 +265,7 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     ext2 = hijos[EXTERIOR]
 
     # Pinturas: difusa y brillo; parámetros de vuelo con las proporciones de PW.
-    pw = json.loads((raiz / receta['estadisticas_pw']).read_text())
-    st, st_ref = pw[receta['fila_pw']]['BaseStats'], pw[receta['referencia']['pw']]['BaseStats']
+    st, st_ref = receta['estadisticas_pw'], receta['referencia']['estadisticas_pw']
     brillo = rm.textura_brillo()
     for k, ent in enumerate(hueco['pinturas']):
         p = d.entry(ent)
@@ -309,7 +275,7 @@ def construir(receta: dict, d: Disco, vista: Path | None):
             nt = tw.poner(nt, i, im)
         p = fhm_replace(p, (0, 3), nt)
         ref = fhm_get(d.entry(receta['referencia']['ac6_parametros'][k]), (3,))
-        par, r = parametros(ref, st, st_ref, receta)
+        par, r = parametros(ref, st, st_ref)
         p = fhm_replace(p, (3,), par)
         entradas[ent] = p
     huella = struct.unpack_from('>4f', par, 968 - 544)
@@ -346,19 +312,22 @@ def empaquetar(entradas: dict, d: Disco, salida: Path, en_hueco=False):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--salida', type=Path, default=SALIDA)
+    ap.add_argument('--pw', type=Path, required=True, help='carpeta de Project Wingman (la de ProjectWingman.exe)')
+    ap.add_argument('--disco', type=Path, default=DISCO, help='carpeta con DATA.TBL y DATA00/01.PAC')
+    ap.add_argument('--iso', type=Path, help='ISO de AC6, si no hay carpeta con los datos')
+    ap.add_argument('--salida', type=Path, required=True)
     ap.add_argument('--vista', type=Path, help='carpeta para un .obj y la pintura de comprobación')
     ap.add_argument('--prueba-en-hueco', action='store_true',
                     help='solo pruebas locales: escribe el avión sobre su plantilla (p. ej. el F-2A); nunca se instala')
     ap.add_argument('recetas', nargs='*', type=Path)
     a = ap.parse_args()
     recetas = a.recetas or sorted((AQUI / 'recetas').glob('*.json'))
-    d = Disco()
+    d, pak = Disco(a.disco, a.iso), Pak(a.pw / PAK_PW)
     entradas = {}
     for r in recetas:
         receta = json.loads(r.read_text(encoding='utf-8'))
         print(f'{r.name}:')
-        nuevas = construir(receta, d, a.vista)
+        nuevas = construir(receta, d, pak, a.vista)
         choque = set(nuevas) & set(entradas)
         if choque:
             raise SystemExit(f'{r.name} usa entradas que ya ocupa otra receta: {sorted(choque)}')

@@ -2,7 +2,7 @@
 
 Las texturas de PW son de 4096 con fondo negro fuera de las islas UV; las de AC6 son de 1024 y llevan la
 sombra pintada en la difusa. Aquí:
-  - máscara de las islas UV (rasterizada desde el glTF) y relleno del fondo por empuje y tirón (push-pull),
+  - máscara de las islas UV (rasterizada desde la malla) y relleno del fondo por empuje y tirón (push-pull),
     para que el filtrado no meta negro en los bordes de las piezas;
   - reducción por áreas (4096 -> 1024) en luz lineal y máscara de enfoque suave, para conservar paneles y
     remaches;
@@ -132,11 +132,11 @@ def limpiar(x: np.ndarray, masc: np.ndarray) -> np.ndarray:
 class Remaster:
     """Texturas de un avión de PW ya preparadas para AC6 (1024, sin fondo negro, calibradas)."""
 
-    def __init__(self, uv: np.ndarray, tris: np.ndarray, orm_ruta, normal_ruta, tam_fuente: int = 4096):
+    def __init__(self, uv: np.ndarray, tris: np.ndarray, orm: Image.Image, normal: Image.Image, tam_fuente: int = 4096):
         self.tam_fuente = tam_fuente
         self.masc = mascara_uv(uv, tris, tam_fuente)
         self.masc_c = reducir(self.masc[..., None].astype(np.uint8) * 255, TAM, lineal=False)[..., 0] > 127
-        orm = self._cargar(orm_ruta)
+        orm = self._cargar(orm)
         orm = rellenar(orm, self.masc)
         self.ao = reducir(orm[..., :1], TAM, lineal=False)[..., 0]
         rough = reducir(orm[..., 1:2], TAM, lineal=False)[..., 0]
@@ -152,7 +152,7 @@ class Remaster:
         # Grano fino y vetas como en los mapas de brillo de AC6 (desgaste del metal pintado).
         liso = liso + grano(TAM, semilla=6) * 7.0
         self.brillo = igualar(liso, self.masc_c, BRILLO_AC6)
-        n = self._cargar(normal_ruta)[..., :3].astype(np.float32) / 127.5 - 1.0
+        n = self._cargar(normal)[..., :3].astype(np.float32) / 127.5 - 1.0
         n = rellenar(n * 127.5 + 127.5, self.masc) / 127.5 - 1.0
         f = tam_fuente // TAM
         n = n.reshape(TAM, f, TAM, f, 3).mean((1, 3))
@@ -164,16 +164,16 @@ class Remaster:
         borde = np.clip((gx + gy - 0.04) * 4.0, 0, 1)
         self.lineas = 1.0 - 0.22 * borde
 
-    def _cargar(self, ruta) -> np.ndarray:
-        im = Image.open(ruta).convert('RGBA')
+    def _cargar(self, im: Image.Image) -> np.ndarray:
+        im = im.convert('RGBA')
         if im.size != (self.tam_fuente, self.tam_fuente):
             im = im.resize((self.tam_fuente, self.tam_fuente), Image.LANCZOS)
         return np.array(im)
 
-    def fuente(self, ruta) -> np.ndarray:
+    def fuente(self, im: Image.Image) -> np.ndarray:
         """Difusa de PW a tamaño de fuente (RGBA uint8), ya limpia al estilo de AC6, para repintarla antes
         de remasterizar."""
-        img = self._cargar(ruta)
+        img = self._cargar(im)
         img[..., :3] = limpiar(img, self.masc).astype(np.uint8)
         return img
 

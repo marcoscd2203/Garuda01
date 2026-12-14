@@ -11,36 +11,23 @@ Cabecera de cada sonido: 0xBC bytes + extensión + relleno a 16. Campos (big-end
   (bytes), +0x28 en bucle, +0x2C con enlace, +0x30 sonido enlazado.
 Extensión wav (0x12): formato 1, canales, frecuencia, bytes/s, alineación, bits, 0. Muestras PCM big-endian.
 
-Los sonidos salen de los OGG exportados de Project Wingman (solo locales) y se decodifican con ffmpeg.
+Los sonidos salen del Project Wingman instalado (unreal_datos.ogg) y se decodifican con vorbis.py.
 """
-import shutil
 import struct
-import subprocess
-from pathlib import Path
 
 import numpy as np
+
+import unreal_datos as ue
+import vorbis
 
 MOTOR = (3, 4, 7, 8, 11, 12)
 POSTQUEMADOR = (6, 10, 14)
 BASE = 0xBC
 FRECUENCIA = 22050
-FFMPEG_CANDIDATOS = (r'C:/Program Files/Softdeluxe/Free Download Manager/ffmpeg.exe',)
+INICIO, FUNDIDO = 0.5, 0.35  # s: se salta el arranque del sonido; fundido de la costura del bucle
 
 
-def ffmpeg() -> str:
-    for c in (shutil.which('ffmpeg'), *FFMPEG_CANDIDATOS):
-        if c and Path(c).exists():
-            return c
-    raise SystemExit('falta ffmpeg para decodificar los sonidos de PW')
-
-
-def leer(ruta: Path, frecuencia=FRECUENCIA) -> np.ndarray:
-    r = subprocess.run([ffmpeg(), '-v', 'error', '-i', str(ruta), '-ac', '1', '-ar', str(frecuencia),
-                        '-f', 'f32le', '-'], capture_output=True, check=True)
-    return np.frombuffer(r.stdout, '<f4').astype(np.float64)
-
-
-def bucle(x: np.ndarray, segundos: float, fundido: float, inicio: float = 0.5) -> np.ndarray:
+def bucle(x: np.ndarray, segundos: float, fundido: float = FUNDIDO, inicio: float = INICIO) -> np.ndarray:
     """Bucle sin costura: el final se funde con lo que sigue al principio (potencia constante)."""
     a, n, f = int(inicio * FRECUENCIA), int(segundos * FRECUENCIA), int(fundido * FRECUENCIA)
     if a + n + f > len(x):
@@ -51,12 +38,12 @@ def bucle(x: np.ndarray, segundos: float, fundido: float, inicio: float = 0.5) -
     return y
 
 
-def mezcla(raiz: Path, capas: list, segundos: float, rms: float) -> bytes:
+def mezcla(pak, capas: list, segundos: float, rms: float) -> bytes:
     """capas: [[ruta, volumen], ...] del cue de PW. Devuelve PCM de 16 bits big-endian con el RMS pedido."""
-    pistas = [leer(raiz / r) * v for r, v in capas]
+    pistas = [vorbis.mono(ue.ogg(pak, r), FRECUENCIA, INICIO + segundos + FUNDIDO + 0.1) * v for r, v in capas]
     n = min(len(p) for p in pistas)
     x = sum(p[:n] for p in pistas)
-    y = bucle(x, segundos, 0.35)
+    y = bucle(x, segundos)
     y *= rms / max(np.sqrt((y ** 2).mean()), 1e-9)
     pico = np.abs(y).max()
     if pico > 32000:

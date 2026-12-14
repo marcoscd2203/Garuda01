@@ -3,6 +3,18 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 14/12/2026 — Harrier: código propio, VTOL y llamas; cabina en curso
+
+- El mod del Harrier ya no depende de programas externos: lectores propios del pak, las mallas, las texturas y el
+  sonido de Project Wingman.
+- Preparado para el setup: `aviones.pak` se genera en el PC del jugador desde su ISO y su copia de Project Wingman;
+  sin ella, el juego se instala sin Harrier. Los recursos de PW no se distribuyen.
+- Cuatro llamas leves en las toberas, VTOL sin «STALL» y con toberas que giran; parámetros derivados del F-16C.
+  Compilado y comprobado en parte en vuelo; **sin instalar**. Falta probar el despegue desde la pista.
+- Cabina: estudiada la de PW y el formato de materiales de AC6 (MATE), y hallada la causa probable del prisma negro
+  (el hijo 16). El montaje todavía no está escrito.
+- El setup y el zip siguen siendo los del 12/12: sin estabilidad, sin el F4 nuevo y sin Harrier.
+
 ## 13/12/2026 — Iconos de botones según el mando y mod de estabilidad terminado
 
 - Noche (sonido): el Harrier suena con el motor y el postquemador de Project Wingman (PW no tiene uno propio del

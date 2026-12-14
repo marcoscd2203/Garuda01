@@ -1,5 +1,7 @@
 """Pintura «Garuda 1» del Harrier: repintado de la difusa de PW y calcas puestas por proyección sobre el
 modelo (estrellas de Emmeria, GM/028 y números del morro), todo dibujado aquí."""
+import os
+
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -67,8 +69,18 @@ def estrella(color=CLARO, tam=512):
     return out
 
 
-def letrero(txt, color, alto=256, fuente='C:/Windows/Fonts/bahnschrift.ttf'):
-    f = ImageFont.truetype(fuente, alto)
+def fuente_letrero(alto):
+    """Bahnschrift (Windows 10/11) o, si falta, la primera de reserva que haya."""
+    for f in ('bahnschrift.ttf', 'arialbd.ttf', 'segoeuib.ttf'):
+        try:
+            return ImageFont.truetype(os.path.join(os.environ.get('WINDIR', 'C:/Windows'), 'Fonts', f), alto)
+        except OSError:
+            pass
+    return ImageFont.load_default(alto)
+
+
+def letrero(txt, color, alto=256):
+    f = fuente_letrero(alto)
     x0, y0, x1, y1 = f.getbbox(txt)
     im = Image.new('L', (x1 - x0 + 8, y1 - y0 + 8), 0)
     ImageDraw.Draw(im).text((4 - x0, 4 - y0), txt, fill=255, font=f)

@@ -4,6 +4,51 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 14/12/2026: Harrier, estado actual (manda sobre la sección del 13/12)
+
+**En el juego instalado** (`055C6DA63C63`, 13/12): Harrier como 16.º avión, F-2A intacto, selector de especiales,
+estabilidad reforzada, menú F4 nuevo y «OPCIONES DEL PORT» en el menú nativo. Nada de lo de abajo está instalado.
+
+**Hecho en el código, sin instalar:**
+- **Todo el código del mod es propio:** `unreal_pak.py` (lector del pak), `unreal_datos.py` (mallas y texturas) y
+  `vorbis.py` (sonido) sustituyen a UE Viewer y ffmpeg. `construir.py --pw CARPETA --iso AC6.iso` funciona con el
+  Python del kit. Comprobado: extractor idéntico a UE Viewer y Vorbis casi igual que ffmpeg.
+- **Inclusión en el setup:** el setup lleva el código y `aviones.pak` se genera en el PC del jugador desde su ISO
+  y su Project Wingman instalado (`generar.py`, paso «aviones», `--pw`; casilla en el configurador). Sin PW, el paso
+  se salta con aviso y el juego queda sin Harrier. Los recursos de PW no van en el setup, el zip, el repositorio ni
+  GitHub. Comprobado `generar.py --solo aviones` con y sin `--pw`; la interfaz y la instalación completa, sin probar.
+- **4 llamas leves** en las toberas (`src/ac6_harrier_fx.cpp`). Vistas en vuelo.
+- **VTOL:** sin «STALL» en estacionario y toberas que giran (canal de animación 14). Comprobado en
+  `prueba-20261214-001932`: entrada con LB a ~290 km/h, ≥25 s estable. El despegue desde la pista está escrito, sin
+  probar.
+- **Datos:** todos los parámetros del avión derivan del F-16C con las proporciones de PW, no del F-2A.
+
+**En curso: cabina (aún sin código de montaje).** Se usa `AV8Cockpit` de PW: interior, asiento, instrumentos 4096²,
+cúpula y dos MFD. Diseño decidido:
+- Ampliar NDXR y MATE insertando polígonos tras los 8 del objeto 0 de la cabina; texturas propias desde
+  `0x1000FA08`, 2048² o más; instrumentos con material sin luz para que siempre se lean.
+- MFD izquierdo = horizonte animado del F-2A; derecho = armamento. Ojo (hueso 129) en ≈ (0; 0,94; 6,0).
+- **Prisma negro en la vista de cabina:** desde la cabina el juego dibuja el hijo 16 (LOD), no el exterior (14). El
+  del F-2A solo trae alas y pilones; el del Harrier era el avión entero y rodea el ojo. Causa deducida por descarte
+  (con la sombra y el exterior originales el prisma sigue); falta corregir `construir.py` y confirmarlo en vuelo.
+- **Formatos:** hijo (0,21) = MATE, materiales de la cabina (14 materiales, 51 polígonos, 44 objetos); 22 piernas,
+  23 y 24 sombras. Cabecera `>4s4H3I`; materiales 16 B (desplazamiento absoluto), polígonos 16 B (índice, material),
+  objetos 8 B (nº, primero). En la cabina hay que cambiar las texturas en el NDXR **y** en el MATE. El NTXR admite
+  ~30 texturas más sin ampliarlo. En vuelo, la vista se cambia con R3: exterior → HUD → cabina interior.
+
+**Falta, por orden:**
+1. Montar la cabina y corregir el hijo 16.
+2. Vidrio transparente de la cabina y detalles exteriores (valorar el tren `AV8Gear` de PW).
+3. Quitar lo heredado del F-2A: barras y descripción larga del hangar (candidatos: textos 2321..2340), textos de
+   especiales y silueta de daños del HUD.
+4. Probar: cabina, VTOL (subir con RT, salir, no reentrar), despegue desde la pista, toberas en el hangar; sonido de
+   oído (lo tiene que escuchar el usuario).
+5. Quitar el registro «AC6 Harrier: llama original clase…» y poner al día los valores por defecto de `vuelo-vtol.ps1`.
+6. Instalar exe, `aviones.pak` y `aviones.huella`.
+7. Copiar `aviones-adicionales` y `modelos` a `paquete/herramientas` y **rehacer setup y zip**. Los de
+   `E:/AC6/instaladores` son del 12/12: llevan «OPCIONES DEL PORT» y BACK, pero **no** la estabilidad (F-2A y CFA-44),
+   el F4 nuevo ni el Harrier. El usuario pidió que el nuevo lleve las tres cosas.
+
 ## 13/12/2026: mod «Aviones adicionales» (Harrier de Project Wingman) y modo VTOL
 
 - **Mod extensible:** una receta por avión de PW en `herramientas/aviones-adicionales/recetas/*.json`;
@@ -11,9 +56,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   `E:/AC6/mods-locales/aviones-adicionales/aviones.pak` (AC6AV001, 4 entradas de DATA00, ~8 MB). El port lo sirve
   sin tocar el disco (`Source/src/ac6_aircraft_mods.cpp`, cvars `ac6_aviones_adicionales` y
   `ac6_aviones_adicionales_file`, por defecto `mods/aviones-adicionales/aviones.pak` junto al exe).
-  **Recursos de PW solo en local** (`E:/AC6/mods-locales/harrier-pw`, exportado con UE Viewer): nunca en el repo,
-  el instalador ni GitHub.
-- **Harrier (AV-8 Accipiter) en el hueco del F-2A** (modelo 366, pinturas 367-369, cursor de hangar −3): malla de
+  **Recursos de PW solo en local:** nunca en el repo, el instalador ni GitHub.
+- **Harrier (AV-8 Accipiter), 16.º avión** (filas 926-929; al principio ocupó el hueco del F-2A, ya no): malla de
   PW, cabina en el sitio de la del F-2A, LOD y sombra simplificados; estadísticas de PW proporcionales al F-16C
   (huella [968..980] = 8,75 / 0,65 / −0,3 / 14); velocidad mínima 60; estabilidad de alta G como el F-2A (k 0,10).
 - **Pinturas (3 huecos, rehechas el 13/12 noche según los diseños del usuario):** 1) **Garuda 1**
@@ -62,10 +106,6 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
     F-2A.
   - **Descripción del hangar:** 2253..2267 (H50000_300+id) son los **nombres cortos**, no la descripción; ahora
     se pone «AV-8B» ahí. La descripción larga sigue sin localizar (candidatos: H50000_5xx = textos 2321..2340).
-- **Llamas desde las 4 toberas (pedido de nuevo el 13/12, noche): pendiente.** La llama la genera
-  `CEffectGeneratorAfterBurner`. Los huesos de la tobera cambian de índice por avión (F-2A 109/130 en la cola,
-  F-15E 109/130 a ±0,66) y sus hashes no coinciden entre aviones (solo 7 comunes): falta averiguar cómo elige el
-  juego el punto y cuántos admite.
 - **Cabina (13/12 noche):** vidrio transparente como los demás aviones (DXT5 con alfa ~35, material del vidrio
   del F-2A; `mecanica.pintar_cristal`); texturas a 2048. Paquete local de 28,1 MB copiado al mod.
 - **Pruebas:** minimizada desde el arranque el juego no compone y no hay capturas; para verlas,
@@ -81,8 +121,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   actor+32/+112/+3792 y FM+256, cabeceo FM+16, rumbo FM+20) y la posición la integra el mod (actor+80, anterior
   +160). Al salir: velocidad mínima restaurada y 260 km/h hacia delante. Comprobado (`prueba-20261213-164318`):
   estacionario fijo, sube, baja, avanza, se desplaza y gira en la dirección correcta, actitud nivelada; salida
-  comprobada en `prueba-20261213-165306` (vuelve a vuelo normal a ~400 km/h). En VTOL el juego muestra «STALL»
-  (falta ocultarlo).
+  comprobada en `prueba-20261213-165306` (vuelve a vuelo normal a ~400 km/h). El «STALL» en VTOL se corrigió el 14/12.
 - **Pintura Garuda 1 corregida (13/12, noche):** la luminancia relativa de PW se comprime por arriba (máx. ×1,18)
   porque las tomas de aire claras salían blancas y quemadas con el brillo del juego.
 - **Pedidos del usuario (13/12, noche), pendientes:** 1) **avión nuevo en la lista (16.º), no reemplazar el
@@ -131,10 +170,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   4. Modelo: tren propio del Harrier y superficies móviles; requiere leer las animaciones FHM (0,1).
 - **Tren y armamento en el hangar (13/12, noche, en curso):** la prueba `prueba-20261213-171617` muestra el
   Harrier apoyado en la panza (sin tren) y los misiles colgando en los pilones del F-2A. Lo averiguado:
-  - El glTF de PW **no trae tren principal ni de morro**: solo los carenados de las ruedas de punta de ala
-    (hueso `Gear`); lo que asoma bajo el fuselaje son las dos góndolas del cañón. El tren hay que ponerlo con
-    las piezas del F-2A (objetos 101-144: `fsus`/`tire01` morro, `lsus`/`tire02` y `rsus`/`tire03` principales,
-    `ldga*` varillas y compuertas; `ldgf`/`ldgn` = pozo, no van).
+  - El glTF del exterior no trae el tren principal ni el de morro, pero **PW sí los tiene**, en la malla aparte
+    `AV8Gear` (corregido el 14/12).
   - Las patas principales del F-2A tienen traslación 0 en el esqueleto: su sitio también viene de las
     animaciones. Hay un segundo esqueleto completo en FHM (0,10) con otros valores (puntas a ±4,76 en vez de ±5,64).
   - Anclajes del F-2A (FHM (0,2), padre 0): 106/107 puntas de ala (±5,64; 0,07; 0,848), 111-114/122/123/125/127
@@ -146,11 +183,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   - `ndxr_escribir.reconstruir` acepta ahora `conservar` (objetos que se quedan como estaban), para mantener
     el tren del F-2A. Siguiente: conservar el tren, mover los anclajes de armas a los pilones del Harrier en los dos
     esqueletos, construir y comprobar en el hangar y en vuelo.
-- **Falta:** **despegue vertical desde
-  la pista**: la misión 01 empieza en pista («cleared for takeoff») y en esa fase el juego no ejecuta el paso del
-  modelo de vuelo, así que el VTOL no está disponible hasta que se salta la escena con A; aterrizar en el suelo
-  tampoco está estudiado (en AC6 tocar el terreno es choque). Quitar o dejar `ac6_flight_dump` (cvar de volcado,
-  solo pruebas). Prueba: `herramientas/vuelo-vtol.ps1`.
+- `ac6_flight_dump` (volcado del modelo de vuelo) es solo para pruebas: decidir si se quita.
 
 ## 13/12/2026: iconos de botones según el mando (Xbox Series, PlayStation, Switch)
 

@@ -8,8 +8,9 @@ Cada textura: cabecera (tam_cab, normalmente 0x50) y datos en mosaico de Xbox 36
 Formatos vistos: 0 = DXT1, 2 = DXT5, 0x13 = ARGB 8888.
 """
 import struct, sys
+from pathlib import Path
 import numpy as np
-sys.path.insert(0, 'E:/AC6/AC6Recomp-vulkan/herramientas/traduccion')
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'traduccion'))
 from ac6_formatos import _tiled, _align
 
 def u16(b, o): return struct.unpack_from('>H', b, o)[0]

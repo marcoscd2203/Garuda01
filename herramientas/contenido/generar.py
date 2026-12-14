@@ -16,6 +16,9 @@ Pasos (en este orden; cada uno se salta si su resultado ya está, salvo con --fo
               que calcula el juego) -> extraido/vk-shaders.blobs; la precarga del compilador los traduce y crea
               los pipelines sin arrancar el juego. Se salta si el juego instalado ya los tradujo con esta
               versión del traductor (cache/vk-shaders/desde-disco-v<N>.txt)
+  aviones     aviones adicionales (herramientas/aviones-adicionales): el Harrier, construido con los datos de la ISO
+              y la copia instalada de Project Wingman (--pw) -> extraido/aviones-adicionales/aviones.pak. Sin
+              Project Wingman se salta: el juego funciona igual, sin ese avión
 
 La traducción nativa del disco (textos europeos, ac6_disc_text_language) no necesita nada
 generado: el port la lee del disco al arrancar.
@@ -66,7 +69,9 @@ ISO: str | None = None  # --iso: texturas, pack y shaders leen sus entradas de a
 def abrir_disco(pak=None):
     from recetas import Disco
     return Disco(DISCO, pak, ISO)
-PASOS = ("disco", "traduccion", "texturas", "remaster", "pack", "shaders")
+PASOS = ("disco", "traduccion", "texturas", "remaster", "pack", "shaders", "aviones")
+PAK_AV = RAIZ / "extraido" / "aviones-adicionales" / "aviones.pak"
+MARCA_AV = "aviones.huella"
 SHADERS_VK = RAIZ / "extraido" / "vk-shaders.blobs"
 RECETA_VK = AQUI / "receta-shaders-vk.json"   # solo números de entrada de DATA.TBL que llevan shaders
 
@@ -401,6 +406,39 @@ def generar_shaders_vk(forzar: bool):
           f"terminar de compilar)")
 
 
+# ------------------------------------------------------------------------------- aviones adicionales
+
+def huella_aviones() -> str:
+    h = hashlib.sha256()
+    for d in ("aviones-adicionales", "modelos"):
+        for p in sorted((HERR / d).rglob("*")):
+            if p.suffix in (".py", ".json"):
+                h.update(p.relative_to(HERR).as_posix().encode() + p.read_bytes().replace(b"\r\n", b"\n"))
+    return h.hexdigest()
+
+
+def generar_aviones(pw: str | None, forzar: bool):
+    """Nunca detiene la instalación: sin Project Wingman, o si algo falla, el juego queda sin el avión."""
+    huella = huella_aviones()
+    carpetas = [PAK_AV.parent] + ([INSTALADO / "mods" / "aviones-adicionales"] if INSTALADO else [])
+    for c in carpetas:
+        if not forzar and (c / PAK_AV.name).exists() and (c / MARCA_AV).exists() \
+                and (c / MARCA_AV).read_text().strip() == huella:
+            print("ya está")
+            return
+    if not pw or not (Path(pw) / "ProjectWingman" / "Content" / "Paks").is_dir():
+        print("sin Project Wingman instalado: no se crea el avión adicional (Harrier); el resto del juego no cambia")
+        return
+    PAK_AV.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run([sys.executable, "-u", "-X", "utf8", str(HERR / "aviones-adicionales" / "construir.py"), "--pw", pw,
+                        "--disco", str(DISCO), "--salida", str(PAK_AV)] + (["--iso", ISO] if ISO else []), cwd=RAIZ)
+    if r.returncode or not PAK_AV.exists():
+        PAK_AV.unlink(missing_ok=True)
+        print("aviso: no se pudo crear el avión adicional (Harrier); el resto del juego no cambia")
+        return
+    (PAK_AV.parent / MARCA_AV).write_text(huella)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--iso", help="imagen del disco de Ace Combat 6 (necesaria para el paso disco)")
@@ -408,6 +446,7 @@ def main():
     ap.add_argument("--forzar", action="store_true")
     ap.add_argument("--sin-datos", action="store_true",
                     help="con el paso disco, solo el xex (lo que necesita la compilación antes que nada)")
+    ap.add_argument("--pw", help="carpeta de Project Wingman (para el paso aviones)")
     ap.add_argument("--instalado", help="carpeta del juego: lo que ya esté allí no se genera")
     a = ap.parse_args()
     global INSTALADO, ISO
@@ -442,6 +481,9 @@ def main():
     if "shaders" in pasos:
         paso("Shaders del motor Vulkan")
         generar_shaders_vk(a.forzar)
+    if "aviones" in pasos:
+        paso("Aviones adicionales")
+        generar_aviones(a.pw, a.forzar)
     print(f"Contenido generado en {time.time() - t0:.0f} s")
 
 
