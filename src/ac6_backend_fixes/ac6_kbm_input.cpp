@@ -188,7 +188,7 @@ constexpr FlightActionDef kFlightActions[] = {
     {"wingman_left", 0x0004, 0, 0, 0, 0, 0, 0},
     {"wingman_right", 0x0008, 0, 0, 0, 0, 0, 0},
     {"gear", 0x0040, 0, 0, 0, 0, 0, 0},       // LS click - landing gear
-    // Sin efecto en el mando: cambia el modo VTOL del Harrier (ac6_vtol.cpp; en el mando, LT a fondo + L3).
+    // Sin efecto en el mando: cambia el modo VTOL del Harrier (ac6_vtol.cpp; en el mando, un toque de L3).
     {"vtol", 0, 0, 0, 0, 0, 0, 0},
 };
 constexpr size_t kNumFlightActions = std::size(kFlightActions);

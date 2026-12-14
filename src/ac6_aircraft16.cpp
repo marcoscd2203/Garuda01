@@ -35,6 +35,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "ac6_aircraft_mods.h"
+#include "ac6_ammo.h"
 #include "ac6_vtol.h"
 
 REXCVAR_DEFINE_BOOL(ac6_aircraft16_log, false, "AC6/Mods", "Registra el funcionamiento del avión 16 en el hangar");
@@ -56,6 +57,12 @@ PPC_EXTERN_FUNC(__imp__rex_sub_821C2DC8);  // hangar: ídem de los misiles de se
 PPC_EXTERN_FUNC(__imp__rex_sub_820F6778);  // menú: consulta de datos por nombre, sin índice
 PPC_EXTERN_FUNC(__imp__rex_sub_822275C0);  // arma especial de un avión por casilla
 PPC_EXTERN_FUNC(__imp__rex_sub_821B7620);  // misión: munición inicial
+PPC_EXTERN_FUNC(__imp__rex_sub_82222D80);  // reserva en un montón del juego
+PPC_EXTERN_FUNC(__imp__rex_sub_82223C50);  // muestra u oculta las piezas de un modelo por id
+PPC_EXTERN_FUNC(__imp__rex_sub_82238948);  // HUD: panel ESM / GUN / MSSL / especial / DMG
+PPC_EXTERN_FUNC(__imp__rex_sub_8224F010);  // HUD: texto (cifras)
+PPC_EXTERN_FUNC(__imp__rex_sub_8224EBD0);  // HUD: rótulo de la tabla
+PPC_EXTERN_FUNC(__imp__rex_sub_8224E590);  // HUD: sprite
 PPC_EXTERN_FUNC(rex_sub_82230A68);         // misión: reinicia la fijación de blancos
 PPC_EXTERN_FUNC(rex_sub_822322E0);         // misión: monta las armas de la casilla elegida
 PPC_EXTERN_FUNC(rex_sub_8222CF38);         // misión: cuentas de munición
@@ -90,15 +97,15 @@ constexpr uint32_t kRowSize = 1840;
 
 struct Slot {
   std::array<uint8_t, kPlayers> sel{};  // jugadores que lo llevan
-  // Primera arma especial elegida por cada jugador (la segunda la guarda el juego en su partida); 0xFF = ninguna.
-  std::array<uint8_t, kPlayers> first{0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 };
 
-// Repertorio del Harrier, por casilla: ids de arma del juego (4 XMA4, 11 XAGM, 0 UGB) y munición.
-// Ids comprobados con la tabla avión × casilla (rex_sub_822275C0) y la lista de especiales de cada avión.
-constexpr std::array<uint32_t, 3> kRepertoire = {4, 11, 0};
-constexpr std::array<uint32_t, 3> kRepCount = {52, 32, 40};
-constexpr std::array<const char*, 3> kRepName = {"XMA4", "XAGM", "UGB"};
+// Repertorio del Harrier, por casilla: ids de arma del juego (0 UGB, 4 XMA4, 12 RCL, 11 XAGM) y munición. Son dos
+// conjuntos de dos armas: el 0 (aire-tierra) lleva las casillas 0 y 2, y el 1 (aire-aire / aire-tierra) la 1 y la
+// 3. En el hangar solo se elige el conjunto; la compañera de la casilla c es c ^ 2.
+constexpr std::array<uint32_t, 4> kRepertoire = {0, 4, 12, 11};
+constexpr std::array<uint32_t, 4> kRepCount = {40, 52, 24, 32};
+constexpr std::array<const char*, 4> kRepName = {"UGB", "XMA4", "RCL", "XAGM"};
+constexpr uint32_t kSets = 2;
 
 std::array<Slot, 3> g_slots;
 bool g_loaded = false, g_dirty = false;
@@ -167,7 +174,7 @@ constexpr uint32_t kScriptResource = 227;
 constexpr uint32_t kScriptName0 = 0x140;  // constante «wp_0_list»; las otras tres van detrás
 constexpr struct {
   uint32_t list, index;
-} kScriptOwn[] = {{0, 0}, {2, 2}, {2, 12}};  // XMA4 (4), XAGM (15), UGB (6, aquí «UGBL»)
+} kScriptOwn[] = {{2, 12}, {0, 0}};  // UGB (6, aquí «UGBL») y XMA4 (4): la primera arma de cada conjunto
 struct ScriptUse {
   uint32_t at, slot, variable;
 };
@@ -421,12 +428,9 @@ void Load() {
   while (std::getline(in, line)) {
     std::istringstream is(line);
     size_t n = 0;
-    std::string sel, first;
+    std::string sel;  // hasta el 14/12/2026 iba detrás la primera especial; ya no se usa
     if (!(is >> n >> sel) || n >= g_slots.size()) continue;
     Parse(sel, g_slots[n].sel);
-    if (is >> first)
-      for (size_t i = 0; i < kPlayers && i < first.size(); ++i)
-        g_slots[n].first[i] = first[i] >= '0' && first[i] < char('0' + kRepertoire.size()) ? first[i] - '0' : 0xFF;
   }
 }
 
@@ -439,12 +443,8 @@ void Save() {
   const fs::path path = Root() / "avion16.txt", tmp = Root() / "avion16.tmp";
   {
     std::ofstream out(tmp, std::ios::trunc);
-    out << "# Avion 16 (Harrier): ranura, jugadores que lo llevan y primera arma especial de cada uno\n";
-    for (size_t i = 0; i < g_slots.size(); ++i) {
-      std::string first;
-      for (uint8_t f : g_slots[i].first) first.push_back(f < kRepertoire.size() ? char('0' + f) : '-');
-      out << i << ' ' << Text(g_slots[i].sel) << ' ' << first << '\n';
-    }
+    out << "# Avion 16 (Harrier): ranura y jugadores que lo llevan\n";
+    for (size_t i = 0; i < g_slots.size(); ++i) out << i << ' ' << Text(g_slots[i].sel) << '\n';
     if (!out) return;
   }
   std::error_code ec;
@@ -578,14 +578,14 @@ void BuildRow(uint8_t* base, uint32_t hangar) {
   const uint32_t rows = g_guest_row - kMenuId * kRowSize;
   if (table != rows) std::memcpy(base + rows, base + table, kMenuId * kRowSize);
   std::memcpy(base + g_guest_row, base + rows + kHost * kRowSize, kRowSize);
-  // Repertorio propio: 3 especiales (cuenta en +0, tipos en +16..19) y, desde +20, un bloque de 52 bytes por pintura con
+  // Repertorio propio: 2 conjuntos a elegir y 4 especiales (cuenta en +0, tipos en +16..19) y, desde +20, un bloque de 52 bytes por pintura con
   // sus estadísticas y su munición (+32 misiles, +36.. especiales). Los del F-2A solo están llenos en sus tres pinturas.
-  St(base, g_guest_row, uint32_t(kRepertoire.size()));
-  St(base, g_guest_row + 16, kRepertoire[0] << 24 | kRepertoire[1] << 16 | kRepertoire[2] << 8 | 0xFF);
+  St(base, g_guest_row, kSets);
+  St(base, g_guest_row + 16, kRepertoire[0] << 24 | kRepertoire[1] << 16 | kRepertoire[2] << 8 | kRepertoire[3]);
   for (uint32_t d = kDiscPaints; d < Paints(); ++d)
     std::memcpy(base + g_guest_row + 20 + 52 * d, base + g_guest_row + 20, 52);
   for (uint32_t d = 0; d < Paints(); ++d)
-    for (uint32_t k = 0; k < 4; ++k) St(base, g_guest_row + 20 + 52 * d + 36 + 4 * k, k < 3 ? kRepCount[k] : 0);
+    for (uint32_t k = 0; k < 4; ++k) St(base, g_guest_row + 20 + 52 * d + 36 + 4 * k, kRepCount[k]);
   // Mientras el juego ve el avión 16 en el sitio del F-2A (AsSixteen), el panel del hangar lee la fila del
   // anfitrión (5): esa copia lleva el Harrier en las dos.
   if (!g_swap_rows) g_swap_rows = GuestAlloc((kMenuId + 1) * kRowSize);
@@ -692,7 +692,7 @@ void BuildNode(uint8_t* base, uint32_t hangar) {
   if (PPC_LOAD_U8(hangar + kBuying)) return;  // en la tienda no sale
   std::vector<uint32_t> paints, specials;
   for (uint32_t i = 0; i < Paints(); ++i) paints.push_back(i);
-  const uint32_t count_sp = g_guest_row ? std::min(Ld(base, g_guest_row), kSpecials) : 3;
+  const uint32_t count_sp = g_guest_row ? std::min(Ld(base, g_guest_row), kSpecials) : kSets;
   for (uint32_t i = 0; i < count_sp; ++i) specials.push_back(i);
   if (paints.empty()) return;
   if (!g_guest_nodes) g_guest_nodes = GuestAlloc(kNodeSize * (1 + 2 * (kMaxPaints + kSpecials)));
@@ -837,43 +837,65 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
     o.rec = d;
     g_own.push_back(o);
   };
-  own(kPanelNames + kNamePos[0], u"UGBL");   // panel WEAPONS
-  own(kSelectNames + kNamePos[0], u"UGBL");  // WEAPON SELECT, por tipo: la UGB del Harrier es la UGBL
+  // Cada opción del hangar es un conjunto de dos armas.
+  for (uint32_t names : {kPanelNames, kSelectNames}) {  // panel WEAPONS y WEAPON SELECT
+    own(names + kNamePos[0], u"UGBL+RCL");
+    own(names + kNamePos[4], u"XMA4+XAGM");
+  }
 }
 
-// --- Dos especiales de tres ----------------------------------------------------------------------
+// --- Las dos especiales del conjunto ---------------------------------------------------------------
 
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
       .count();
 }
 
-// Hangar: primera especial elegida, a la espera de la segunda.
-uint8_t g_pending = 0xFF;
-uint32_t g_pending_player = 0;
-std::atomic<int64_t> g_hangar_ms{0};
-std::atomic<int> g_hint{-1};  // arma de g_pending para el aviso del hangar
-
-// Las dos especiales que lleva el jugador: la primera (avion16.txt) y la que guarda el juego.
-bool Loadout(uint8_t* base, uint32_t player, uint32_t& a, uint32_t& b) {
+// Conjunto elegido en el hangar (el juego guarda la casilla en su partida; las de antes del 14/12/2026 podían
+// llevar la 2, que ahora es la compañera de la 0).
+bool Loadout(uint8_t* base, uint32_t player, uint32_t& set) {
   if (!SelectedFor(base, player)) return false;
-  a = Reg(base).first[player];
-  b = Ld(base, Record(base) + kChoice + 8 + 12 * player);
-  if (b >= kRepertoire.size()) return false;
-  if (a >= kRepertoire.size() || a == b) a = b;  // partida antigua: solo una
+  const uint32_t slot = Ld(base, Record(base) + kChoice + 8 + 12 * player);
+  if (slot >= kRepertoire.size()) return false;
+  set = slot % kSets;
   return true;
 }
 
-// Misión: selector de especiales (la cruceta pasa de las órdenes al compañero a elegir el arma).
-std::atomic<int64_t> g_sel_ms{0};      // último cuadro con el Harrier armado en misión
-std::atomic<bool> g_sel_mode{false};   // la cruceta elige arma
-std::atomic<int> g_sel_request{-1};    // 0 = primera, 1 = segunda
-std::atomic<int> g_sel_a{-1}, g_sel_b{-1}, g_sel_cur{-1};
+// El hilo de entrada pide el cambio de arma (SELECT); la simulación lo aplica.
+std::atomic<int64_t> g_armed_ms{0};  // último cuadro con el Harrier armado en misión
+std::atomic<bool> g_change{false};
+
+// Armas del jugador en el actor (ver 822322E0, 8222CF38 y 82226748).
+constexpr uint32_t kGunAmmo = 6004, kMissileAmmo = 6008, kSpecialAmmo = 6012, kCurrentWeapon = 5016,
+                   kChangePressed = 2136, kActorSlot = 9456;
+// Lanzamientos de la especial: 24 fichas de 40 bytes (+12 recarga que falta, +16, +32 punto, +36 estado: 1 recargando,
+// 2 sin munición) y los índices de ficha y de punto siguientes.
+constexpr uint32_t kLaunches = 5044, kLaunchSize = 40, kLaunchCount = 24, kNextLaunch = 6024, kNextPoint = 6028;
+struct Reload {
+  uint32_t entry = 0, point = 0, w16 = 0;
+  float left = 0;
+};
+struct WeaponState {
+  uint32_t count = 0;
+  bool used = false;  // ya estuvo montada: lo demás vale
+  uint32_t next_launch = 0, next_point = 0;
+  double at = 0;  // segundos de simulación al quitarla
+  std::vector<Reload> reloads;
+};
 struct {
-  uint32_t actor = 0;
-  uint32_t a = 0, b = 0;            // las dos especiales al empezar (la partida guarda solo la segunda)
-  std::array<uint32_t, 3> count{};  // munición de cada casilla mientras no se lleva puesta
+  uint32_t actor = 0, set = 0;
+  double time = 0;
+  std::array<WeaponState, 4> slot;  // munición y recargas de cada casilla mientras no está puesta
+  bool forced = false;              // el cambio lo pidió SELECT: se borra la marca tras el paso
 } g_mission;
+
+// HUD del panel de armas: lo que hay que escribir en el renglón de más.
+struct {
+  std::atomic<bool> on{false};
+  std::atomic<uint32_t> count[2]{};
+  std::atomic<uint32_t> set{0};
+  std::atomic<int> active{0};
+} g_hud;
 
 // Cuentas de la tabla del F-2A por casilla (LASM, QAAM, XMA4, UGB): la misión las ajusta por dificultad y
 // el Harrier aplica la misma proporción a las suyas.
@@ -885,115 +907,44 @@ uint32_t Global(uint8_t* base) { return Ld(base, 0x826E4E54); }
 
 bool Available() { return g_rows != 0; }
 
-void PadSelector(uint16_t& buttons, uint8_t lt) {
-  // El estado del mando puede pasar más de una vez por aquí ya sin los botones que se quitan: una pulsación
-  // cuenta solo si ese botón no se vio en los últimos 150 ms.
-  static std::array<int64_t, 4> s_seen{};  // cruceta
+void PadWeapon(uint16_t& buttons) {
+  // SELECT (BACK) cambia de arma: el juego no lo ve. El mismo estado del mando puede pasar más de una vez por aquí ya
+  // sin el botón, así que una pulsación cuenta solo si no se vio en los últimos 100 ms.
+  static int64_t s_seen = 0;
+  if (!(buttons & 0x0020)) return;
   const int64_t now = NowMs();
-  auto press = [&](int bit) {
-    if (!(buttons & (1u << bit))) return false;
-    const bool edge = now - s_seen[bit] > 150;
-    s_seen[bit] = now;
-    return edge;
-  };
-  const bool ready = g_sel_a.load() != g_sel_b.load() && now - g_sel_ms.load(std::memory_order_relaxed) < 500;
-  // L3 corto (al soltarlo) alterna la cruceta; mantenido medio segundo, saca o recoge el tren.
-  static int64_t s_l3_first = 0, s_l3_last = 0;
-  static bool s_l3_done = true;
-  bool l3 = false;
-  if (buttons & 0x0040) {
-    if (now - s_l3_last > 150) s_l3_first = now, s_l3_done = false;
-    s_l3_last = now;
-    if (lt >= 200) s_l3_done = true;  // combinación del VTOL
-    if (ready && !s_l3_done && now - s_l3_first >= 500) {
-      s_l3_done = true;
-      ac6::vtol::ToggleGear();
-    }
-  } else if (!s_l3_done && now - s_l3_last > 150) {
-    s_l3_done = true;
-    l3 = true;
-  }
-  bool dpad[4];
-  for (int i = 0; i < 4; ++i) dpad[i] = press(i);
-  if (!ready) {
-    g_sel_mode.store(false);
-    return;
-  }
-  // LT a fondo + L3 es el VTOL; sin LT, el juego no ve el L3.
-  if (l3) {
-    g_sel_mode.store(!g_sel_mode.load());
-    if (REXCVAR_GET(ac6_aircraft16_log)) REXLOG_WARN("AC6 avión 16: selector {}", g_sel_mode.load());
-  }
-  if (lt < 200) buttons &= ~uint16_t(0x0040);
-  if (g_sel_mode.load()) {
-    if (dpad[0] || dpad[2]) g_sel_request.store(0);  // arriba o izquierda: primera
-    if (dpad[1] || dpad[3]) g_sel_request.store(1);  // abajo o derecha: segunda
-    buttons &= ~uint16_t(0x000F);
-  }
+  if (now - g_armed_ms.load(std::memory_order_relaxed) > 500) return;  // fuera de la misión, o en pausa
+  if (now - s_seen > 100) g_change.store(true);
+  s_seen = now;
+  buttons &= ~uint16_t(0x0020);
 }
 
-SelectorHud GetSelectorHud() {
-  SelectorHud hud;
-  const int a = g_sel_a.load(), b = g_sel_b.load(), cur = g_sel_cur.load();
-  hud.show = a >= 0 && b >= 0 && a != b && NowMs() - g_sel_ms.load(std::memory_order_relaxed) < 500;
-  if (!hud.show) return hud;
-  hud.mode = g_sel_mode.load();
-  hud.names[0] = kRepName[a];
-  hud.names[1] = kRepName[b];
-  hud.active = cur == b ? 1 : 0;
-  return hud;
-}
+namespace {
 
-const char* HangarHint() {
-  const int h = g_hint.load();
-  if (h < 0 || h >= int(kRepName.size()) || NowMs() - g_hangar_ms.load(std::memory_order_relaxed) > 500) return nullptr;
-  return kRepName[h];
-}
+// Quita la especial puesta (guardando munición y recargas) y monta la de otra casilla. Como el rearme del mensaje 2005,
+// pero sin regalar recargas: las de los misiles siguen igual y las de cada especial, descontando el tiempo pasado.
+void Mount(PPCContext& ctx, uint8_t* base, uint32_t actor, uint32_t target) {
+  const uint32_t cur = Ld(base, actor + kActorSlot) & 3;
+  WeaponState& out = g_mission.slot[cur];
+  out.count = Ld(base, actor + kSpecialAmmo);
+  out.used = true;
+  out.next_launch = Ld(base, actor + kNextLaunch);
+  out.next_point = Ld(base, actor + kNextPoint);
+  out.at = g_mission.time;
+  out.reloads.clear();
+  for (uint32_t i = 0; i < kLaunchCount; ++i) {
+    const uint32_t e = actor + kLaunches + i * kLaunchSize;
+    if (Ld(base, e + 36) == 1)
+      out.reloads.push_back({i, Ld(base, e + 32), Ld(base, e + 16), std::bit_cast<float>(Ld(base, e + 12))});
+  }
+  const uint32_t gun = Ld(base, actor + kGunAmmo), missiles = Ld(base, actor + kMissileAmmo);
+  // Recargas del cañón y de los misiles de serie.
+  constexpr std::pair<uint32_t, uint32_t> kKeep[] = {{5020, 24}, {6016, 8}, {6104, 80}};
+  std::vector<uint8_t> keep;
+  for (auto [at, n] : kKeep) keep.insert(keep.end(), base + actor + at, base + actor + at + n);
 
-void BeforeWeaponUpdate(PPCContext& ctx, uint8_t* base, uint32_t actor) {
-  if (!g_rows || !Context(base) || !actor) return;
-  uint32_t a = 0, b = 0;
-  if (REXCVAR_GET(ac6_aircraft16_log)) {  // DIAGNÓSTICO del selector
-    static uint32_t s_actor = 0;
-    if (s_actor != actor) {
-      s_actor = actor;
-      uint32_t da = 0, db = 0;
-      const bool ok = Loadout(base, 0, da, db);
-      REXLOG_WARN("AC6 avión 16: actor {:X} avión {} casilla {} cargas {} {} {} elegido {}", actor, Ld(base, actor + 180),
-                  Ld(base, actor + 9456), ok, da, db, SelectedFor(base, 0));
-    }
-  }
-  if (Ld(base, actor + 180) != kHost || !Loadout(base, 0, a, b)) {
-    g_sel_a.store(-1);
-    return;
-  }
-  const uint32_t global = Global(base);
-  if (actor != g_mission.actor) {
-    g_mission.actor = actor;
-    g_mission.a = a;
-    g_mission.b = b;
-    for (uint32_t c = 0; c < 3; ++c) g_mission.count[c] = global ? Ld(base, global + 19248 + 4 * c) : 0;
-    g_sel_request.store(-1);
-  }
-  a = g_mission.a;
-  b = g_mission.b;
-  const uint32_t cur = Ld(base, actor + 9456);
-  g_sel_a.store(int(a));
-  g_sel_b.store(int(b));
-  g_sel_cur.store(int(cur));
-  g_sel_ms.store(NowMs(), std::memory_order_relaxed);
-  const int request = g_sel_request.exchange(-1);
-  if (request >= 0 && REXCVAR_GET(ac6_aircraft16_log))
-    REXLOG_WARN("AC6 avión 16: petición {} (casillas {} {}, puesta {})", request, a, b, cur);
-  if (request < 0 || a == b) return;
-  const uint32_t target = request == 0 ? a : b;
-  if (target == cur || cur >= 3) return;
-  // Como el rearme del mensaje 2005: se guarda la munición, se montan las armas de la otra casilla y se
-  // devuelven las cuentas (las de cada especial por separado).
-  g_mission.count[cur] = Ld(base, actor + 6012);
-  const uint32_t gun = Ld(base, actor + 6004), missiles = Ld(base, actor + 6008);
-  const uint32_t saved = Ld(base, Record(base) + kChoice + 8);
-  St(base, Record(base) + kChoice + 8, target);
+  const uint32_t choice = Record(base) + kChoice + 8, saved = Ld(base, choice);
+  St(base, choice, target);
   PPCContext call = ctx;
   call.r3.u64 = actor;
   rex_sub_82230A68(call, base);
@@ -1001,16 +952,92 @@ void BeforeWeaponUpdate(PPCContext& ctx, uint8_t* base, uint32_t actor) {
   call.r3.u64 = actor;
   call.lr = 0x8223294C;
   rex_sub_822322E0(call, base);
+  WeaponState& in = g_mission.slot[target];
   call = ctx;
   call.r3.u64 = actor;
   call.r4.u64 = gun;
   call.r5.u64 = missiles;
-  call.r6.u64 = g_mission.count[target];
+  call.r6.u64 = in.count;
   call.lr = 0x82232960;
   rex_sub_8222CF38(call, base);
-  St(base, Record(base) + kChoice + 8, saved);  // la partida conserva la elección del hangar
-  g_sel_cur.store(int(target));
-  REXLOG_WARN("AC6 avión 16: especial {} -> {} ({} disparos)", kRepName[cur], kRepName[target], g_mission.count[target]);
+  St(base, choice, saved);  // la partida conserva la elección del hangar
+
+  size_t k = 0;
+  for (auto [at, n] : kKeep) {
+    std::memcpy(base + actor + at, keep.data() + k, n);
+    k += n;
+  }
+  if (in.used) {
+    St(base, actor + kNextLaunch, in.next_launch);
+    St(base, actor + kNextPoint, in.next_point);
+    for (const Reload& r : in.reloads) {
+      const uint32_t e = actor + kLaunches + r.entry * kLaunchSize;
+      if (Ld(base, e + 36) != 0) continue;  // sin munición para ese punto
+      const float left = std::max(0.001f, r.left - float(g_mission.time - in.at));
+      St(base, e + 12, std::bit_cast<uint32_t>(left));
+      St(base, e + 16, r.w16);
+      St(base, e + 32, r.point);
+      St(base, e + 36, 1);
+    }
+  }
+  REXLOG_WARN("AC6 avión 16: especial {} -> {} ({} disparos)", kRepName[cur], kRepName[target], in.count);
+}
+
+}  // namespace
+
+void BeforeWeaponUpdate(PPCContext& ctx, uint8_t* base, uint32_t actor) {
+  if (!g_rows || !Context(base) || !actor) return;
+  uint32_t set = 0;
+  if (Ld(base, actor + 180) != kHost || !Loadout(base, 0, set) || Ld(base, actor + kActorSlot) >= 4) {
+    g_hud.on.store(false);
+    return;
+  }
+  if (actor != g_mission.actor) {
+    g_mission = {};
+    g_mission.actor = actor;
+    const uint32_t global = Global(base);
+    for (uint32_t c = 0; c < 4; ++c)
+      g_mission.slot[c].count = global ? ac6::ammo::ExtraSpecial(Ld(base, global + 19248 + 4 * c)) : 0;
+    g_change.store(false);
+  }
+  const uint32_t mounted = Ld(base, actor + kActorSlot);
+  g_mission.set = mounted % kSets;
+  g_mission.time += std::clamp(ctx.f1.f64, 0.0, 0.2);
+  g_armed_ms.store(NowMs(), std::memory_order_relaxed);
+  if (g_change.exchange(false) && Ld(base, actor + kChangePressed) == 0) {
+    St(base, actor + kChangePressed, 1);
+    g_mission.forced = true;
+  }
+  if (Ld(base, actor + kChangePressed) == 0) return;
+  // Vuelta completa: misiles -> primera especial -> segunda -> misiles, saltando las que no tienen disparos. Al montar
+  // otra casilla el arma puesta vuelve a ser el misil y el juego, en este mismo paso, pasa de ahí a la especial.
+  const uint32_t first = g_mission.set, second = first + kSets;
+  auto count = [&](uint32_t slot) { return slot == mounted ? Ld(base, actor + kSpecialAmmo) : g_mission.slot[slot].count; };
+  const bool special = Ld(base, actor + kCurrentWeapon) == 1;
+  uint32_t target = mounted;
+  if (!special) target = int32_t(count(first)) > 0 ? first : second;
+  else if (mounted == first && int32_t(count(second)) > 0) target = second;
+  else return;  // de la última especial a los misiles: lo hace el juego
+  if (target != mounted && int32_t(count(target)) > 0) Mount(ctx, base, actor, target);
+}
+
+void AfterWeaponUpdate(uint8_t* base, uint32_t actor) {
+  if (!actor || actor != g_mission.actor) return;
+  if (g_mission.forced) St(base, actor + kChangePressed, 0);
+  g_mission.forced = false;
+  const uint32_t mounted = Ld(base, actor + kActorSlot) & 3, set = mounted % kSets;
+  for (uint32_t i = 0; i < 2; ++i) {
+    const uint32_t slot = set + i * kSets;
+    g_hud.count[i].store(slot == mounted ? Ld(base, actor + kSpecialAmmo) : g_mission.slot[slot].count);
+  }
+  g_hud.set.store(set);
+  g_hud.active.store(mounted >= kSets ? 1 : 0);
+  g_hud.on.store(true);
+}
+
+void OnRearm(uint8_t* base, uint32_t actor) {
+  // El juego vuelve a armar el avión (regreso a la base o reinicio de la misión): la compañera también.
+  if (actor && actor == g_mission.actor) g_mission.actor = 0;
 }
 
 bool Selected(uint8_t* base) {
@@ -1148,16 +1175,19 @@ PPC_FUNC_IMPL(rex_sub_822C16F0) {
 }
 
 // Las armas que se enseñan en el suelo del hangar salen de una tabla por número de recurso del avión, donde el número
-// virtual del 16 no está (sin ellas tampoco se montan las de la casilla). Se usan las del F-15E, que lleva las
-// mismas tres: XMA4 en su casilla 0, XAGM en la 3 y UGB en la 1.
-constexpr uint32_t kStrikeEagleModel = 378;
-constexpr std::array<uint32_t, 3> kStrikeEagleSlot = {0, 3, 1};
+// virtual del 16 no está (sin ellas tampoco se montan las de la casilla). Se usan las de aviones que llevan las
+// mismas: UGB, XMA4 y XAGM del F-15E (casillas 1, 0 y 3) y los cohetes del F-16C (casilla 2).
+constexpr uint32_t kStrikeEagleModel = 378, kFalconModel = 346;
+constexpr struct {
+  uint32_t model, slot;
+} kGround[] = {{kStrikeEagleModel, 1}, {kStrikeEagleModel, 0}, {kFalconModel, 2}, {kStrikeEagleModel, 3}};
 
 PPC_FUNC_IMPL(rex_sub_821C2B10) {
   PPC_FUNC_PROLOGUE();
-  if (g_rows && ctx.r4.u32 == kVirtual && ctx.r5.u32 < kStrikeEagleSlot.size()) {
-    ctx.r5.u64 = kStrikeEagleSlot[ctx.r5.u32];
-    ctx.r4.u64 = kStrikeEagleModel;
+  if (g_rows && ctx.r4.u32 == kVirtual && ctx.r5.u32 < std::size(kGround)) {
+    const auto& g = kGround[ctx.r5.u32];
+    ctx.r4.u64 = g.model;
+    ctx.r5.u64 = g.slot;
   }
   __imp__rex_sub_821C2B10(ctx, base);
 }
@@ -1211,8 +1241,10 @@ PPC_FUNC_IMPL(rex_sub_82146160) {
     return;
   }
   g_node = 0;
-  g_pending = 0xFF;
-  g_hint.store(-1);
+  for (uint32_t j = 0; j < 2; ++j) {  // elección anterior al 14/12/2026 (casilla 2): pasa a su conjunto
+    const uint32_t at = Record(base) + kChoice + 8 + 12 * j;
+    if (SelectedFor(base, j) && Ld(base, at) >= kSets) St(base, at, Ld(base, at) % kSets);
+  }
   MaskOwnership(base);
   __imp__rex_sub_82146160(ctx, base);
   UnmaskOwnership(base);
@@ -1273,36 +1305,6 @@ PPC_FUNC_IMPL(rex_sub_8214B918) {
     __imp__rex_sub_8214B918(ctx, base);
     return;
   }
-  g_hangar_ms.store(NowMs(), std::memory_order_relaxed);
-  // Fase de especial con el Harrier: la primera confirmación apunta un arma y la segunda, que tiene que ser
-  // otra, sigue el camino normal (el juego guarda esa en su partida). Volver deshace la primera.
-  const uint32_t player = PPC_LOAD_U32(hangar + kPlayer);
-  if (PPC_LOAD_U32(hangar + kStage) == 1 && HeadIsMine(base, hangar) && player < kPlayers &&
-      Ld(base, g_guest_row) > 1) {
-    const uint32_t node = Ld(base, g_node + kSpecial);
-    const uint32_t cur = node ? Ld(base, node + kValue) : 0xFF;
-    if ((ctx.r4.u32 & 0xFF) == 0 && g_pending != 0xFF) {
-      g_pending = 0xFF;
-      g_hint.store(-1);
-      return;
-    }
-    if ((ctx.r4.u32 & 0xFF) != 0 && cur < kRepertoire.size()) {
-      if (g_pending == 0xFF || g_pending_player != player) {
-        g_pending = uint8_t(cur);
-        g_pending_player = player;
-        g_hint.store(int(cur));
-        St(base, g_node + kSpecial, Ld(base, node + kNext));  // el cursor pasa a otra
-        REXLOG_WARN("AC6 avión 16: primera especial {}", kRepName[cur]);
-        return;
-      }
-      if (cur == g_pending) return;
-      Reg(base).first[player] = g_pending;
-      MarkDirty();
-      REXLOG_WARN("AC6 avión 16: especiales del jugador {}: {} y {}", player, kRepName[g_pending], kRepName[cur]);
-    }
-  }
-  g_pending = 0xFF;
-  g_hint.store(-1);
   AsStock stock(base);
   AfterMove(base, hangar);
   __imp__rex_sub_8214B918(ctx, base);
@@ -1313,7 +1315,6 @@ PPC_FUNC_IMPL(rex_sub_8214B918) {
 PPC_FUNC_IMPL(rex_sub_8214D810) {
   PPC_FUNC_PROLOGUE();
   const uint32_t hangar = ctx.r3.u32, what = ctx.r4.u32, out = ctx.r5.u32;
-  if (g_rows) g_hangar_ms.store(NowMs(), std::memory_order_relaxed);
   if (!g_rows) {
     __imp__rex_sub_8214D810(ctx, base);
     return;
@@ -1359,4 +1360,168 @@ PPC_FUNC_IMPL(rex_sub_821B7620) {
     const uint32_t stock = Ld(base, ea);
     St(base, ea, std::min<uint32_t>(999, (stock * kRepCount[c] + kHostCount[c] / 2) / kHostCount[c]));
   }
+}
+
+// --- Modelos de las dos armas del conjunto a la vista -----------------------------------------------
+// Los cuatro modelos de especiales están siempre cargados y el juego enseña el de una casilla (ids 128..131). En el
+// Harrier se ven los dos del conjunto: al enseñar una casilla se enseña su compañera, que no se oculta mientras tanto.
+PPC_FUNC_IMPL(rex_sub_82223C50) {
+  PPC_FUNC_PROLOGUE();
+  const uint32_t model = ctx.r3.u32, slot = ctx.r4.u32 - 128;
+  const bool show = ctx.r5.u32 != 0;
+  if (!g_rows || slot >= 4 || !model || !Context(base)) {
+    __imp__rex_sub_82223C50(ctx, base);
+    return;
+  }
+  static std::mutex s_mutex;
+  static std::vector<std::pair<uint32_t, uint32_t>> s_shown;  // modelo y casilla a la vista
+  const uint32_t lr = uint32_t(ctx.lr);
+  const bool hangar = (lr >= 0x8214F000 && lr < 0x82151000) || (lr >= 0x821C0000 && lr < 0x821C0400);
+  const uint32_t manager = Global(base) ? Ld(base, Global(base) + 0x29FC4) : 0;
+  const uint32_t player = manager ? Ld(base, manager + 0x1008) : 0;
+  const bool mine = lr == 0x822A4028 ? SelectedFor(base, 1)
+                                     : (hangar || (player && Ld(base, player + 348) == model)) && Selected(base);
+  std::unique_lock lock(s_mutex);
+  auto it = std::find_if(s_shown.begin(), s_shown.end(), [&](const auto& p) { return p.first == model; });
+  auto call = [&](uint32_t k) {
+    PPCContext c = ctx;
+    c.r4.u64 = 128 + k;
+    __imp__rex_sub_82223C50(c, base);
+    return c.r3.u64;
+  };
+  if (show) {
+    if (!mine) {
+      if (it != s_shown.end()) s_shown.erase(it);
+      lock.unlock();
+      __imp__rex_sub_82223C50(ctx, base);
+      return;
+    }
+    if (it == s_shown.end()) s_shown.emplace_back(model, slot);
+    else it->second = slot;
+    if (s_shown.size() > 16) s_shown.erase(s_shown.begin());
+    call(slot ^ 2);
+    ctx.r3.u64 = call(slot);
+    return;
+  }
+  if (it != s_shown.end()) {
+    if ((slot ^ 2) == it->second) return;  // la compañera de la que está a la vista
+    if (slot == it->second) {
+      s_shown.erase(it);
+      call(slot ^ 2);
+    }
+  }
+  ctx.r3.u64 = call(slot);
+}
+
+// --- HUD: renglón de la segunda especial ------------------------------------------------------------
+// El panel del juego (82238948) escribe cinco renglones (ESM, GUN, MSSL, la especial puesta y DMG) con su tabla de rótulos,
+// su fuente y sus colores. Con el Harrier los cuatro primeros suben un renglón (debajo de DMG van las barras del port), el
+// cuarto es siempre la primera especial del conjunto y en el hueco que deja se escribe otro igual para la segunda. El
+// recuadro del arma elegida (sprites 13, misil, y 14, especial) va con su renglón.
+namespace {
+struct PanelPass {
+  bool on = false;
+  int value = 0, label = 0;             // renglón en curso de cifras y de rótulos
+  float value_y = 0;
+  uint32_t set = 0, count[2] = {};
+  int active = 0;
+};
+thread_local PanelPass t_panel;
+std::atomic<float> g_pitch{0};  // alto de un renglón, medido en el cuadro anterior (misiles -> especial)
+float LdF(uint8_t* base, uint32_t ea) { return std::bit_cast<float>(Ld(base, ea)); }
+void StF(uint8_t* base, uint32_t ea, float v) { St(base, ea, std::bit_cast<uint32_t>(v)); }
+}  // namespace
+
+PPC_FUNC_IMPL(rex_sub_82238948) {
+  PPC_FUNC_PROLOGUE();
+  t_panel = {};
+  if (g_rows && g_hud.on.load() && NowMs() - g_armed_ms.load(std::memory_order_relaxed) < 1000) {
+    t_panel.on = true;
+    t_panel.set = g_hud.set.load();
+    t_panel.active = g_hud.active.load();
+    for (int i = 0; i < 2; ++i) t_panel.count[i] = g_hud.count[i].load();
+  }
+  __imp__rex_sub_82238948(ctx, base);
+  t_panel.on = false;
+}
+
+PPC_FUNC_IMPL(rex_sub_8224F010) {
+  PPC_FUNC_PROLOGUE();
+  if (!t_panel.on) {
+    __imp__rex_sub_8224F010(ctx, base);
+    return;
+  }
+  const uint32_t text = ctx.r4.u32, pos = ctx.r5.u32;
+  const int row = t_panel.value++;
+  const float y = LdF(base, pos + 4), pitch = g_pitch.load(std::memory_order_relaxed);
+  if (row == 2) t_panel.value_y = y;
+  if (row == 3) g_pitch.store(y - t_panel.value_y, std::memory_order_relaxed);
+  if (row != 3) {
+    if (row < 3) StF(base, pos + 4, y - pitch);
+    __imp__rex_sub_8224F010(ctx, base);
+    StF(base, pos + 4, y);
+    return;
+  }
+  for (uint32_t i = 0; i < 2; ++i) {
+    PPCContext c = ctx;
+    std::snprintf(reinterpret_cast<char*>(base + text), 8, "%04d", std::clamp(int(t_panel.count[i]), 0, 9999));
+    StF(base, pos + 4, y - pitch * (1.0f - i));
+    __imp__rex_sub_8224F010(c, base);
+  }
+  StF(base, pos + 4, y);
+}
+
+PPC_FUNC_IMPL(rex_sub_8224EBD0) {
+  PPC_FUNC_PROLOGUE();
+  if (!t_panel.on) {
+    __imp__rex_sub_8224EBD0(ctx, base);
+    return;
+  }
+  const uint32_t pos = ctx.r5.u32;
+  const int row = t_panel.label++;
+  const float y = LdF(base, pos + 4), pitch = g_pitch.load(std::memory_order_relaxed);
+  if (row != 3) {
+    if (row < 3) StF(base, pos + 4, y - pitch);
+    __imp__rex_sub_8224EBD0(ctx, base);
+    StF(base, pos + 4, y);
+    return;
+  }
+  for (uint32_t i = 0; i < 2; ++i) {
+    PPCContext c = ctx;
+    c.r4.u64 = kRepertoire[t_panel.set + i * kSets] + 3;  // rótulo de cada arma: 3 + id
+    StF(base, pos + 4, y - pitch * (1.0f - i));
+    __imp__rex_sub_8224EBD0(c, base);
+  }
+  StF(base, pos + 4, y);
+}
+
+PPC_FUNC_IMPL(rex_sub_8224E590) {
+  PPC_FUNC_PROLOGUE();
+  const uint32_t pos = ctx.r5.u32;
+  if (!t_panel.on || !(ctx.r4.u32 == 13 || (ctx.r4.u32 == 14 && t_panel.active == 0))) {
+    __imp__rex_sub_8224E590(ctx, base);
+    return;
+  }
+  const uint32_t y = Ld(base, pos + 4);
+  StF(base, pos + 4, std::bit_cast<float>(y) - g_pitch.load(std::memory_order_relaxed));
+  __imp__rex_sub_8224E590(ctx, base);
+  St(base, pos + 4, y);
+}
+
+// --- Memoria del hangar -----------------------------------------------------------------------------
+// Aviso cuando un montón del juego no tiene sitio para un bloque grande (un modelo o una pintura), con lo que le queda:
+// el recurso llega nulo y el juego se cierra más tarde, lejos de la causa (cierres del 14/12/2026 con el Harrier).
+PPC_FUNC_IMPL(rex_sub_82222D80) {
+  PPC_FUNC_PROLOGUE();
+  const uint32_t heap = ctx.r3.u32, size = ctx.r4.u32;
+  __imp__rex_sub_82222D80(ctx, base);
+  if (size < 0x100000 || (ctx.r3.u32 && !REXCVAR_GET(ac6_aircraft16_log)) || !heap) return;
+  uint32_t pages = 0, largest = 0;
+  for (uint32_t n = Ld(base, heap + 52), i = 0; n && n != heap + 52 && i < 4096; ++i, n = Ld(base, n)) {
+    const uint32_t p = PPC_LOAD_U16(n + 10);
+    pages += p;
+    largest = std::max(largest, p);
+  }
+  REXLOG_WARN("AC6 memoria: montón {:08X}, {} de {:.1f} MB; quedan {:.1f} MB libres, el bloque mayor de {:.1f} MB", heap,
+              ctx.r3.u32 ? "reserva" : "SIN SITIO para un bloque", size / 1048576.0, pages / 16.0, largest / 16.0);
 }

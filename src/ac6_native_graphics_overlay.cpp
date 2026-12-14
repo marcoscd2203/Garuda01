@@ -32,28 +32,6 @@ void NativeGraphicsStatusDialog::OnDraw(ImGuiIO& io) {
           ImVec2(right * io.DisplaySize.x, bottom * io.DisplaySize.y),
           IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255));
     });
-    // Selector de especiales del Harrier: las dos armas, la puesta resaltada; con la cruceta tomada, recuadro.
-    const auto hud = ac6::aircraft16::GetSelectorHud();
-    if (hud.show) {
-      auto* draw = ImGui::GetForegroundDrawList();
-      const float s = io.DisplaySize.y / 720.0f;
-      const ImVec2 at(io.DisplaySize.x * 0.840f, io.DisplaySize.y * 0.905f);
-      const ImU32 green = IM_COL32(0x87, 0xF9, 0xDA, 255), dim = IM_COL32(0x87, 0xF9, 0xDA, 110);
-      const float size = 15.0f * s;
-      draw->AddText(nullptr, size, at, hud.mode ? green : dim, hud.mode ? "SP  < >" : "SP  L3");
-      for (int i = 0; i < 2; ++i) {
-        const ImVec2 p(at.x + (52.0f + 48.0f * i) * s, at.y);
-        draw->AddText(nullptr, size, p, i == hud.active ? green : dim, hud.names[i]);
-        if (i == hud.active && hud.mode)
-          draw->AddRect(ImVec2(p.x - 3 * s, p.y - 2 * s), ImVec2(p.x + 44 * s, p.y + size + 2 * s), green);
-      }
-    }
-  } else if (const char* first = ac6::aircraft16::HangarHint()) {
-    char text[96];
-    std::snprintf(text, sizeof text, "Especial 1: %s  -  elige la segunda  (B deshace)", first);
-    const float s = io.DisplaySize.y / 720.0f;
-    ImGui::GetForegroundDrawList()->AddText(nullptr, 18.0f * s, ImVec2(io.DisplaySize.x * 0.30f, io.DisplaySize.y * 0.12f),
-                                            IM_COL32(0x87, 0xF9, 0xDA, 255), text);
   }
 
   ApplyAc6PerformanceModeOverridesPublic();

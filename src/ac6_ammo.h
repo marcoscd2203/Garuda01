@@ -24,6 +24,8 @@ struct AircraftMarkers {
   std::size_t count = 0;
 };
 AircraftMarkers GetAircraftMarkers();
+// Munición especial con el porcentaje extra de los ajustes.
+uint32_t ExtraSpecial(uint32_t count);
 
 // Normalized coordinates shared by the live HUD and the hidden capture path.
 template <typename DrawRect>

@@ -100,6 +100,8 @@ AircraftMarkers GetAircraftMarkers() {
   return g_markers;
 }
 
+uint32_t ExtraSpecial(uint32_t count) { return AddAmmo(count, REXCVAR_GET(ac6_ammo_extra_special)); }
+
 void SampleSpeedBar(const uint8_t* base, uint32_t flight_model) {
   constexpr uint32_t kSpeed = 32;
   constexpr uint32_t kHighSpeedReference = 1268;
@@ -330,6 +332,7 @@ PPC_FUNC_IMPL(rex_sub_822322E0) {
   // with the same player actor.
   if (ctx.lr != 0x8223294C && ctx.lr != 0x82233840) {
     InvalidateInventory(ctx.r3.u32);
+    ac6::aircraft16::OnRearm(base, ctx.r3.u32);
   }
   __imp__rex_sub_822322E0(ctx, base);
 }
@@ -337,7 +340,12 @@ PPC_FUNC_IMPL(rex_sub_822322E0) {
 PPC_FUNC_IMPL(rex_sub_82233E18) {
   PPC_FUNC_PROLOGUE();
   const uint32_t actor = ctx.r3.u32;
-  if (actor != 0 && actor == PlayerActor(base)) ac6::aircraft16::BeforeWeaponUpdate(ctx, base, actor);
+  const struct AfterUpdate {  // se sale por dos sitios
+    uint8_t* base;
+    uint32_t actor;
+    ~AfterUpdate() { ac6::aircraft16::AfterWeaponUpdate(base, actor); }
+  } after{base, actor != 0 && actor == PlayerActor(base) ? actor : 0};
+  if (after.actor) ac6::aircraft16::BeforeWeaponUpdate(ctx, base, actor);
   const bool log = REXCVAR_GET(ac6_ammo_log);
   const std::array infinite = {REXCVAR_GET(ac6_ammo_infinite_gun),
                                REXCVAR_GET(ac6_ammo_infinite_missiles),

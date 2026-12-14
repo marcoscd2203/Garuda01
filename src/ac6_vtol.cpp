@@ -27,13 +27,20 @@ namespace {
 std::atomic<bool> g_on{false};
 std::atomic<int64_t> g_harrier_ms{-1000000};  // último paso del Harrier del jugador
 std::atomic<float> g_fwd{0}, g_lat{0}, g_vert{0}, g_yaw{0};
+std::atomic<float> g_ahead{0};  // velocidad hacia adelante (m/s) en el modo
 
-// Velocidades máximas del vuelo estacionario (m/s).
-constexpr float kFwd = 25.0f, kLat = 14.0f, kVert = 12.0f;
-constexpr float kDown = 8.0f, kDownGear = 3.5f;  // bajada; más suave con el tren fuera (aterrizaje)
-// Inercia: constante de tiempo (s) y aceleración máxima (m/s²) en horizontal, y constante vertical.
-constexpr float kTauH = 1.2f, kAccH = 40.0f, kTauV = 0.5f;
-constexpr float kYawRate = 0.8f;  // rad/s con LB/RB
+// Vuelo estacionario con inercia: el stick inclina el avión y la inclinación es la que lo lleva; al soltarlo se nivela,
+// levanta un poco el morro y se va frenando solo. Velocidades máximas (m/s).
+constexpr float kFwd = 45.0f, kBack = 16.0f, kLat = 20.0f, kVert = 14.0f;
+constexpr float kDown = 9.0f, kDownGear = 3.5f;  // bajada; más suave con el tren fuera (aterrizaje)
+// Actitud (radianes): morro abajo para avanzar, arriba para retroceder o frenar, y alabeo hacia donde se desliza.
+constexpr float kNoseDown = 0.30f, kNoseUp = 0.24f, kBank = 0.42f;
+constexpr float kTiltGear = 0.5f;  // con el tren fuera se inclina la mitad
+// Muelle de la actitud: frecuencia (rad/s) y amortiguación (por debajo de 1 se pasa un poco y vuelve, con peso).
+constexpr float kPitchW = 2.6f, kRollW = 3.2f, kDamp = 0.78f;
+// Constante de tiempo (s) y aceleración máxima (m/s²) en horizontal y en vertical.
+constexpr float kTauH = 2.2f, kAccH = 9.0f, kAccBrake = 14.0f, kTauV = 0.8f, kAccV = 7.0f;
+constexpr float kYawRate = 0.95f, kTauYaw = 0.35f;  // rad/s con LB/RB, y lo que tarda en coger el giro
 // Salida en el aire: las toberas vuelven atrás y el avión acelera recto hasta esta velocidad (km/h) antes de
 // devolver el control al modelo de vuelo.
 constexpr float kExitSpeed = 280.0f, kExitAcc = 30.0f;
@@ -83,7 +90,9 @@ std::atomic<bool> g_auto{false};  // la simulación pide entrar en el modo (fren
 constexpr float kAutoSpeed = 300.0f, kAutoStallSpeed = 170.0f;
 constexpr float kAutoHold = 1.0f;       // s seguidos con la condición
 constexpr int64_t kAutoPauseMs = 5000;  // tras salir no vuelve a entrar solo (recupera la velocidad sin pérdida)
-constexpr int64_t kLeaveMs = 700;  // subida y stick adelante a fondo durante este tiempo: vuelve al vuelo normal
+// Subida y stick adelante a fondo durante este tiempo, ya con velocidad: vuelve al vuelo normal.
+constexpr int64_t kLeaveMs = 700;
+constexpr float kLeaveSpeed = 25.0f;
 
 // Estado del paso (solo hilo de la simulación).
 struct StepState {
@@ -100,6 +109,9 @@ struct StepState {
   float pos[3] = {};
   float vel[3] = {};  // m/s en el mundo
   float ground_y = 0;
+  float pitch = 0, roll = 0;                         // actitud (rad): morro arriba y ala derecha abajo, positivos
+  float pitch_rate = 0, roll_rate = 0, yaw_rate = 0;  // rad/s
+  double t = 0;
 };
 StepState s;
 
@@ -116,6 +128,9 @@ void Resync(uint8_t* base, uint32_t fm, uint32_t actor) {
     s.vel[i] = 0;
     for (int j = 0; j < 3; ++j) s.vel[i] += Ld(base, fm + 1312 + 4 * j) * Ld(base, actor + 32 + 16 * j + 4 * i) / 3.6f;
   }
+  s.pitch = std::asin(std::clamp(-Ld(base, actor + 68), -1.0f, 1.0f));
+  s.roll = std::atan2(-Ld(base, actor + 36), Ld(base, actor + 52));
+  s.pitch_rate = s.roll_rate = s.yaw_rate = 0;
 }
 
 bool Climbing() { return !s.leaving && g_vert.load(std::memory_order_relaxed) > 0.05f; }
@@ -136,22 +151,33 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
   const bool available = NowMs() - g_harrier_ms.load(std::memory_order_relaxed) < 500;
   uint16_t btn = rex::memory::load_and_swap<uint16_t>(st + 4);
   const uint8_t lt = st[6], rt = st[7];
-  ac6::aircraft16::PadSelector(btn, lt);  // selector de especiales: L3 sin LT y la cruceta
-  const bool l3 = (btn & 0x0040) != 0;
-  static bool s_l3 = false, s_key = false;
-  // Botones pulsados al entrar (LT de la combinación o el freno): no bajan ni giran hasta soltarlos.
+  ac6::aircraft16::PadWeapon(btn);  // SELECT: cambio de arma
+  static bool s_key = false;
+  // Botones pulsados al entrar (el freno): no bajan ni giran hasta soltarlos.
   static bool s_lt_held = false;
   static uint16_t s_btn_held = 0;
   static int64_t s_leave_ms = 0;
   // Se salió empujando el stick adelante: el juego no lo ve hasta soltarlo (si no, el avión pica nada más salir).
   static bool s_push_held = false;
+  // L3: un toque entra y sale del modo; mantenido medio segundo, saca o recoge el tren. El mismo estado puede pasar por
+  // aquí más de una vez ya sin el botón: se da por soltado tras 80 ms sin verlo.
+  static int64_t s_l3_first = 0, s_l3_last = 0;
+  static bool s_l3_done = true;
   bool toggle = false;
-  if (available && lt >= 200) {
-    if (l3 && !s_l3) toggle = true;
-    btn &= ~uint16_t(0x0040);  // la combinación no saca el tren
+  const int64_t now = NowMs();
+  if (available && (btn & 0x0040)) {
+    if (now - s_l3_last > 80) s_l3_first = now, s_l3_done = false;
+    s_l3_last = now;
+    if (!s_l3_done && now - s_l3_first >= 500) {
+      s_l3_done = true;
+      ToggleGear();
+    }
+    btn &= ~uint16_t(0x0040);
+  } else if (!s_l3_done && now - s_l3_last > 80) {
+    s_l3_done = true;
+    toggle = available;
   }
   if (key_held && !s_key && available) toggle = true;
-  s_l3 = l3;
   s_key = key_held;
   bool on = g_on.load(std::memory_order_relaxed);
   if (!available) on = false;
@@ -177,7 +203,7 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
   if (lt < 30) s_lt_held = false;
   const float vert = (int(rt) - (s_lt_held ? 0 : int(lt))) / 255.0f;
   g_vert.store(vert, std::memory_order_relaxed);
-  if (vert > 0.85f && fwd > 0.85f) {
+  if (vert > 0.85f && fwd > 0.85f && g_ahead.load(std::memory_order_relaxed) > kLeaveSpeed) {
     if (s_leave_ms == 0) s_leave_ms = NowMs();
     if (NowMs() - s_leave_ms >= kLeaveMs) {
       g_on.store(false, std::memory_order_relaxed);
@@ -325,52 +351,89 @@ float Lift() {
 void AfterStep(uint8_t* base, uint32_t fm, uint32_t actor) {
   if (!s.active || s.fm != fm || actor == 0) return;
   const float dt = StepDt();
-  // Actitud: el rumbo actual (girado con LB/RB), el cabeceo hacia 0 con suavidad y las alas niveladas.
-  float fx = -Ld(base, actor + 64), fy = -Ld(base, actor + 68), fz = -Ld(base, actor + 72);
+  s.t += dt;
+  // Rumbo actual, girado con LB/RB (con inercia).
+  float fx = -Ld(base, actor + 64), fz = -Ld(base, actor + 72);
   float fl = std::sqrt(fx * fx + fz * fz);
   if (fl < 1e-3f) fx = 1, fz = 0, fl = 1;
   fx /= fl, fz /= fl;
-  const float ya = s.leaving ? 0.0f : g_yaw.load(std::memory_order_relaxed) * kYawRate * dt;
+  const float want_yaw = s.leaving ? 0.0f : g_yaw.load(std::memory_order_relaxed) * kYawRate;
+  s.yaw_rate += (want_yaw - s.yaw_rate) * (1.0f - std::exp(-dt / kTauYaw));
   {
-    const float c = std::cos(ya), sn = std::sin(ya);
+    const float ya = s.yaw_rate * dt, c = std::cos(ya), sn = std::sin(ya);
     const float nx = fx * c - fz * sn, nz = fx * sn + fz * c;  // a la derecha con ya > 0
     fx = nx, fz = nz;
   }
-  float pitch = std::asin(std::clamp(fy, -1.0f, 1.0f));
-  pitch *= static_cast<float>(std::exp(-2.5 * dt));
-  const float cp = std::cos(pitch), sp = std::sin(pitch);
-  const float fw[3] = {fx * cp, sp, fz * cp};
   const float rx = -fz, rz = fx;  // derecha = adelante × arriba (fila 0; comprobado en el volcado)
-  const float up[3] = {-sp * fx, cp, -sp * fz};  // derecha × adelante
-  const float r[3][3] = {{rx, 0.0f, rz}, {up[0], up[1], up[2]}, {-fw[0], -fw[1], -fw[2]}};
+  const float ahead = s.vel[0] * fx + s.vel[2] * fz, side = s.vel[0] * rx + s.vel[2] * rz;
+  g_ahead.store(ahead, std::memory_order_relaxed);
+  const float f = s.leaving ? 0.0f : g_fwd.load(std::memory_order_relaxed);
+  const float l = s.leaving ? 0.0f : g_lat.load(std::memory_order_relaxed);
+  const bool gear = GearOut(base, actor);
+  // Actitud pedida. Sin stick, se opone a la velocidad que queda (levanta el morro para frenar); girando con velocidad,
+  // se inclina hacia el giro. Siempre se mueve un poco, más cuanto más parado está.
+  float want_pitch = f > 0.0f ? -f * kNoseDown : -f * kNoseUp;
+  float want_roll = l * kBank;
+  if (!s.leaving) {
+    want_pitch += (1.0f - std::fabs(f)) * std::clamp(ahead / kFwd, -0.5f, 1.0f) * 0.17f;
+    want_roll -= (1.0f - std::fabs(l)) * std::clamp(side / kLat, -1.0f, 1.0f) * 0.14f;
+    want_roll += std::clamp(s.yaw_rate * ahead / 9.8f, -0.35f, 0.35f);
+    if (gear) want_pitch *= kTiltGear, want_roll *= kTiltGear;
+    const float still = (s.grounded ? 0.0f : 1.0f) * (1.0f - 0.6f * std::min(1.0f, std::hypot(ahead, side) / 20.0f));
+    const float t = float(std::fmod(s.t, 4000.0));
+    want_pitch += still * (0.010f * std::sin(0.83f * t) + 0.006f * std::sin(1.9f * t + 1.0f));
+    want_roll += still * (0.014f * std::sin(0.67f * t + 2.0f) + 0.008f * std::sin(1.63f * t));
+  }
+  const auto spring = [dt](float& x, float& v, float target, float w) {
+    v += (w * w * (target - x) - 2.0f * kDamp * w * v) * dt;
+    x += v * dt;
+  };
+  spring(s.pitch, s.pitch_rate, want_pitch, kPitchW);
+  spring(s.roll, s.roll_rate, want_roll, kRollW);
+  s.pitch = std::clamp(s.pitch, -1.2f, 1.2f);
+  const float cp = std::cos(s.pitch), sp = std::sin(s.pitch), cr = std::cos(s.roll), sr = std::sin(s.roll);
+  const float fw[3] = {fx * cp, sp, fz * cp};
+  const float up[3] = {-sp * fx, cp, -sp * fz};  // derecha × adelante, con las alas niveladas
+  const float ri[3] = {rx, 0.0f, rz};
+  float r[3][3];
+  for (int i = 0; i < 3; ++i) {
+    r[0][i] = ri[i] * cr - up[i] * sr;
+    r[1][i] = up[i] * cr + ri[i] * sr;
+    r[2][i] = -fw[i];
+  }
   for (uint32_t m : {fm + 256, actor + 32, actor + 112, actor + 3792})
     for (int i = 0; i < 3; ++i)
       for (int j = 0; j < 3; ++j) St(base, m + 16 * i + 4 * j, r[i][j]);
-  St(base, fm + 16, pitch);
+  St(base, fm + 16, s.pitch);
   St(base, fm + 20, std::atan2(-fw[0], -fw[2]));
-  float want[3];
-  float max_h = kAccH * dt;
-  const float ahead = s.vel[0] * fx + s.vel[2] * fz;
   if (s.leaving) {
-    const float v = ahead + kExitAcc * dt;
-    want[0] = fx * v, want[1] = 0.0f, want[2] = fz * v;
-    max_h = 1e9f;
+    // Toberas atrás: acelera de frente, recoge la deriva y la velocidad vertical poco a poco.
+    const float v = ahead + kExitAcc * dt, k = static_cast<float>(std::exp(-dt / 0.9));
+    s.vel[0] = fx * v + rx * side * k;
+    s.vel[2] = fz * v + rz * side * k;
+    s.vel[1] *= k;
   } else {
-    const float f = g_fwd.load(std::memory_order_relaxed) * kFwd;
-    const float l = g_lat.load(std::memory_order_relaxed) * kLat;
+    // Manda a medias el stick (orientación de las toberas) y la inclinación que el avión tiene de verdad, así que el empuje
+    // llega con el retraso con que el avión se inclina.
+    const float tilt = gear ? kTiltGear : 1.0f;
+    const float by_pitch = std::clamp(-s.pitch / ((s.pitch < 0.0f ? kNoseDown : kNoseUp) * tilt), -1.0f, 1.0f);
+    const float by_roll = std::clamp(s.roll / (kBank * tilt), -1.0f, 1.0f);
+    const float push_f = std::clamp(0.5f * f + 0.5f * by_pitch * (f != 0.0f ? 1.0f : 0.4f), -1.0f, 1.0f);
+    const float push_l = std::clamp(0.5f * l + 0.5f * by_roll * (l != 0.0f ? 1.0f : 0.4f), -1.0f, 1.0f);
+    const float wf = push_f * (push_f > 0.0f ? kFwd : kBack), wl = push_l * kLat;
+    const float k = 1.0f - std::exp(-dt / kTauH);
+    const auto approach = [&](float now, float want) {
+      const float limit = (std::fabs(want) < std::fabs(now) || want * now < 0.0f ? kAccBrake : kAccH) * dt;
+      return now + std::clamp((want - now) * k, -limit, limit);
+    };
+    const float nf = approach(ahead, wf), nl = approach(side, wl);
+    s.vel[0] = fx * nf + rx * nl;
+    s.vel[2] = fz * nf + rz * nl;
     const float v = g_vert.load(std::memory_order_relaxed);
-    const bool gear = GearOut(base, actor);
-    want[0] = fx * f + rx * l;
-    want[1] = v * (v > 0.0f ? kVert : gear ? kDownGear : kDown);
-    want[2] = fz * f + rz * l;
+    float want_v = v * (v > 0.0f ? kVert : gear ? kDownGear : kDown);
+    if (!s.grounded && std::fabs(v) < 0.05f) want_v = 0.25f * std::sin(0.71f * float(std::fmod(s.t, 4000.0)));
+    s.vel[1] += std::clamp((want_v - s.vel[1]) * (1.0f - std::exp(-dt / kTauV)), -kAccV * dt, kAccV * dt);
   }
-  // En horizontal, aproximación exponencial con aceleración limitada; en la salida, la velocidad pedida.
-  const float kh = s.leaving ? 1.0f : 1.0f - std::exp(-dt / kTauH);
-  float dx = (want[0] - s.vel[0]) * kh, dz = (want[2] - s.vel[2]) * kh;
-  const float dl = std::sqrt(dx * dx + dz * dz);
-  if (dl > max_h) dx *= max_h / dl, dz *= max_h / dl;
-  s.vel[0] += dx, s.vel[2] += dz;
-  s.vel[1] += (want[1] - s.vel[1]) * (1.0f - std::exp(-dt / kTauV));
   const float* vw = s.vel;
   for (int i = 0; i < 3; ++i) {
     St(base, actor + 160 + 4 * i, s.pos[i]);
