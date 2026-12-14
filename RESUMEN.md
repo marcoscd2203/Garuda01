@@ -3,6 +3,14 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 14/12/2026, 11:35 — Harrier: rótulos legibles, silueta propia en el HUD y texturas nítidas
+
+- Encontrado y corregido un error de 32 bytes al escribir texturas: era la causa de los rótulos ilegibles de la cabina y
+  de los puntitos de la pintura. Paneles, emblemas y textos salen nítidos.
+- Rótulos de la cabina más grandes y teclado central con números.
+- El indicador de daños del HUD lleva la silueta del Harrier, no la del F-2A.
+- Instalado el paquete `60a8be9a5315` (el programa no cambia, `4C6290E5E738`); setup y zip rehechos a las 11:33.
+
 ## 14/12/2026, 08:00 — Harrier terminado: ocho pinturas, cabina, tren, VTOL y sonido propios
 
 - Vidrio transparente, tomas de aire con ventilador en 3D, cabina propia en primera persona, mandos que se mueven y

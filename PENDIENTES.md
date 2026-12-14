@@ -6,8 +6,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## 14/12/2026 (mañana): Harrier terminado, ocho pinturas (manda sobre lo de abajo)
 
-**Hecho, probado en el juego e instalado** (port `4C6290E5E738`, paquete `aviones.pak` de 31,7 MB `7ccdf6d812f9`;
-setup y zip del 14/12 07:56; código `b39d960d` y `acea2d8a`, herramientas `6e0417c1`).
+**Hecho, probado en el juego e instalado** (port `4C6290E5E738`, paquete `aviones.pak` de 32,0 MB `60a8be9a5315`;
+setup y zip del 14/12 11:33; código `b39d960d` y `acea2d8a`, herramientas `6e0417c1`).
 
 - **Vidrio transparente y piezas bien pintadas:** el exterior no usa los materiales del NDXR, sino la tabla **MATE de
   cada pintura, hijo (0,1)** (7 materiales, 153 polígonos). `materiales_exterior()` de `construir.py` reparte pintura (0),
@@ -25,6 +25,13 @@ setup y zip del 14/12 07:56; código `b39d960d` y `acea2d8a`, herramientas `6e04
   trata la 4.ª en adelante como descargable (recurso 923+32·avión+p): `ac6_aircraft16.cpp` las sirve desde el paquete
   también en misión, con la munición de la primera. Probadas en misión todas menos la 2 (USMC GRAY), vista solo en el hangar.
 - **Armas en el hangar:** XMA4, XAGM y UGBL con modelo, nombre, icono y descripción propios.
+- **Texturas nítidas (11:30):** `ntxr.py` calculaba el principio de los datos 32 bytes más allá (es cabecera + campo
+  +0x20, múltiplo de 4096). Todas las texturas del Harrier se escribían con los bloques de 4x4 corridos: puntitos en la
+  pintura, emblemas rotos y rótulos de la cabina ilegibles. Corregido en `ntxr.py`, `ntxr_escribir.py` y `mecanica.py`.
+- **Rótulos de la cabina:** más grandes, títulos que la visera ya no tapa y números en el teclado central. Leídos en vuelo
+  (`prueba-20261214-113015`).
+- **Silueta de daños del HUD propia** (`silueta_hud.py`): hijo 5 de la entrada del modelo, 128x128 ARGB, dibujada a
+  partir del modelo visto desde arriba. Vista en vuelo; el color con daños no se ha probado.
 - **Sonido propio** (`motor_propio.py`): chorro y aullido del ventilador sintetizados, sin grabaciones. El hueco del
   postquemador lleva el empuje a fondo. **Sin oír en el juego** (las pruebas van sin sonido): lo tiene que juzgar el usuario.
 - **Setup:** genera el avión en el PC del jugador desde su ISO, sin Project Wingman. Comprobado compilando desde el
@@ -32,10 +39,8 @@ setup y zip del 14/12 07:56; código `b39d960d` y `acea2d8a`, herramientas `6e04
   hoy salió sin el avión porque `paquete/herramientas` era una copia vieja; `empaquetar.ps1` ahora la pone al día solo.
 
 **Queda, menor:**
-- Las texturas del paquete no llevan mipmaps: algo de grano en piezas pequeñas vistas de lejos (mitigado). Solución de
-  fondo: generarlos en `src/vk/ac6_vk_textures.cpp`.
-- El panel de la cabina tiene rótulos que no se leen del todo desde el asiento.
-- El icono de daños del HUD sigue siendo el del F-2A (provisional).
+- Las texturas del paquete no llevan mipmaps: puede quedar algo de centelleo en piezas pequeñas vistas de lejos (la mayor
+  parte del grano era el error de los 32 bytes). Solución de fondo: generarlos en `src/vk/ac6_vk_textures.cpp`.
 - Guiones de prueba: `ac6_pad_hangar_paint=N` elige pintura; en la partida de pruebas se acelera en pista con RB, no RT.
 
 El usuario quiere agregar **más aviones** después: una receta por avión, en el mismo paquete.
