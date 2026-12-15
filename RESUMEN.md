@@ -3,6 +3,12 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 04:30 — Harrier: aterrizaje en VTOL fuera de la pista sin daño
+
+- En VTOL se anula el daño que piden los contactos con el suelo (casco contra el terreno y aterrizaje fuera de pista) y
+  el avión se queda apoyado donde tocó; con RB despega en vertical. Probado posado 2 min en Gracemeria con 0 % de daño.
+  Instalado (`5358B39A75E5`). El mar probablemente también sirve de suelo (sin probar; por decidir). Detalle en `PENDIENTES.md`.
+
 ## 15/12/2026, 03:55 — Harrier, sexta vuelta: WEAPON SELECT en dos pasos, pilones fijos y VTOL con L3
 
 - Hangar: la primera especial no pasa al compañero; se elige la segunda en el mismo menú (la misma otra vez = sola),

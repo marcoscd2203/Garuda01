@@ -4,6 +4,22 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (04:30): Harrier, aterrizaje en VTOL fuera de la pista sin daño (manda sobre lo de abajo)
+
+**Instalado** (Garuda.exe `5358B39A75E5`; el paquete no cambia). Sin subir a GitHub.
+- Los choques de `rex_sub_82233208` (contacto del avión del jugador con el suelo) piden el daño igual: bit 1 de
+  actor+548 y la cantidad en +556 (`82227100` desde `8222FC00`, casco contra el terreno; `8222EB88`, aterrizaje con el
+  tren fuera de una pista: daño entero o roce por paso). En VTOL, si esa función levanta la petición, el port la anula
+  (`ac6::vtol::AfterContacts`) y el avión se apoya donde tocó (`on_terrain`/`floor_y`; se olvida a 6 m del punto o 3 m
+  por encima). Saliendo del modo con más de 40 m/s el choque vuelve a ser el del juego. Los misiles no pasan por ahí.
+- Probado sobre Gracemeria (misión 1): `prueba-20261215-041504`, posado en la autovía elevada 2 min con DMG 000 %
+  (antes, en el mismo sitio, 42 % de roce y MISSION FAILED: `prueba-20261215-040756`); `prueba-20261215-042023`, posa,
+  «despegue vertical» con RB, tren dentro y salida del modo (después se estrella contra un edificio volando sin stick,
+  choque normal del juego).
+- **Sin probar ni decidir:** el mar probablemente también sirve de suelo en VTOL (no se distingue el material; en
+  `prueba-20261215-040253`, con el gancho anterior solo en `8222FC00`, el mar lo destruyó); si el usuario prefiere que en
+  el agua se hunda, hay que mirar el material del contacto (`8222FC00` mira `+184 == 10` y lo guarda en actor+10222).
+
 ## 15/12/2026 (03:55): Harrier, armas en pilones fijos y VTOL con L3 (manda sobre lo de abajo)
 
 **Instalado** (Garuda.exe `3A8B6D1C3648`, `aviones.pak` `8315c777d98e` en `mods-locales` y en `juego/mods`, con su
@@ -39,8 +55,7 @@ Pedido del usuario (captura de WEAPON SELECT de la misión 05):
   vuelve a leer: el avión del hangar enseña la carga que tenía al cargarse. Queda pendiente.
 - **VTOL:** la cruceta vuelve a su función del juego. **Un toque de L3 entra y sale del VTOL**; mantenido medio segundo
   saca o recoge el tren. Sin entrada automática al frenar: el Harrier entra en pérdida como cualquier avión.
-- **Falta:** aterrizar en VTOL sobre el terreno sin daño (hay que encontrar la función de choque con el terreno; el
-  juego tampoco da la altura del terreno bajo el avión); icono de la UGB (arriba); vista previa en el hangar (el
+- **Falta:** ~~aterrizar en VTOL sobre el terreno sin daño~~ (hecho a las 04:30, arriba); icono de la UGB (arriba); vista previa en el hangar (el
   esqueleto del modelo cargado ya no está en su búfer: el nodo de carga queda con +4 = 0 tras cargarlo).
 - Pruebas: cvar nueva `ac6_pad_hangar_second=N` (tras las especiales, confirma, mueve N casillas y confirma la segunda).
 
