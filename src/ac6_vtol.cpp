@@ -36,7 +36,8 @@ std::atomic<float> g_ahead{0};  // velocidad hacia adelante (m/s) en el modo
 // levanta un poco el morro y se va frenando solo. Velocidades máximas (m/s).
 // Como el AV-8B real en estacionario: el acelerador da el empuje vertical (más empuje sube, menos baja, con la inercia del
 // motor), el stick inclina el avión con las toberas de control de la actitud y la inclinación lo desplaza, y los pedales
-// (aquí LB/RB) lo giran. Subida y bajada más rápidas que antes (pedido del usuario, 14/12).
+// (aquí los gatillos) lo giran. Mandos del modo (pedido del usuario, 14/12): RB acelera y LB frena (o va atrás), LT y RT
+// giran, el stick izquierdo atrás sube y adelante baja, y a los lados desliza. Aceleración y frenada más fuertes que antes.
 constexpr float kFwd = 45.0f, kBack = 16.0f, kLat = 20.0f, kVert = 24.0f;
 constexpr float kDown = 20.0f, kDownGear = 6.0f;  // bajada; más suave con el tren fuera (aterrizaje)
 // Actitud (radianes): morro abajo para avanzar, arriba para retroceder o frenar, y alabeo hacia donde se desliza.
@@ -45,8 +46,11 @@ constexpr float kTiltGear = 0.5f;  // con el tren fuera se inclina la mitad
 // Muelle de la actitud: frecuencia (rad/s) y amortiguación (cerca de 1: llega sin pasarse ni rebotar).
 constexpr float kPitchW = 2.4f, kRollW = 2.8f, kDamp = 0.9f;
 // Constante de tiempo (s) y aceleración máxima (m/s²) en horizontal y en vertical (subida y bajada).
-constexpr float kTauH = 1.5f, kAccH = 10.0f, kAccBrake = 12.0f, kTauV = 0.45f, kAccUp = 13.0f, kAccDown = 15.0f;
-constexpr float kYawRate = 0.9f, kTauYaw = 0.5f;  // rad/s con LB/RB, y lo que tarda en coger el giro
+constexpr float kTauH = 0.8f, kAccH = 16.0f, kAccBrake = 22.0f, kTauV = 0.35f, kAccUp = 18.0f, kAccDown = 20.0f;
+// Estabilizador: sin mando, la velocidad que queda se anula con al menos esta deceleración (m/s²), así que el avión
+// se queda quieto del todo en vez de ir arrastrándose cada vez más despacio.
+constexpr float kAccHold = 5.0f;
+constexpr float kYawRate = 0.9f, kTauYaw = 0.5f;  // rad/s con los gatillos a fondo, y lo que tarda en coger el giro
 // Salida en el aire: las toberas vuelven atrás y el avión acelera recto hasta esta velocidad (km/h) antes de
 // devolver el control al modelo de vuelo.
 constexpr float kExitSpeed = 280.0f, kExitAcc = 30.0f;
@@ -98,9 +102,6 @@ std::atomic<bool> g_auto{false};  // la simulación pide entrar en el modo (fren
 constexpr float kAutoSpeed = 300.0f, kAutoStallSpeed = 170.0f;
 constexpr float kAutoHold = 1.0f;       // s seguidos con la condición
 constexpr int64_t kAutoPauseMs = 5000;  // tras salir no vuelve a entrar solo (recupera la velocidad sin pérdida)
-// Subida y stick adelante a fondo durante este tiempo, ya con velocidad: vuelve al vuelo normal.
-constexpr int64_t kLeaveMs = 700;
-constexpr float kLeaveSpeed = 25.0f;
 
 // Estado del paso (solo hilo de la simulación).
 struct StepState {
@@ -162,9 +163,8 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
   ac6::aircraft16::PadWeapon(btn);  // SELECT: cambio de arma
   static bool s_key = false;
   // Botones pulsados al entrar (el freno): no bajan ni giran hasta soltarlos.
-  static bool s_lt_held = false;
+  static bool s_lt_held = false, s_rt_held = false;
   static uint16_t s_btn_held = 0;
-  static int64_t s_leave_ms = 0;
   // Se salió empujando el stick adelante: el juego no lo ve hasta soltarlo (si no, el avión pica nada más salir).
   static bool s_push_held = false;
   // Cruceta derecha: entra y sale del modo (pedido del usuario el 14/12: ni L3 ni R3). L3 mantenido medio segundo saca o
@@ -197,9 +197,8 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
   const bool automatic = g_auto.exchange(false, std::memory_order_relaxed);
   if (toggle || (automatic && available && !on)) {
     on = !on;
-    s_lt_held = on;
+    s_lt_held = s_rt_held = on;  // acelerando al entrar, RT haría girar el avión (prueba-20261214-234459)
     s_btn_held = on ? uint16_t(btn & 0x0300) : uint16_t(0);
-    s_leave_ms = 0;
   }
   g_on.store(on, std::memory_order_relaxed);
   if (!on) {
@@ -210,27 +209,17 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
     rex::memory::store_and_swap<uint16_t>(st + 4, btn);
     return;
   }
-  const float fwd = Axis(rex::memory::load_and_swap<int16_t>(st + 10));
+  // RB acelera, LB frena y va atrás; los gatillos giran; el stick izquierdo atrás sube y adelante baja. Los botones y el
+  // gatillo que se tenían pulsados al entrar (el freno) no cuentan hasta soltarlos.
+  s_btn_held &= btn;
+  const uint16_t push = btn & ~s_btn_held;
+  const float fwd = ((push & 0x0200) ? 1.0f : 0.0f) - ((push & 0x0100) ? 1.0f : 0.0f);
   g_fwd.store(fwd, std::memory_order_relaxed);
   g_lat.store(Axis(rex::memory::load_and_swap<int16_t>(st + 8)), std::memory_order_relaxed);
+  g_vert.store(-Axis(rex::memory::load_and_swap<int16_t>(st + 10)), std::memory_order_relaxed);
   if (lt < 30) s_lt_held = false;
-  const float vert = (int(rt) - (s_lt_held ? 0 : int(lt))) / 255.0f;
-  g_vert.store(vert, std::memory_order_relaxed);
-  if (vert > 0.85f && fwd > 0.85f && g_ahead.load(std::memory_order_relaxed) > kLeaveSpeed) {
-    if (s_leave_ms == 0) s_leave_ms = NowMs();
-    if (NowMs() - s_leave_ms >= kLeaveMs) {
-      g_on.store(false, std::memory_order_relaxed);
-      s_push_held = true;
-    }
-  } else {
-    s_leave_ms = 0;
-  }
-  // LB/RB giran el avión (el juego no gira sin velocidad). El juego no ve el stick izquierdo, los gatillos ni
-  // LB/RB, así que da igual su tipo de control (en uno los gatillos son guiñada y LB/RB freno y acelerador): la
-  // actitud y la velocidad las pone AfterStep.
-  s_btn_held &= btn;
-  const uint16_t turn = btn & ~s_btn_held;
-  g_yaw.store(((turn & 0x0200) ? 1.0f : 0.0f) - ((turn & 0x0100) ? 1.0f : 0.0f), std::memory_order_relaxed);
+  if (rt < 30) s_rt_held = false;
+  g_yaw.store(((s_rt_held ? 0 : int(rt)) - (s_lt_held ? 0 : int(lt))) / 255.0f, std::memory_order_relaxed);
   btn &= ~uint16_t(0x0300);
   rex::memory::store_and_swap<uint16_t>(st + 4, btn);
   st[6] = st[7] = 0;
@@ -431,13 +420,19 @@ void AfterStep(uint8_t* base, uint32_t fm, uint32_t actor) {
     const float tilt = gear ? kTiltGear : 1.0f;
     const float by_pitch = std::clamp(-s.pitch / ((s.pitch < 0.0f ? kNoseDown : kNoseUp) * tilt), -1.0f, 1.0f);
     const float by_roll = std::clamp(s.roll / (kBank * tilt), -1.0f, 1.0f);
-    const float push_f = std::clamp(0.5f * f + 0.5f * by_pitch * (f != 0.0f ? 1.0f : 0.4f), -1.0f, 1.0f);
-    const float push_l = std::clamp(0.5f * l + 0.5f * by_roll * (l != 0.0f ? 1.0f : 0.4f), -1.0f, 1.0f);
+    // Sin mando, nada empuja: antes el balanceo del estacionario y el morro levantado para frenar seguían empujando y el
+    // avión se arrastraba (pedido del usuario, 14/12).
+    const float push_f = f != 0.0f ? std::clamp(0.5f * f + 0.5f * by_pitch, -1.0f, 1.0f) : 0.0f;
+    const float push_l = l != 0.0f ? std::clamp(0.5f * l + 0.5f * by_roll, -1.0f, 1.0f) : 0.0f;
     const float wf = push_f * (push_f > 0.0f ? kFwd : kBack), wl = push_l * kLat;
     const float k = 1.0f - std::exp(-dt / kTauH);
     const auto approach = [&](float now, float want) {
       const float limit = (std::fabs(want) < std::fabs(now) || want * now < 0.0f ? kAccBrake : kAccH) * dt;
-      return now + std::clamp((want - now) * k, -limit, limit);
+      const float d = want - now;
+      float step = std::clamp(d * k, -limit, limit);
+      const float least = std::min(std::fabs(d), kAccHold * dt);  // estabilizador: el final sin cola
+      if (std::fabs(step) < least) step = std::copysign(least, d);
+      return now + step;
     };
     const float nf = approach(ahead, wf), nl = approach(side, wl);
     s.vel[0] = fx * nf + rx * nl;

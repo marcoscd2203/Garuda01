@@ -6,14 +6,17 @@
 // termina el original (0x822B7F18 = apagar, 0x822B7330 = liberar). La clase del nodo 0 dibuja
 // matriz local × avión; la matriz local se puede cambiar cada cuadro (el juego lo hace con otros aviones en
 // 0x822B9FD0).
+// Alerones: se les suma el cabeceo (canales 0-1 -> 4-5), ver rex_sub_8229D868.
 // Toberas: el canal 14 («nzln», -1..1) de la animación del avión del jugador (0x8229D868); el paquete tiene la
 // animación del giro: 0 = atrás, 1 = abajo (98°).
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <mutex>
+#include <string>
 #include <vector>
 
+#include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/ppc.h>
@@ -27,6 +30,8 @@ PPC_EXTERN_FUNC(__imp__rex_sub_822B7330);  // liberar efecto
 PPC_EXTERN_FUNC(__imp__rex_sub_822B9FD0);  // actualizar el generador de la llama
 PPC_EXTERN_FUNC(__imp__rex_sub_8229D868);  // aplicar los canales de animación al modelo
 
+REXCVAR_DEFINE_BOOL(ac6_harrier_canales, false, "AC6/Mods", "Registra los canales de animación del avión del jugador");
+
 namespace {
 
 uint32_t Lw(uint8_t* base, uint32_t ea) { return rex::memory::load_and_swap<uint32_t>(base + ea); }
@@ -35,6 +40,7 @@ float Lf(uint8_t* base, uint32_t ea) { return rex::memory::load_and_swap<float>(
 void Sf(uint8_t* base, uint32_t ea, float v) { rex::memory::store_and_swap<float>(base + ea, v); }
 
 constexpr float kDeg = 3.14159265f / 180.0f;
+constexpr float kAileronPitch = 0.7f;  // parte del cabeceo que se suma a cada alerón
 
 uint32_t PlayerActor(uint8_t* base) {
   const uint32_t sys = Lw(base, 0x826E4E54);
@@ -208,7 +214,26 @@ PPC_FUNC_IMPL(rex_sub_8229D868) {
   if (anim != 0 && values != 0) {
     const float angle = ac6::vtol::NozzleAngle();
     const uint32_t actor = PlayerActor(base);
-    if (actor != 0 && anim == actor + 9460 && ac6::aircraft16::Selected(base)) Sf(base, values + 52, angle / 98.0f);
+    if (actor != 0 && anim == actor + 9460 && REXCVAR_GET(ac6_harrier_canales)) {
+      static int s_n = 0;
+      if (++s_n % 20 == 0) {
+        std::string t;
+        for (int i = 0; i < 24; ++i) t += fmt::format(" {:.2f}", Lf(base, values + 4 * i));
+        REXLOG_WARN("AC6 canales:{}", t);
+      }
+    }
+    if (actor != 0 && anim == actor + 9460 && ac6::aircraft16::Selected(base)) {
+      Sf(base, values + 52, angle / 98.0f);
+      // Alerones que también siguen al cabeceo, como los estabilizadores (pedido del usuario, 14/12): los canales 0 y 1
+      // son los estabilizadores (cabeceo más alabeo: tirando, los dos +0,8) y 4 y 5 los alerones (solo alabeo,
+      // +0,8 y -0,8). Se suma a los alerones la parte de cabeceo de los estabilizadores: tirando, suben los dos;
+      // empujando, bajan. En VTOL no (toberas abajo). Medido en prueba-20261214-234459.
+      if (angle < 5.0f) {
+        const float pitch = 0.5f * (Lf(base, values + 0) + Lf(base, values + 4));
+        for (uint32_t ch : {4u, 5u})
+          Sf(base, values + 4 * ch, std::clamp(Lf(base, values + 4 * ch) + kAileronPitch * pitch, -1.0f, 1.0f));
+      }
+    }
   }
   __imp__rex_sub_8229D868(ctx, base);
 }

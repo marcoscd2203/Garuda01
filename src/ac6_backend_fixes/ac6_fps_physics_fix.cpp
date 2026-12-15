@@ -79,6 +79,7 @@
 // by well under 2%; at the native cadence the multiply is a bit-exact no-op.
 // The alternate-mode step applies no such in-loop drop and needs no hook.
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
@@ -268,6 +269,40 @@ uint32_t PlayerActor(uint8_t* base) {
   const uint32_t mgr = sys ? rex::memory::load_and_swap<uint32_t>(base + sys + 0x29FC4) : 0;
   return mgr ? rex::memory::load_and_swap<uint32_t>(base + mgr + 0x1008) : 0;
 }
+
+// Harrier a baja cota (pedido del usuario, 14/12). El AV-8B es un avión de ataque a baja altura y en combate cerrado
+// orienta las toberas en vuelo (VIFF) para cerrar el giro sin perder tanta velocidad. Aquí, por debajo de kLowTop
+// metros, la tabla de giro del modelo de vuelo ([1036..1072]) crece hasta kLowTurn y la pérdida de velocidad en los
+// giros baja hasta kLowBleed; del todo por debajo de kLowFull. Arriba, como antes.
+constexpr float kLowTop = 1500.0f, kLowFull = 500.0f, kLowTurn = 1.25f;
+constexpr double kLowBleed = 0.05;
+constexpr uint32_t kTurnTable = 1036, kTurnCount = 10;
+
+float LowFactor(uint8_t* base, uint32_t actor) {
+  if (actor == 0) return 0.0f;
+  const float alt = rex::memory::load_and_swap<float>(base + actor + 84);
+  return std::clamp((kLowTop - alt) / (kLowTop - kLowFull), 0.0f, 1.0f);
+}
+
+void HarrierLow(uint8_t* base, uint32_t self, float low) {
+  static uint32_t s_fm = 0;
+  static float s_orig[kTurnCount] = {}, s_last[kTurnCount] = {};
+  float now[kTurnCount];
+  bool fresh = self != s_fm;
+  for (uint32_t i = 0; i < kTurnCount; ++i) {
+    now[i] = rex::memory::load_and_swap<float>(base + self + kTurnTable + 4 * i);
+    if (now[i] != s_last[i]) fresh = true;  // el juego volvió a cargar los parámetros
+  }
+  if (fresh) {
+    s_fm = self;
+    for (uint32_t i = 0; i < kTurnCount; ++i) s_orig[i] = now[i];
+  }
+  const float f = 1.0f + (kLowTurn - 1.0f) * low;
+  for (uint32_t i = 0; i < kTurnCount; ++i) {
+    s_last[i] = s_orig[i] * f;
+    rex::memory::store_and_swap<float>(base + self + kTurnTable + 4 * i, s_last[i]);
+  }
+}
 }  // namespace
 
 PPC_EXTERN_FUNC(__imp__rex_sub_823046A0);  // flight-model force step
@@ -297,6 +332,8 @@ PPC_FUNC_IMPL(rex_sub_823046A0) {
   const bool player = self != 0 && self == PlayerFlightModel(base);
   // Modo VTOL (ac6_vtol.cpp): solo el Harrier del jugador.
   const bool harrier = player && StabilityKind(base, self) == StableKind::kHarrier;
+  const float low = harrier ? LowFactor(base, PlayerActor(base)) : 0.0f;
+  if (harrier) HarrierLow(base, self, low);
   if (player && REXCVAR_GET(ac6_flight_stability)) {
     stable = StabilityKind(base, self);
     static StableKind s_logged_kind = StableKind::kNone;
@@ -327,7 +364,7 @@ PPC_FUNC_IMPL(rex_sub_823046A0) {
       const double k_test = REXCVAR_GET(ac6_flight_stability_k);
       const double k = k_test >= 0.0                   ? k_test
                        : stable == StableKind::kF2A    ? kF2aBleedScale
-                       : stable == StableKind::kHarrier ? kHarrierBleedScale
+                       : stable == StableKind::kHarrier ? kHarrierBleedScale + (kLowBleed - kHarrierBleedScale) * low
                                                         : kCfa44BleedScale;
       const float s = static_cast<float>((m0 - (m0 - m1) * k) / m1);
       for (int i = 0; i < 3; ++i)
