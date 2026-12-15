@@ -23,6 +23,9 @@ Instalado (Garuda.exe SHA-256 046F974ADE49…). Sin subir a GitHub. Código en `
   núcleo amarillo-blanco dentro del penacho. Todas las llamas de todos los aviones titilan ±5 % de largo. Visto en el
   F-15E (`prueba-20261215-204207`), 60 FPS. Lámina `documentos/destellos-postquemador-20261215.png`.
 - Siguiente: fase 4 del S/MTD (avión 17 en el código).
+- **Fase 4, decisión pendiente** (ver `documentos/PLAN-F15MTD.md`, «Hallazgo»): la película del hangar solo trae 16
+  nombres de renglón (`txt_A_0..15`): renglón 17 propio (A, mucho trabajo) o el S/MTD como variante del F-15E por
+  pinturas (B). Después del avión, el usuario pidió seguir con la optimización del motor desde su código.
 
 ## 15/12/2026 (20:45): F-15 S/MTD, pintura Garuda, toberas como el avión real y piloto de crucero; instalado
 
