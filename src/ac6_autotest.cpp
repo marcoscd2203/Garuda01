@@ -90,6 +90,9 @@ REXCVAR_DEFINE_INT32(ac6_pad_hangar_second, 0, "AC6/Testing",
 REXCVAR_DEFINE_INT32(ac6_pad_hangar_wingman, 0, "AC6/Testing",
                      "Con guion: en la elección del avión del compañero, el guion se detiene, "
                      "mueve el cursor N puestos (negativo = arriba) y sigue");
+REXCVAR_DEFINE_INT32(ac6_autotest_low_pass, 0, "AC6/Testing",
+                     "Con guion, en vuelo: piloto de prueba que va hacia el objetivo de tierra enemigo más cercano a N "
+                     "metros sobre él y dispara misiles (rendimiento con muchos objetivos de tierra); 0 = apagado");
 REXCVAR_DEFINE_BOOL(ac6_perf_log, false, "AC6/Testing",
                     "Log fps / worst frame time periodically ('AC6 perf:' lines)");
 REXCVAR_DEFINE_BOOL(hidden, false, "AC6/Testing",
@@ -555,6 +558,106 @@ bool PadScriptActive() {
   return g_script_ok;
 }
 
+// --- Pasada baja de prueba (ac6_autotest_low_pass) ---------------------------------------------------------
+namespace {
+struct LowPassData {
+  Vec3 pos{}, rows[3]{};
+  std::vector<Vec3> targets;
+  int64_t at_us = 0;
+};
+std::mutex g_low_mutex;
+LowPassData g_low;
+
+struct LowPassCommand {
+  int lx = 0, ly = 0, rt = 0;
+  bool fire = false, active = false;
+};
+
+// Mando del piloto de prueba: alabea hasta tener el punto de destino (objetivo + altura) sobre la cabina y tira
+// hacia él; por debajo de la mitad de la altura pedida nivela y sube. Al pasar a 300 m del objetivo lo da por
+// visto y busca el siguiente.
+LowPassCommand LowPassControl(double secs) {
+  LowPassCommand c;
+  const float height = float(REXCVAR_GET(ac6_autotest_low_pass));
+  LowPassData d;
+  {
+    std::lock_guard lock(g_low_mutex);
+    if (NowUs() - g_low.at_us > 300000) return c;
+    d = g_low;
+  }
+  static std::vector<Vec3> s_seen;
+  static double s_log = 0;
+  auto flat = [](const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.z - b.z); };
+  const Vec3* best = nullptr;
+  for (int pass = 0; pass < 2 && !best; ++pass) {
+    float best_d = 1e30f;
+    for (const Vec3& t : d.targets) {
+      bool seen = false;
+      for (const Vec3& v : s_seen) seen |= flat(t, v) < 60.0f;
+      if (seen) continue;
+      const float dist = flat(t, d.pos);
+      if (dist < best_d) best_d = dist, best = &t;
+    }
+    if (!best) s_seen.clear();
+  }
+  c.active = true;
+  c.rt = 100;  // RB: acelerador a fondo: despega de la pista (misión 4) y llega antes a los objetivos
+  constexpr float kDeg = 57.29578f;
+  const float roll = std::atan2(-d.rows[0].y, d.rows[1].y);  // ala derecha abajo, positivo
+  if (!best) {
+    // Sin objetivos a la vista: alas niveladas.
+    const float pitch = std::asin(std::clamp(-d.rows[2].y, -1.0f, 1.0f));
+    c.lx = std::clamp(int(-roll * kDeg * 2.0f), -100, 100);
+    // Morro 5° arriba por debajo de 2500 m y horizontal por encima (antes, sin tocar el stick, perdía altura en
+    // el viraje y en la misión 4 acabó contra el suelo).
+    const float want = d.pos.y < 2500.0f ? 5.0f / kDeg : 0.0f;
+    c.ly = std::clamp(int(-(want - pitch) * kDeg * 5.0f), -100, 100);
+    if (secs - s_log >= 5.0) {
+      s_log = secs;
+      REXLOG_WARN("AC6 autotest: pasada baja sin objetivos, altura {:.0f} m, LX={} LY={}", d.pos.y, c.lx, c.ly);
+    }
+    return c;
+  }
+  if (flat(*best, d.pos) < 300.0f) s_seen.push_back(*best);
+  const Vec3 aim{best->x, best->y + height, best->z};
+  const Vec3 v{aim.x - d.pos.x, aim.y - d.pos.y, aim.z - d.pos.z};
+  auto dot = [](const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+  const Vec3 fwd{-d.rows[2].x, -d.rows[2].y, -d.rows[2].z};
+  const float x = dot(v, d.rows[0]), y = dot(v, d.rows[1]), z = dot(v, fwd);
+  const float off = std::atan2(std::hypot(x, y), z);        // ángulo del destino respecto del morro
+  const float above = d.pos.y - best->y;
+  // Rumbo con alabeo de 60° como mucho y altura con subida o picado de 15° como mucho: antes giraba boca abajo y
+  // picaba hacia el destino, y en la misión 4 se estrelló contra una montaña (15/12/2026).
+  const float pitch = std::asin(std::clamp(fwd.y, -1.0f, 1.0f));
+  const float hx = v.x * d.rows[0].x + v.z * d.rows[0].z, hz = v.x * fwd.x + v.z * fwd.z;
+  const float heading_err = std::atan2(hx, hz);             // positivo: el destino queda a la derecha
+  const float bank = std::clamp(heading_err * 2.0f, -60.0f / kDeg, 60.0f / kDeg);
+  c.lx = std::clamp(int((bank - roll) * kDeg * 2.0f), -100, 100);
+  const float want_pitch = std::clamp((aim.y - d.pos.y) / 1500.0f, -15.0f / kDeg, 15.0f / kDeg);
+  c.ly = std::clamp(int(-(want_pitch - pitch) * kDeg * 5.0f - std::abs(roll) * kDeg * 0.4f), -100, 100);
+  if (above < 0.5f * height) c.ly = -100;                   // muy bajo: tirar
+  const float to_target = std::sqrt(dot(v, v));
+  c.fire = z > 0 && off < 12.0f / kDeg && to_target < 3000.0f && std::fmod(secs, 1.5) < 0.2;
+  if (secs - s_log >= 5.0) {
+    s_log = secs;
+    REXLOG_WARN("AC6 autotest: pasada baja, {} objetivos, destino a {:.0f} m (horizontal {:.0f}), altura sobre él "
+                "{:.0f} m, desvío {:.0f}°, LX={} LY={}",
+                d.targets.size(), to_target, flat(*best, d.pos), above, off * kDeg, c.lx, c.ly);
+  }
+  return c;
+}
+}  // namespace
+
+bool LowPassActive() { return REXCVAR_GET(ac6_autotest_low_pass) > 0 && g_flying.load(std::memory_order_relaxed); }
+
+void LowPassTargets(const Vec3& pos, const Vec3 rows[3], const Vec3* targets, uint32_t count) {
+  std::lock_guard lock(g_low_mutex);
+  g_low.pos = pos;
+  for (int i = 0; i < 3; ++i) g_low.rows[i] = rows[i];
+  g_low.targets.assign(targets, targets + count);
+  g_low.at_us = NowUs();
+}
+
 void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
   if (!PadScriptActive() || state_ptr == 0) return;
   // Con guion, el juego solo ve el mando propio de la prueba: el estado del mando físico (si hay uno conectado)
@@ -652,6 +755,17 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
       buttons = 0;
       const double t = secs - s_wing_at - 1.5;
       if (t >= 0 && t < 0.5 * n && std::fmod(t, 0.5) < 0.2) buttons = moves < 0 ? 0x0001 : 0x0002;
+    }
+  }
+  // Pasada baja de prueba: manda en el stick izquierdo y los misiles (B); sin piloto automático del guion.
+  if (flying && REXCVAR_GET(ac6_autotest_low_pass) > 0) {
+    const LowPassCommand c = LowPassControl(secs);
+    if (c.active) {
+      buttons &= ~uint16_t(0x0300 | 0x3000);
+      if (c.fire) buttons |= 0x3000;  // A y B: cañón y misil
+      axis[0] = c.lx, axis[1] = c.ly;
+      axis_set[0] = axis_set[1] = true;
+      if (c.rt) buttons |= 0x0200;  // RB: acelerar (en AC6 los gatillos son el timón)
     }
   }
   // Un paquete distinto cada vez que cambia el estado, como un mando real.

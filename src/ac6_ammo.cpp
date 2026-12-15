@@ -15,6 +15,7 @@
 
 #include "ac6_aircraft16.h"
 #include "ac6_ammo.h"
+#include "ac6_autotest.h"
 
 REXCVAR_DEFINE_BOOL(ac6_ammo_infinite_gun, false, "AC6/Ammo", "Keep the player's gun ammunition");
 REXCVAR_DEFINE_BOOL(ac6_health_bar, false, "AC6/HUD", "Show the player aircraft health bar");
@@ -127,16 +128,41 @@ PPC_EXTERN_FUNC(__imp__rex_sub_822991F8);  // aircraft maximum hit points
 PPC_EXTERN_FUNC(__imp__rex_sub_8223EE08);  // HUD world marker pass
 PPC_EXTERN_FUNC(__imp__rex_sub_8224EC20);  // clip space to HUD pixels
 
+namespace {
+// Pruebas (ac6_autotest_low_pass): objetivos de tierra enemigos vistos en el pase de marcadores.
+struct GroundTargets {
+  std::array<ac6::autotest::Vec3, 256> pos;
+  uint32_t count = 0;
+};
+thread_local GroundTargets* t_ground = nullptr;
+ac6::autotest::Vec3 Vec(uint8_t* base, uint32_t ea) {
+  return {std::bit_cast<float>(PPC_LOAD_U32(ea)), std::bit_cast<float>(PPC_LOAD_U32(ea + 4)),
+          std::bit_cast<float>(PPC_LOAD_U32(ea + 8))};
+}
+}  // namespace
+
 PPC_FUNC_IMPL(rex_sub_8223EE08) {
   PPC_FUNC_PROLOGUE();
-  if (!REXCVAR_GET(ac6_target_health_bars) || t_marker_pass) {
+  const bool bars = REXCVAR_GET(ac6_target_health_bars) && !t_marker_pass;
+  const bool low = ac6::autotest::LowPassActive() && !t_ground;
+  if (!bars && !low) {
     __imp__rex_sub_8223EE08(ctx, base);
     return;
   }
   ac6::ammo::AircraftMarkers frame;
-  t_marker_pass = &frame;
+  GroundTargets ground;
+  if (bars) t_marker_pass = &frame;
+  if (low) t_ground = &ground;
   __imp__rex_sub_8223EE08(ctx, base);
-  t_marker_pass = nullptr;
+  if (bars) t_marker_pass = nullptr;
+  if (low) {
+    t_ground = nullptr;
+    if (const uint32_t player = PlayerActor(base)) {
+      const ac6::autotest::Vec3 rows[3] = {Vec(base, player + 32), Vec(base, player + 48), Vec(base, player + 64)};
+      ac6::autotest::LowPassTargets(Vec(base, player + 80), rows, ground.pos.data(), ground.count);
+    }
+  }
+  if (!bars) return;
   std::lock_guard lock(g_marker_mutex);
   g_markers = frame;
   g_marker_time = std::chrono::steady_clock::now();
@@ -145,16 +171,27 @@ PPC_FUNC_IMPL(rex_sub_8223EE08) {
 PPC_FUNC_IMPL(rex_sub_8224EC20) {
   PPC_FUNC_PROLOGUE();
   // This call in the world marker loop still owns both the actor and its projection.
-  const bool collect = t_marker_pass && ctx.lr == 0x8223F5A8;
+  const bool in_loop = ctx.lr == 0x8223F5A8;
+  const bool collect = t_marker_pass && in_loop;
   const uint32_t actor = ctx.r30.u32;
   const uint32_t point = ctx.r3.u32;
   __imp__rex_sub_8224EC20(ctx, base);
-  if (!collect || !actor || t_marker_pass->count == t_marker_pass->slots.size()) return;
-  const uint32_t player = PlayerActor(base);
-  if (!player || player == actor) return;
   constexpr uint32_t kActorType = 180;
   constexpr uint32_t kActorTeam = 196;
   constexpr uint32_t kCurrentHitPoints = 272;
+  if (t_ground && in_loop && actor && t_ground->count < t_ground->pos.size()) {
+    const uint32_t player = PlayerActor(base);
+    const uint32_t type = PPC_LOAD_U32(actor + kActorType);
+    const uint32_t team = PPC_LOAD_U32(actor + kActorTeam);
+    const float hp = std::bit_cast<float>(PPC_LOAD_U32(actor + kCurrentHitPoints));
+    // Tipos vistos en la misión 4: 1000-1004 y 10200 (tierra), 405/407/409 (aviones), 0 (base propia).
+    if (player && actor != player && team && team != PPC_LOAD_U32(player + kActorTeam) && (type < 400 || type >= 500) &&
+        std::isfinite(hp) && hp > 0.0f)
+      t_ground->pos[t_ground->count++] = Vec(base, actor + 80);
+  }
+  if (!collect || !actor || t_marker_pass->count == t_marker_pass->slots.size()) return;
+  const uint32_t player = PlayerActor(base);
+  if (!player || player == actor) return;
   const uint32_t type = PPC_LOAD_U32(actor + kActorType);
   const uint32_t team = PPC_LOAD_U32(actor + kActorTeam);
   // The 4xx actor types are mission aircraft. Exclude scenery, ships and projectiles.

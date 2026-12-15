@@ -924,10 +924,18 @@ std::unique_ptr<plume::RenderTexture> CreateTargetTexture(Renderer& r, const plu
   const bool fallback = !t;
   if (!t) t = r.device->createTexture(desc);
   const auto t2 = std::chrono::steady_clock::now();
-  if (t2 - t0 > std::chrono::milliseconds(10))  // DIAGNÓSTICO del tirón al empezar a volar (15/12/2026)
-    REXLOG_WARN("AC6 VK destino {}x{}: reserva {:.1f} ms{}, aparte {:.1f} ms", desc.width, desc.height,
-                std::chrono::duration<double, std::milli>(t1 - t0).count(), fallback ? " (no cupo)" : "",
-                std::chrono::duration<double, std::milli>(t2 - t1).count());
+  if (t2 - t0 > std::chrono::milliseconds(10))  // tirón al empezar a volar: ~130 ms por imagen con memoria dedicada (15/12/2026)
+  {
+    VmaStatistics st{};
+    if (r.target_pool) {
+      auto* pool = static_cast<plume::VulkanPool*>(r.target_pool.get());
+      vmaGetPoolStatistics(pool->device->allocator, pool->vk, &st);
+    }
+    REXLOG_WARN("AC6 VK destino {}x{}: reserva {:.1f} ms{}, aparte {:.1f} ms; reserva de destinos con {} bloques ({} MB) "
+                "y {} MB usados", desc.width, desc.height, std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                fallback ? " (no cupo)" : "", std::chrono::duration<double, std::milli>(t2 - t1).count(), st.blockCount,
+                st.blockBytes >> 20, st.allocationBytes >> 20);
+  }
   return t;
 }
 

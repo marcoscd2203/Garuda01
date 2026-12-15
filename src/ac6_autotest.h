@@ -29,6 +29,16 @@ bool FlyingForCaptures();
 // sondeo: si no había mando (0x48F) y hay guion, se sintetiza uno.
 void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret);
 
+// Pasada baja de prueba (ac6_autotest_low_pass = altura en metros sobre los objetivos): el piloto de prueba
+// vuela hacia el objetivo de tierra enemigo más cercano y dispara misiles. Los objetivos salen del pase de
+// marcadores del HUD (hilo del juego): posición del jugador, su orientación (filas derecha, arriba y -adelante)
+// y la posición de cada objetivo.
+bool LowPassActive();
+struct Vec3 {
+  float x, y, z;
+};
+void LowPassTargets(const Vec3& pos, const Vec3 rows[3], const Vec3* targets, uint32_t count);
+
 // Con --hidden (cvar `hidden`), mantiene oculta la ventana del juego.
 // Se llama al cargar la configuración, antes de abrir la ventana.
 void StartHiddenWindowWatcher();

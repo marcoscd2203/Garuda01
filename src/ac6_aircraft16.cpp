@@ -186,8 +186,8 @@ constexpr uint32_t kScriptName0 = 0x140;  // constante «wp_0_list»; las otras 
 constexpr struct {
   uint32_t list, index;
 // UGB, XMA4, RCL y XAGM, como kRepertoire (la UGB, de la casilla 4 del F-2A, avión 5). Solo nombres, textos y gráfico
-// (_root.wpID -> wp_chart): los iconos de ELEGIR no salen de estas listas sino de las casillas del F-2A (LASM, QAAM,
-// XMA4, UGB), por eso la UGB enseña un misil y la XAGM una bomba. Pendiente (15/12): no los pone el guion por arma.
+// (_root.wpID -> wp_chart): los iconos de ELEGIR no salen de estas listas sino del cuadro del F-2A en wp_icon_0..3
+// (LASM, QAAM, XMA4, UGB); AddMenuRow cambia las piezas de ese cuadro con el Harrier (resuelto el 15/12/2026).
 } kScriptOwn[] = {{3, 5}, {0, 0}, {2, 0}, {2, 2}};
 struct ScriptUse {
   uint32_t at, slot, variable;
@@ -341,6 +341,15 @@ void AddMenuRow(uint8_t* base, uint32_t buffer, uint32_t size) {
   }
   for (uint32_t ea : {m + 0xBD68, m + 0xBE38})  // WEAPON SELECT: sel_ + h y su nombre (300 + h)
     if (is(ea, h)) g_row_uses.push_back({ea, h, h_fixed});
+  // Iconos de ELEGIR: wp_icon_0..3 (piezas 198..201) tienen un cuadro por avión que pone el dibujo de su especial
+  // en esa casilla; el juego va al del anfitrión (cuadro 5, F-2A: LASM, QAAM, XMA4, UGB). Con el Harrier, ese
+  // cuadro pone los dibujos de UGB (pieza 43), XMA4 (31, la del F-16C), RCL (33) y XAGM (55).
+  constexpr struct {
+    uint32_t tag, host, mine;
+  } kIcons[] = {{0x18FC8, 36, 43}, {0x19184, 48, 31}, {0x19340, 57, 33}, {0x194C0, 43, 55}};
+  for (const auto& k : kIcons)
+    if (u32(m + k.tag) == 4 && u32(m + k.tag + 8) == k.host)
+      g_row_uses.push_back({m + k.tag + 8, {k.host}, {k.mine}});
   REXLOG_WARN("AC6 avión 16: renglón 16 en la lista del hangar ({} usos)", g_row_uses.size());
 }
 

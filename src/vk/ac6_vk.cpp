@@ -1023,6 +1023,7 @@ std::unique_ptr<Renderer> CreateRenderer() {
       plume::RenderPoolDesc pd;
       pd.heapType = plume::RenderHeapType::DEFAULT;
       pd.minBlockCount = uint32_t((reserves.textures + 255) / 256);
+      pd.blockSize = 256ull << 20;  // como en los destinos: nada de memoria dedicada por textura
       const auto p0 = std::chrono::steady_clock::now();
       r->texture_pool = r->device->createPool(pd);
       REXLOG_WARN("AC6 VK: {} MB de memoria de vídeo reservados para texturas en {:.1f} ms{}", pd.minBlockCount * 256,
@@ -1033,6 +1034,11 @@ std::unique_ptr<Renderer> CreateRenderer() {
       plume::RenderPoolDesc pd;
       pd.heapType = plume::RenderHeapType::DEFAULT;
       pd.minBlockCount = uint32_t((reserves.targets + 255) / 256);
+      // Tamaño de bloque explícito: sin él, VMA da memoria dedicada (una reserva nueva en el driver, ~130 ms) a cada
+      // imagen para la que el driver la prefiere, que son casi todos los destinos de render; la reserva acababa con
+      // 30 bloques y 108 MB usados, y el tirón al empezar a volar era la imagen de 640x360 (15/12/2026). Un destino
+      // de más de 256 MB no cabe y CreateTargetTexture lo crea aparte.
+      pd.blockSize = 256ull << 20;
       const auto p0 = std::chrono::steady_clock::now();
       r->target_pool = r->device->createPool(pd);
       REXLOG_WARN("AC6 VK: {} MB de memoria de vídeo reservados para destinos de render en {:.1f} ms{}",
