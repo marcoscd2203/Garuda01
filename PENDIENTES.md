@@ -4,6 +4,32 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (20:45): F-15 S/MTD, pintura Garuda, toberas como el avión real y piloto de crucero; instalado
+
+Instalado en `E:/AC6/Garuda-Vulkan/juego` (Garuda.exe SHA-256 A8D5B5BC7BEE…; solo cambia el código de pruebas). Sin
+subir a GitHub.
+- **Pintura Garuda** (pedido del usuario: «tomá el diseño del F-15E»): la pintura de serie del F-15E (379, gris con
+  «GM 028», la de Garuda 1) sin repintar, en el primer hueco (`pinturas_smtd.esquema_garuda`, `original = True`).
+  Huecos ahora: 379 GARUDA, 380 S/MTD, 381 NASA ACTIVE; la nocturna queda en `ESQUEMAS_EXTRA` para cuando el avión 17
+  tenga filas propias. Visto en vuelo (`prueba-20261215-202446`).
+- **Toberas unidas al fuselaje** (pedido del usuario con cinco fotos del avión real y de maquetas: «que no se vea como
+  algo que no es del avión»): cajas de 1,34 x 0,92 m (antes 1,12 x 0,88), casi juntas como en las fotos, de metal oscuro
+  sin pintar (caja, placas y flaps con `uv_metal`); la rejilla de la reversa es una cuadrícula de 11 listones con marco
+  y dos largueros que ocupa casi todo el techo (`REJ_*`; el resplandor de las rejillas se ajusta solo); la caja empieza
+  dentro del carenado (sin escalón); placas laterales al ras con el frente en rampa (antes sobresalían 5 cm); carenado
+  central `cola_castor` entre las dos cajas (tapaba piezas sueltas del F-15E); `uv_pintura(espejo_z=...)` para piezas
+  pintadas que siguen la chapa de delante. Visto en vuelo (`prueba-20261215-202446`) y en Blender. Lámina
+  `documentos/f15mtd-toberas-unidas-20261215.png`.
+- **Guion de vuelo que no se estrella** (pedido del usuario): `ac6_autotest_crucero=<metros>` (`ac6_autotest.cpp`), piloto
+  de lazo cerrado con la posición y la actitud reales: cabeceo según el error de altura (±12°), viraje de 60° tirando
+  del stick, vuelve si se aleja 6 km del punto de partida, RB a fondo 20 s de cada 40, por debajo de 800 m de lo pedido
+  nivela y tira. `vuelo-avion.ps1` lo usa por defecto (`-Crucero 3000`; `-Maniobras` = ciclo de antes, donde «RT» es el
+  timón) y gana `-Pintura N`; `probar.ps1 -Crucero N`. `ac6_pad_hangar_paint` ya sirve con 0 pasos (F-15E).
+  Resultado: 150 s en vuelo entre 3040 y 3100 m, sin choque ni misión perdida, 59,9 FPS. (Con 25°/45° de alabeo sin
+  tirar, el círculo medía ~30 km y la misión 1 se daba por perdida al salir del área: pruebas 201155 y 201631.)
+- **Sin hacer todavía:** destellos de las luces de navegación (falta encontrar el draw de las luces de los aviones;
+  el VS 9081DE69 es el del sol y las luces fijas) y fuego del postquemador más detallado (falta su textura).
+
 ## 15/12/2026 (17:50): F-15 S/MTD, fase 2: tres pinturas propias
 
 `herramientas/aviones-adicionales/pinturas_smtd.py` (nuevo): rasteriza el exterior del F-15E en el espacio de la

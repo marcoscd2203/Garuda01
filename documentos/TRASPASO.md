@@ -4,7 +4,14 @@ Estado al **15/12/2026, 17:50**. Documento para seguir el trabajo desde otra cue
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 17:50): F-15 S/MTD, fase 2 (pinturas)
+## 0. ÚLTIMO (15/12/2026, 20:45): F-15 S/MTD, Garuda, toberas y piloto de crucero
+
+Pintura Garuda (la del F-15E) en el primer hueco; toberas rehechas con las fotos del usuario (metal oscuro, juntas,
+rejilla en cuadrícula, cola de castor); `ac6_autotest_crucero` y `vuelo-avion.ps1 -Crucero/-Pintura/-Maniobras`.
+Instalado `A8D5B5BC…`. Faltan destellos de luces y postquemador detallado; después, fase 4 (avión 17 en el código).
+Detalle en `PENDIENTES.md` (20:45).
+
+## 0. Anterior (15/12/2026, 17:50): F-15 S/MTD, fase 2 (pinturas)
 
 Tres pinturas propias (`pinturas_smtd.py`: S/MTD gris, NASA ACTIVE, nocturna) en el paquete de pruebas. Siguiente:
 fase 4, el avión 17 en `ac6_aircraft16.cpp` (varios invitados). Detalle en `PENDIENTES.md` (17:50).

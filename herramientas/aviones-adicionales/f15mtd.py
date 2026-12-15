@@ -90,8 +90,12 @@ TOBERA_X, TOBERA_Y, TOBERA_R, TOBERA_Z0 = 0.78, 0.0, 0.66, -2.25
 CABINA_FUERA = 16                    # hijo con lo que se ve desde la cabina (cuerpo, alas, pilones)
 CUADRA_Z0 = -0.3                     # desde aquí el lomo redondo de cada motor se va aplanando hacia la caja
 CUADRA_ALCANCE = 0.32                # hasta TOBERA_R + esto del eje del motor
-TOBERA_ANCHO, TOBERA_ALTO, TOBERA_SALIDA = 1.12, 0.88, 0.46
+# Fotos del avión real y de maquetas (usuario, 15/12, 20:40): las dos cajas casi se tocan, son tan anchas como los
+# carenados de los motores y de metal oscuro sin pintar; la rejilla de la reversa ocupa casi todo el techo.
+TOBERA_ANCHO, TOBERA_ALTO, TOBERA_SALIDA = 1.34, 0.92, 0.46
 TOBERA_Z1, TOBERA_Z2 = -3.35, -4.1
+# Rejilla de la reversa: REJ_N listones cada REJ_PASO desde REJ_Z0 hacia atrás, con dos largueros a lo largo.
+REJ_Z0, REJ_N, REJ_PASO, REJ_ANCHO = TOBERA_Z1 + 0.98, 11, 0.085, 0.42
 TOBERA_PLACA = 0.05                  # grosor de las placas de los lados
 # Canards (estabilizadores del F/A-18 en el avión real), medidos en la guía: raíz sobre el borde exterior de la toma.
 CANARD_RAIZ_X, CANARD_RAIZ_Y = 1.55, 0.62
@@ -109,16 +113,21 @@ def normales(pos, tris):
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
 
 
-def uv_pintura(dz_arriba=0.0, dx_abajo=0.0, dz_abajo=0.0, solo_arriba=False):
+def uv_pintura(dz_arriba=0.0, dx_abajo=0.0, dz_abajo=0.0, solo_arriba=False, espejo_z=None):
     """UV de la pintura del F-15E para una pieza propia, con el mismo texturizado que el avión (paneles, desgaste):
     la difusa lleva el avión visto desde arriba en un mapa plano (u = 0,5669 - 0,0508·x, v = 0,7301 - 0,0508·z, medido
     en el ala y el techo) y visto desde abajo (u = 0,9898 - 0,0508·|x|, v = 0,2699 + 0,0508·z, en el ala). Las caras
     de arriba y de abajo se proyectan; los costados se despliegan desde el borde. Los desplazamientos (metros) llevan
-    la proyección a una zona de pintura limpia: donde irían las toberas redondas, la difusa tiene su metal y hollín."""
+    la proyección a una zona de pintura limpia: donde irían las toberas redondas, la difusa tiene su metal y hollín.
+    espejo_z: por detrás de ese z la proyección se refleja hacia delante (z' = 2·espejo_z - z): la pieza sigue sin
+    corte la chapa del carenado que tiene delante (toberas, 15/12: antes, con dz_arriba = 2,8, la caja empezaba con
+    una banda de otro tono y parecía una pieza ajena al avión)."""
     def f(pos, nrm):
         p = np.asarray(pos, float)
         n = np.asarray(nrm, float)[:, :3]
         x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        if espejo_z is not None:
+            z = np.where(z < espejo_z, 2 * espejo_z - z, z)
         costado = np.abs(n[:, 0]) > np.abs(n[:, 1])
         xd = np.where(costado, x + np.sign(n[:, 0]) * np.abs(y - TOBERA_Y) * 0.5, x)
         arriba = np.where(costado, y >= TOBERA_Y, n[:, 1] >= 0) | solo_arriba
@@ -128,7 +137,7 @@ def uv_pintura(dz_arriba=0.0, dx_abajo=0.0, dz_abajo=0.0, solo_arriba=False):
     return f
 
 
-UV_TOBERA = uv_pintura(dz_arriba=2.8, dx_abajo=2.0)
+UV_TOBERA = uv_pintura(espejo_z=-2.2)   # TOBERA_Z0 + 0,05: donde la caja sale del carenado
 UV_CANARD = uv_pintura(dz_arriba=-1.5, solo_arriba=True)   # las dos caras del mapa de arriba, en el lomo
 
 
@@ -213,8 +222,8 @@ def uv_fuego(t):
 def UV_FUEGO(pos, nrm):
     """Resplandor de las rejillas: del borde (rojo brasa, delante y detrás) al centro (naranja) a lo largo de z."""
     z = np.asarray(pos)[:, 2]
-    centro = TOBERA_Z1 + 0.9 - 0.36
-    u, v = uv_fuego(1 - np.abs(z - centro) / 0.48)
+    za, zb = REJ_Z0 + 0.01, REJ_Z0 - REJ_PASO * (REJ_N - 1) - 0.06
+    u, v = uv_fuego(1 - np.abs(z - (za + zb) / 2) / ((za - zb) / 2))
     return np.column_stack([np.broadcast_to(u, z.shape), np.full(z.shape, v)])
 
 
@@ -229,8 +238,9 @@ def tobera_piezas(lado: int, uv_pint, uv_oscuro):
     w, h = TOBERA_ANCHO, TOBERA_ALTO
     # Caja fija: del carenado ya cuadrado a la bisagra de los flaps.
     anillos = []
-    for z in (TOBERA_Z0 + 0.05, TOBERA_Z0 - 0.45, TOBERA_Z1):
-        xy = rect_redondo(cx, cy, w, h, 0.1, n=32)
+    # el primer anillo, algo más chico y dentro del carenado ya cuadrado: la unión queda tapada por la chapa del cuerpo
+    for z, k in ((TOBERA_Z0 + 0.3, 0.88), (TOBERA_Z0 + 0.02, 1.0), (TOBERA_Z0 - 0.45, 1.0), (TOBERA_Z1, 1.0)):
+        xy = rect_redondo(cx, cy, w * k, h * k, 0.1, n=32)
         anillos.append(np.column_stack([xy, np.full(len(xy), z)]))
     fijo = [lofting(anillos, uv_pint)]
     # Interior oscuro: del borde de la caja hacia dentro, cerrado al fondo.
@@ -239,21 +249,29 @@ def tobera_piezas(lado: int, uv_pint, uv_oscuro):
     conducto = [np.column_stack([xy, np.full(32, TOBERA_Z1)]), np.column_stack([fondo, np.full(32, TOBERA_Z1 + 0.45)])]
     # de doble cara: el juego descarta las caras traseras y, sin las de dentro, se veía el paisaje por la tobera
     fijo += [lofting(conducto, uv_oscuro, cerrar_ultimo=True), lofting(conducto, uv_oscuro, cerrar_ultimo=True, al_reves=True)]
-    # Placas de los lados, un poco más altas que la caja, de la bisagra a la boca: con la pintura del avión (oscuras
-    # parecían piezas pegadas; en la guía son de la misma chapa que el fuselaje).
+    # Placas de los lados, de la misma chapa que el fuselaje: al ras de la caja por delante (rampa desde 0,45 m antes
+    # de la bisagra) y apenas más altas que los flaps en la boca. Antes eran rectángulos que sobresalían 5 cm arriba y
+    # abajo desde la bisagra y parecían piezas agregadas (pedido del usuario, 15/12).
     for sx in (-1, 1):
-        x = cx + sx * (w / 2 + TOBERA_PLACA / 2)
-        fijo.append(caja(x - TOBERA_PLACA / 2, x + TOBERA_PLACA / 2, cy - h / 2 - 0.05, cy + h / 2 + 0.05,
-                         TOBERA_Z1 + 0.12, TOBERA_Z2 - 0.04, uv_pint))
+        xa, xb = cx + sx * (w / 2 - 0.01), cx + sx * (w / 2 + TOBERA_PLACA)
+        x0_, x1_ = min(xa, xb), max(xa, xb)
+        def placa(z, alto):
+            return [(x0_, cy - alto, z), (x1_, cy - alto, z), (x1_, cy + alto, z), (x0_, cy + alto, z)]
+        fijo.append(prisma(placa(TOBERA_Z1 + 0.45, h / 2 - 0.01), placa(TOBERA_Z1, h / 2 + 0.01), uv_pint))
+        fijo.append(prisma(placa(TOBERA_Z1, h / 2 + 0.01), placa(TOBERA_Z2 - 0.04, h / 2 + 0.015), uv_pint))
     out = {}
     x0, x1 = cx - w / 2 + 0.005, cx + w / 2 - 0.005
     for sy in (1, -1):
         # rejillas de la reversa: listones oscuros sobre el techo (y la panza) de la caja, antes de la bisagra
-        for k in range(7):
-            z = TOBERA_Z1 + 0.9 - 0.12 * k
-            yy = cy + sy * (h / 2 - 0.005)
-            fijo.append(caja(cx - w * 0.38, cx + w * 0.38, min(yy, yy + sy * 0.03), max(yy, yy + sy * 0.03),
-                             z, z - 0.05, uv_oscuro))
+        yy = cy + sy * (h / 2 - 0.005)
+        y_a, y_b = min(yy, yy + sy * 0.03), max(yy, yy + sy * 0.03)
+        zf = REJ_Z0 - REJ_PASO * (REJ_N - 1) - 0.05
+        for k in range(REJ_N):
+            z = REJ_Z0 - REJ_PASO * k
+            fijo.append(caja(cx - w * REJ_ANCHO, cx + w * REJ_ANCHO, y_a, y_b, z, z - 0.04, uv_oscuro))
+        # marco y largueros: la rejilla de las fotos es una cuadrícula, no listones sueltos
+        for xm in (-REJ_ANCHO, -REJ_ANCHO / 3, REJ_ANCHO / 3, REJ_ANCHO):
+            fijo.append(caja(cx + w * xm - 0.015, cx + w * xm + 0.015, y_a, y_b, REJ_Z0 + 0.03, zf, uv_oscuro))
 
         def anillo(z, y_fuera, grosor):
             ya, yb = cy + sy * y_fuera, cy + sy * (y_fuera - grosor)
@@ -266,8 +284,9 @@ def tobera_piezas(lado: int, uv_pint, uv_oscuro):
         # resplandor por las rejillas (pedido del usuario: que se iluminen, no fuego): una losa fina color brasa casi
         # al alto de los listones; se ve por las ranuras. En el juego va en el hijo del pétalo (animacion_brillo).
         y0, y1 = cy + sy * (h / 2 - 0.012), cy + sy * (h / 2 + 0.017)  # casi al alto de los listones (0,025)
-        za, zb = TOBERA_Z1 + 0.9 + 0.01, TOBERA_Z1 + 0.9 - 0.12 * 6 - 0.06
-        losa = [(cx - w * 0.37, y0, za), (cx + w * 0.37, y0, za), (cx + w * 0.37, y0, zb), (cx - w * 0.37, y0, zb)]
+        za, zb = REJ_Z0 + 0.01, REJ_Z0 - REJ_PASO * (REJ_N - 1) - 0.06
+        losa = [(cx - w * (REJ_ANCHO - 0.01), y0, za), (cx + w * (REJ_ANCHO - 0.01), y0, za),
+                (cx + w * (REJ_ANCHO - 0.01), y0, zb), (cx - w * (REJ_ANCHO - 0.01), y0, zb)]
         lenguas = [prisma(losa, [(a, y1, c) for a, _, c in losa], UV_FUEGO)]
         out[('fuego', sy)] = unir(lenguas)
     out['fijo'] = unir(fijo)
@@ -384,12 +403,25 @@ def tobera_redonda(pos, tris):
     return (c[:, 2] < TOBERA_Z0 + 0.02) & (r < TOBERA_R + 0.16)
 
 
+def cola_castor(uv):
+    """Carenado central entre las dos toberas (la «cola de castor» de los F-15): cierra el hueco entre las cajas, donde
+    se veían el fondo y piezas sueltas del F-15E, y hace que las dos toberas salgan de un mismo cuerpo. Arranca
+    dentro del fuselaje, toca las dos cajas por los costados y termina en punta roma antes de la bisagra."""
+    ancho = 2 * (TOBERA_X - TOBERA_ANCHO / 2) + 0.06          # se mete 3 cm en cada caja
+    secciones = ((-1.4, ancho, 0.70), (TOBERA_Z0, ancho, 0.66), (TOBERA_Z1 + 0.3, ancho, 0.50),
+                 (TOBERA_Z1 - 0.1, ancho * 0.8, 0.34), (TOBERA_Z1 - 0.35, ancho * 0.45, 0.16))
+    anillos = [np.column_stack([rect_redondo(0.0, TOBERA_Y, a_, h_, 0.25, n=24), np.full(24, z)])
+               for z, a_, h_ in secciones]
+    return lofting(anillos, uv, cerrar_ultimo=True)
+
+
 def piezas_propias(uv_metal, uv_gris, uv_oscuro, con_flaps=True):
-    """Toberas y canards. La caja de la tobera lleva la pintura del avión (guía): oscuros solo reversa, placas,
-    barras e interior. Sin flaps para el juego: allí van en los huesos de los pétalos (flaps_juego)."""
-    out = []
+    """Toberas y canards. Sin flaps para el juego: allí van en los huesos de los pétalos (flaps_juego)."""
+    # Caja, placas y flaps de metal oscuro sin pintar, como el avión real (fotos del usuario, 15/12); la cola de
+    # castor, con la pintura del fuselaje del que sale.
+    out = [cola_castor(UV_TOBERA)]
     for lado in (1, -1):
-        out += [tobera(lado, UV_TOBERA, uv_oscuro) if con_flaps else tobera_piezas(lado, UV_TOBERA, uv_oscuro)['fijo'],
+        out += [tobera(lado, uv_metal, uv_oscuro) if con_flaps else tobera_piezas(lado, uv_metal, uv_oscuro)['fijo'],
                 canard(lado, UV_CANARD)]
     return unir(out)
 
@@ -401,7 +433,7 @@ PETALOS = {1: 1, 76: 1, 45: -1, 120: -1}
 ANIM_FLAP = {1: 50, -1: 52}
 
 
-def flaps_juego(d: Disco, objs, esq, uv_oscuro):
+def flaps_juego(d: Disco, objs, esq, uv_oscuro, uv_metal):
     """{(objeto, 0): Malla} con cada flap en las coordenadas de su pétalo (bisagra en el origen)."""
     import ndxr_escribir as nw
     nuevos = {}
@@ -414,7 +446,7 @@ def flaps_juego(d: Disco, objs, esq, uv_oscuro):
         if (sy == 1) != (giro > 0) or not ob.nombre.startswith(('nzln0', 'nzln10')):
             raise SystemExit(f'el pétalo {oi} del F-15E no es el esperado')
         lado = 1 if hx > 0 else -1
-        tp = tobera_piezas(lado, UV_TOBERA, uv_oscuro)
+        tp = tobera_piezas(lado, uv_metal, uv_oscuro)
         # el resplandor de las rejillas de este lado va en el hijo del pétalo (nzln1 / nzln11), con su animación
         # (animacion_brillo): quieto respecto de la caja y asomando solo con el acelerador alto
         hijos = [j for j, o in enumerate(objs) if esq.padre[o.hueso] == ob.hueso and o.nombre.startswith(('nzln1', 'nzln11'))
@@ -527,7 +559,8 @@ def exterior_juego(d: Disco, hijo: int = EXTERIOR, cuerpo: str = 'p_f15e_body') 
         nuevos[(0, pi)] = partes[0]
     if hijo == EXTERIOR:
         esq = an.Esqueleto(fhm_get(ent, (0, 2)), fhm_get(ent, (0, 3)))
-        nuevos.update(flaps_juego(d, objs, esq, uvs(*f15e(d))[2]))
+        u_ = uvs(*f15e(d))
+        nuevos.update(flaps_juego(d, objs, esq, u_[2], u_[0]))
     fuera = {i for i, o in enumerate(objs) if o.nombre.startswith(('nzln', 'swp'))}
     conservar = [i for i in range(len(objs)) if i and i not in fuera]
     print(f'  hijo {hijo}: {sum(len(m.tris) for m in nuevos.values())} triángulos en el cuerpo; {len(fuera)} objetos ocultos')

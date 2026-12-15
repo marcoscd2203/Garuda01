@@ -3,6 +3,12 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 20:45 — F-15 S/MTD: pintura Garuda, toberas como las del avión real, piloto de crucero
+
+Garuda = la pintura de serie del F-15E. Toberas más anchas y juntas, de metal oscuro, con rejilla en cuadrícula y unidas
+al fuselaje sin escalón, según las fotos del usuario. Las pruebas de vuelo usan un piloto de crucero que mantiene la
+altura y no sale de la zona (antes se estrellaban). Instalado.
+
 ## 15/12/2026, 17:50 — F-15 S/MTD: tres pinturas propias
 
 Gris S/MTD de las pruebas, NASA ACTIVE (blanco, rojo y azul) y nocturna, repintadas por zonas del avión sobre la

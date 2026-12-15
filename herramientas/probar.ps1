@@ -42,6 +42,9 @@ param(
     # sigue en picado y se estrella a los 35 s, igual que sin tocar nada (01/12). Un tirón del stick (LY=-40, 1 s
     # cada 12 s; -20 cae en la zona muerta) lo mantiene en el aire ~166 s, hasta que lo derriban los misiles.
     [string]$Autopiloto = '!0s-3600s/12s:LY=-40*1s',
+    # Piloto de crucero de lazo cerrado (ac6_autotest_crucero, 15/12): mantiene esta altura en metros con un viraje
+    # suave y acelerador a fondo 20 s de cada 40; reemplaza los tirones de -Autopiloto (que acaban en picado). 0 = no.
+    [int]$Crucero = 0,
     [switch]$Rendimiento,
     [int]$HastaVuelo = 0,
     [int]$Escala = 1,
@@ -138,7 +141,8 @@ if ($Mision -gt 0) {
     $pasos += '^43s:A'
     for ($i = 0; $i -lt $Mision - 1; $i++) { $pasos += [string]::Format($inv, '^{0}s:RIGHT*0.15s', 47 + 0.8 * $i) }
     $a = [math]::Ceiling(47 + 0.8 * ($Mision - 1) + 3)
-    $pasos += "^${a}s-600s/1.2s:A", ("^{0}s-600s/4s:START" -f ($a + 2)), $Autopiloto
+    $pasos += "^${a}s-600s/1.2s:A", ("^{0}s-600s/4s:START" -f ($a + 2))
+    if ($Crucero -le 0) { $pasos += $Autopiloto }
     if ($guionExtra) { $pasos += $guionExtra }
     $Guion = $pasos -join '; '
     Write-Host "Misión $Mision en $($niveles[$nivel]) (FREE MISSION): $Guion"
@@ -219,6 +223,7 @@ if ($ComoUsuario) {
 if ($PerfilGpu) { $conf += "ac6_gpu_profile_file = `"$(($tmp -replace '\\','/'))/gpu-pases.csv`"" }
 if ($Guion) { $conf += "ac6_pad_script = `"$Guion`"" }
 if ($Rendimiento) { $conf += 'ac6_perf_log = true' }
+if ($Crucero -gt 0) { $conf += "ac6_autotest_crucero = $Crucero" }
 $conf | Set-Content "$bin\ac6recomp.toml" -Encoding utf8
 
 $t = [Diagnostics.Stopwatch]::StartNew()

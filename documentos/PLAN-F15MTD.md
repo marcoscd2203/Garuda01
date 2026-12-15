@@ -57,6 +57,8 @@ vista lejana. Solo cambia la geometría del exterior y lo propio del S/MTD.
 
 **Hecho en parte (15/12, 17:50):** `pinturas_smtd.py` con S/MTD gris, NASA ACTIVE y nocturna en los tres huecos del
 F-15E. Faltan las fichas (nombres) y las de más cuando haya filas propias (fase 4).
+**15/12, 20:45:** Garuda = la pintura de serie del F-15E (pedido del usuario), en el hueco 379; S/MTD 380, ACTIVE 381;
+la nocturna espera filas propias. Toberas rehechas con las fotos del usuario (metal oscuro, juntas, rejilla grande).
 
 - La difusa del F-15E (1024², `PINTURAS[0]` (0,3)) ya trae el reparto de UV. Las pinturas propias se hacen
   repintando esa difusa por zonas: máscaras sacadas de las UV de cada objeto, y la suciedad y los paneles se

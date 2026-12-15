@@ -7,7 +7,8 @@
    piel, acotada): así se conservan líneas de paneles, suciedad y desgaste, y las letras y escarapelas del F-15E
    quedan muy tenues.
 
-Esquemas (los tres huecos de pintura del F-15E en el paquete de pruebas):
+Esquemas (los tres huecos de pintura del F-15E en el paquete de pruebas; la nocturna, para cuando haya filas propias):
+  - «GARUDA»: la pintura de serie del F-15E tal cual (gris con «GM 028», la de Garuda 1);
   - «S/MTD»: gris de superioridad aérea en dos tonos (el F-15B 71-0290 de las pruebas de 1988-1991 era un F-15 de la
     USAF, en gris);
   - «ACTIVE»: blanco con rojo y azul, como el NF-15B de la NASA (programa ACTIVE, 1993-1999);
@@ -108,12 +109,26 @@ def esquema_noche(pos, nrm):
     return np.where(arriba[..., None], lomo, base)
 
 
-ESQUEMAS = (esquema_smtd, esquema_active, esquema_noche)
-NOMBRES = ('S/MTD', 'NASA ACTIVE', 'NIGHT')
+def esquema_garuda(pos, nrm):
+    """Garuda: la pintura de serie del F-15E (entrada 379, gris con «GM 028», la de Garuda 1), sin repintar
+    (pedido del usuario, 15/12: «tomá el diseño del F-15E»). `repintar` la devuelve tal cual."""
+    return None
+
+
+esquema_garuda.original = True
+
+# Los tres huecos de pintura del F-15E: Garuda primero (es la pintura de la campaña). La nocturna espera filas
+# propias (fase 4).
+ESQUEMAS = (esquema_garuda, esquema_smtd, esquema_active)
+NOMBRES = ('GARUDA', 'S/MTD', 'NASA ACTIVE')
+ESQUEMAS_EXTRA = (esquema_noche,)
+NOMBRES_EXTRA = ('NIGHT',)
 
 
 def repintar(dif_gris: np.ndarray, mapa, esquema) -> np.ndarray:
     """Difusa nueva (RGBA uint8) con el esquema en la piel y el sombreado de la pintura gris del F-15E."""
+    if getattr(esquema, 'original', False):
+        return dif_gris.copy()
     pos, nrm, piel, _ = mapa
     rgb = dif_gris[..., :3].astype(float)
     lum = rgb @ np.array([0.299, 0.587, 0.114])
