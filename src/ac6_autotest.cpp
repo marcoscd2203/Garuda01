@@ -93,6 +93,10 @@ REXCVAR_DEFINE_INT32(ac6_pad_hangar_wingman, 0, "AC6/Testing",
 REXCVAR_DEFINE_INT32(ac6_autotest_low_pass, 0, "AC6/Testing",
                      "Con guion, en vuelo: piloto de prueba que va hacia el objetivo de tierra enemigo más cercano a N "
                      "metros sobre él y dispara misiles (rendimiento con muchos objetivos de tierra); 0 = apagado");
+REXCVAR_DEFINE_INT32(ac6_autotest_crucero, 0, "AC6/Testing",
+                     "Con guion, en vuelo: piloto de prueba que mantiene N metros de altura con las alas casi "
+                     "niveladas y un viraje suave, y alterna acelerador a fondo y gas medio (no se estrella como los "
+                     "tirones del stick); 0 = apagado");
 REXCVAR_DEFINE_BOOL(ac6_perf_log, false, "AC6/Testing",
                     "Log fps / worst frame time periodically ('AC6 perf:' lines)");
 REXCVAR_DEFINE_BOOL(hidden, false, "AC6/Testing",
@@ -585,6 +589,48 @@ LowPassCommand LowPassControl(double secs) {
     if (NowUs() - g_low.at_us > 300000) return c;
     d = g_low;
   }
+  if (const int cruise = REXCVAR_GET(ac6_autotest_crucero); cruise > 0) {
+    // Crucero (15/12/2026): con los tirones del stick (-Autopiloto) el avión picaba desde 4400 m y, si era más
+    // rápido (S/MTD), chocaba antes. Aquí cierra el lazo con la altura y la actitud reales del avión: alabeo de 60° tirando del stick
+    // (viraje para quedarse en la zona y ver el avión de costado), cabeceo según el error de altura (±12°) y
+    // acelerador a fondo 20 s de cada 40 (se ven el postquemador y el brillo de las rejillas, y la velocidad no se
+    // dispara). Por debajo de 800 m sobre lo pedido, alas niveladas y tirar a fondo.
+    constexpr float kDeg = 57.29578f;
+    c.active = true;
+    const float roll = std::atan2(-d.rows[0].y, d.rows[1].y);
+    const float pitch = std::asin(std::clamp(-d.rows[2].y, -1.0f, 1.0f));
+    const float err = float(cruise) - d.pos.y;
+    const bool low = err > 800.0f;
+    // Se queda en la zona de la misión: con el alabeo de 11° que salía al principio (LX=28 no alabeaba más) el
+    // viraje era de decenas de km y la misión 1 se daba por perdida al salir del área (prueba-20261215-201155).
+    // Ahora: viraje de 35° a la derecha y, si se aleja más de 6 km del punto donde empezó a volar, rumbo hacia él.
+    static Vec3 s_home{};
+    static bool s_home_set = false;
+    if (!s_home_set) s_home = d.pos, s_home_set = true;
+    const Vec3 fwd{-d.rows[2].x, -d.rows[2].y, -d.rows[2].z};
+    const float hx = s_home.x - d.pos.x, hz = s_home.z - d.pos.z;
+    // Alabear solo no gira (a 45° el círculo medía ~30 km y la misión 1 se perdía igual, prueba-20261215-201631):
+    // viraje de 60° tirando del stick (-45 sobre el mando de altura).
+    float bank = 60.0f / kDeg;
+    if (std::hypot(hx, hz) > 6000.0f) {
+      const float side = hx * d.rows[0].x + hz * d.rows[0].z, ahead = hx * fwd.x + hz * fwd.z;
+      bank = std::clamp(std::atan2(side, ahead) * 3.0f, -60.0f / kDeg, 60.0f / kDeg);
+    }
+    if (low) bank = 0.0f;
+    c.lx = std::clamp(int((bank - roll) * kDeg * 5.0f), -100, 100);
+    const int pull = int(-45.0f * std::min(1.0f, std::abs(roll) / (60.0f / kDeg)));
+    const float want = std::clamp(err / 1000.0f, -12.0f / kDeg, 12.0f / kDeg);
+    c.ly = low ? -100 : std::clamp(int(-(want - pitch) * kDeg * 5.0f) + pull, -100, 100);
+    c.rt = std::fmod(secs, 40.0) < 20.0 ? 100 : 0;
+    static double s_clog = 0;
+    if (secs - s_clog >= 5.0) {
+      s_clog = secs;
+      REXLOG_WARN("AC6 autotest: crucero, altura {:.0f} m, a {:.1f} km del inicio, cabeceo {:.0f}°, alabeo {:.0f}°, "
+                  "LX={} LY={} RB={}",
+                  d.pos.y, std::hypot(hx, hz) / 1000.0f, pitch * kDeg, roll * kDeg, c.lx, c.ly, c.rt ? 1 : 0);
+    }
+    return c;
+  }
   static std::vector<Vec3> s_seen;
   static double s_log = 0;
   auto flat = [](const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.z - b.z); };
@@ -648,7 +694,10 @@ LowPassCommand LowPassControl(double secs) {
 }
 }  // namespace
 
-bool LowPassActive() { return REXCVAR_GET(ac6_autotest_low_pass) > 0 && g_flying.load(std::memory_order_relaxed); }
+bool LowPassActive() {
+  return (REXCVAR_GET(ac6_autotest_low_pass) > 0 || REXCVAR_GET(ac6_autotest_crucero) > 0) &&
+         g_flying.load(std::memory_order_relaxed);
+}
 
 void LowPassTargets(const Vec3& pos, const Vec3 rows[3], const Vec3* targets, uint32_t count) {
   std::lock_guard lock(g_low_mutex);
@@ -706,7 +755,9 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
   }
   // ac6_pad_hangar: en la elección de avión (pantalla 8206341C) el guion espera 1,5 s, mueve el cursor y sigue
   // 1 s después; los botones del guion no llegan al juego mientras tanto.
-  if (const int moves = REXCVAR_GET(ac6_pad_hangar); moves != 0) {
+  // Con el cursor ya en el avión (0 pasos, F-15E) también vale para elegir pintura (ac6_pad_hangar_paint, 15/12).
+  if (const int moves = REXCVAR_GET(ac6_pad_hangar);
+      moves != 0 || REXCVAR_GET(ac6_pad_hangar_paint) > 0 || REXCVAR_GET(ac6_pad_hangar_description)) {
     static double s_hangar_at = -1;
     if (s_hangar_at < 0 && ac6::CurrentScreenId() == 0x8206341Cu) {
       s_hangar_at = secs;
@@ -758,7 +809,7 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
     }
   }
   // Pasada baja de prueba: manda en el stick izquierdo y los misiles (B); sin piloto automático del guion.
-  if (flying && REXCVAR_GET(ac6_autotest_low_pass) > 0) {
+  if (flying && (REXCVAR_GET(ac6_autotest_low_pass) > 0 || REXCVAR_GET(ac6_autotest_crucero) > 0)) {
     const LowPassCommand c = LowPassControl(secs);
     if (c.active) {
       buttons &= ~uint16_t(0x0300 | 0x3000);
