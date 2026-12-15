@@ -1412,6 +1412,64 @@ PPC_FUNC_IMPL(rex_sub_82223C50) {
   ctx.r3.u64 = call(slot);
 }
 
+// --- Luces, estelas y efectos en su sitio -------------------------------------------------------------
+// El juego guarda en una tabla propia (0x82765B30, 94 registros de 24 bytes por avión: {0, tipo, 0, x, y, z}, en cm y con
+// la x al revés que la del modelo: positiva = ala derecha) dónde va cada luz y cada efecto. El Harrier vuela con el id del
+// F-2A, así que sin esto llevaba sus luces: fuera de las puntas, sobre la deriva y junto a las tomas.
+namespace {
+constexpr uint32_t kEffectTable = 0x82765B30, kEffectCount = 0x82765B10, kEffectSize = 24, kNoEffect = 0xFFFFFFFF;
+constexpr uint32_t kTailLight = 8;
+struct Effect {
+  uint32_t slot;
+  float x, y, z;
+  uint32_t type = 0;  // 0 = el del F-2A
+};
+// Mismos puntos que las lentes del modelo (LUZ_* y BALIZA_* de herramientas/aviones-adicionales/harrier.py).
+constexpr Effect kEffects[] = {
+    {4, -454, -4, 0},       {5, 454, -4, 0},             // estelas de las puntas de ala
+    {9, 457, -2, 46},       {10, 457, -5, 46},           // luz de la punta derecha
+    {11, -457, -2, 46},     {12, -457, -5, 46},          // luz de la punta izquierda
+    {13, 0, 112, 295},      {14, 0, -71, 0},             // anticolisión: lomo y panza
+    {15, 0, 0, 0, kNoEffect}, {16, 0, 0, 0, kNoEffect},  // el Harrier no lleva las de los costados...
+    {17, 0, 0, 0, kNoEffect}, {18, 0, 0, 0, kNoEffect},  // ...ni las de las tomas
+    {19, 0, 282, -400, kTailLight}, {20, 0, 50, -494},   // deriva y cola
+    {48, 0, -177, 495},     {49, 20, -158, 130},  {50, -20, -158, 130},  // ruedas: morro y principales
+    {51, -55.6f, -63.2f, 390},                           // boca del cañón
+    {53, -8.5f, -76, 502},  {54, -8.5f, -76, 502},       // faro de la pata de morro
+};
+std::atomic<uint32_t> g_effects{0};
+
+uint32_t OwnEffect(uint8_t* base, uint32_t slot, uint32_t stock) {
+  uint32_t own = g_effects.load();
+  if (!own) {
+    const uint32_t count = Ld(base, kEffectCount);
+    own = GuestAlloc(count * kEffectSize);
+    if (!own) return stock;
+    std::memcpy(base + own, base + kEffectTable + kHost * count * kEffectSize, count * kEffectSize);
+    for (const Effect& e : kEffects) {
+      if (e.slot >= count) continue;
+      const uint32_t ea = own + e.slot * kEffectSize;
+      if (e.type) St(base, ea + 4, e.type);
+      St(base, ea + 12, std::bit_cast<uint32_t>(e.x));
+      St(base, ea + 16, std::bit_cast<uint32_t>(e.y));
+      St(base, ea + 20, std::bit_cast<uint32_t>(e.z));
+    }
+    uint32_t none = 0;
+    if (!g_effects.compare_exchange_strong(none, own)) own = none;
+  }
+  return own + slot * kEffectSize;
+}
+}  // namespace
+
+PPC_EXTERN_FUNC(__imp__rex_sub_822AC800);  // registro de efecto de un avión: (gestor, avión, puesto)
+PPC_FUNC_IMPL(rex_sub_822AC800) {
+  PPC_FUNC_PROLOGUE();
+  const uint32_t aircraft = ctx.r4.u32, slot = ctx.r5.u32;
+  __imp__rex_sub_822AC800(ctx, base);
+  if (aircraft != kHost || !g_rows || !Context(base) || !Selected(base)) return;
+  if (slot < Ld(base, kEffectCount)) ctx.r3.u64 = OwnEffect(base, slot, ctx.r3.u32);
+}
+
 // --- HUD: renglón de la segunda especial ------------------------------------------------------------
 // El panel del juego (82238948) escribe cinco renglones (ESM, GUN, MSSL, la especial puesta y DMG) con su tabla de rótulos,
 // su fuente y sus colores. Con el Harrier los cuatro primeros suben un renglón (debajo de DMG van las barras del port), el
