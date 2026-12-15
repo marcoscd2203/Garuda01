@@ -19,8 +19,7 @@ su `aviones.huella`; launcher, setup y zip del 14/12 21:11). Subido a GitHub el 
 **Queda:**
 - **Sin probar:** disparo de UGBL y RCL y SELECT en vuelo con este paquete. Ojo con los guiones: los pasos `!Ns` usan el
   tiempo total de la prueba y solo cuentan en vuelo (el despegue llega hacia los 90 s en `vuelo-avion.ps1`).
-- En WEAPON SELECT, bajo «XMA4+XAGM», la segunda línea del subtítulo sale como letras al azar que cambian
-  («APWUTBBBDMAZ95D»). Puede ser la animación del juego que no termina; sin investigar.
+- Las letras al azar bajo «XMA4+XAGM» en WEAPON SELECT NO son un fallo: es la animación del juego, que a los 2 s deja «ADVANCED MEDIUM-RANGE / AIR-TO-AIR MISSILE» (`prueba-20261214-214551`). Las capturas anteriores eran de menos de 4 s.
 - El autopiloto de `vuelo-avion.ps1` estrella el Harrier en el giro de alta G (~35 s de vuelo).
 
 ## 14/12/2026 (14:05): el Harrier sale como avión nuevo en la lista del hangar (manda sobre lo de abajo)
