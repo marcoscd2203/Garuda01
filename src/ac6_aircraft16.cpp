@@ -1963,6 +1963,18 @@ PPC_FUNC_IMPL(rex_sub_822AC800) {
   PPC_FUNC_PROLOGUE();
   const uint32_t aircraft = ctx.r4.u32, slot = ctx.r5.u32;
   __imp__rex_sub_822AC800(ctx, base);
+  if (REXCVAR_GET(ac6_aircraft16_log) && aircraft < 15) {  // DIAGNÓSTICO: tabla de efectos del avión que vuela
+    static std::atomic<uint32_t> s_dumped{0};
+    if (!(s_dumped.fetch_or(1u << aircraft) & (1u << aircraft))) {
+      const uint32_t count = Ld(base, kEffectCount);
+      for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t ea = kEffectTable + (aircraft * count + i) * kEffectSize;
+        REXLOG_WARN("AC6 efectos avión {} puesto {}: tipo {} en {:.1f} {:.1f} {:.1f}", aircraft, i, int32_t(Ld(base, ea + 4)),
+                    std::bit_cast<float>(Ld(base, ea + 12)), std::bit_cast<float>(Ld(base, ea + 16)),
+                    std::bit_cast<float>(Ld(base, ea + 20)));
+      }
+    }
+  }
   if (aircraft != kHost || !g_rows || !Context(base) || !Selected(base)) return;
   if (slot < Ld(base, kEffectCount)) ctx.r3.u64 = OwnEffect(base, slot, ctx.r3.u32);
 }
