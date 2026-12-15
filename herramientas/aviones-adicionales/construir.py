@@ -236,7 +236,9 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     cup = nw.Malla(mo.cristal.pos, mo.cristal.nrm, mo.cristal.tan, mo.cristal.bit,
                    np.tile(np.array(oscuro, float), (len(mo.cristal.pos), 1)), mo.cristal.tris)
     entero = pz.unir(mo.cuerpo, cup, *movil)
-    sombra = nw.simplificar(pz.unir(mo.cuerpo, cup, mo.piezas[1][0][1], mo.piezas[4][0][1]), 0.14)
+    # Sombra: con celdas de 14 cm la malla se apartaba de la superficie (sobre todo en las alas, que son finas) y el avión se
+    # hacía sombra a sí mismo en franjas (capturas del 14/12). Con 7 cm la sigue mucho mejor y cabe en un solo polígono (con 5 ya no).
+    sombra = nw.simplificar(pz.unir(mo.cuerpo, cup, mo.piezas[1][0][1], mo.piezas[4][0][1]), 0.07)
     vista_alas = alas(mo)
     trozo = nw.trozos(vista_alas)
     if len(trozo) > 1:
@@ -244,11 +246,14 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     hijos[LOD] = nw.reconstruir(fhm_get(modelo, (0, LOD)), {(0, 0): trozo[0]})
     nd = fhm_get(modelo, (0, SOMBRA))
     _, ob_s = ndxr.leer(nd, geometria=False)
-    nuevos = {(0, 0): nw.trozos(sombra)[0]}
+    t_sombra = nw.trozos(sombra)
+    if len(t_sombra) > 1:
+        raise SystemExit(f'la sombra necesita {len(t_sombra)} polígonos y hay 1')
+    nuevos = {(0, 0): t_sombra[0]}
     for i, o in enumerate(ob_s):
         if i and o.hueso in SOMBRA_PIEZAS:
             ob = SOMBRA_PIEZAS[o.hueso]
-            nuevos[(i, 0)] = nw.simplificar(mover(mo.piezas[ob][0][1], mo.huesos[ob]), 0.04)
+            nuevos[(i, 0)] = nw.simplificar(mover(mo.piezas[ob][0][1], mo.huesos[ob]), 0.015)
     hijos[SOMBRA] = nw.reconstruir(nd, nuevos)
     print(f'  alas de la cabina {len(vista_alas.tris)} triángulos, sombra {sum(len(m.tris) for m in nuevos.values())}')
     nd = fhm_get(modelo, (0, SOMBRA_SEL))

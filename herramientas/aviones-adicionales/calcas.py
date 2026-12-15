@@ -52,11 +52,15 @@ def proyectar(img, mapa, calca, centro, eu, ev, ancho, prof=0.6):
     img[k] = img[k] * (1 - a) + c[:, :3] * a
 
 
-def estrella(color=CLARO, tam=512):
+def estrella(color=(118, 126, 134), tam=512):
+    """Escarapela de Garuda: estrella de ocho puntas dentro de un aro, en gris de baja visibilidad. Antes era la estrella
+    sola y clara, que en vuelo parecía el destello de una luz (14/12)."""
     im = Image.new('L', (tam * 2, tam * 2), 0)
     d = ImageDraw.Draw(im)
     c = tam
-    for largo, giro, medio in ((0.98, 0, 0.11), (0.55, 45, 0.11)):
+    d.ellipse((c * 0.04, c * 0.04, c * 1.96, c * 1.96), fill=255)
+    d.ellipse((c * 0.16, c * 0.16, c * 1.84, c * 1.84), fill=0)
+    for largo, giro, medio in ((0.80, 0, 0.11), (0.45, 45, 0.11)):
         p = []
         for k in range(8):
             r = largo if k % 2 == 0 else medio

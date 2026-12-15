@@ -363,24 +363,29 @@ TOMA_Z, TOMA_C = 5.46, (0.795, 0.17)               # labio (z) y centro de la bo
 
 
 def tomas():
-    """Tomas de aire a los lados de la cabina: boca grande de labio redondo y grueso, en diagonal, y conducto que se pierde
-    en la sombra (textura_propia lo oscurece hasta el negro y el fondo lo tapa): como en las capturas de referencia."""
-    filas = [(3.95, 0.735, 0.16, 0.340, 0.400), (4.40, 0.750, 0.16, 0.375, 0.440), (4.85, 0.775, 0.165, 0.395, 0.465), (5.22, 0.790, 0.17, 0.420, 0.498),
-             (5.36, 0.795, 0.17, 0.442, 0.522), (5.43, 0.795, 0.17, 0.464, 0.545), (5.46, 0.795, 0.17, 0.490, 0.571), (5.43, 0.795, 0.17, 0.514, 0.596),
-             (5.34, 0.794, 0.17, 0.530, 0.611), (5.10, 0.790, 0.168, 0.539, 0.620), (4.70, 0.770, 0.160, 0.532, 0.614), (4.20, 0.728, 0.143, 0.503, 0.592),
-             (3.70, 0.676, 0.122, 0.463, 0.558), (3.20, 0.612, 0.100, 0.412, 0.514), (2.70, 0.545, 0.08, 0.350, 0.460), (2.20, 0.480, 0.06, 0.280, 0.400),
-             (1.70, 0.420, 0.05, 0.200, 0.330)]
+    """Tomas de aire a los lados de la cabina, como las capturas de frente del 14/12 (noche): boca en «D» alta, con el lado
+    del fuselaje casi recto y el de fuera lleno, labio fino y conducto casi tan ancho como la boca, que se pierde enseguida
+    en la sombra (textura_propia lo oscurece hasta el negro y el fondo lo tapa). Antes el labio era grueso y redondo."""
+    filas = [(3.95, 0.735, 0.16, 0.400, 0.470), (4.60, 0.760, 0.165, 0.440, 0.520), (5.20, 0.790, 0.17, 0.468, 0.553),
+             (5.40, 0.795, 0.17, 0.478, 0.563), (5.46, 0.795, 0.17, 0.490, 0.575), (5.43, 0.795, 0.17, 0.504, 0.589),
+             (5.30, 0.794, 0.17, 0.511, 0.597), (5.00, 0.788, 0.167, 0.514, 0.601), (4.60, 0.768, 0.158, 0.511, 0.600),
+             (4.20, 0.728, 0.143, 0.503, 0.592), (3.70, 0.676, 0.122, 0.463, 0.558), (3.20, 0.612, 0.100, 0.412, 0.514),
+             (2.70, 0.545, 0.08, 0.350, 0.460), (2.20, 0.480, 0.06, 0.280, 0.400), (1.70, 0.420, 0.05, 0.200, 0.330)]
     ang = np.linspace(-np.pi / 2, 3 * np.pi / 2, 57)
+    c, sn = np.cos(ang), np.sin(ang)
     out = []
     for s in (1, -1):
         P = []
         for z, cx, cy, a, b in filas:
-            x, y = s * cx + a * np.cos(ang), cy + b * np.sin(ang)
+            # «D»: hacia el fuselaje (s·cos < 0) la boca se aplana; hacia fuera, superelipse más llena.
+            fuera_c = np.sign(c) * np.abs(c) ** 0.8
+            dx = np.where(s * c < 0, 0.62 * c, fuera_c)
+            x, y = s * cx + a * dx, cy + b * np.sign(sn) * np.abs(sn) ** 0.9
             # Diagonal: lo de fuera se retrasa cerca del labio y nada atrás.
             fuera = np.clip((np.abs(x) - 0.52) / 0.77, 0, 1)
             P.append(np.stack([x, y, z - 0.30 * fuera * np.clip((z - 4.2) / 1.1, 0, 1)], 1))
         m, tam = rejilla(np.array(P))
-        out.append((s, m, tam, elipse((s * 0.735, 0.16, 3.97), 0.36, 0.42, (0, 0, 1))))
+        out.append((s, m, tam, elipse((s * 0.811, 0.16, 3.97), 0.345, 0.475, (0, 0, 1))))   # fondo: tapa la «D» del conducto
     return out
 
 

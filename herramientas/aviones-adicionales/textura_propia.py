@@ -13,7 +13,7 @@ from PIL import Image, ImageFilter
 
 import calcas
 import modelo_propio as mp
-from remaster import BRILLO_AC6, OCLUSION_AC6, grano, igualar, rellenar
+from remaster import BRILLO_AC6, OCLUSION_AC6, grano, rellenar
 
 TAM = 4096
 ESC = TAM / 2048            # los desenfoques se pensaron a 2048
@@ -112,7 +112,7 @@ class Texturas:
         dx, dy = x - mp.TOMA_C[0], y - mp.TOMA_C[1]
         hacia_dentro = (np.sign(P[..., 0]) * N[..., 0] * dx + N[..., 1] * dy) < 0
         labio = mp.TOMA_Z - 0.30 * np.clip((x - 0.52) / 0.77, 0, 1)
-        hondo = np.clip((labio - 0.05 - z) / 0.34, 0, 1)
+        hondo = np.clip((labio - 0.03 - z) / 0.16, 0, 1)         # negro a pocos centímetros del labio, como las capturas
         dentro = (dx / 0.50) ** 2 + (dy / 0.58) ** 2 < 1
         self.sombra_toma = np.where(self.toma & hacia_dentro & (z > 3.9), hondo, 0) + \
             np.where(fus & ~self.toma & dentro & (z > 3.5) & (z < mp.TOMA_Z), np.clip((mp.TOMA_Z - 0.02 - z) / 0.40, 0, 1), 0)
@@ -338,10 +338,10 @@ class Texturas:
                 calcas.proyectar(col, self.mapa, s, (lado * 0.62, 0.36, -1.28), eu, ev, 0.44, 0.6)
                 calcas.proyectar(col, self.mapa, s, (lado * 3.02, 0.25, 1.02), (-1, 0, 0), (0, 0, 1), 0.72, 0.6)
                 calcas.proyectar(col, self.mapa, s, (lado * 3.55, 0.10, 0.85), (1, 0, 0), (0, 0, 1), 0.62, 0.6)
-        sombra = 0.86 + 0.14 * self.ao
-        col = col * sombra[..., None] * (1 - 0.13 * self.lineas[..., None]) * (1 - 0.06 * self.remaches[..., None])
-        # Desgaste tenue de los originales de AC6.
-        sucio = 1 + 0.045 * self.sucio - 0.055 * self.manchas - 0.075 * self.grasa
+        sombra = 0.90 + 0.10 * self.ao
+        col = col * sombra[..., None] * (1 - 0.08 * self.lineas[..., None]) * (1 - 0.04 * self.remaches[..., None])
+        # Desgaste tenue de los originales de AC6 (como el F-15E de referencia: chapa pareja, apenas sucia).
+        sucio = 1 + 0.025 * self.sucio - 0.030 * self.manchas - 0.045 * self.grasa
         col *= np.where(self.banda, 1.0, sucio)[..., None]
         if esquema == 'pw':                                    # remaches con la pintura saltada, como en las capturas
             col *= 1 - 0.16 * self.lineas[..., None]
@@ -352,10 +352,14 @@ class Texturas:
         return np.concatenate([np.clip(col, 0, 255).astype(np.uint8), np.full((TAM, TAM, 1), 255, np.uint8)], 2)
 
     def textura_brillo(self) -> np.ndarray:
-        liso = 150.0 + grano(TAM, semilla=6) * 7.0
-        liso += 60 * (self.metal_del | self.metal_tra) + 45 * self.termica - 70 * self.fondo_toma - 45 * self.lineas - 35 * self.hollin
-        liso += 62 * self.sucio - 48 * self.manchas - 55 * self.grasa + 40 * self.banda + 22 * self.remaches
-        b = igualar(liso, self.masc, BRILLO_AC6) * (1 - self.sombra_toma ** 0.5)       # sin reflejos dentro de las tomas
+        # Casi uniforme, como el de los aviones de AC6 (mediana 59): la suciedad apenas lo mueve. Antes se llevaba a los
+        # percentiles 32/59/87 y eso estiraba el ruido a todo el rango: manchas y vetas en las alas (capturas del 14/12).
+        b = BRILLO_AC6[1] + grano(TAM, semilla=6) * 2.0
+        b += 7 * self.sucio - 6 * self.manchas - 8 * self.grasa - 10 * self.lineas + 4 * self.remaches + 8 * self.banda
+        b += 30 * (self.metal_del | self.metal_tra) + 12 * self.termica - 16 * self.hollin
+        b += 6 * (self.tono - 1) / 0.012                          # cada panel con su brillo, como la chapa de AC6
+        b = np.where(self.fondo_toma, BRILLO_AC6[0] * 0.6, b)
+        b = np.clip(b, BRILLO_AC6[0], BRILLO_AC6[2]) * (1 - self.sombra_toma ** 0.5)  # sin reflejos dentro de las tomas
         b = rellenar(b[..., None], self.masc)[..., 0].astype(np.uint8)[..., None]
         return np.concatenate([np.repeat(b, 3, 2), np.full((TAM, TAM, 1), 255, np.uint8)], 2)
 

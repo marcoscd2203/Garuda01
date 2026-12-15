@@ -3,6 +3,13 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 14/12/2026, 23:10 — Harrier, tercera vuelta: cambio de arma sin salto, VTOL en la cruceta, texturas, tomas y luces
+
+Cambio a la segunda especial sin que el avión desaparezca un cuadro (ya no se rearma entero). VTOL con la cruceta
+derecha (RS vuelve a la cámara), más suave y con subida y bajada más rápidas. Destellos en las luces como el F-15E.
+Texturas de las 8 pinturas parejas como las de AC6, escarapela gris en lugar de la estrella clara. Sombra del avión más
+fiel (quedan rayas finas desde arriba). Tomas de aire en «D» de labio fino como las capturas. Instalado `315438A9D722`.
+
 ## 14/12/2026, 22:05 — Harrier: el subtítulo de cada conjunto nombra sus dos armas
 
 - En la selección de armas, bajo «UGBL+RCL» y «XMA4+XAGM», salen las dos armas (en inglés o con la traducción propia).

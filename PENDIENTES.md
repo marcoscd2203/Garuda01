@@ -4,6 +4,34 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 14/12/2026 (23:10): Harrier, tercera vuelta instalada (manda sobre lo de abajo)
+
+Pedido del usuario sobre un video (`juego/videos/AC6-20261214-220151.mp4`) y 9 capturas (`respaldo-conversacion/
+capturas-referencia-harrier/ronda3`: 1-5 F-15E de AC6 como referencia de texturas, 6-9 Harrier de Project Wingman de frente).
+
+- **Cambio a especial sin salto:** `Mount()` ya no llama a `82230A68` (rearme completo): hacía desaparecer el avión un
+  cuadro y saltar la cámara al pasar de UGB a RCL (20,3 s del video). Ahora solo vuelve a montar las armas (`822322E0`),
+  como hacen los demás aviones. Probado: «especial UGB -> RCL», RCL dispara, sin cierres. Sin comprobar con cuadros
+  sueltos (capturas cada 1 s) ni si queda trabado el blanco fijado de antes.
+- **VTOL en la cruceta derecha** (un toque entra y sale; se quita del juego). L3 ya no conmuta el modo: mantenido medio
+  segundo saca o recoge el tren. RS vuelve a ser la cámara del juego. Control más suave, con las ideas del AV-8B de
+  verdad (la palanca inclina el avión y la inclinación lo mueve; el acelerador manda en la vertical): subida hasta 24 m/s
+  y bajada hasta 20 (13 y 15 m/s² de aceleración; antes más lento). Probado: se activa en el aire y frena hasta quedarse
+  quieto. No se probó salir del modo con la cruceta en el aire.
+- **Destellos en las luces:** las de las puntas de las alas pasan al tipo 1 y las de la deriva y la panza al 2, los que
+  usa el F-15E (tabla de efectos 0x82765B30). Se ven en vuelo: blanco en la deriva, rojo y verde en las alas.
+- **Texturas como el F-15E de AC6:** el brillo ya no se estira a los percentiles del F-2A (eso volvía el ruido manchas y
+  vetas); queda casi uniforme alrededor de su mediana. Suciedad, líneas de paneles y oclusión, a la mitad. La estrella de
+  Garuda pasa a escarapela gris de baja visibilidad dentro de un aro (antes parecía un destello). Vale para las 8 pinturas.
+- **Sombras raras:** la malla de sombra se simplificaba con celdas de 14 cm y se apartaba de la superficie; ahora 7 cm
+  (36 000 triángulos, el máximo que cabe en un polígono; con 5 cm hacen falta dos). **Queda algo:** en la vista desde
+  arriba aún se ven rayas finas en diagonal sobre el lomo (sombra del juego sobre el propio avión), mucho más suaves.
+- **Tomas de aire** como las capturas de frente: boca en «D» alta, lado del fuselaje casi recto, labio fino y negro a
+  pocos centímetros. Vistas de Blender en `E:/AC6/mods-locales/vistas-r3`.
+- Instalado: Garuda.exe `315438A9D722`, paquete en las dos carpetas de mods con su huella (`726d05c3…`). Setup y zip
+  rehechos. Incluye los subtítulos de las 22:05.
+- Diagnóstico que se queda: con `ac6_aircraft16_log` se vuelcan los tipos de efecto de las casillas 0-63 de los aviones 0-14.
+
 ## 14/12/2026 (22:05): subtítulos de WEAPON SELECT con las dos armas del conjunto
 
 - `PatchName` (`ac6_aircraft16.cpp`) pone en los textos 2406 + puesto (`kSelectSubtitles`, el subtítulo bajo el nombre) las

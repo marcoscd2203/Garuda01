@@ -4,6 +4,13 @@ Estado al **14/12/2026, 21:15**. Documento para seguir el trabajo desde otra cue
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
+## 0. ÚLTIMO (14/12/2026, 23:10): tercera vuelta del Harrier instalada
+
+Ver `PENDIENTES.md`, sección de las 23:10: cambio de especial sin rearme (sin salto), VTOL en la cruceta derecha (L3
+mantenido = tren, RS = cámara), luces con destello (tipos 1 y 2 del F-15E), texturas parejas en las 8 pinturas, sombra a
+7 cm, tomas en «D». Pendiente: rayas finas de sombra vistas desde arriba; probar salir del VTOL en el aire con la cruceta;
+probar los subtítulos en español. Lo de abajo es la segunda vuelta (ya hecha).
+
 ## 0. TRABAJO EN CURSO (14/12/2026, tarde): segunda vuelta del Harrier — empezar por aquí
 
 Encargo del usuario (sobre 14 capturas de Project Wingman, guardadas en
