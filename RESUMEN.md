@@ -3,6 +3,12 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 13:55 — F-15 S/MTD: plan completo y primer exterior en el juego
+
+Plan en seis fases (`documentos/PLAN-F15MTD.md`), con el F-15E como anfitrión. `f15mtd.py --prueba-en-hueco` escribe
+el S/MTD encima del F-15E para probarlo: toberas 2D y canards propios, sin pétalos ni pilones. Visto volando en la
+misión 1. Faltan los tanques conformados, las pinturas, el vuelo y el código del avión 17.
+
 ## 15/12/2026, 13:20 — Icono de la UGB, pasada baja en la misión 4 y tirón del comienzo del vuelo
 
 El hangar enseña los dibujos de UGB, XMA4, RCL y XAGM con el Harrier. `probar.ps1 -Mision` no entraba en ninguna

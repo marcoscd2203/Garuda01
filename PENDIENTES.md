@@ -4,6 +4,27 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (13:55): F-15 S/MTD, plan completo y primer exterior en el juego
+
+- Plan para terminar el avión 17 en `documentos/PLAN-F15MTD.md`, en seis fases:
+  1. modelo;
+  2. pinturas;
+  3. vuelo y armas;
+  4. avión 17 en el código (`ac6_aircraft16.cpp` a varios invitados);
+  5. receta y paquete;
+  6. pulido.
+- Decisión de base: el anfitrión es el F-15E, del que se aprovechan esqueleto, animaciones, cabina, sonido y armas.
+  Faltan cuatro decisiones del usuario, con propuesta por defecto en el plan.
+- `f15mtd.py --prueba-en-hueco PAQUETE` (solo pruebas locales; el paquete está en
+  `E:/AC6/mods-locales/f15mtd-prueba/aviones.pak`): el S/MTD encima del F-15E. El cuerpo pierde las toberas redondas
+  y gana las toberas 2D (gris oscuro) y los canards; los pétalos `nzln*` y los pilones `swp*` quedan ocultos.
+- **Visto en el juego** (`prueba-20261215-135127`, misión 1, `vuelo-avion -Pasos 0 -Paquete ...`): vuela y se ven
+  las toberas rectangulares; 59,4 FPS.
+- Pendiente de la fase 1: tanques conformados, lejano, sombra, silueta del HUD, quemado de las toberas, y canards
+  vistos de lado y de arriba.
+- Ojo en las pruebas: con `vuelo-avion.ps1` el paquete se cambia con `-Paquete` (un
+  `--ac6_aviones_adicionales_file` en `-Extra` choca con el suyo y no se carga ninguno).
+
 ## 15/12/2026 (13:20): icono UGB, pasada baja en la misión 4, tirón del comienzo del vuelo; instalado
 
 Instalado en `E:/AC6/Garuda-Vulkan/juego` (Garuda.exe SHA-256 F3BF15EA…). Sin subir a GitHub. Setup y zip: todavía

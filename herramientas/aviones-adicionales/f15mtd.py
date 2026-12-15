@@ -189,28 +189,114 @@ def canard(lado: int, uv):
     return lofting(S, uv, cerrar_ultimo=True, al_reves=lado < 0)
 
 
+def uvs(objetos, dif):
+    """Puntos de la difusa del F-15E para las piezas propias: metal de las toberas, gris de los estabilizadores y el
+    texel más oscuro (conductos)."""
+    uv_de = lambda nombre: np.mean(np.vstack([m.uv for n, m in objetos if n == nombre]), 0)  # noqa: E731
+    rgb = dif[..., :3].astype(float)
+    g = rgb.sum(-1)
+    iy, ix = np.unravel_index(np.argmin(g), g.shape)
+    oscuro = np.array([(ix + 0.5) / dif.shape[1], (iy + 0.5) / dif.shape[0]])
+    # Metal de las toberas: gris oscuro y sin color (el de los pétalos del F-15E es casi blanco y en el juego las
+    # toberas salían blancas, prueba-20261215-134724). Se busca en un entorno de 3x3 parejo para no caer en un borde.
+    lum = rgb.mean(-1)
+    sat = rgb.max(-1) - rgb.min(-1)
+    pareja = np.zeros_like(lum)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            pareja = np.maximum(pareja, np.abs(np.roll(np.roll(lum, dy, 0), dx, 1) - lum))
+    coste = np.abs(lum - 62) + 2 * sat + 4 * pareja
+    iy, ix = np.unravel_index(np.argmin(coste), coste.shape)
+    metal = np.array([(ix + 0.5) / dif.shape[1], (iy + 0.5) / dif.shape[0]])
+    return metal, uv_de('elvl01'), oscuro
+
+
+def tobera_redonda(pos, tris):
+    """Triángulos del cuerpo que son la tobera redonda de un motor (detrás de z = -2,25)."""
+    c = pos[tris].mean(1)
+    r = np.hypot(np.abs(c[:, 0]) - TOBERA_X, c[:, 1] - TOBERA_Y)
+    return (c[:, 2] < TOBERA_Z0 + 0.02) & (r < TOBERA_R + 0.16)
+
+
+def piezas_propias(uv_metal, uv_gris, uv_oscuro):
+    out = []
+    for lado in (1, -1):
+        out += [tobera(lado, uv_metal, uv_oscuro), canard(lado, uv_gris)]
+    return unir(out)
+
+
 def s_mtd(objetos, dif):
     """Del F-15E de AC6 al F-15 S/MTD: fuera las toberas redondas, toberas 2D y canards propios."""
-    uv_de = lambda nombre: np.mean(np.vstack([m.uv for n, m in objetos if n == nombre]), 0)  # noqa: E731
-    uv_metal = uv_de('nzln0')
-    uv_gris = uv_de('elvl01')
-    # Oscuro: el texel más oscuro de la difusa.
-    g = dif[..., :3].astype(float).sum(-1)
-    iy, ix = np.unravel_index(np.argmin(g), g.shape)
-    uv_oscuro = np.array([(ix + 0.5) / dif.shape[1], (iy + 0.5) / dif.shape[0]])
     piezas = []
     for n, m in objetos:
         if n.startswith(('nzln', 'swp')):   # pétalos redondos y pilones de armas (el S/MTD no los llevaba)
             continue
-        if n == 'p':        # cuerpo: sin la tobera redonda de cada motor (detrás de z = -2,45)
-            c = m.pos[m.tris].mean(1)
-            r = np.hypot(np.abs(c[:, 0]) - TOBERA_X, c[:, 1] - TOBERA_Y)
-            fuera = (c[:, 2] < TOBERA_Z0 + 0.02) & (r < TOBERA_R + 0.16)
-            m = Malla(m.pos, m.nrm, m.uv, m.tris[~fuera])
+        if n == 'p':        # cuerpo: sin la tobera redonda de cada motor
+            m = Malla(m.pos, m.nrm, m.uv, m.tris[~tobera_redonda(m.pos, m.tris)])
         piezas.append(m)
-    for lado in (1, -1):
-        piezas += [tobera(lado, uv_metal, uv_oscuro), canard(lado, uv_gris)]
+    piezas.append(piezas_propias(*uvs(objetos, dif)))
     return unir(piezas)
+
+
+# ---- Para el juego -------------------------------------------------------------------------------------------------
+def _tangentes(nrm):
+    """Tangente y bitangente de relleno para las piezas propias (el mapa de normales del F-15E no las cubre)."""
+    eje = np.where(np.abs(nrm[:, 1:2]) < 0.9, [[0.0, 1.0, 0.0]], [[1.0, 0.0, 0.0]])
+    t = np.cross(eje, nrm)
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+    return t, np.cross(nrm, t)
+
+
+def exterior_juego(d: Disco) -> bytes:
+    """Hijo (0, 14) del F-15E convertido en S/MTD: el cuerpo (objeto 0, en el hueso raíz) sin las toberas redondas y
+    con las piezas propias en su polígono 0; los pétalos (nzln*) y los pilones (swp*) quedan degenerados (ocultos)."""
+    import ndxr_escribir as nw
+    ent = d.entry(F15E)
+    ext = fhm_get(ent, (0, EXTERIOR))
+    h, objs = ndxr.leer(ext)
+    if objs[0].hueso != 0 or not objs[0].nombre.startswith('p_f15e_body'):
+        raise SystemExit('el objeto 0 del F-15E no es el cuerpo en el hueso raíz')
+    nuevos = {}
+    for pi, pl in enumerate(objs[0].polis):
+        if pl.tipo_uv != 0x11 or pl.tipo_vert not in (6, 7):
+            raise SystemExit(f'polígono {pi} del cuerpo con vértices {pl.tipo_vert:x}/{pl.tipo_uv:x}')
+        campos = [('pos', '>f4', (3,)), ('n', '>f2', (4,))]
+        if pl.tipo_vert == 7:
+            campos += [('t', '>f2', (4,)), ('b', '>f2', (4,))]
+        campos += [('uv', '>f4', (2,))]
+        a = np.frombuffer(ext, np.dtype(campos), pl.n_vert, h['p_vert'] + pl.ofs_vert)
+        pos = a['pos'].astype(float)
+        nrm = a['n'][:, :3].astype(float)
+        tan = a['t'][:, :3].astype(float) if pl.tipo_vert == 7 else np.zeros_like(nrm)
+        bit = a['b'][:, :3].astype(float) if pl.tipo_vert == 7 else np.zeros_like(nrm)
+        tris = np.asarray(pl.caras, int).reshape(-1, 3)
+        tris = tris[~tobera_redonda(pos, tris)]
+        if pi == 0:
+            objetos, dif = f15e(d)
+            pz = piezas_propias(*uvs(objetos, dif))
+            t, b = _tangentes(pz.nrm)
+            tris = np.vstack([tris, pz.tris + len(pos)])
+            pos, nrm = np.vstack([pos, pz.pos]), np.vstack([nrm, pz.nrm])
+            tan, bit = np.vstack([tan, t]), np.vstack([bit, b])
+            uv = np.vstack([a['uv'].astype(float), pz.uv])
+        else:
+            uv = a['uv'].astype(float)
+        partes = nw.trozos(nw.Malla(pos, nrm, tan, bit, uv, tris))
+        if len(partes) != 1:
+            raise SystemExit(f'el polígono {pi} del cuerpo necesita {len(partes)} trozos')
+        nuevos[(0, pi)] = partes[0]
+    fuera = {i for i, o in enumerate(objs) if o.nombre.startswith(('nzln', 'swp'))}
+    conservar = [i for i in range(len(objs)) if i and i not in fuera]
+    print(f'  exterior: {sum(len(m.tris) for m in nuevos.values())} triángulos en el cuerpo; {len(fuera)} objetos ocultos')
+    return nw.reconstruir(ext, nuevos, conservar)
+
+
+def paquete_prueba(d: Disco, salida: Path):
+    """Solo pruebas locales: el S/MTD escrito encima del F-15E (fila 378), en un paquete AC6AV001."""
+    from ac6_formatos import fhm_replace
+    import construir
+    modelo = fhm_replace(d.entry(F15E), (0, EXTERIOR), exterior_juego(d))
+    construir.empaquetar([(F15E, modelo)], d, salida, en_hueco=True)
 
 
 def main():
@@ -218,7 +304,12 @@ def main():
     ap.add_argument('carpeta', type=Path)
     ap.add_argument('--blender')
     ap.add_argument('--sin-render', action='store_true')
+    ap.add_argument('--prueba-en-hueco', type=Path, metavar='PAQUETE',
+                    help='solo pruebas locales: paquete con el S/MTD encima del F-15E; nunca se instala')
     a = ap.parse_args()
+    if a.prueba_en_hueco:
+        paquete_prueba(Disco(), a.prueba_en_hueco)
+        return
     out = a.carpeta.resolve()
     out.mkdir(parents=True, exist_ok=True)
     (out / 'listo.txt').unlink(missing_ok=True)

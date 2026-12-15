@@ -1,10 +1,17 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **15/12/2026, 13:20**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **15/12/2026, 13:55**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 13:20): icono UGB, pasada baja, tirón del vuelo
+## 0. ÚLTIMO (15/12/2026, 13:55): F-15 S/MTD en marcha
+
+Plan completo en `documentos/PLAN-F15MTD.md` (seis fases; anfitrión F-15E; cuatro decisiones del usuario con
+propuesta por defecto). Fase 1 empezada: `f15mtd.py --prueba-en-hueco` ya pone el exterior del S/MTD en el juego
+(encima del F-15E, solo pruebas). Siguiente: tanques conformados, lejano, sombra y silueta; después, pinturas y el
+código del avión 17.
+
+## 0. Anterior (15/12/2026, 13:20): icono UGB, pasada baja, tirón del vuelo
 
 Icono de la UGB resuelto; `probar.ps1 -Mision` corregido (no entraba en la misión pedida desde el 14/12: repetir el
 recorrido de rendimiento); piloto de pasada baja `--ac6_autotest_low_pass=1500` (el acelerador es RB); reservas de
