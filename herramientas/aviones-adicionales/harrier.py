@@ -29,6 +29,22 @@ MORRO, MORRO_X, MORRO_Z = np.array([0, -0.48, 4.89]), 0.15, (4.78, 6.55)
 PRINCIPAL, PRINCIPAL_X, PRINCIPAL_Z = np.array([0, -0.52, 1.30]), 0.33, (0.20, 1.50)
 APOYO = np.array([2.53, 0.05, 0.80])
 FRENO_X, FRENO_Z = 0.25, (-1.80, -0.78)
+# Compuerta de la panza del carenado de cada apoyo de ala (z de atrás y de delante): cubre la pata recogida y deja a la
+# vista la rueda, que en el AV-8B asoma por debajo y por la cola del carenado. Como las del tren principal del avión de
+# verdad, se abre mientras el tren se mueve y se vuelve a cerrar (casi del todo: la pata pasa por su ranura) al terminar.
+APOYO_PUERTA = (-0.42, 0.88)
+APOYO_ABIERTA, APOYO_ENTORNADA = 105.0, 60.0
+# (lado, objeto de fuera, objeto de dentro, hueso, hueso hijo) de cada compuerta de apoyo de ala.
+APOYO_OBJETOS = ((1, 105, 107, 194, 195), (-1, 108, 109, 196, 197))      # grados: mientras se mueve el tren y con el tren abajo
+
+
+def rueda_recogida(P, uv) -> nw.Malla:
+    """Rueda del apoyo de ala en su sitio con el tren recogido (la pata gira 90° hacia atrás sobre su charnela P), con
+    todas las UV en un punto de la textura (`uv`): va en el panel «ldgf», que lleva la textura de la pintura."""
+    r, y = 0.17, SUELO(P[2]) + 0.17
+    m = pz.rueda(P * [1, 0, 1] + [0, y, 0], r, 0.12, (0, 0, 1, 1), (0, 0, 1, 1), 26)
+    m = pz.mover(m, pz.giro((1, 0, 0), 90), centro=P)
+    return nw.Malla(m.pos, m.nrm, m.tan, m.bit, np.tile(np.asarray(uv, float), (len(m.pos), 1)), m.tris)
 PILONES = {1.88: (-0.14, 1.98), 2.55: (-0.17, 2.24), 3.19: (-0.36, 1.63), 3.94: (-0.22, 1.14)}    # x: (y mín, z media)
 
 
@@ -42,6 +58,7 @@ class Montaje:
     huesos: dict = field(default_factory=dict)   # objeto -> posición del hueso con la que se restó la malla
     animadas: dict = field(default_factory=dict)  # hueso -> (traslación(f), giro(f) o None para conservarlo)
     fijos: dict = field(default_factory=dict)    # hueso -> traslación respecto a su padre
+    rehuesos: dict = field(default_factory=dict)  # objeto -> hueso al que se engancha (si no es el suyo)
 
 
 Z = {}
@@ -122,7 +139,44 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
             g = h * 92.0
             HUESO = {101: 153, 104: 157, 102: 155, 103: 156}[ob]
             mo.animadas[HUESO] = mo.animadas[hueso2] = (lambda f, e=eje: e, lambda f, g=g: an.cuaternion((0, 0, 1), g * an.entre(f, 0, 13)))
+    # Compuertas de los apoyos de ala (pedido del usuario, 15/12): una hoja por carenado, recortada de su panza, con
+    # la charnela en el borde de fuera; se abre con el resto del tren. Huesos libres del F-2A colgados de la raíz
+    # (194 y 196) para la cara de fuera y sus hijos (195 y 197) para la de dentro. Los objetos de esos huesos (136..139)
+    # llevan cuatro texturas y no sirven: se usan objetos sobrantes del tren con una sola (105, 107, 108 y 109), que
+    # construir.py engancha a esos huesos (mo.rehuesos).
+    def bajo_carenado(m):
+        c, n = m.pos[m.tris].mean(1), m.nrm[m.tris].mean(1)
+        return (np.abs(np.abs(c[:, 0]) - APOYO[0]) < 0.14) & (c[:, 1] < 0.08) & (n[:, 1] < -0.10)
+
+    for s, ob, ob2, hueso, hueso2 in APOYO_OBJETOS:
+        x0, x1 = sorted((s * (APOYO[0] - 0.15), s * (APOYO[0] + 0.15)))
+        hoja, casco = pz.recortar(casco, [((1, 0, 0), x0), ((-1, 0, 0), -x1), ((0, 0, 1), APOYO_PUERTA[0]),
+                                          ((0, 0, -1), -APOYO_PUERTA[1])], bajo_carenado)
+        if not len(hoja.tris):
+            raise SystemExit('no se encontró la panza del carenado del apoyo de ala')
+        cerradas.append(hoja)
+        ext = hoja.pos[np.argmax(hoja.pos[:, 0] * s)]
+        eje = np.array([ext[0], ext[1], APOYO_PUERTA[0]])
+        xs = sorted((s * (APOYO[0] - 0.105), s * (APOYO[0] + 0.105)))
+        mec.append(pz.pozo(hoja, xs, APOYO_PUERTA, 0.10, _z('pozo'), _z('pozo'), n=8))
+        mo.piezas[ob] = [('pintura', hoja)]
+        mo.piezas[ob2] = [('mecanica', pz.reverso(hoja, _z('puerta'), 0.008))]
+        mo.huesos[ob] = mo.huesos[ob2] = eje
+        mo.rehuesos[ob], mo.rehuesos[ob2] = hueso, hueso2
+        mo.animadas[hueso] = (lambda f, e=eje: e, lambda f, g=s: an.cuaternion(
+            (0, 0, 1), g * (APOYO_ABIERTA * an.entre(f, 0, 10) - (APOYO_ABIERTA - APOYO_ENTORNADA) * an.entre(f, 42, 50))))
+        mo.animadas[hueso2] = (lambda f: np.zeros(3), lambda f: an.cuaternion((0, 0, 1), 0))
     # Con el tren recogido el juego esconde el tren entero, compuertas incluidas, y enseña este panel (objeto «ldgf»).
+    # Lleva también las ruedas de los apoyos de ala recogidas, que en el AV-8B asoman del carenado (pedido del usuario,
+    # 15/12): es un objeto con la textura de la pintura, así que la rueda toma el negro del fondo de las tomas.
+    negro = None
+    if 'Tomas' in nombres:                                   # el disco del fondo de la toma (z = 3,97): negro
+        t = separar(cuerpo, dom, nombres, 'Tomas')[0]
+        fondo = np.isclose(t.pos[:, 2], 3.97, atol=1e-4)
+        negro = t.uv[fondo].mean(0) if fondo.any() else None
+    if negro is not None:
+        for s in (1, -1):
+            cerradas.append(rueda_recogida(APOYO * [s, 1, 1], negro))
     mo.piezas[95] = [('pintura', pz.unir(*cerradas))]
     mo.huesos[95] = np.zeros(3)
     freno, casco = corte(casco, FRENO_X, FRENO_Z)

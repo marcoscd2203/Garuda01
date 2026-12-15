@@ -123,9 +123,9 @@ class Texturas:
         # queda dentro del conducto. No se ve el motor.
         dx, dy = x - mp.TOMA_C[0], y - mp.TOMA_C[1]
         hacia_dentro = (np.sign(P[..., 0]) * N[..., 0] * dx + N[..., 1] * dy) < 0
-        labio = mp.TOMA_Z - 0.30 * np.clip((x - 0.52) / 0.77, 0, 1)
+        labio = mp.TOMA_Z - 0.30 * np.clip((x - mp.TOMA_DENTRO - 0.03) / (mp.TOMA_FUERA - mp.TOMA_DENTRO), 0, 1)
         hondo = np.clip((labio - 0.03 - z) / 0.16, 0, 1)         # negro a pocos centímetros del labio, como las capturas
-        dentro = (dx / 0.50) ** 2 + (dy / 0.58) ** 2 < 1
+        dentro = (dx / (0.50 * mp.TOMA_ANCHO)) ** 2 + (dy / (0.58 * mp.TOMA_ALTO)) ** 2 < 1
         self.sombra_toma = np.where(self.toma & hacia_dentro & (z > 3.9), hondo, 0) + \
             np.where(fus & ~self.toma & dentro & (z > 3.5) & (z < mp.TOMA_Z), np.clip((mp.TOMA_Z - 0.02 - z) / 0.40, 0, 1), 0)
         self.sombra_toma = np.clip(np.where(self.fondo_toma & (z > 3.5), 1.0, self.sombra_toma), 0, 1)

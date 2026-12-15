@@ -3,6 +3,13 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 08:25 — Harrier: compuertas y ruedas de los apoyos de ala; compañero; recorrido de rendimiento
+
+Compuertas animadas en los carenados de los apoyos de ala y ruedas recogidas visibles en vuelo; tomas más angostas;
+piloto de serie. El F-2A del hangar se pide con números propios para que el compañero con el Harrier no herede su
+modelo. Recorrido de 5 min por las 15 misiones libres: 59,9 FPS en todas, tirón solo al empezar a volar. Opciones de
+texturas simplificadas. Instalado; detalle en PENDIENTES.
+
 ## 15/12/2026, 04:48 — Setup y zip rehechos
 
 - «Ace Combat 6 Port Setup.exe» y el zip portátil vuelven a estar al día con el port instalado (sexta vuelta del

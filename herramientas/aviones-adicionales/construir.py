@@ -202,6 +202,11 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     ext = me.cambiar_texturas(ext, objs[0].polis[3].mats[0], H_MEC)
     for ob, q in ((0, 5), (CUPULA_OBJ, 1)):
         ext = me.cambiar_texturas(ext, objs[ob].polis[q].mats[0], H_CRISTAL)
+    if mo.rehuesos:     # objetos enganchados a otro hueso (cabecera del objeto: hueso único s16 en +0x28)
+        ext = bytearray(ext)
+        for ob, h in mo.rehuesos.items():
+            struct.pack_into('>h', ext, objs[ob].cab + 0x28, h)
+        ext = bytes(ext)
     for ob, ((tex, m),) in mo.piezas.items():
         pol = objs[ob].polis[0]
         if pol.tipo_vert != 7:

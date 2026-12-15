@@ -98,6 +98,9 @@ ob = bpy.data.objects.new('relleno', relleno)
 ob.rotation_euler = [math.radians(a) for a in (150, 25, 0)]
 scn.collection.objects.link(ob)
 PATAS = {f'pieza{k}.obj' for k in (111, 113, 114, 116, 118, 125, 129)}
+# Lo que el juego esconde con el tren recogido (patas y compuertas abiertas) y el panel «ldgf» que enseña en su lugar.
+TREN = PATAS | {f'pieza{k}.obj' for k in (101, 102, 103, 104, 105, 107, 108, 109, 121, 123, 132, 134)}
+RECOGIDO = 'pieza95.obj'
 lejos = tam * 3
 vistas = {
     'lado': (centro + Vector((-lejos, 0, 0)), tam * 1.08),
@@ -112,6 +115,10 @@ vistas = {
     'cerca_cupula': (Vector((-2.6, 8.4, 2.0)), None),
     'cerca_tobera': (Vector((-3.1, 0.1, -0.75)), None),
     'panza': (Vector((-5.5, 5.5, -15.0)), None),
+    'apoyo': (Vector((-4.6, 2.9, -1.7)), None),
+    'apoyo_recogido': (Vector((-4.6, 2.9, -1.7)), None),
+    'apoyo_atras': (Vector((-3.6, -2.6, -0.9)), None),
+    'apoyo_abajo': (Vector((-3.4, 2.2, -2.6)), None),
 }
 for nombre, (desde, orto) in vistas.items():
     if nombre == 'arriba':
@@ -125,12 +132,16 @@ for nombre, (desde, orto) in vistas.items():
     else:
         hacia = {'cerca_toma': Vector((-0.6, 4.6, 0.15)), 'cerca_cupula': Vector((0, 5.9, 0.8)),
                  'cerca_tobera': Vector((-0.7, 2.4, 0.0)),
-                 'panza': Vector((0, 2.2, 0))}.get(nombre, Vector((0, 4.2, 0.2)) if nombre.startswith('cerca') else centro)
-        mirar(desde, hacia, orto, 35 if nombre.startswith('cerca') else 62)
+                 'panza': Vector((0, 2.2, 0)), 'apoyo': Vector((-2.53, 0.2, -0.55)),
+                 'apoyo_recogido': Vector((-2.53, 0.2, -0.05)), 'apoyo_atras': Vector((-2.53, 0.1, -0.2)), 'apoyo_abajo': Vector((-2.53, 0.3, -0.1))}.get(nombre, Vector((0, 4.2, 0.2)) if nombre.startswith('cerca') else centro)
+        mirar(desde, hacia, orto, 35 if nombre.startswith(('cerca', 'apoyo')) else 62)
     relleno.energy = 4.0 if nombre == 'panza' else 0.0          # sol de abajo, solo para ver la panza
+    recogido = nombre in ('panza', 'apoyo_recogido', 'apoyo_atras')
     for ob, n in exterior:                                        # la panza, como en vuelo: sin el tren
-        if n in PATAS:
-            ob.hide_render = nombre == 'panza'
+        if n in TREN:
+            ob.hide_render = recogido
+        elif n == RECOGIDO:
+            ob.hide_render = not recogido
     scn.render.filepath = str(d / f'vista_{nombre}.png')
     bpy.ops.render.render(write_still=True)
 if 'ojo' in esc:

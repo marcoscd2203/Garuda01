@@ -4,6 +4,36 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (08:25): plan de mejoras en curso (documentos/PLAN-MEJORAS-20261215.md), instalado
+
+Instalado en `E:/AC6/Garuda-Vulkan/juego` (Garuda.exe SHA-256 77AB5AFB…) y paquete nuevo del Harrier en
+`E:/AC6/mods-locales/aviones-adicionales/aviones.pak`. Sin subir a GitHub.
+
+- **Harrier, apoyos de ala (A6):** compuerta en la panza de cada carenado (se abre 105° al bajar o subir el tren y queda
+  a 60° con el tren abajo) y la rueda recogida asoma del carenado también en vuelo (va en el panel «ldgf», objeto 95,
+  que el juego enseña con el tren recogido; color: el negro del fondo de las tomas). Las compuertas van en objetos
+  sobrantes del tren con una textura (105, 107, 108, 109) enganchados a los huesos libres 194..197: `construir.py`
+  reescribe el hueso único de la cabecera del objeto (`mo.rehuesos`); los objetos 136..139 llevan cuatro texturas y
+  no sirven. Visto en el juego (`prueba-20261215-081851`). Falta comprobar la animación de la compuerta en VTOL junto
+  al suelo y el giro de las ruedas en tierra (A7).
+- **Harrier, tomas (A5):** más angostas y con labio más grueso (`modelo_propio.py`, `TOMA_*`). **Piloto (A3):** el
+  mismo de los aviones de AC6, sin cambios (`piloto_ac6.py`, `ESCALA_TEX = 1`, `SUBDIVISIONES = 0`).
+- **Compañero con el Harrier (A2):** el F-2A de serie también se pide en el hangar con números propios (3100..3103,
+  `kVirtualHost`), así el 366 nunca queda cargado como F-2A y el Harrier del jugador tampoco redirige la vista del
+  F-2A. En STANDBY el compañero sale con el Harrier (ya salía antes). En la misión el juego no vuelve a pedir ningún
+  modelo (ni el del jugador): usa los que cargó el hangar. **Falta verlo en vuelo** (el compañero no entra en cuadro
+  en las pruebas) y en las cinemáticas de la campaña.
+- **Icono de la UGB (A1):** sigue pendiente. Volcado de la imagen del juego hecho (`%TEMP%/ac6-imagen-82000000.bin`,
+  con `--ac6_aircraft16_log=true`): buscar ahí el código que pone `wp_icon_0..3`.
+- **Rendimiento (C):** recorrido de 5 min de vuelo por cada misión libre (1-15, en ventana, ajustes del usuario,
+  piloto automático): todas 59,9 FPS de media, mínimo de 5 s 55-57, vuelo estable 1 % más lento 17,6-17,7 ms; el peor
+  cuadro, 216-278 ms, siempre al empezar a volar. Misión 4 durante 15 min: 59,8 FPS, sin caída con el tiempo. El
+  piloto automático vuela alto: no reproduce la caída que ve el usuario con muchos objetivos de tierra (misión 4).
+  Pendiente: pasada baja sobre los objetivos. El tirón del comienzo del vuelo: ~120 ms preparando 132 texturas
+  (189 MB) y ~120-136 ms creando una imagen de 640x360 (diagnóstico nuevo `destino ...: reserva/aparte` en
+  `CreateTargetTexture`, por ver en la próxima medición).
+- **Texturas (B):** opciones simplificadas (launcher y F4) e índice de reemplazos en segundo plano, ya instalados.
+
 ## 15/12/2026 (04:48): setup y zip rehechos
 
 `E:\AC6\instaladores`: «Ace Combat 6 Port Setup.exe» (396 MB) y `Garuda01-20261215-portable-sin-datos.zip` (391 MB),

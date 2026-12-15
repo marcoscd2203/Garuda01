@@ -76,6 +76,10 @@ def main():
         a_obj(mo.mecanica, d / 'mecanica.obj')
         mallas.append({'obj': 'mecanica.obj', 'textura': 'mecanica.png'})
     for ob, ((tex_, m),) in mo.piezas.items():
+        lado = {o: s for s, a, b, *_ in harrier.APOYO_OBJETOS for o in (a, b)}
+        if ob in lado:      # compuertas de los apoyos de ala: como quedan con el tren abajo
+            g = harrier.APOYO_ENTORNADA * lado[ob]
+            m = pz.mover(m, pz.giro((0, 0, 1), g), centro=mo.huesos[ob])
         a_obj(m, d / f'pieza{ob}.obj')
         mallas.append({'obj': f'pieza{ob}.obj', 'textura': 'difusa.png' if tex_ == 'pintura' else 'mecanica.png'})
     if mo.cristal is not None:

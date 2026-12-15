@@ -1,10 +1,18 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **15/12/2026, 04:48**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **15/12/2026, 08:25**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 04:48): setup y zip rehechos
+## 0. ÚLTIMO (15/12/2026, 08:25): plan de mejoras en curso
+
+Plan completo del usuario en `documentos/PLAN-MEJORAS-20261215.md` (Harrier A1-A7, F-15 MTD como avión 17,
+texturas, rendimiento como prioridad, otros errores). Hecho e instalado: compuertas y ruedas recogidas de los apoyos de
+ala, tomas más angostas, piloto de serie, F-2A del hangar con números propios (compañero con el Harrier), opciones de
+texturas simplificadas y recorrido de rendimiento por las 15 misiones. Estado y lo que falta en `PENDIENTES.md`
+(entrada de las 08:25). El setup y el zip son todavía los de las 04:48.
+
+## 0. Anterior (15/12/2026, 04:48): setup y zip rehechos
 
 Instalador y zip de `E:\AC6\instaladores` regenerados con el código `e658f5eb`: ya llevan la sexta vuelta del Harrier y
 el aterrizaje en VTOL. Las dos ramas subidas a GitHub el 15/12 (autorizado por el usuario).

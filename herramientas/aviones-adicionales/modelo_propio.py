@@ -359,7 +359,12 @@ def cabina_interior():
 
 
 # Tomas: boca a la altura del final de la cúpula, en diagonal (el labio de fuera, más atrás que el de arriba).
-TOMA_Z, TOMA_C = 5.46, (0.795, 0.17)               # labio (z) y centro de la boca (|x|, y)
+# 15/12/2026 (fotos del usuario: AV-8B de los Marines): más angostas y pegadas al fuselaje (el borde de dentro queda
+# donde estaba, el de fuera entra un 28 %), un poco más bajas y con el labio más grueso y redondeado.
+TOMA_ANCHO, TOMA_ALTO, TOMA_LABIO = 0.72, 0.93, (0.88, 0.92)   # escala del ancho y del alto; conducto dentro del labio
+TOMA_DENTRO = 0.795 - 0.62 * 0.490                 # |x| del borde de dentro (pegado al fuselaje), el de antes
+TOMA_Z, TOMA_C = 5.46, (TOMA_DENTRO + 0.62 * 0.490 * TOMA_ANCHO, 0.17)   # labio (z) y centro de la boca (|x|, y)
+TOMA_FUERA = TOMA_C[0] + 0.490 * TOMA_ANCHO        # |x| del borde de fuera
 
 
 def tomas():
@@ -371,6 +376,15 @@ def tomas():
              (5.30, 0.794, 0.17, 0.511, 0.597), (5.00, 0.788, 0.167, 0.514, 0.601), (4.60, 0.768, 0.158, 0.511, 0.600),
              (4.20, 0.728, 0.143, 0.503, 0.592), (3.70, 0.676, 0.122, 0.463, 0.558), (3.20, 0.612, 0.100, 0.412, 0.514),
              (2.70, 0.545, 0.08, 0.350, 0.460), (2.20, 0.480, 0.06, 0.280, 0.400), (1.70, 0.420, 0.05, 0.200, 0.330)]
+    # Más angostas: cada fila conserva su borde de dentro y se estrecha hacia fuera; el conducto (las cuatro primeras
+    # filas, dentro del labio) se estrecha algo más, y así el labio queda más grueso.
+    nuevas = []
+    for k, (z, cx, cy, a, b) in enumerate(filas):
+        ea, eb = (TOMA_ANCHO * TOMA_LABIO[0], TOMA_ALTO * TOMA_LABIO[1]) if k < 4 else (TOMA_ANCHO, TOMA_ALTO)
+        if k == 4:                                   # el labio: entre el conducto y el carenado, redondeado
+            ea, eb = TOMA_ANCHO * 0.96, TOMA_ALTO * 0.97
+        nuevas.append((z, cx - 0.62 * a + 0.62 * a * ea, cy, a * ea, b * eb))
+    filas = nuevas
     ang = np.linspace(-np.pi / 2, 3 * np.pi / 2, 57)
     c, sn = np.cos(ang), np.sin(ang)
     out = []
@@ -382,10 +396,11 @@ def tomas():
             dx = np.where(s * c < 0, 0.62 * c, fuera_c)
             x, y = s * cx + a * dx, cy + b * np.sign(sn) * np.abs(sn) ** 0.9
             # Diagonal: lo de fuera se retrasa cerca del labio y nada atrás.
-            fuera = np.clip((np.abs(x) - 0.52) / 0.77, 0, 1)
+            fuera = np.clip((np.abs(x) - TOMA_DENTRO - 0.03) / (TOMA_FUERA - TOMA_DENTRO), 0, 1)
             P.append(np.stack([x, y, z - 0.30 * fuera * np.clip((z - 4.2) / 1.1, 0, 1)], 1))
         m, tam = rejilla(np.array(P))
-        out.append((s, m, tam, elipse((s * 0.811, 0.16, 3.97), 0.345, 0.475, (0, 0, 1))))   # fondo: tapa la «D» del conducto
+        out.append((s, m, tam, elipse((s * (TOMA_DENTRO + 0.62 * 0.345 * TOMA_ANCHO * TOMA_LABIO[0] + 0.02), 0.16, 3.97),
+                                         0.345 * TOMA_ANCHO * TOMA_LABIO[0], 0.475 * TOMA_ALTO * TOMA_LABIO[1], (0, 0, 1))))   # fondo: tapa la «D» del conducto
     return out
 
 
