@@ -1,0 +1,143 @@
+"""Pinturas propias del F-15 S/MTD (fase 2 del plan): se repinta la difusa del F-15E de AC6 por zonas del avión.
+
+1. `mapa_texeles` rasteriza el exterior del F-15E en el espacio de la textura: para cada texel, el punto del avión
+   (x izquierda, y arriba, z morro, metros) y su normal, y si es piel pintada (no cabina, tren ni ruedas).
+2. Cada esquema da el color de cada punto de piel según su posición y su normal.
+3. El color nuevo se multiplica por el sombreado de la pintura gris del F-15E (su luminancia frente a la mediana de la
+   piel, acotada): así se conservan líneas de paneles, suciedad y desgaste, y las letras y escarapelas del F-15E
+   quedan muy tenues.
+
+Esquemas (los tres huecos de pintura del F-15E en el paquete de pruebas):
+  - «S/MTD»: gris de superioridad aérea en dos tonos (el F-15B 71-0290 de las pruebas de 1988-1991 era un F-15 de la
+    USAF, en gris);
+  - «ACTIVE»: blanco con rojo y azul, como el NF-15B de la NASA (programa ACTIVE, 1993-1999);
+  - «NOCHE»: gris muy oscuro azulado con el lomo un poco más claro.
+"""
+import numpy as np
+
+# Objetos del exterior que no son piel pintada.
+NO_PIEL = ('canp', 'ldg', 'tire', 'lsus', 'rsus', 'fsus', 'cover', 'nigt', 'lubf', 'lubr', 'panl')
+
+
+def mapa_texeles(objetos, n: int = 1024):
+    """(pos [n,n,3], nrm [n,n,3], piel [n,n] bool, cubierto [n,n] bool) de la difusa del F-15E."""
+    pos = np.zeros((n, n, 3), np.float32)
+    nrm = np.zeros((n, n, 3), np.float32)
+    piel = np.zeros((n, n), bool)
+    cub = np.zeros((n, n), bool)
+    for nombre, m in objetos:
+        es_piel = not nombre.startswith(NO_PIEL)
+        uv = np.asarray(m.uv, float) * n - 0.5
+        p = np.asarray(m.pos, float)
+        q = np.asarray(m.nrm, float)[:, :3]
+        for t in np.asarray(m.tris, int):
+            a, b, c = uv[t]
+            x0, y0 = np.floor(np.minimum(np.minimum(a, b), c)).astype(int)
+            x1, y1 = np.ceil(np.maximum(np.maximum(a, b), c)).astype(int)
+            x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, n - 1), min(y1, n - 1)
+            if x1 < x0 or y1 < y0:
+                continue
+            det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+            if abs(det) < 1e-9:
+                continue
+            yy, xx = np.mgrid[y0:y1 + 1, x0:x1 + 1]
+            l1 = ((b[1] - c[1]) * (xx - c[0]) + (c[0] - b[0]) * (yy - c[1])) / det
+            l2 = ((c[1] - a[1]) * (xx - c[0]) + (a[0] - c[0]) * (yy - c[1])) / det
+            l3 = 1 - l1 - l2
+            dentro = (l1 >= -0.02) & (l2 >= -0.02) & (l3 >= -0.02)
+            if not dentro.any():
+                continue
+            w = np.stack([l1, l2, l3], -1)[dentro]
+            ys, xs = yy[dentro], xx[dentro]
+            pos[ys, xs] = w @ p[t]
+            nn = w @ q[t]
+            nrm[ys, xs] = nn / np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9)
+            piel[ys, xs] = es_piel
+            cub[ys, xs] = True
+    return pos, nrm, piel, cub
+
+
+def _ruido(x, z, escala, semilla):
+    """Manchas suaves y deterministas en el plano xz (camuflaje)."""
+    rng = np.random.default_rng(semilla)
+    v = np.zeros_like(x)
+    for k in range(4):
+        f = escala * (2 ** k)
+        fx, fz, ph = rng.uniform(0.6, 1.4), rng.uniform(0.6, 1.4), rng.uniform(0, 6.28, 2)
+        v += (np.sin(x * f * fx + ph[0]) * np.cos(z * f * fz + ph[1])) / (2 ** k)
+    return v
+
+
+def _rgb(h):
+    return np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], float)
+
+
+def esquema_smtd(pos, nrm):
+    """Gris de superioridad aérea en dos tonos: claro de base, manchas más oscuras por arriba."""
+    claro, oscuro = _rgb('#838c94'), _rgb('#616a73')   # más oscuros: en el juego #9ea7ae salía casi blanco
+    x, y, z = pos[..., 0], pos[..., 1], pos[..., 2]
+    arriba = nrm[..., 1] > -0.15
+    mancha = (_ruido(x, z, 0.55, 7) > 0.25) & arriba
+    return np.where(mancha[..., None], oscuro, claro)
+
+
+def esquema_active(pos, nrm):
+    """NASA ACTIVE: blanco; derivas con la mitad de arriba roja y una banda azul debajo; puntas de ala y de
+    estabilizadores rojas; una franja azul por el lomo; panza gris clara."""
+    blanco, rojo, azul, gris = _rgb('#d8dbde'), _rgb('#b3202a'), _rgb('#1d3f8f'), _rgb('#c9cdd1')
+    x, y, z = pos[..., 0], pos[..., 1], pos[..., 2]
+    ax = np.abs(x)
+    c = np.broadcast_to(blanco, pos.shape).copy()
+    c[nrm[..., 1] < -0.5] = gris
+    deriva = (y > 1.25) & (ax > 1.2) & (ax < 2.6) & (z < -0.5)
+    c[deriva & (y > 2.3)] = rojo
+    c[deriva & (y > 1.85) & (y <= 2.3)] = azul
+    punta_ala = (ax > 5.4) & (y < 1.0)
+    c[punta_ala] = rojo
+    estab = (z < -3.2) & (ax > 3.4) & (y < 1.0)    # desde 3,4: la panza de las toberas usa |x| + 2 en este mapa
+    c[estab] = rojo
+    lomo = (ax < 0.1) & (nrm[..., 1] > 0.5) & (z > 0.8) & (z < 4.0)   # línea fina; no llega a las toberas (sus UV caen ahí)
+    c[lomo] = azul
+    return c
+
+
+def esquema_noche(pos, nrm):
+    """Gris muy oscuro azulado, con el lomo algo más claro."""
+    base, lomo = _rgb('#2f353d'), _rgb('#3d444d')
+    arriba = nrm[..., 1] > 0.6
+    return np.where(arriba[..., None], lomo, base)
+
+
+ESQUEMAS = (esquema_smtd, esquema_active, esquema_noche)
+NOMBRES = ('S/MTD', 'NASA ACTIVE', 'NIGHT')
+
+
+def repintar(dif_gris: np.ndarray, mapa, esquema) -> np.ndarray:
+    """Difusa nueva (RGBA uint8) con el esquema en la piel y el sombreado de la pintura gris del F-15E."""
+    pos, nrm, piel, _ = mapa
+    rgb = dif_gris[..., :3].astype(float)
+    lum = rgb @ np.array([0.299, 0.587, 0.114])
+    sat = rgb.max(-1) - rgb.min(-1)
+    med = np.median(lum[piel])
+    # piel con pintura (no letras de colores ni piezas oscuras que caen dentro de la piel)
+    pintable = piel & (sat < 40) & (lum > med * 0.45) & (lum < med * 1.8)
+    sombra = np.clip(lum / med, 0.8, 1.12)    # 0,8: las letras del F-15E quedan muy tenues
+    color = esquema(pos, nrm) * sombra[..., None]
+    out = dif_gris.copy()
+    out[..., :3][pintable] = np.clip(color[pintable], 0, 255).astype(np.uint8)
+    # Bordes de las islas de UV: los texeles sin triángulo toman el color de la piel vecina (si no, el filtrado mezcla
+    # el gris viejo en las uniones).
+    hecho = pintable.copy()
+    libre = ~mapa[3]
+    for _ in range(4):
+        suma = np.zeros(out.shape[:2] + (3,))
+        cuenta = np.zeros(out.shape[:2])
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            h = np.roll(np.roll(hecho, dy, 0), dx, 1)
+            c = np.roll(np.roll(out[..., :3], dy, 0), dx, 1).astype(float)
+            suma += c * h[..., None]
+            cuenta += h
+        nuevo = libre & ~hecho & (cuenta > 0)
+        out[..., :3][nuevo] = (suma[nuevo] / cuenta[nuevo][:, None]).astype(np.uint8)
+        hecho |= nuevo
+    return out

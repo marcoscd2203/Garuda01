@@ -55,6 +55,9 @@ vista lejana. Solo cambia la geometría del exterior y lo propio del S/MTD.
 
 ### Fase 2 — Pinturas (1 sesión)
 
+**Hecho en parte (15/12, 17:50):** `pinturas_smtd.py` con S/MTD gris, NASA ACTIVE y nocturna en los tres huecos del
+F-15E. Faltan las fichas (nombres) y las de más cuando haya filas propias (fase 4).
+
 - La difusa del F-15E (1024², `PINTURAS[0]` (0,3)) ya trae el reparto de UV. Las pinturas propias se hacen
   repintando esa difusa por zonas: máscaras sacadas de las UV de cada objeto, y la suciedad y los paneles se
   conservan multiplicando.

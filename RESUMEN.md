@@ -3,6 +3,11 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 17:50 — F-15 S/MTD: tres pinturas propias
+
+Gris S/MTD de las pruebas, NASA ACTIVE (blanco, rojo y azul) y nocturna, repintadas por zonas del avión sobre la
+textura del F-15E conservando paneles y suciedad. Siguiente: el avión 17 en el código (fase 4).
+
 ## 15/12/2026, 17:40 — F-15 S/MTD: estadísticas jugables
 
 Estadísticas adaptadas al juego con el avión real y Project Wingman: algo más rápido (×1,12) y con más aceleración

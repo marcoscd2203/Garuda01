@@ -1,10 +1,15 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **15/12/2026, 17:40**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **15/12/2026, 17:50**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 17:35): F-15 S/MTD, rejillas iluminadas y estadísticas de PW
+## 0. ÚLTIMO (15/12/2026, 17:50): F-15 S/MTD, fase 2 (pinturas)
+
+Tres pinturas propias (`pinturas_smtd.py`: S/MTD gris, NASA ACTIVE, nocturna) en el paquete de pruebas. Siguiente:
+fase 4, el avión 17 en `ac6_aircraft16.cpp` (varios invitados). Detalle en `PENDIENTES.md` (17:50).
+
+## 0. Anterior (15/12/2026, 17:35): F-15 S/MTD, rejillas iluminadas y estadísticas de PW
 
 Rejillas que se iluminan al acelerar (hueso hijo del flap con animación propia), toberas con la pintura del avión,
 reflejo leve (mapa de brillo de las pinturas) y estadísticas adaptadas al juego (`AJUSTE_SMTD`: PW y avión real, 17:40). Sin hacer: destellos de

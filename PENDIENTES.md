@@ -4,6 +4,25 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (17:50): F-15 S/MTD, fase 2: tres pinturas propias
+
+`herramientas/aviones-adicionales/pinturas_smtd.py` (nuevo): rasteriza el exterior del F-15E en el espacio de la
+difusa (para cada texel, punto del avión, normal y si es piel) y repinta la difusa gris del F-15E (379) por zonas; el
+color nuevo se multiplica por el sombreado de la gris (luminancia frente a la mediana, acotada a 0,8-1,12), así quedan
+paneles y suciedad y las letras del F-15E muy tenues. Los texeles de los bordes de las islas toman el color vecino.
+`paquete_prueba` pone una pintura por hueco (379, 380, 381):
+- **S/MTD:** gris de superioridad en dos tonos (#838c94 con manchas #616a73 por arriba; con #9ea7ae salía casi blanco).
+  El avión real de 1988-1991 era un F-15B de la USAF en gris; no se encontró su esquema exacto.
+- **NASA ACTIVE:** blanco (#d8dbde) con derivas rojas por arriba y banda azul, puntas de ala y de estabilizadores rojas,
+  línea azul fina por el lomo y panza gris clara (la NASA lo describe en rojo, blanco y azul).
+- **NIGHT:** gris muy oscuro azulado, lomo algo más claro.
+Vistas en el juego (`prueba-20261215-174755` la gris; `prueba-20261215-174514` ACTIVE antes de los últimos retoques:
+blanco menos saturado, línea del lomo más fina, sin rojo en la panza de las toberas). Lámina
+`documentos/f15mtd-pinturas-20261215.png` (arriba gris, abajo ACTIVE sin retocar).
+- Falta: nombres en la ficha de cada pintura y las dos que propone el plan para los huecos de más (Garuda y gris de
+  superioridad clásica) cuando el avión 17 tenga sus propias filas (fase 4); las letras «GM 028» del F-15E aún se
+  adivinan.
+
 ## 15/12/2026 (17:40): F-15 S/MTD, estadísticas adaptadas al juego (aceleración bajada)
 
 Pedido del usuario: bajar la aceleración, adaptar al juego con lo que sirva del avión real y de Project Wingman, y

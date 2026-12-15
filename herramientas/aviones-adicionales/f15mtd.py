@@ -605,14 +605,14 @@ def silueta_hud(d: Disco) -> bytes:
     return tw.poner(b, 0, im)
 
 
-def pintura_con_fuego(d: Disco, entrada: int) -> bytes:
+def pintura_con_fuego(d: Disco, entrada: int, difusa=None) -> bytes:
     """La entrada de una pintura del F-15E con el parche de color fuego en su difusa (hijo (0, 3), textura 0)."""
     from ac6_formatos import fhm_replace
     import ntxr_escribir as tw
     ent = d.entry(entrada)
     b = fhm_get(ent, (0, 3))
     t = ntxr.listar(b)[0]
-    im = ntxr.decodificar(b, t).copy()
+    im = (ntxr.decodificar(b, t) if difusa is None else difusa).copy()
     k = im.shape[1] / 1024
     x0, y0, n = (int(round(v * k)) for v in FUEGO_PARCHE)
     t = np.clip((np.arange(n) - 1.5) / (n - 3), 0, 1)[None, :, None] * np.ones((n, 1, 1))
@@ -647,7 +647,12 @@ def paquete_prueba(d: Disco, salida: Path):
         modelo = fhm_replace(modelo, (0, 1, f), animacion_flap(fhm_get(d.entry(F15E), (0, 1, f))))
     for f in set(ANIM_BRILLO.values()):
         modelo = fhm_replace(modelo, (0, 1, f), animacion_brillo(fhm_get(d.entry(F15E), (0, 1, f))))
-    construir.empaquetar([(F15E, modelo)] + [(e, pintura_con_fuego(d, e)) for e in PINTURAS], d, salida, en_hueco=True)
+    # Pinturas propias (fase 2, pinturas_smtd): repintadas sobre la gris del F-15E, una por hueco de pintura.
+    import pinturas_smtd as ps
+    objetos, gris = f15e(d)
+    mapa = ps.mapa_texeles(objetos, gris.shape[0])
+    pinturas = [(e, pintura_con_fuego(d, e, ps.repintar(gris, mapa, esq))) for e, esq in zip(PINTURAS, ps.ESQUEMAS)]
+    construir.empaquetar([(F15E, modelo)] + pinturas, d, salida, en_hueco=True)
 
 
 def main():
