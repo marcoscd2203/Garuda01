@@ -38,8 +38,7 @@
 #include "ac6_ammo.h"
 #include "ac6_vtol.h"
 
-REXCVAR_DEFINE_BOOL(ac6_aircraft16_log, false, "AC6/Mods", "Registra el funcionamiento del avión 16 en el hangar");
-REXCVAR_DECLARE(std::string, user_data_root);
+REXCVAR_DEFINE_BOOL(ac6_aircraft16_log, false, "AC6/Mods", "Registra el funcionamiento del avión 16 en el hangar");REXCVAR_DECLARE(std::string, user_data_root);
 
 PPC_EXTERN_FUNC(__imp__rex_sub_821CC288);  // lee DATA.TBL
 PPC_EXTERN_FUNC(__imp__rex_sub_821CD168);  // encola la lectura de una fila
@@ -971,10 +970,9 @@ void Mount(PPCContext& ctx, uint8_t* base, uint32_t actor, uint32_t target) {
 
   const uint32_t choice = Record(base) + kChoice + 8, saved = Ld(base, choice);
   St(base, choice, target);
+  // Sin el rearme completo del avión (82230A68): hacía desaparecer el avión y saltar la cámara un cuadro (video del
+  // usuario, 14/12). Basta con volver a montar las armas, como al cambiar de especial cualquier otro avión.
   PPCContext call = ctx;
-  call.r3.u64 = actor;
-  rex_sub_82230A68(call, base);
-  call = ctx;
   call.r3.u64 = actor;
   call.lr = 0x8223294C;
   rex_sub_822322E0(call, base);
@@ -1452,11 +1450,14 @@ struct Effect {
   uint32_t type = 0;  // 0 = el del F-2A
 };
 // Mismos puntos que las lentes del modelo (LUZ_* y BALIZA_* de herramientas/aviones-adicionales/harrier.py).
+// Tipos de luz (volcado de la tabla, 14/12): el F-2A lleva 15 y 3 en las puntas y 7 en las anticolisión; el F-15E, la
+// referencia del usuario para los destellos, añade 1 y 8 en las puntas y 2 en las anticolisión.
+constexpr uint32_t kTipFlash = 1, kBeacon = 2;
 constexpr Effect kEffects[] = {
     {4, -454, -4, 0},       {5, 454, -4, 0},             // estelas de las puntas de ala
-    {9, 457, -2, 46},       {10, 457, -5, 46},           // luz de la punta derecha
-    {11, -457, -2, 46},     {12, -457, -5, 46},          // luz de la punta izquierda
-    {13, 0, 112, 295},      {14, 0, -71, 0},             // anticolisión: lomo y panza
+    {9, 457, -2, 46},       {10, 457, -5, 46, kTipFlash},   // luz y destello de la punta derecha
+    {11, -457, -2, 46},     {12, -457, -5, 46, kTipFlash},  // luz y destello de la punta izquierda
+    {13, 0, 112, 295, kBeacon}, {14, 0, -71, 0, kBeacon},   // anticolisión: lomo y panza
     {15, 0, 0, 0, kNoEffect}, {16, 0, 0, 0, kNoEffect},  // el Harrier no lleva las de los costados...
     {17, 0, 0, 0, kNoEffect}, {18, 0, 0, 0, kNoEffect},  // ...ni las de las tomas
     {19, 0, 282, -400, kTailLight}, {20, 0, 50, -494},   // deriva y cola
@@ -1473,6 +1474,14 @@ uint32_t OwnEffect(uint8_t* base, uint32_t slot, uint32_t stock) {
     own = GuestAlloc(count * kEffectSize);
     if (!own) return stock;
     std::memcpy(base + own, base + kEffectTable + kHost * count * kEffectSize, count * kEffectSize);
+    if (REXCVAR_GET(ac6_aircraft16_log)) {  // DIAGNÓSTICO: tipo de cada puesto en los 15 aviones
+      for (uint32_t a = 0; a < 15; ++a) {
+        std::string line;
+        for (uint32_t i = 0; i < std::min(count, 64u); ++i)
+          line += fmt::format("{}:{} ", i, int32_t(Ld(base, kEffectTable + (a * count + i) * kEffectSize + 4)));
+        REXLOG_WARN("AC6 avión 16: efectos del avión {}: {}", a, line);
+      }
+    }
     for (const Effect& e : kEffects) {
       if (e.slot >= count) continue;
       const uint32_t ea = own + e.slot * kEffectSize;

@@ -1,7 +1,7 @@
 #pragma once
 // Modo VTOL del Harrier (mod «Aviones adicionales»): vuelo estacionario, subida y bajada verticales.
 //
-// Se activa y desactiva con un toque del stick izquierdo (L3) o con la tecla de la acción «vtol» del
+// Se activa y desactiva con la cruceta derecha (desde el 14/12; antes un toque de L3) o con la tecla de la acción «vtol» del
 // teclado (H por defecto). También entra solo, como el AV-8 de Project Wingman, al mantener el freno 1 s por debajo de
 // 300 km/h con el tren recogido o al quedarse sin velocidad (el Harrier no entra en pérdida). Con el modo activo:
 //   - RT sube y LT baja; el stick izquierdo desplaza el avión adelante, atrás y a los lados; LB/RB lo giran.
@@ -9,10 +9,10 @@
 //   - El paso de fuerzas del jugador fija la posición (actor+80) y la velocidad ([1312..1320]) a las del vuelo
 //     estacionario, con inercia, y anula la velocidad mínima ([1280]) y el aviso de pérdida.
 //   - Funciona también en la pista: con RT el avión despega en vertical aunque esté parado.
-//   - Se sale con la misma combinación o con RT y el stick adelante a fondo durante 0,7 s.
+//   - Se sale con la cruceta derecha o con RT y el stick adelante a fondo durante 0,7 s.
 //   - Al bajar despacio saca el tren solo, y lo recoge al salir del modo.
 //   - Al salir en el aire, las toberas vuelven atrás y el avión acelera recto hasta la velocidad de vuelo.
-// Tren: L3 mantenido medio segundo lo saca o lo recoge en cualquier momento (un toque entra y sale del VTOL); por encima de
+// Tren: L3 mantenido medio segundo lo saca o lo recoge en cualquier momento; por encima de
 // 420 km/h se recoge solo.
 #include <cstdint>
 

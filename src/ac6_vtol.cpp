@@ -34,16 +34,19 @@ std::atomic<float> g_ahead{0};  // velocidad hacia adelante (m/s) en el modo
 
 // Vuelo estacionario con inercia: el stick inclina el avión y la inclinación es la que lo lleva; al soltarlo se nivela,
 // levanta un poco el morro y se va frenando solo. Velocidades máximas (m/s).
-constexpr float kFwd = 45.0f, kBack = 16.0f, kLat = 20.0f, kVert = 14.0f;
-constexpr float kDown = 9.0f, kDownGear = 3.5f;  // bajada; más suave con el tren fuera (aterrizaje)
+// Como el AV-8B real en estacionario: el acelerador da el empuje vertical (más empuje sube, menos baja, con la inercia del
+// motor), el stick inclina el avión con las toberas de control de la actitud y la inclinación lo desplaza, y los pedales
+// (aquí LB/RB) lo giran. Subida y bajada más rápidas que antes (pedido del usuario, 14/12).
+constexpr float kFwd = 45.0f, kBack = 16.0f, kLat = 20.0f, kVert = 24.0f;
+constexpr float kDown = 20.0f, kDownGear = 6.0f;  // bajada; más suave con el tren fuera (aterrizaje)
 // Actitud (radianes): morro abajo para avanzar, arriba para retroceder o frenar, y alabeo hacia donde se desliza.
 constexpr float kNoseDown = 0.30f, kNoseUp = 0.24f, kBank = 0.42f;
 constexpr float kTiltGear = 0.5f;  // con el tren fuera se inclina la mitad
-// Muelle de la actitud: frecuencia (rad/s) y amortiguación (por debajo de 1 se pasa un poco y vuelve, con peso).
-constexpr float kPitchW = 2.6f, kRollW = 3.2f, kDamp = 0.78f;
-// Constante de tiempo (s) y aceleración máxima (m/s²) en horizontal y en vertical.
-constexpr float kTauH = 2.2f, kAccH = 9.0f, kAccBrake = 14.0f, kTauV = 0.8f, kAccV = 7.0f;
-constexpr float kYawRate = 0.95f, kTauYaw = 0.35f;  // rad/s con LB/RB, y lo que tarda en coger el giro
+// Muelle de la actitud: frecuencia (rad/s) y amortiguación (cerca de 1: llega sin pasarse ni rebotar).
+constexpr float kPitchW = 2.4f, kRollW = 2.8f, kDamp = 0.9f;
+// Constante de tiempo (s) y aceleración máxima (m/s²) en horizontal y en vertical (subida y bajada).
+constexpr float kTauH = 1.5f, kAccH = 10.0f, kAccBrake = 12.0f, kTauV = 0.45f, kAccUp = 13.0f, kAccDown = 15.0f;
+constexpr float kYawRate = 0.9f, kTauYaw = 0.5f;  // rad/s con LB/RB, y lo que tarda en coger el giro
 // Salida en el aire: las toberas vuelven atrás y el avión acelera recto hasta esta velocidad (km/h) antes de
 // devolver el control al modelo de vuelo.
 constexpr float kExitSpeed = 280.0f, kExitAcc = 30.0f;
@@ -56,6 +59,8 @@ int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
       .count();
 }
+
+constexpr uint16_t kDpadRight = 0x0008;
 
 float Axis(int16_t v) {
   float a = v / 32767.0f;
@@ -162,9 +167,10 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
   static int64_t s_leave_ms = 0;
   // Se salió empujando el stick adelante: el juego no lo ve hasta soltarlo (si no, el avión pica nada más salir).
   static bool s_push_held = false;
-  // L3: un toque entra y sale del modo; mantenido medio segundo, saca o recoge el tren. El mismo estado puede pasar por
-  // aquí más de una vez ya sin el botón: se da por soltado tras 80 ms sin verlo.
-  static int64_t s_l3_first = 0, s_l3_last = 0;
+  // Cruceta derecha: entra y sale del modo (pedido del usuario el 14/12: ni L3 ni R3). L3 mantenido medio segundo saca o
+  // recoge el tren; un toque no hace nada. El mismo estado puede pasar por aquí más de una vez ya sin el botón: se da
+  // por soltado tras 80 ms sin verlo.
+  static int64_t s_l3_first = 0, s_l3_last = 0, s_right_last = 0;
   static bool s_l3_done = true;
   bool toggle = false;
   const int64_t now = NowMs();
@@ -178,7 +184,11 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
     btn &= ~uint16_t(0x0040);
   } else if (!s_l3_done && now - s_l3_last > 80) {
     s_l3_done = true;
-    toggle = available;
+  }
+  if (available && (btn & kDpadRight)) {
+    if (now - s_right_last > 80) toggle = true;
+    s_right_last = now;
+    btn &= ~kDpadRight;
   }
   if (key_held && !s_key && available) toggle = true;
   s_key = key_held;
@@ -435,7 +445,7 @@ void AfterStep(uint8_t* base, uint32_t fm, uint32_t actor) {
     const float v = g_vert.load(std::memory_order_relaxed);
     float want_v = v * (v > 0.0f ? kVert : gear ? kDownGear : kDown);
     if (!s.grounded && std::fabs(v) < 0.05f) want_v = 0.25f * std::sin(0.71f * float(std::fmod(s.t, 4000.0)));
-    s.vel[1] += std::clamp((want_v - s.vel[1]) * (1.0f - std::exp(-dt / kTauV)), -kAccV * dt, kAccV * dt);
+    s.vel[1] += std::clamp((want_v - s.vel[1]) * (1.0f - std::exp(-dt / kTauV)), -kAccDown * dt, kAccUp * dt);
   }
   const float* vw = s.vel;
   if (REXCVAR_GET(ac6_flight_probe)) {
