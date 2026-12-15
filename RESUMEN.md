@@ -3,6 +3,11 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 21:00 — Destellos de luces y postquemador mejorados en todos los aviones
+
+Luces de navegación con destellos más grandes (×2) en todos los aviones; postquemador con un núcleo brillante interior
+y un leve titileo. Instalado.
+
 ## 15/12/2026, 20:45 — F-15 S/MTD: pintura Garuda, toberas como las del avión real, piloto de crucero
 
 Garuda = la pintura de serie del F-15E. Toberas más anchas y juntas, de metal oscuro, con rejilla en cuadrícula y unidas

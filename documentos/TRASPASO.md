@@ -4,7 +4,13 @@ Estado al **15/12/2026, 17:50**. Documento para seguir el trabajo desde otra cue
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 20:45): F-15 S/MTD, Garuda, toberas y piloto de crucero
+## 0. ÚLTIMO (15/12/2026, 21:00): destellos y postquemador
+
+`ac6_destellos_luces` (×2 sobre def+12/+16 de los generadores tipo 5) y `ac6_postquemador_nucleo` (copia interior de
+cada llama + titileo) en `src/ac6_harrier_fx.cpp`; `--ac6_fx_log` registra los generadores. Instalado `046F974A…`.
+Siguiente: fase 4 del S/MTD. Detalle en `PENDIENTES.md` (21:00).
+
+## 0. Anterior (15/12/2026, 20:45): F-15 S/MTD, Garuda, toberas y piloto de crucero
 
 Pintura Garuda (la del F-15E) en el primer hueco; toberas rehechas con las fotos del usuario (metal oscuro, juntas,
 rejilla en cuadrícula, cola de castor); `ac6_autotest_crucero` y `vuelo-avion.ps1 -Crucero/-Pintura/-Maniobras`.

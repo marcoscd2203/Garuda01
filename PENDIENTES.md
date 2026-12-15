@@ -4,6 +4,26 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (21:00): destellos de las luces y postquemador con más detalle, en todos los aviones; instalado
+
+Instalado (Garuda.exe SHA-256 046F974ADE49…). Sin subir a GitHub. Código en `src/ac6_harrier_fx.cpp`.
+- **Cómo arma el juego los efectos del avión** (`--ac6_fx_log=true`, registro de generadores de cada efecto del
+  jugador): el pedido lleva en +16 la entrada de la tabla de efectos del avión (F-15E: 0x8276A1B0 + 24·puesto).
+  Puestos 0-1: llama tipo 9 (def 8243BEEC, largo 3,2 fijo: brillo de la tobera) + tres generadores tipo 8; puestos
+  2-3: llama tipo 9 (def 8243DCEC, largo 2 a 8 según la potencia: el penacho del postquemador); 4-5 tipo 10; 6-7 tipo
+  29; 9-14 luces de navegación, dos generadores tipo 5 cada una (defs 0x8241F8EC..0x824232EC, compartidas por todos los
+  aviones; +12 = 3, +16 = 0,4-1).
+- **Destellos de las luces** (`ac6_destellos_luces`, por defecto ×2, sobre los campos `ac6_destellos_campos` = 12,16):
+  se agrandan las definiciones de tipo 5 la primera vez que se crea cada una; vale para todos los aviones (también el
+  Harrier y los enemigos). Solo +16 no cambiaba nada; +12 y +16 ×3 daban destellos en estrella claramente más grandes
+  (`prueba-20261215-204914`), y se dejó ×2. Harrier visto con sus luces (`prueba-20261215-205213`). El trazado de
+  shaders (`--ac6_vk_dump_seconds=20 --ac6_vk_trace_at=105`) quedó sin uso: las luces no se distinguían por shader.
+- **Postquemador** (`ac6_postquemador_nucleo`, encendido): a cada llama del avión del jugador (salvo el Harrier, que
+  tiene sus cuatro toberas) se le crea una copia en el mismo nodo, ×0,62 de ancho, ×0,55 de largo y ×1,35 de brillo:
+  núcleo amarillo-blanco dentro del penacho. Todas las llamas de todos los aviones titilan ±5 % de largo. Visto en el
+  F-15E (`prueba-20261215-204207`), 60 FPS. Lámina `documentos/destellos-postquemador-20261215.png`.
+- Siguiente: fase 4 del S/MTD (avión 17 en el código).
+
 ## 15/12/2026 (20:45): F-15 S/MTD, pintura Garuda, toberas como el avión real y piloto de crucero; instalado
 
 Instalado en `E:/AC6/Garuda-Vulkan/juego` (Garuda.exe SHA-256 A8D5B5BC7BEE…; solo cambia el código de pruebas). Sin
