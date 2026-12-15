@@ -73,6 +73,9 @@ vista lejana. Solo cambia la geometría del exterior y lo propio del S/MTD.
   - más régimen de giro y de cabeceo a baja velocidad (canards y vectorización);
   - mismo empuje.
   - Fuente de números: tablas del FS15MTD de Project Wingman (solo números, en la receta) o valores propios.
+  - **Decidido (15/12, usuario): las de PW.** `DB_Aircraft` -> `BaseStats`: F-15SMTD 3200/120/190/110/15 frente al
+    F-15E de PW 2500/75/200/100/12,5 (`PW_SMTD`/`PW_F15E` en `f15mtd.py`; pasan a `recetas/f15mtd.json` en la fase 5).
+    En AC6 sale muy rápido (se estrella en el guion de prueba): a revisar con el usuario.
 - **Especiales (decisión del usuario, 15/12/2026): repertorio propio** con bombas grandes, misiles aire-aire
   múltiples y QAAM: **QAAM (6), XMA6 (3), FAEB (1), GPB (15)**. El S/MTD real no llevaba armas (era un demostrador);
   en Ace Combat 7 (DLC) lleva HPAA, FAEB y HVAA. Cuentas propuestas, a la medida de las de serie (volcado del

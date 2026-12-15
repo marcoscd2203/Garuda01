@@ -188,6 +188,12 @@ FLAP_GROSOR, FLAP_CERRADO = 0.08, 20.0
 # Fuego del postquemador que asoma por las rejillas de la reversa (pedido del usuario): una placa de color fuego bajo
 # los listones, en el hueso del flap contrario; al cerrarse en ralentí, ese hueso la mete dentro de la caja. El color
 # es un parche propio en un hueco de la difusa de cada pintura que ninguna cara usa (FUEGO_PARCHE, en texeles de 1024).
+# Estadísticas (pedido del usuario): las de Project Wingman (tabla DB_Aircraft, BaseStats; solo los números) del
+# F-15SMTD frente a su F-15E, aplicadas al F-15E de AC6 con construir.parametros (como el Harrier frente al F-16C).
+# PW además le da CanUseAoA (alto ángulo de ataque), que AC6 no tiene.
+PW_SMTD = {"MaxSpeed": 3200, "Acceleration": 120, "RollSpeed": 190, "TurnSpeed": 110, "YawSpeed": 15}
+PW_F15E = {"MaxSpeed": 2500, "Acceleration": 75, "RollSpeed": 200, "TurnSpeed": 100, "YawSpeed": 12.5}
+BRILLO_PINTURA = (1.25, 6)    # leve: media 47 -> 65 (con 2,5 y 30 ya se ve claramente que es este mapa)   # (escala, suma) del mapa de brillo de las pinturas
 FUEGO_PARCHE = (770, 16, 12)
 def uv_fuego(t):
     """UV del parche de fuego: t = 0 rojo (base de la lengua) ... 1 amarillo (punta)."""
@@ -196,10 +202,11 @@ def uv_fuego(t):
 
 
 def UV_FUEGO(pos, nrm):
-    """Por altura sobre la piel de la caja: la base roja, la punta amarilla."""
-    alto = np.abs(np.asarray(pos)[:, 1] - TOBERA_Y) - (TOBERA_ALTO / 2 - 0.01)
-    u, v = uv_fuego(alto / 0.06)
-    return np.column_stack([np.broadcast_to(u, alto.shape), np.full(alto.shape, v)])
+    """Resplandor de las rejillas: del borde (rojo brasa, delante y detrás) al centro (naranja) a lo largo de z."""
+    z = np.asarray(pos)[:, 2]
+    centro = TOBERA_Z1 + 0.9 - 0.36
+    u, v = uv_fuego(1 - np.abs(z - centro) / 0.48)
+    return np.column_stack([np.broadcast_to(u, z.shape), np.full(z.shape, v)])
 
 
 def bisagra(lado: int, sy: int):
@@ -223,11 +230,12 @@ def tobera_piezas(lado: int, uv_pint, uv_oscuro):
     conducto = [np.column_stack([xy, np.full(32, TOBERA_Z1)]), np.column_stack([fondo, np.full(32, TOBERA_Z1 + 0.45)])]
     # de doble cara: el juego descarta las caras traseras y, sin las de dentro, se veía el paisaje por la tobera
     fijo += [lofting(conducto, uv_oscuro, cerrar_ultimo=True), lofting(conducto, uv_oscuro, cerrar_ultimo=True, al_reves=True)]
-    # Placas de los lados (oscuras), un poco más altas que la caja, de la bisagra a la boca.
+    # Placas de los lados, un poco más altas que la caja, de la bisagra a la boca: con la pintura del avión (oscuras
+    # parecían piezas pegadas; en la guía son de la misma chapa que el fuselaje).
     for sx in (-1, 1):
         x = cx + sx * (w / 2 + TOBERA_PLACA / 2)
         fijo.append(caja(x - TOBERA_PLACA / 2, x + TOBERA_PLACA / 2, cy - h / 2 - 0.05, cy + h / 2 + 0.05,
-                         TOBERA_Z1 + 0.12, TOBERA_Z2 - 0.04, uv_oscuro))
+                         TOBERA_Z1 + 0.12, TOBERA_Z2 - 0.04, uv_pint))
     out = {}
     x0, x1 = cx - w / 2 + 0.005, cx + w / 2 - 0.005
     for sy in (1, -1):
@@ -242,21 +250,16 @@ def tobera_piezas(lado: int, uv_pint, uv_oscuro):
             ya, yb = cy + sy * y_fuera, cy + sy * (y_fuera - grosor)
             return [(x0, ya, z), (x1, ya, z), (x1, yb, z), (x0, yb, z)]
         flap = [prisma(anillo(TOBERA_Z1, h / 2, FLAP_GROSOR), anillo(TOBERA_Z2, TOBERA_SALIDA / 2 + 0.05, 0.05), uv_pint)]
-        # borde de salida: barra oscura a lo ancho
+        # borde de salida: barra a lo ancho, de la misma chapa
         flap.append(prisma(anillo(TOBERA_Z2 + 0.05, TOBERA_SALIDA / 2 + 0.07, 0.08),
-                           anillo(TOBERA_Z2 - 0.04, TOBERA_SALIDA / 2 + 0.07, 0.08), uv_oscuro))
+                           anillo(TOBERA_Z2 - 0.04, TOBERA_SALIDA / 2 + 0.07, 0.08), uv_pint))
         out[sy] = unir(flap)
-        # fuego por las rejillas: una lengua baja en cada ranura entre listones, tumbada hacia atrás por el chorro
-        # (de lejos la cámara mira rasante y una placa bajo los listones no se veía)
-        lenguas = []
-        for k in (1, 3, 5):           # una pequeña parte (pedido del usuario): ranuras alternas, lenguas bajas
-            z0 = TOBERA_Z1 + 0.9 - 0.12 * k - 0.058
-            z1 = z0 - 0.054
-            y0, y1 = cy + sy * (h / 2 - 0.01), cy + sy * (h / 2 + 0.05)
-            base = [(cx - w * 0.26, y0, z0), (cx + w * 0.26, y0, z0), (cx + w * 0.26, y0, z1), (cx - w * 0.26, y0, z1)]
-            punta = [(cx - w * 0.18, y1, z0 - 0.06), (cx + w * 0.18, y1, z0 - 0.06), (cx + w * 0.18, y1, z1 - 0.08),
-                     (cx - w * 0.18, y1, z1 - 0.08)]
-            lenguas.append(prisma(base, punta, UV_FUEGO))
+        # resplandor por las rejillas (pedido del usuario: que se iluminen, no fuego): una losa fina color brasa casi
+        # al alto de los listones; se ve por las ranuras. En el juego va en el hijo del pétalo (animacion_brillo).
+        y0, y1 = cy + sy * (h / 2 - 0.012), cy + sy * (h / 2 + 0.017)  # casi al alto de los listones (0,025)
+        za, zb = TOBERA_Z1 + 0.9 + 0.01, TOBERA_Z1 + 0.9 - 0.12 * 6 - 0.06
+        losa = [(cx - w * 0.37, y0, za), (cx + w * 0.37, y0, za), (cx + w * 0.37, y0, zb), (cx - w * 0.37, y0, zb)]
+        lenguas = [prisma(losa, [(a, y1, c) for a, _, c in losa], UV_FUEGO)]
         out[('fuego', sy)] = unir(lenguas)
     out['fijo'] = unir(fijo)
     return out
@@ -403,17 +406,23 @@ def flaps_juego(d: Disco, objs, esq, uv_oscuro):
             raise SystemExit(f'el pétalo {oi} del F-15E no es el esperado')
         lado = 1 if hx > 0 else -1
         tp = tobera_piezas(lado, UV_TOBERA, uv_oscuro)
-        m = unir([tp[sy], tp[('fuego', -sy)]])     # el fuego del lado contrario: se esconde al cerrar
-        q = m.pos - [hx, 0, 0]
-        q[:, :2] *= giro
-        q -= [0, TOBERA_ALTO / 2 - FLAP_GROSOR / 2, TOBERA_Z1]
-        n = np.asarray(m.nrm, float).copy()
-        n[:, :2] *= giro
-        t, b = _tangentes(n)
-        partes = nw.trozos(nw.Malla(q, n, t, b, np.asarray(m.uv, float), m.tris))
-        if len(partes) != 1:
-            raise SystemExit(f'el flap {oi} necesita {len(partes)} trozos')
-        nuevos[(oi, 0)] = partes[0]
+        # el resplandor de las rejillas de este lado va en el hijo del pétalo (nzln1 / nzln11), con su animación
+        # (animacion_brillo): quieto respecto de la caja y asomando solo con el acelerador alto
+        hijos = [j for j, o in enumerate(objs) if esq.padre[o.hueso] == ob.hueso and o.nombre.startswith(('nzln1', 'nzln11'))
+                 and not o.nombre.startswith(('nzln10',))]
+        if len(hijos) != 1:
+            raise SystemExit(f'el pétalo {oi} del F-15E no tiene un hijo nzln1 único: {hijos}')
+        for j, m in ((oi, tp[sy]), (hijos[0], tp[('fuego', sy)])):
+            q = m.pos - [hx, 0, 0]
+            q[:, :2] *= giro
+            q -= [0, TOBERA_ALTO / 2 - FLAP_GROSOR / 2, TOBERA_Z1]
+            n = np.asarray(m.nrm, float).copy()
+            n[:, :2] *= giro
+            t, b = _tangentes(n)
+            partes = nw.trozos(nw.Malla(q, n, t, b, np.asarray(m.uv, float), m.tris))
+            if len(partes) != 1:
+                raise SystemExit(f'el objeto {j} necesita {len(partes)} trozos')
+            nuevos[(j, 0)] = partes[0]
     return nuevos
 
 
@@ -424,6 +433,24 @@ def animacion_flap(original: bytes) -> bytes:
     bis = np.array([0.0, TOBERA_ALTO / 2 - FLAP_GROSOR / 2, TOBERA_Z1])
     return an.escribir(original, lambda f: bis,
                        lambda f: an.cuaternion((1, 0, 0), -FLAP_CERRADO * (1 - an.entre(f, 50, 100))))
+
+
+ANIM_BRILLO = {1: 51, -1: 53}        # nzln1 / nzln11, hijos de los pétalos de los flaps
+BRILLO_DESDE = (62, 80)               # fotogramas de la animación del motor: del todo dentro -> del todo fuera
+
+
+def animacion_brillo(original: bytes) -> bytes:
+    """Hijo del pétalo con el resplandor de las rejillas: deshace el giro del flap (así queda quieto respecto de la
+    caja, con su origen en la bisagra) y lo esconde 0,3 m dentro de la caja salvo con el acelerador alto (pedido del
+    usuario: las rejillas se iluminan al acelerar)."""
+    def angulo(f):                    # el de animacion_flap
+        return -FLAP_CERRADO * (1 - an.entre(f, 50, 100))
+
+    def tras(f):
+        a = np.radians(-angulo(f))
+        y = -0.3 * (1 - an.entre(f, *BRILLO_DESDE))
+        return np.array([0.0, y * np.cos(a), y * np.sin(a)])
+    return an.escribir(original, tras, lambda f: an.cuaternion((1, 0, 0), -angulo(f)))
 
 
 def s_mtd(objetos, dif):
@@ -580,12 +607,23 @@ def pintura_con_fuego(d: Disco, entrada: int) -> bytes:
     k = im.shape[1] / 1024
     x0, y0, n = (int(round(v * k)) for v in FUEGO_PARCHE)
     t = np.clip((np.arange(n) - 1.5) / (n - 3), 0, 1)[None, :, None] * np.ones((n, 1, 1))
-    # rojo -> naranja -> amarillo (uv_fuego)
-    color = np.where(t < 0.5, np.array([255, 50, 0]) + (np.array([255, 140, 10]) - [255, 50, 0]) * (t / 0.5),
-                     np.array([255, 140, 10]) + (np.array([255, 235, 110]) - [255, 140, 10]) * ((t - 0.5) / 0.5))
+    # brasa: rojo oscuro -> naranja -> naranja claro (uv_fuego); resplandor, no llama
+    color = np.where(t < 0.5, np.array([200, 55, 5]) + (np.array([255, 120, 20]) - [200, 55, 5]) * (t / 0.5),
+                     np.array([255, 120, 20]) + (np.array([255, 190, 90]) - [255, 120, 20]) * ((t - 0.5) / 0.5))
     im[y0:y0 + n, x0:x0 + n, :3] = color.astype(np.uint8)
     im[y0:y0 + n, x0:x0 + n, 3] = 255
-    return fhm_replace(ent, (0, 3), tw.poner(b, 0, im))
+    b = tw.poner(b, 0, im)
+    # Reflejo leve de la pintura (pedido del usuario): la textura 1 de la pintura es el mapa de brillo especular que el
+    # sombreador del juego aplica según el sol y las luces; se sube un poco por igual (media 47 -> ~BRILLO).
+    t1 = ntxr.listar(b)[1]
+    br = ntxr.decodificar(b, t1).copy()
+    k_esc, k_suma = BRILLO_PINTURA
+    br[..., :3] = np.clip(br[..., :3].astype(float) * k_esc + k_suma, 0, 255).astype(np.uint8)
+    ent = fhm_replace(ent, (0, 3), tw.poner(b, 1, br))
+    import construir
+    par, r = construir.parametros(fhm_get(ent, (3,)), PW_SMTD, PW_F15E)
+    print(f'  entrada {entrada}: estadísticas ' + ', '.join(f'{k} ×{v:.2f}' for k, v in r.items()))
+    return fhm_replace(ent, (3,), par)
 
 
 def paquete_prueba(d: Disco, salida: Path):
@@ -598,6 +636,8 @@ def paquete_prueba(d: Disco, salida: Path):
     modelo = fhm_replace(modelo, (5,), silueta_hud(d))
     for f in set(ANIM_FLAP.values()):
         modelo = fhm_replace(modelo, (0, 1, f), animacion_flap(fhm_get(d.entry(F15E), (0, 1, f))))
+    for f in set(ANIM_BRILLO.values()):
+        modelo = fhm_replace(modelo, (0, 1, f), animacion_brillo(fhm_get(d.entry(F15E), (0, 1, f))))
     construir.empaquetar([(F15E, modelo)] + [(e, pintura_con_fuego(d, e)) for e in PINTURAS], d, salida, en_hueco=True)
 
 

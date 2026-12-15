@@ -3,6 +3,12 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 17:35 — F-15 S/MTD: rejillas iluminadas, reflejo y estadísticas de Project Wingman
+
+Las rejillas de la reversa se iluminan al acelerar (antes, lenguas de fuego); placas de las toberas con la pintura
+del avión; un reflejo leve del sol en la pintura; estadísticas del F-15SMTD de PW (muy rápido: se estrella en el
+guion de prueba). Pendientes: destellos de las luces de los aviones y fuego del postquemador más detallado.
+
 ## 15/12/2026, 14:55 — F-15 S/MTD: fuego del postquemador por las rejillas de la reversa
 
 A toda potencia asoma un poco de fuego por las rejillas de arriba y de abajo de cada tobera; en ralentí, nada (las

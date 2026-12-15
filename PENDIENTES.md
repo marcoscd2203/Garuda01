@@ -4,6 +4,34 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (17:35): F-15 S/MTD, rejillas que se iluminan, toberas integradas, reflejo y estadísticas de PW
+
+Solo en el paquete de pruebas (`f15mtd.py --prueba-en-hueco`, encima del F-15E); el Garuda.exe instalado no cambia.
+- **Rejillas iluminadas** (pedido del usuario: resplandor, no fuego): una losa fina color brasa casi al alto de los
+  listones, en el hijo de cada pétalo de flap (`nzln1`/`nzln11`, animaciones 51/53, `animacion_brillo`): la animación
+  deshace el giro del flap y la esconde 0,3 m dentro de la caja salvo con el acelerador alto (fotogramas 62-80 del
+  motor). Visto (`prueba-20261215-171718`): franja naranja en las rejillas al acelerar, nada en ralentí. Captura
+  `documentos/f15mtd-rejillas-brillo-20261215.png`. (En el hueso del flap no servía: con el flap apenas cerrado ya se
+  hundía y no se veía nunca.)
+- **Toberas menos «pegadas»:** placas laterales y barra de salida con la pintura del avión (antes negras).
+- **Reflejo leve de la pintura:** la textura 1 de cada pintura es el brillo especular que el sombreador del juego aplica
+  según el sol; se sube ×1,25 + 6 (media 47 -> 65). Comprobado que es ese mapa: con ×2,5 + 30 el avión brilla mucho
+  (`prueba-20261215-171000`).
+- **Estadísticas de Project Wingman** (pedido del usuario; solo números, `DB_Aircraft` -> `BaseStats`): F-15SMTD
+  MaxSpeed 3200, Acceleration 120, RollSpeed 190, TurnSpeed 110, YawSpeed 15 frente al F-15E de PW 2500/75/200/100/12,5
+  (PW además le da CanUseAoA). Aplicadas con `construir.parametros` al F-15E de AC6 (×1,28, ×1,60, ×0,95, ×1,10, ×1,20).
+  **Ojo:** en el guion de prueba pasa de ~1700 a ~3000 de velocidad en 5 s con RB y se estrella a los 100 s
+  (`prueba-20261215-172515`). Si el usuario lo ve excesivo, moderar la aceleración (es la que más pesa).
+- **Destellos de las luces: sin hacer.** El S/MTD lleva las luces del F-15E en su sitio (tabla de efectos, puestos 9-14:
+  derivas, puntas de ala y costados de las tomas), y el Harrier ya tiene los tipos 1 y 2 del F-15E. Se probó agrandar un
+  50 % los carteles del VS 9081DE69 (`ac6_fix_flare_flicker`) y **no son esas luces** (son los destellos del sol y las
+  luces fijas): deshecho. Falta encontrar qué draw pinta las luces de los aviones (tipo de efecto -> definición en
+  0x8265F584 + tipo·20, `rex_sub_822B32C8`).
+- **Fuego del postquemador más detallado: sin hacer.** Es un efecto común del juego (no está en el modelo: las texturas
+  del hijo 20 del F-15E son la cabina y la sombra del hangar). El volcado de texturas con el renderer Vulkan
+  (`ac6_texture_swaps_dump_enabled` + `ac6_remaster_dump`) ralentiza tanto la carga que el vuelo no llega; probar con
+  `-Segundos` más largo o volcar solo en vuelo para encontrar la textura de la llama y hacer una remasterizada.
+
 ## 15/12/2026 (14:55): F-15 S/MTD, fuego del postquemador por las rejillas; instalado el diagnóstico de efectos
 
 Instalado en `E:/AC6/Garuda-Vulkan/juego` (Garuda.exe SHA-256 5021B220…): solo añade, con `--ac6_aircraft16_log`,
