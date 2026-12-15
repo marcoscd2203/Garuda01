@@ -45,7 +45,7 @@ con AMRAAM y MLAG):
 - Panel del tren recogido (objeto «ldgf», pieza 95) y menos polígonos en `fuselaje` y `gondola`.
 
 **Hecho el 14/12 a las 21:15:** compilado, paquete construido (`e393eecb0fc8`), probado en el hangar y en vuelo con XMA4/XAGM,
-instalado (`29F25E55D1B7`), paquete y huella copiados, setup y zip rehechos, commits locales. **Sin subir a GitHub: preguntar antes.**
+instalado (`29F25E55D1B7`), paquete y huella copiados, setup y zip rehechos, commits subidos a GitHub (autorizado por el usuario).
 
 **Falta:** probar en vuelo el disparo de UGBL y RCL y el cambio con SELECT (la prueba se canceló), y el subtítulo con letras al
 azar bajo «XMA4+XAGM» en WEAPON SELECT (ver PENDIENTES).

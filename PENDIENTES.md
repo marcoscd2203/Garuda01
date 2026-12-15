@@ -7,7 +7,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 ## 14/12/2026 (21:15): Harrier, segunda vuelta instalada (manda sobre lo de abajo)
 
 **Hecho e instalado** (port `29F25E55D1B7`, paquete `aviones.pak` `e393eecb0fc8` de 12,3 MB en las dos carpetas de mods con
-su `aviones.huella`; launcher, setup y zip del 14/12 21:11). Detalle del trabajo en `documentos/TRASPASO.md`, sección 0.
+su `aviones.huella`; launcher, setup y zip del 14/12 21:11). Subido a GitHub el 14/12 (`proyecto` `67ab6744`, `vulkan-propio` `983924cd`, autorizado por el usuario). Detalle del trabajo en `documentos/TRASPASO.md`, sección 0.
 
 - Luces y efectos: `rex_sub_822AC800` en `ac6_aircraft16.cpp` da al Harrier una copia de la tabla `0x82765B30` (94
   registros de 24 B {0, tipo, 0, x, y, z}, cm, x positiva = ala derecha) con sus puntos (`kEffects`, los mismos que `LENTES`
