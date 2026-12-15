@@ -7,7 +7,7 @@ perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estad
 ## 0. ÚLTIMO (15/12/2026, 04:48): setup y zip rehechos
 
 Instalador y zip de `E:\AC6\instaladores` regenerados con el código `e658f5eb`: ya llevan la sexta vuelta del Harrier y
-el aterrizaje en VTOL. Sin subir a GitHub.
+el aterrizaje en VTOL. Las dos ramas subidas a GitHub el 15/12 (autorizado por el usuario).
 
 ## 0. Anterior (15/12/2026, 04:30): aterrizaje en VTOL fuera de la pista sin daño
 
