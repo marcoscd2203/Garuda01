@@ -31,6 +31,15 @@ PPC_EXTERN_FUNC(__imp__rex_sub_822B9FD0);  // actualizar el generador de la llam
 PPC_EXTERN_FUNC(__imp__rex_sub_8229D868);  // aplicar los canales de animación al modelo
 
 REXCVAR_DEFINE_BOOL(ac6_harrier_canales, false, "AC6/Mods", "Registra los canales de animación del avión del jugador");
+REXCVAR_DEFINE_BOOL(ac6_postquemador_nucleo, true, "AC6/Graphics",
+                    "Postquemador con más detalle: núcleo interior más corto y brillante en cada llama del avión del jugador "
+                    "y un leve titileo en todas las llamas");
+REXCVAR_DEFINE_DOUBLE(ac6_destellos_luces, 2.0, "AC6/Graphics",
+                      "Tamaño de los destellos de las luces de navegación de los aviones (1 = el del juego)");
+REXCVAR_DEFINE_STRING(ac6_destellos_campos, "12,16", "AC6/Mods",
+                      "Diagnóstico: campos (desplazamientos, separados por comas) de la definición de las luces que escala "
+                      "ac6_destellos_luces");
+REXCVAR_DEFINE_BOOL(ac6_fx_log, false, "AC6/Mods", "Diagnóstico: registra los generadores de los efectos del avión del jugador");
 
 namespace {
 
@@ -77,6 +86,17 @@ std::recursive_mutex g_mutex;
 std::vector<Group> g_groups;
 thread_local bool t_creating = false;
 
+// Núcleo del postquemador (15/12/2026, pedido del usuario: «que el fuego de los postquemadores se vea mejor»): una
+// copia de la llama de cada motor, más corta, más angosta y más brillante, en el mismo nodo que la original. Las dos
+// juntas dan una llama con capas (núcleo blanco-amarillo dentro del cono) en vez de un solo cono uniforme.
+struct Core {
+  Part orig, core;
+};
+std::vector<Core> g_cores;
+constexpr float kCoreWidth = 0.62f, kCoreLength = 0.55f, kCorePower = 1.35f;
+// Titileo: el largo de todas las llamas varía un poco cada cuadro (dos senos de frecuencias distintas por llama).
+constexpr float kFlicker = 0.05f;
+
 bool Alive(uint8_t* base, const Part& p) {
   return p.effect != 0 && base[p.effect + kEffUsed] != 0 && Lw(base, p.effect + kEffNode) == p.node;
 }
@@ -105,9 +125,73 @@ bool HasFlame(uint8_t* base, uint32_t effect) {
   return false;
 }
 
+// Luces de navegación (15/12/2026, pedido del usuario: destellos que se noten más en todos los aviones): cada luz es un
+// efecto con dos generadores de tipo 5 (puestos 9-14 de la tabla de efectos del F-15E). Escalar solo def+16 (0,4-1) no
+// cambiaba nada a la vista; def+12 y def+16 juntos (×3) daban destellos en estrella claramente más grandes
+// (prueba-20261215-204914): por defecto ×2 en los dos. El generador lee la definición en cada cuadro. Las definiciones
+// son de todos los aviones: se agrandan una sola vez, la primera vez que se ve cada una.
+void ScaleLights(uint8_t* base, uint32_t effect) {
+  const float k = float(REXCVAR_GET(ac6_destellos_luces));
+  if (k == 1.0f) return;
+  static std::vector<uint32_t> s_done;
+  for (uint32_t g = Lw(base, effect + kEffGen), i = 0; g != 0 && i < 16; ++i, g = Lw(base, g + kGenNext)) {
+    if (Lw(base, g + kGenType) != 5) continue;
+    const uint32_t def = Lw(base, g + 52);
+    if (def < 0x82000000u || def >= 0x83000000u) continue;
+    if (std::find(s_done.begin(), s_done.end(), def) != s_done.end()) continue;
+    s_done.push_back(def);
+    const std::string campos = REXCVAR_GET(ac6_destellos_campos);
+    for (size_t a = 0; a < campos.size();) {
+      size_t b = campos.find(',', a);
+      if (b == std::string::npos) b = campos.size();
+      const uint32_t off = uint32_t(std::strtoul(campos.substr(a, b - a).c_str(), nullptr, 10));
+      a = b + 1;
+      if (off >= 160 || off % 4) continue;
+      const float v = Lf(base, def + off);
+      if (std::isfinite(v) && std::abs(v) > 1e-4f && std::abs(v) < 1e5f) Sf(base, def + off, v * k);
+    }
+    if (REXCVAR_GET(ac6_fx_log)) REXLOG_WARN("AC6 fx: luz {:08X} escalada x{:.2f} ({})", def, k, campos);
+  }
+}
+
+void LogGenerators(uint8_t* base, uint32_t effect, const uint32_t* req) {
+  static int s_logs = 0;
+  if (s_logs >= 40) return;
+  ++s_logs;
+  std::string r;
+  for (int i = 0; i < 8; ++i) r += fmt::format(" {:08X}", req[i]);
+  REXLOG_WARN("AC6 fx: efecto {:08X} petición{}", effect, r);
+  for (uint32_t g = Lw(base, effect + kEffGen), i = 0; g != 0 && i < 16; ++i, g = Lw(base, g + kGenNext)) {
+    std::string f;
+    for (uint32_t o = 48; o < 320; o += 4) {
+      const float v = Lf(base, g + o);
+      if (std::isfinite(v) && std::abs(v) > 1e-4f && std::abs(v) < 1e5f) f += fmt::format(" +{}={:.3g}", o, v);
+    }
+    const uint32_t def = Lw(base, g + 52);
+    std::string d;
+    if (def > 0x80000000u && def < 0xA0000000u)
+      for (uint32_t o = 0; o < 160; o += 4) {
+        const float v = Lf(base, def + o);
+        if (std::isfinite(v) && std::abs(v) > 1e-4f && std::abs(v) < 1e5f) d += fmt::format(" +{}={:.3g}", o, v);
+      }
+    REXLOG_WARN("AC6 fx:   generador {:08X} tipo {}:{} | def {:08X}:{}", g, Lw(base, g + kGenType), f, def, d);
+  }
+}
+
 // Repite en las copias lo que el juego hace con el efecto original.
 void Mirror(PPCContext& ctx, uint8_t* base, uint32_t effect, void (*fn)(PPCContext&, uint8_t*), bool release) {
   std::lock_guard lock(g_mutex);
+  for (size_t i = 0; i < g_cores.size(); ++i) {
+    if (g_cores[i].orig.effect != effect) continue;
+    const Core c = g_cores[i];
+    if (release) g_cores.erase(g_cores.begin() + i);
+    if (Alive(base, c.core)) {
+      PPCContext call = ctx;
+      call.r3.u64 = c.core.effect;
+      fn(call, base);
+    }
+    break;
+  }
   for (size_t i = 0; i < g_groups.size(); ++i) {
     if (g_groups[i].parts[0].effect != effect) continue;
     const Group g = g_groups[i];
@@ -128,7 +212,59 @@ void Mirror(PPCContext& ctx, uint8_t* base, uint32_t effect, void (*fn)(PPCConte
 PPC_FUNC_IMPL(rex_sub_822B32C8) {
   PPC_FUNC_PROLOGUE();
   const uint32_t mgr = ctx.r3.u32, req = ctx.r4.u32;
+  {
+    // Cualquier efecto, de cualquier avión: agranda las definiciones de las luces la primera vez que salen (antes de
+    // crear, así ya nace con el tamaño nuevo: se crea, se miran sus generadores y se agranda para los siguientes; el
+    // primero de cada tipo sale con el tamaño viejo solo un instante, hasta que se vuelve a crear).
+    static thread_local bool t_in = false;
+    if (!t_in && !t_creating) {
+      t_in = true;
+      rex_sub_822B32C8(ctx, base);
+      t_in = false;
+      if (ctx.r3.s32 >= 0)
+        if (const uint32_t e = EffectOf(base, mgr, ctx.r3.u32)) {
+          std::lock_guard lock(g_mutex);
+          ScaleLights(base, e);
+        }
+      return;
+    }
+  }
   const uint32_t actor = req ? Lw(base, req + 8) : 0;
+  if (!t_creating && actor != 0 && actor == PlayerActor(base) && !ac6::aircraft16::Selected(base)) {
+    // Cualquier otro avión del jugador: diagnóstico de efectos y núcleo del postquemador.
+    uint32_t saved[16];
+    for (int i = 0; i < 16; ++i) saved[i] = Lw(base, req + 4 * i);
+    const PPCContext entry = ctx;
+    __imp__rex_sub_822B32C8(ctx, base);
+    const int32_t slot = ctx.r3.s32;
+    if (slot < 0) return;
+    const uint32_t effect = EffectOf(base, mgr, slot);
+    if (effect == 0) return;
+    if (REXCVAR_GET(ac6_fx_log)) LogGenerators(base, effect, saved);
+    if (!REXCVAR_GET(ac6_postquemador_nucleo) || !HasFlame(base, effect)) return;
+    Core c;
+    c.orig = {effect, Lw(base, effect + kEffNode)};
+    if (c.orig.node == 0) return;
+    const PPCContext result = ctx;
+    uint32_t after[16];
+    for (int i = 0; i < 16; ++i) after[i] = Lw(base, req + 4 * i);
+    for (int i = 0; i < 16; ++i) Sw(base, req + 4 * i, saved[i]);
+    t_creating = true;
+    PPCContext call = entry;
+    __imp__rex_sub_822B32C8(call, base);
+    t_creating = false;
+    if (call.r3.s32 >= 0) {
+      c.core.effect = EffectOf(base, mgr, call.r3.s32);
+      c.core.node = c.core.effect ? Lw(base, c.core.effect + kEffNode) : 0;
+    }
+    for (int i = 0; i < 16; ++i) Sw(base, req + 4 * i, after[i]);
+    ctx = result;
+    if (c.core.node == 0) return;
+    std::lock_guard lock(g_mutex);
+    std::erase_if(g_cores, [&](const Core& o) { return !Alive(base, o.orig) || o.orig.effect == effect; });
+    g_cores.push_back(c);
+    return;
+  }
   if (t_creating || actor == 0 || actor != PlayerActor(base) || !ac6::aircraft16::Selected(base)) {
     __imp__rex_sub_822B32C8(ctx, base);
     return;
@@ -194,6 +330,28 @@ PPC_FUNC_IMPL(rex_sub_822B9FD0) {
   const uint32_t node = gen ? Lw(base, gen + kGenNode) : 0;
   if (node == 0) return;
   std::lock_guard lock(g_mutex);
+  if (REXCVAR_GET(ac6_postquemador_nucleo) && Lw(base, gen + kGenType) == 9) {
+    // Titileo de todas las llamas: cada generador con su fase (de su dirección).
+    static uint32_t s_tick = 0;
+    const float t = float(++s_tick) * 0.016f, ph = float(gen % 997);
+    const float k = 1.0f + kFlicker * (0.6f * std::sin(t * 23.0f + ph) + 0.4f * std::sin(t * 37.0f + ph * 1.7f));
+    Sf(base, gen + kGenLength, Lf(base, gen + kGenLength) * k);
+    for (const Core& c : g_cores) {
+      if (c.core.node != node || !Alive(base, c.core)) continue;
+      if (!Alive(base, c.orig)) break;
+      // Mismo sitio que la llama original (mismo hueso y clase), angosto en x e y; más corto y más brillante.
+      for (uint32_t o = 0; o < 64; o += 4) {
+        float v = Lf(base, c.orig.node + kNodeLocal + o);
+        if (o < 32) v *= kCoreWidth;  // filas 0 y 1: ejes x e y del nodo
+        Sf(base, node + kNodeLocal + o, v);
+      }
+      Sw(base, node + kNodeBone, Lw(base, c.orig.node + kNodeBone));
+      Sw(base, node + kNodeClass, Lw(base, c.orig.node + kNodeClass));
+      Sf(base, gen + kGenLength, Lf(base, gen + kGenLength) * kCoreLength);
+      Sf(base, gen + kGenPower, std::min(Lf(base, gen + kGenPower) * kCorePower, 1.5f));
+      return;
+    }
+  }
   for (const Group& g : g_groups)
     for (int k = 0; k < 4; ++k) {
       if (g.parts[k].node != node || !Alive(base, g.parts[k])) continue;
