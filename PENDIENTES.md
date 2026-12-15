@@ -4,6 +4,35 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 14/12/2026 (23:55): Harrier, cuarta vuelta instalada (manda sobre lo de abajo)
+
+Pedido del usuario (con una captura de las rayas):
+- **Cámara con el stick derecho:** el port no tocaba RS; en `juego/ac6recomp.toml` del usuario había `ac6_pad_remap =
+  "RS=LS"` (pestaña «Mando» del configurador), así que RS llegaba como LS. Quitada (copia en `ac6recomp.toml.antes-rs`).
+  En la prueba RS pasa exterior -> solo HUD -> cabina.
+- **Rayas estiradas:** eran el volumen de sombra (hijo 18, objetos `*_SVM`): el juego estira hacia atrás de la luz los
+  vértices que no miran al sol, y nuestra malla simplificada (normales suaves, sin aristas de grosor cero) se abría en
+  rayas. Nuevo `volumen_sombra.py`: envolventes convexas de cada pieza (en tramos de 1,2 m), caras planas con sus
+  vértices y dos triángulos de grosor cero por arista, como el F-2A (348 caras cerradas). 3 550 caras, un polígono.
+  En la prueba ya no se ven rayas.
+- **Piloto:** el de todos los aviones de AC6 (polígono 2 del cuerpo del F-2A, entrada 366) con su textura sacada de la
+  pintura del F-2A a la mitad libre de la textura mecánica (`piloto_ac6.py`, se lee del disco al construir). Quitado el
+  propio de elipsoides; la cabina en primera persona ya no dibuja piernas (las de AC6 no las tienen).
+- **Pintura según la del juego:** medido el brillo y la difusa del F-2A: el desgaste está en el brillo (grano 2,8,
+  manchas medianas 7 y grandes 5, redondas) y la difusa es casi lisa. Ahora igual; el ruido de suciedad, que era diez
+  veces más fino en un eje (vetas), ya no entra en el brillo.
+- **Alerones con el cabeceo:** canales de animación del avión (registro `--ac6_harrier_canales`): 0-1 estabilizadores
+  (cabeceo + alabeo), 4-5 alerones (solo alabeo), 13 toberas. En `rex_sub_8229D868` se suma a 4-5 el 70 % del cabeceo
+  de 0-1 (fuera del VTOL).
+- **VTOL:** RB acelera, LB frena o va atrás, LT/RT giran, stick izquierdo atrás sube / adelante baja / a los lados
+  desliza. Estabilizador: sin mando no empuja nada y la velocidad se anula del todo (antes quedaba arrastrándose).
+  Aceleración 16 y frenada 22 m/s² (antes 10 y 12), subida 18 y bajada 20 m/s². El gatillo o botón que se tenía al
+  entrar no cuenta hasta soltarlo. Ya no se sale con el stick: solo con la cruceta derecha. Probado: frena hasta 0,0
+  sin cola. **Sin probar a mano:** RB y LT (el guion de prueba pisa RT y gira el avión).
+- **Baja altura:** por debajo de 1 500 m (del todo a 500) la tabla de giro [1036..1072] crece hasta un 25 % y la
+  pérdida de velocidad en los giros baja de 0,10 a 0,05 (como el VIFF del Harrier real). Sin medir con medir-tirones.
+- Instalado: Garuda.exe `C9D7CA5A6F80`, paquete con huella `c296ca7d…` en las dos carpetas. Setup y zip rehechos.
+
 ## 14/12/2026 (23:10): Harrier, tercera vuelta instalada (manda sobre lo de abajo)
 
 Pedido del usuario sobre un video (`juego/videos/AC6-20261214-220151.mp4`) y 9 capturas (`respaldo-conversacion/

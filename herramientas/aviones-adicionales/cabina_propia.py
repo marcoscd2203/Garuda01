@@ -299,12 +299,7 @@ def mallas() -> dict:
     for s in (1, -1):
         ms.append(pz.caja((s * 0.135 - 0.04, 0.10, 6.80), (s * 0.135 + 0.04, 0.205, 6.818), M, pz.giro((1, 0, 0), -18)))
 
-    # ---- Piernas del piloto, con el mono verde: muslo, rodilla y caña hasta los pedales.
-    for s in (1, -1):
-        ms.append(_tramo([(s * 0.085, 0.330, 5.72), (s * 0.100, 0.365, 5.95), (s * 0.118, 0.375, 6.18), (s * 0.128, 0.365, 6.36), (s * 0.130, 0.300, 6.49),
-                          (s * 0.132, 0.200, 6.60), (s * 0.134, 0.080, 6.72)],
-                         [(.080, .080), (.080, .076), (.072, .068), (.066, .066), (.060, .062), (.054, .054), (.046, .048)], zona('mono'), 26))
-        ms.append(pz.elipsoide((s * 0.135, 0.065, 6.78), (0.045, 0.040, 0.085), zona('goma'), n=(16, 10)))
+    # Sin piernas del piloto: las cabinas de AC6 no lo muestran (y el usuario quitó el piloto propio el 14/12).
 
     # ---- Arco del parabrisas: banda gruesa y negra con tres luces blancas y dos placas; marco trasero.
     arco = _arco(ARCO_Z, 0.960, 41)

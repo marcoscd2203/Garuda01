@@ -33,6 +33,18 @@ def _franja(c, paso, ancho, fase=0.0):
     return np.clip(1.0 - d / ancho, 0, 1)
 
 
+def _manchas(semilla, celda):
+    """Manchas redondas de media 0 y desviación 1 en la textura: rejilla aleatoria de un punto cada «celda» píxeles,
+    agrandada con interpolación suave (iguales en todas las direcciones: sin vetas)."""
+    n = max(2, TAM // celda)
+    g = np.random.default_rng(semilla).normal(0, 1, (n, n)).astype(np.float32)
+    lo, hi = g.min(), g.max()
+    im = Image.fromarray(((g - lo) / (hi - lo) * 255).astype(np.uint8)).resize((TAM, TAM), Image.BICUBIC)
+    im = im.filter(ImageFilter.GaussianBlur(celda / 4))
+    a = np.array(im, np.float32)
+    return (a - a.mean()) / max(a.std(), 1e-6)
+
+
 def _ruido(u, v, semilla):
     """Ruido suave (-1..1) muestreado en (u, v): rejilla aleatoria con interpolación."""
     g = np.random.default_rng(semilla).uniform(-1, 1, (256, 256)).astype(np.float32)
@@ -341,7 +353,7 @@ class Texturas:
         sombra = 0.90 + 0.10 * self.ao
         col = col * sombra[..., None] * (1 - 0.08 * self.lineas[..., None]) * (1 - 0.04 * self.remaches[..., None])
         # Desgaste tenue de los originales de AC6 (como el F-15E de referencia: chapa pareja, apenas sucia).
-        sucio = 1 + 0.025 * self.sucio - 0.030 * self.manchas - 0.045 * self.grasa
+        sucio = 1 + 0.010 * _manchas(23, 24) - 0.012 * self.manchas - 0.030 * self.grasa   # casi lisa, como la del F-2A
         col *= np.where(self.banda, 1.0, sucio)[..., None]
         if esquema == 'pw':                                    # remaches con la pintura saltada, como en las capturas
             col *= 1 - 0.16 * self.lineas[..., None]
@@ -352,14 +364,14 @@ class Texturas:
         return np.concatenate([np.clip(col, 0, 255).astype(np.uint8), np.full((TAM, TAM, 1), 255, np.uint8)], 2)
 
     def textura_brillo(self) -> np.ndarray:
-        # Casi uniforme, como el de los aviones de AC6 (mediana 59): la suciedad apenas lo mueve. Antes se llevaba a los
-        # percentiles 32/59/87 y eso estiraba el ruido a todo el rango: manchas y vetas en las alas (capturas del 14/12).
-        b = BRILLO_AC6[1] + grano(TAM, semilla=6) * 2.0
-        b += 7 * self.sucio - 6 * self.manchas - 8 * self.grasa - 10 * self.lineas + 4 * self.remaches + 8 * self.banda
+        # Como el brillo de la pintura del F-2A (entrada 367, textura 1), medido el 14/12 en su lomo: mediana 57, grano fino
+        # de desviación 2,8, manchas medianas de 7 y grandes de 5, todas redondas. Ahí está el desgaste de AC6 (la difusa es
+        # casi lisa). Antes: el ruido estirado a sus percentiles (vetas) y luego casi plano (desviación 1).
+        b = 57.0 + grano(TAM, semilla=6) * 2.8 + 7.0 * _manchas(21, 16) + 5.0 * _manchas(22, 96)
+        b += -6 * self.grasa - 10 * self.lineas + 4 * self.remaches + 8 * self.banda
         b += 30 * (self.metal_del | self.metal_tra) + 12 * self.termica - 16 * self.hollin
-        b += 6 * (self.tono - 1) / 0.012                          # cada panel con su brillo, como la chapa de AC6
         b = np.where(self.fondo_toma, BRILLO_AC6[0] * 0.6, b)
-        b = np.clip(b, BRILLO_AC6[0], BRILLO_AC6[2]) * (1 - self.sombra_toma ** 0.5)  # sin reflejos dentro de las tomas
+        b = np.clip(b, 24, 96) * (1 - self.sombra_toma ** 0.5)  # sin reflejos dentro de las tomas
         b = rellenar(b[..., None], self.masc)[..., 0].astype(np.uint8)[..., None]
         return np.concatenate([np.repeat(b, 3, 2), np.full((TAM, TAM, 1), 255, np.uint8)], 2)
 

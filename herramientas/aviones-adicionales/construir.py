@@ -55,6 +55,8 @@ import mecanica as me  # noqa: E402
 import piezas as pz  # noqa: E402
 import silueta_hud  # noqa: E402
 import ndxr_escribir as nw  # noqa: E402
+import volumen_sombra as vs  # noqa: E402
+import piloto_ac6  # noqa: E402
 import ntxr_escribir as tw  # noqa: E402
 
 # Hijos de la entrada del modelo (FHM (0, k)).
@@ -178,7 +180,8 @@ def alas(mo) -> nw.Malla:
 def construir(receta: dict, d: Disco, vista: Path | None):
     hueco = receta['hueco']
     av = modelo_propio.avion()
-    mo = harrier.montar(av.cuerpo, av.dom, av.nombres, av.cupula, propio=True)
+    pil, pil_tex = piloto_ac6.extraer(d)
+    mo = harrier.montar(av.cuerpo, av.dom, av.nombres, av.cupula, propio=True, piloto_ac6=pil)
     rm = tp.Texturas(av)
     difusas = [rm.difusa(e) for e in receta['pinturas']]
     oscuro = punto_oscuro(difusas[0])
@@ -236,9 +239,9 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     cup = nw.Malla(mo.cristal.pos, mo.cristal.nrm, mo.cristal.tan, mo.cristal.bit,
                    np.tile(np.array(oscuro, float), (len(mo.cristal.pos), 1)), mo.cristal.tris)
     entero = pz.unir(mo.cuerpo, cup, *movil)
-    # Sombra: con celdas de 14 cm la malla se apartaba de la superficie (sobre todo en las alas, que son finas) y el avión se
-    # hacía sombra a sí mismo en franjas (capturas del 14/12). Con 7 cm la sigue mucho mejor y cabe en un solo polígono (con 5 ya no).
-    sombra = nw.simplificar(pz.unir(mo.cuerpo, cup, mo.piezas[1][0][1], mo.piezas[4][0][1]), 0.07)
+    # Sombra: volumen de sombra como el del F-2A (volumen_sombra.py). Antes era la malla simplificada, con normales
+    # suaves y sin aristas de grosor cero: el juego la estiraba en rayas translúcidas (captura del usuario del 14/12).
+    sombra = vs.volumen(pz.unir(mo.cuerpo, cup, mo.piezas[1][0][1], mo.piezas[4][0][1]))
     vista_alas = alas(mo)
     trozo = nw.trozos(vista_alas)
     if len(trozo) > 1:
@@ -253,7 +256,7 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     for i, o in enumerate(ob_s):
         if i and o.hueso in SOMBRA_PIEZAS:
             ob = SOMBRA_PIEZAS[o.hueso]
-            nuevos[(i, 0)] = nw.simplificar(mover(mo.piezas[ob][0][1], mo.huesos[ob]), 0.015)
+            nuevos[(i, 0)] = vs.volumen(mover(mo.piezas[ob][0][1], mo.huesos[ob]), largo=9.0, minimo=0.0, dentro=0.004)
     hijos[SOMBRA] = nw.reconstruir(nd, nuevos)
     print(f'  alas de la cabina {len(vista_alas.tris)} triángulos, sombra {sum(len(m.tris) for m in nuevos.values())}')
     nd = fhm_get(modelo, (0, SOMBRA_SEL))
@@ -274,7 +277,7 @@ def construir(receta: dict, d: Disco, vista: Path | None):
     for i, im in ((TEX_OCLUSION, a_tam(rm.textura_oclusion(), 1024)), (TEX_NORMALES, a_tam(rm.textura_normales()))):
         tex = tw.redimensionar(tex, i, im.shape[1], im.shape[0])
         tex = tw.poner(tex, i, im)
-    extra = list(zip(H_MEC, (0, 2, 0, 0), textura_mecanica()))
+    extra = list(zip(H_MEC, (0, 2, 0, 0), piloto_ac6.pegar(textura_mecanica(), pil_tex)))
     cd, cb = me.pintar_cristal()
     extra += [(H_CRISTAL[0], 2, cd), (H_CRISTAL[1], 0, cb), (H_SOMBRA, 2, silueta(entero))] + extra_cabina
     for hs_, fmt, im in extra:

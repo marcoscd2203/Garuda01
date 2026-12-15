@@ -4,6 +4,13 @@ Estado al **14/12/2026, 21:15**. Documento para seguir el trabajo desde otra cue
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
+## 0. ÚLTIMO (14/12/2026, 23:55): cuarta vuelta del Harrier instalada
+
+Ver `PENDIENTES.md`, sección de las 23:55: volumen de sombra propio (`volumen_sombra.py`), piloto de AC6
+(`piloto_ac6.py`), brillo calibrado con el F-2A, alerones con el cabeceo (canales 0-1 -> 4-5 en `ac6_harrier_fx.cpp`),
+VTOL con LB/RB y gatillos, baja altura en `ac6_fps_physics_fix.cpp`. Pendiente: probar a mano RB/LT en VTOL y medir el
+giro a baja altura.
+
 ## 0. ÚLTIMO (14/12/2026, 23:10): tercera vuelta del Harrier instalada
 
 Ver `PENDIENTES.md`, sección de las 23:10: cambio de especial sin rearme (sin salto), VTOL en la cruceta derecha (L3

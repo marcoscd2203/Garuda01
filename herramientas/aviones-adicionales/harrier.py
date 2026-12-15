@@ -59,8 +59,9 @@ def separar(m: nw.Malla, dom, nombres, *quien):
 
 
 def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla = None, tren_pw=None,
-           propio=False) -> Montaje:
-    """propio=True: cuerpo de modelo_propio (sin las limpiezas que necesitaba la malla de PW)."""
+           propio=False, piloto_ac6: nw.Malla = None) -> Montaje:
+    """propio=True: cuerpo de modelo_propio (sin las limpiezas que necesitaba la malla de PW).
+    piloto_ac6: el piloto de los aviones de AC6 (piloto_ac6.extraer); sin él, el propio (solo para vistas sin disco)."""
     mo = Montaje()
     quita = np.zeros(len(cuerpo.tris), bool)
     grupo = {}
@@ -176,7 +177,7 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
         tren(mo)
 
     # ------------------------------------------------ cabina
-    mec.append(piloto())
+    mec.append(piloto() if piloto_ac6 is None else piloto_ac6)
     mec.append(tablero())
     if asiento is None:
         asi = asiento_propio()

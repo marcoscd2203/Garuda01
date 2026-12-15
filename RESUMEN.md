@@ -3,6 +3,13 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 14/12/2026, 23:55 — Harrier, cuarta vuelta: sombra sin rayas, piloto de AC6, alerones, VTOL y baja altura
+
+La cámara con RS no iba por una reasignación RS=LS en la configuración del usuario (quitada). Las rayas estiradas eran
+el volumen de sombra: ahora se genera como los del juego. Piloto estándar de AC6. Brillo con el desgaste medido del
+F-2A. Alerones que siguen al cabeceo. VTOL con LB/RB para frenar y acelerar, gatillos para girar, estabilizador que lo
+deja quieto y más aceleración. Mejor giro por debajo de 1 500 m. Instalado `C9D7CA5A6F80`.
+
 ## 14/12/2026, 23:10 — Harrier, tercera vuelta: cambio de arma sin salto, VTOL en la cruceta, texturas, tomas y luces
 
 Cambio a la segunda especial sin que el avión desaparezca un cuadro (ya no se rearma entero). VTOL con la cruceta
