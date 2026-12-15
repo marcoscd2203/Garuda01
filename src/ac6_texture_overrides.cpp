@@ -41,9 +41,11 @@ REXCVAR_DEFINE_BOOL(ac6_texture_swaps_enabled, false, "AC6/TextureSwaps",
                     "replacement lookup currently checks the filesystem on every texture "
                     "upload, which can cause frame stutters; enable for texture modding)");
 REXCVAR_DEFINE_BOOL(ac6_texture_swaps_dump_enabled, false, "AC6/TextureSwaps",
-                    "Dump host-ready textures to the user-data texture dump folder");
+                    "Volcar texturas: escribe cada textura del juego como DDS en la carpeta de volcado (para crear "
+                    "mods; en un hilo aparte)");
 REXCVAR_DEFINE_BOOL(ac6_texture_swaps_replace_enabled, false, "AC6/TextureSwaps",
-                    "Load matching replacement DDS files from the user-data texture override folders");
+                    "Cargar mis texturas: usa los DDS de override/textures y de mods/<mod>/textures en lugar de las "
+                    "texturas del juego (sin archivos, no cambia nada)");
 REXCVAR_DEFINE_STRING(ac6_texture_swaps_dump_dir, "texture_dumps", "AC6/TextureSwaps",
                       "User-data subdirectory that stores dumped texture DDS files and metadata");
 REXCVAR_DEFINE_STRING(ac6_texture_swaps_override_dir, "override/textures", "AC6/TextureSwaps",
@@ -145,8 +147,6 @@ struct TextureSwapManifestCacheEntry {
   std::vector<TextureSwapRule> rules;
 };
 
-std::mutex g_texture_swap_manifest_mutex;
-std::unordered_map<std::string, TextureSwapManifestCacheEntry> g_texture_swap_manifest_cache;
 
 bool EnsureParentExists(const std::filesystem::path& path, std::string* error_out);
 
@@ -447,81 +447,6 @@ TextureSwapManifestCacheEntry LoadTextureSwapManifestCacheEntry(const std::files
   return entry;
 }
 
-const TextureSwapManifestCacheEntry& GetTextureSwapManifestCacheEntry(const std::filesystem::path& root) {
-  const std::filesystem::path normalized_root = root.lexically_normal();
-  const std::string cache_key = normalized_root.string();
-  const std::filesystem::path manifest_path = GetTextureSwapManifestPath(normalized_root);
-
-  std::error_code ec;
-  const bool present = std::filesystem::exists(manifest_path, ec) && !ec;
-  std::filesystem::file_time_type last_write_time{};
-  if (present) {
-    last_write_time = std::filesystem::last_write_time(manifest_path, ec);
-    if (ec) {
-      last_write_time = {};
-    }
-  }
-
-  std::lock_guard<std::mutex> lock(g_texture_swap_manifest_mutex);
-  auto it = g_texture_swap_manifest_cache.find(cache_key);
-  if (it == g_texture_swap_manifest_cache.end() || it->second.present != present ||
-      (present && it->second.last_write_time != last_write_time)) {
-    it = g_texture_swap_manifest_cache
-             .insert_or_assign(cache_key, LoadTextureSwapManifestCacheEntry(normalized_root))
-             .first;
-  }
-
-  return it->second;
-}
-
-bool TextureSwapRuleMatches(const TextureSwapRule& rule, std::string_view stable_key) {
-  for (const std::string& exact_key : rule.stable_keys) {
-    if (EqualsIgnoreAsciiCase(exact_key, stable_key)) {
-      return true;
-    }
-  }
-  for (const std::string& pattern : rule.stable_key_globs) {
-    if (WildcardMatch(pattern, stable_key)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-std::optional<std::filesystem::path> ResolveManifestReplacementDdsPath(
-    const std::filesystem::path& root, std::string_view stable_key) {
-  const TextureSwapManifestCacheEntry& entry = GetTextureSwapManifestCacheEntry(root);
-  if (!entry.present || entry.parse_failed || entry.rules.empty()) {
-    return std::nullopt;
-  }
-
-  std::optional<std::filesystem::path> resolved;
-  std::error_code ec;
-  for (const TextureSwapRule& rule : entry.rules) {
-    if (!TextureSwapRuleMatches(rule, stable_key)) {
-      continue;
-    }
-    if (std::filesystem::exists(rule.source_path, ec)) {
-      resolved = rule.source_path;
-    }
-  }
-
-  return resolved;
-}
-
-std::optional<std::filesystem::path> ResolveReplacementDdsPathInRoot(
-    const std::filesystem::path& root, std::string_view stable_key) {
-  const std::filesystem::path file_name = std::string(stable_key) + ".dds";
-  std::error_code ec;
-
-  const std::filesystem::path exact_path = root / file_name;
-  if (std::filesystem::exists(exact_path, ec)) {
-    return exact_path;
-  }
-
-  return ResolveManifestReplacementDdsPath(root, stable_key);
-}
-
 std::string HexU32(uint32_t value) {
   std::ostringstream stream;
   stream << std::uppercase << std::hex << std::setw(8) << std::setfill('0') << value;
@@ -717,22 +642,95 @@ bool TextureSwapsEnabled() {
   return REXCVAR_GET(ac6_texture_swaps_enabled);
 }
 
+// Desde el 15/12/2026 cada opción vale por sí sola (el interruptor maestro ac6_texture_swaps_enabled, solo, no hacía
+// nada visible y confundía): «Cargar mis texturas» y «Volcar texturas».
 bool TextureDumpEnabled() {
-  return TextureSwapsEnabled() && REXCVAR_GET(ac6_texture_swaps_dump_enabled);
+  return REXCVAR_GET(ac6_texture_swaps_dump_enabled);
 }
 
 bool TextureReplacementEnabled() {
-  return TextureSwapsEnabled() && REXCVAR_GET(ac6_texture_swaps_replace_enabled);
+  return REXCVAR_GET(ac6_texture_swaps_replace_enabled);
 }
 
-// AC6Recomp: ¿hay algún reemplazo que buscar? Con la opción activa pero sin carpeta de reemplazos (lo normal), cada
-// textura nueva se trataba como si pudiera tener un mod y no se preparaba en paralelo (~95 ms en el hilo de
-// grabación al empezar a volar). Se mira el disco como mucho cada 3 s: los mods nuevos siguen apareciendo solos.
-bool TextureReplacementSourcesPresent() {
-  if (!TextureReplacementEnabled()) return false;
-  // Se llama desde el render: un solo hilo fijo revisa la carpeta cada 3 s y aquí solo se lee el resultado.
-  // (Crear un hilo por revisión frenaba al juego: Windows avisa a todas las DLL cargadas con su cerrojo tomado.)
-  static std::atomic<int> s_present{-1};
+// AC6Recomp (15/12/2026): índice de reemplazos en memoria. Antes cada textura nueva miraba el disco (archivo exacto,
+// manifiesto y cada carpeta de mods) desde el hilo de grabación, y la caché se vaciaba cada 2 s; además la carpeta
+// «mods» siempre tiene archivos (el paquete de aviones adicionales), así que con la opción activa ninguna textura se
+// preparaba en paralelo aunque no hubiera ni un DDS: tirones sin ningún cambio visible. Ahora un hilo aparte, de baja
+// prioridad, arma el índice (clave -> archivo) cada 3 s solo con los DDS de override/textures y de mods/*/textures y
+// con los manifiestos; el render solo consulta ese índice, sin tocar el disco. Los mods nuevos siguen apareciendo solos.
+namespace {
+struct ReplacementIndex {
+  std::unordered_map<std::string, std::filesystem::path> exact;  // clave en minúsculas -> DDS
+  // Reglas con comodines de los manifiestos (las exactas van en «exact»), por orden de prioridad.
+  std::vector<std::pair<std::string, std::filesystem::path>> globs;
+  bool Empty() const { return exact.empty() && globs.empty(); }
+};
+
+std::string LowerAscii(std::string_view s) {
+  std::string out(s);
+  for (char& c : out) c = AsciiToLower(c);
+  return out;
+}
+
+// Una carpeta de reemplazos: los DDS sueltos (clave = nombre del archivo) y su manifiesto. Lo de después pisa a lo de
+// antes, como hacía la búsqueda en disco (las carpetas de mods en orden, la última gana; la suelta, por delante).
+void IndexRoot(const std::filesystem::path& root, ReplacementIndex& index, bool keep_existing) {
+  std::error_code ec;
+  if (!std::filesystem::is_directory(root, ec) || ec) return;
+  auto put = [&](std::string key, const std::filesystem::path& path) {
+    if (keep_existing) index.exact.try_emplace(std::move(key), path);
+    else index.exact.insert_or_assign(std::move(key), path);
+  };
+  const TextureSwapManifestCacheEntry manifest = LoadTextureSwapManifestCacheEntry(root.lexically_normal());
+  if (manifest.present && !manifest.parse_failed) {
+    for (const TextureSwapRule& rule : manifest.rules) {
+      std::error_code e2;
+      if (!std::filesystem::exists(rule.source_path, e2) || e2) continue;
+      for (const std::string& k : rule.stable_keys) put(LowerAscii(k), rule.source_path);
+      for (const std::string& g : rule.stable_key_globs) index.globs.emplace_back(g, rule.source_path);
+    }
+  }
+  // El archivo exacto manda sobre el manifiesto dentro de la misma carpeta.
+  for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+    if (ec) break;
+    std::error_code e2;
+    if (!entry.is_regular_file(e2)) continue;
+    const std::filesystem::path& p = entry.path();
+    if (!EqualsIgnoreAsciiCase(p.extension().string(), ".dds")) continue;
+    if (keep_existing) index.exact.try_emplace(LowerAscii(p.stem().string()), p);
+    else index.exact.insert_or_assign(LowerAscii(p.stem().string()), p);
+  }
+}
+
+std::shared_ptr<const ReplacementIndex> BuildReplacementIndex() {
+  auto index = std::make_shared<ReplacementIndex>();
+  const std::filesystem::path user_root = GetUserDataRoot();
+  // Mods en orden alfabético: el último gana.
+  const std::filesystem::path mods_root = user_root / REXCVAR_GET(ac6_texture_swaps_mods_dir);
+  std::vector<std::filesystem::path> mod_roots;
+  std::error_code ec;
+  if (std::filesystem::is_directory(mods_root, ec) && !ec)
+    for (const auto& entry : std::filesystem::directory_iterator(mods_root, ec)) {
+      if (ec) break;
+      std::error_code e2;
+      if (entry.is_directory(e2)) mod_roots.push_back(entry.path() / "textures");
+    }
+  std::sort(mod_roots.begin(), mod_roots.end());
+  for (const auto& r : mod_roots) IndexRoot(r, *index, false);
+  // La carpeta suelta manda sobre todos los mods.
+  ReplacementIndex loose;
+  IndexRoot(user_root / REXCVAR_GET(ac6_texture_swaps_override_dir), loose, false);
+  for (auto& [k, p] : loose.exact) index->exact.insert_or_assign(k, p);
+  loose.globs.insert(loose.globs.end(), index->globs.begin(), index->globs.end());
+  index->globs = std::move(loose.globs);
+  return index;
+}
+
+std::mutex g_replacement_index_mutex;
+std::shared_ptr<const ReplacementIndex> g_replacement_index;
+
+std::shared_ptr<const ReplacementIndex> CurrentReplacementIndex() {
+  // Un solo hilo fijo (crear uno por revisión frenaba al juego: Windows avisa a todas las DLL con su cerrojo tomado).
   static std::once_flag s_once;
   std::call_once(s_once, [] {
     std::thread([] {
@@ -740,23 +738,31 @@ bool TextureReplacementSourcesPresent() {
       SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
 #endif
       rex::filesystem::SetBackgroundEfficiency();
+      size_t last = ~size_t(0);
       for (;;) {
-        const std::filesystem::path root = GetUserDataRoot();
-        auto has_files = [](const std::filesystem::path& dir) {
-          std::error_code ec;
-          if (!std::filesystem::is_directory(dir, ec) || ec) return false;
-          std::filesystem::recursive_directory_iterator it(dir, ec), end;
-          for (; !ec && it != end; it.increment(ec))
-            if (it->is_regular_file(ec)) return true;
-          return false;
-        };
-        s_present.store(has_files(root / REXCVAR_GET(ac6_texture_swaps_override_dir)) ||
-                        has_files(root / REXCVAR_GET(ac6_texture_swaps_mods_dir)), std::memory_order_relaxed);
+        auto index = BuildReplacementIndex();
+        const size_t count = index->exact.size() + index->globs.size();
+        if (count != last) {
+          REXLOG_INFO("AC6 texturas de reemplazo: {} disponibles", count);
+          last = count;
+        }
+        {
+          std::lock_guard lock(g_replacement_index_mutex);
+          g_replacement_index = std::move(index);
+        }
         std::this_thread::sleep_for(std::chrono::seconds(3));
       }
     }).detach();
   });
-  return s_present.load(std::memory_order_relaxed) == 1;
+  std::lock_guard lock(g_replacement_index_mutex);
+  return g_replacement_index;
+}
+}  // namespace
+
+bool TextureReplacementSourcesPresent() {
+  if (!TextureReplacementEnabled()) return false;
+  const auto index = CurrentReplacementIndex();
+  return index && !index->Empty();
 }
 
 bool IsSupportedTextureSwapFormat(DXGI_FORMAT format) {
@@ -890,72 +896,18 @@ bool MirrorDumpToCurrentSession(std::string_view stable_key, std::string* error_
          copy_if_needed(source_json, dest_json, "metadata");
 }
 
-namespace {
-std::optional<std::filesystem::path> ResolveReplacementDdsPathUncached(std::string_view stable_key) {
 
-  const std::filesystem::path user_root = GetUserDataRoot();
-  std::error_code ec;
-
-  const std::filesystem::path loose_root = user_root / REXCVAR_GET(ac6_texture_swaps_override_dir);
-  if (const std::optional<std::filesystem::path> loose_path =
-          ResolveReplacementDdsPathInRoot(loose_root, stable_key)) {
-    return loose_path;
-  }
-
-  const std::filesystem::path mods_root = user_root / REXCVAR_GET(ac6_texture_swaps_mods_dir);
-  if (!std::filesystem::exists(mods_root, ec) || ec) {
-    return std::nullopt;
-  }
-
-  std::vector<std::filesystem::path> mod_roots;
-  for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(mods_root, ec)) {
-    if (ec) {
-      break;
-    }
-    if (entry.is_directory()) {
-      mod_roots.push_back(entry.path());
-    }
-  }
-  std::sort(mod_roots.begin(), mod_roots.end());
-
-  std::optional<std::filesystem::path> resolved;
-  for (const std::filesystem::path& mod_root : mod_roots) {
-    if (const std::optional<std::filesystem::path> candidate =
-            ResolveReplacementDdsPathInRoot(mod_root / "textures", stable_key)) {
-      resolved = candidate;
-    }
-  }
-  return resolved;
-}
-}  // namespace
-
-// AC6Recomp: la búsqueda de un reemplazo consulta el disco varias veces (archivo exacto,
-// manifiesto, carpeta de mods). Se hace en cada carga de textura (≈88 por cuadro en vuelo,
-// por las texturas de render a textura), así que el resultado se guarda por clave y la
-// caché se vacía cada 2 s: los reemplazos nuevos siguen apareciendo sin reiniciar.
+// AC6Recomp (15/12/2026): solo el índice en memoria (ver CurrentReplacementIndex); nada de disco en el render.
 std::optional<std::filesystem::path> ResolveReplacementDdsPath(std::string_view stable_key) {
   if (!TextureReplacementEnabled()) {
     return std::nullopt;
   }
-  static std::mutex s_mutex;
-  static std::unordered_map<std::string, std::optional<std::filesystem::path>> s_cache;
-  static std::chrono::steady_clock::time_point s_cache_start{};
-  const auto now = std::chrono::steady_clock::now();
-  {
-    std::lock_guard<std::mutex> lock(s_mutex);
-    if (now - s_cache_start > std::chrono::seconds(2)) {
-      s_cache.clear();
-      s_cache_start = now;
-    }
-    auto it = s_cache.find(std::string(stable_key));
-    if (it != s_cache.end()) {
-      return it->second;
-    }
-  }
-  std::optional<std::filesystem::path> resolved = ResolveReplacementDdsPathUncached(stable_key);
-  std::lock_guard<std::mutex> lock(s_mutex);
-  s_cache.insert_or_assign(std::string(stable_key), resolved);
-  return resolved;
+  const auto index = CurrentReplacementIndex();
+  if (!index || index->Empty()) return std::nullopt;
+  if (const auto it = index->exact.find(LowerAscii(stable_key)); it != index->exact.end()) return it->second;
+  for (const auto& [pattern, path] : index->globs)
+    if (WildcardMatch(pattern, stable_key)) return path;
+  return std::nullopt;
 }
 
 namespace {

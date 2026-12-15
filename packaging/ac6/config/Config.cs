@@ -265,7 +265,7 @@ static class Display
         // Mods y munición como el juego original; las texturas HD de los menús, activadas. Cada uno lo
         // cambia luego a su gusto en Mods.
         foreach (string k in new[] { "ac6_skip_intro", "ac6_missile_mod_enabled", "ac6_health_bar", "ac6_speed_bar",
-                                     "ac6_target_health_bars", "ac6_flight_stability", "ac6_texture_swaps_enabled", "ac6_texture_swaps_replace_enabled",
+                                     "ac6_target_health_bars", "ac6_flight_stability", "ac6_texture_swaps_enabled", "ac6_texture_swaps_replace_enabled", "ac6_texture_swaps_dump_enabled",
                                      "ac6_ammo_infinite_gun", "ac6_ammo_infinite_missiles", "ac6_ammo_infinite_special" })
             t.SetBool(k, false);
         foreach (string k in new[] { "ac6_ammo_extra_gun", "ac6_ammo_extra_missiles", "ac6_ammo_extra_special", "ac6_credits" })
@@ -1842,8 +1842,8 @@ partial class ConfigForm : Form
         Row(t, "", ckTerrain, L.T("El doble de detalle en el suelo que en la consola. Cuesta GPU."));
         ckFullFx = Check(L.T("Nubes, humo y explosiones a resolución completa"));
         Row(t, "", ckFullFx, L.T("El juego los dibuja a la mitad de resolución. Más nítidos, con algo menos de rendimiento."));
-        ckRemaster = Check(L.T("Menús remasterizados"));
-        Row(t, "", ckRemaster, L.T("Menús, hangar y briefings con texturas tres veces más detalladas. Se nota sobre todo en 4K."));
+        ckRemaster = Check(L.T("Texturas remasterizadas (recomendado)"));
+        Row(t, "", ckRemaster, L.T("Activado: menús, hangar y briefings con texturas tres veces más detalladas, creadas desde tu ISO. Desactivado: las texturas originales de la consola. Se activa solo si tu PC tiene 4 GB de vídeo y 12 GB de RAM."));
         cbAniso = Combo(L.T("Según el juego"), L.T("Desactivado"), "1x", "2x", "4x", "8x", "16x");
         Row(t, L.T("Filtrado anisotrópico"), cbAniso, L.T("Texturas más nítidas vistas en ángulo (pistas, terreno lejano). Casi gratis."));
         cbLod = Combo("1x (consola)", "1,5x", "2x", "3x", "4x");
@@ -2172,7 +2172,8 @@ partial class ConfigForm : Form
         LoadControls();
         LoadAmmo();
         LoadMods();
-        ckTexSwaps.Checked = cfg.GetBool("ac6_texture_swaps_enabled", false);
+        // Desde el 15/12/2026 cada opción vale sola; «ac6_texture_swaps_enabled» ya no se usa (se guarda apagado).
+        ckTexSwaps.Checked = cfg.GetBool("ac6_texture_swaps_dump_enabled", false);
         ckTexReplace.Checked = cfg.GetBool("ac6_texture_swaps_replace_enabled", false);
         MarkMeasuredProfile();
         loadedForm = FormValues(cfg);
@@ -2275,7 +2276,8 @@ partial class ConfigForm : Form
             SaveAmmo();
             // Cheats retirados (28/11/2026): sin archivo, el motor del juego no aplica nada.
             cfg.Remove("ac6_cheats_file");
-            cfg.SetBool("ac6_texture_swaps_enabled", ckTexSwaps.Checked);
+            cfg.SetBool("ac6_texture_swaps_enabled", false);
+            cfg.SetBool("ac6_texture_swaps_dump_enabled", ckTexSwaps.Checked);
             cfg.SetBool("ac6_texture_swaps_replace_enabled", ckTexReplace.Checked);
             SaveControls();
         }

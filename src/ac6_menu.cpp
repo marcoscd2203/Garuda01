@@ -424,17 +424,19 @@ const std::vector<Item>& Items() {
        "Higher-resolution terrain textures. Costs GPU."},
       true);
     b("ac6_remaster", {"Texturas remasterizadas", "Remastered textures"},
-      {"Carga las texturas de la carpeta remaster.", "Loads the textures in the remaster folder."},
+      {"Sí: menús, hangar y briefings con texturas tres veces más detalladas (creadas desde tu ISO). "
+       "No: las texturas originales de la consola. Recomendado: sí.",
+       "On: menus, hangar and briefings with textures three times more detailed (made from your ISO). "
+       "Off: the original console textures. Recommended: on."},
       true);
-    b("ac6_texture_swaps_enabled", {"Texturas de reemplazo", "Replacement textures"},
-      {"Carga las texturas de la carpeta de mods y del pack HD.",
-       "Loads textures from the mods folder and the HD pack."},
+    b("ac6_texture_swaps_replace_enabled", {"Cargar mis texturas (mods)", "Load my textures (mods)"},
+      {"Solo para mods: usa tus DDS de override/textures y mods/<mod>/textures. Sin archivos no cambia nada.",
+       "Mods only: uses your DDS files from override/textures and mods/<mod>/textures. Without files it changes nothing."},
       true);
-    b("ac6_texture_swaps_replace_enabled", {"Reemplazo completo", "Full replacement"},
-      {"Las texturas de reemplazo sustituyen a las originales en lugar de mezclarse.",
-       "Replacement textures fully override the originals."},
+    b("ac6_texture_swaps_dump_enabled", {"Volcar texturas (crear mods)", "Dump textures (make mods)"},
+      {"Guarda cada textura del juego como DDS para editarla. Ocupa disco; déjalo apagado para jugar.",
+       "Saves every game texture as DDS to edit it. Uses disk space; leave it off to play."},
       true);
-    when("ac6_texture_swaps_enabled", "true");
 
     sec(kGraficos, {"DISTANCIA DE DIBUJADO", "DRAW DISTANCE"});
     n("ac6_lod_scale", {"Distancia de dibujado", "Draw distance"},

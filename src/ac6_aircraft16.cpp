@@ -18,6 +18,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -26,6 +27,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include <rex/cvar.h>
@@ -78,6 +80,10 @@ constexpr uint32_t kHost = 5;           // F-2A
 constexpr uint32_t kMenuId = 15;        // índice que ve el menú
 constexpr uint32_t kDiscRows = 926;
 constexpr uint32_t kVirtual = 3000;     // números de recurso en el hangar
+// El F-2A de serie también se pide en el hangar con números propios (modelo y pinturas del disco): el juego guarda los
+// recursos cargados por número y en la misión reutiliza los del hangar, así que si el 366 quedaba cargado como F-2A
+// (al pasar el cursor por él) el compañero con el Harrier salía de F-2A (15/12/2026).
+constexpr uint32_t kVirtualHost = 3100;
 constexpr uint32_t kHostModel = 346 + 4 * kHost;
 constexpr uint32_t kMaxPaints = 35, kSpecials = 4, kPlayers = 5;
 // El juego numera las pinturas 4.ª en adelante aparte: recurso 923 + 32 por avión + pintura (sub_821B70C8).
@@ -354,6 +360,7 @@ void ShowOwnRow(uint8_t* base, bool mine) {
 
 thread_local uint32_t t_row = 0;
 thread_local bool t_host_id = false;  // la consulta 228 responde el id real (5)
+thread_local bool t_real_host = false;  // se lee el F-2A de serie del hangar (kVirtualHost): sin redirigir
 
 uint32_t Ld(uint8_t* base, uint32_t ea) { return PPC_LOAD_U32(ea); }
 void St(uint8_t* base, uint32_t ea, uint32_t v) { PPC_STORE_U32(ea, v); }
@@ -778,7 +785,15 @@ void AfterMove(uint8_t* base, uint32_t hangar) {
   g_player = player;
   const bool mine = HeadIsMine(base, hangar);
   Select(base, player, mine);
-  if (mine) UseOwnResources(base, hangar, player);
+  if (mine) {
+    UseOwnResources(base, hangar, player);
+  } else {
+    const uint32_t j = player > 1 ? 0 : player;
+    for (uint32_t at : {kModelOf, kPaintOf}) {
+      const uint32_t n = Ld(base, hangar + at + 4 * j);
+      if (n >= kHostModel && n <= kHostModel + kDiscPaints) St(base, hangar + at + 4 * j, kVirtualHost + n - kHostModel);
+    }
+  }
 }
 
 // --- Nombre --------------------------------------------------------------------------------------
@@ -1456,6 +1471,16 @@ void ArrangeChosen(uint8_t* base, uint32_t model, uint32_t size) {
 PPC_FUNC_IMPL(rex_sub_821CC288) {
   PPC_FUNC_PROLOGUE();
   __imp__rex_sub_821CC288(ctx, base);
+  if (REXCVAR_GET(ac6_aircraft16_log)) {  // DIAGNÓSTICO: cadenas del ejecutable (en disco va comprimido)
+    static bool done = false;
+    if (!done) {
+      done = true;
+      if (FILE* f = std::fopen((std::filesystem::temp_directory_path() / "ac6-imagen-82000000.bin").string().c_str(), "wb")) {
+        std::fwrite(base + 0x82000000u, 1, 0x200000, f);
+        std::fclose(f);
+      }
+    }
+  }
   const uint32_t count = PPC_LOAD_U32(kTblCount) & 0x3FFFFFFF;
   if (count != kDiscRows || g_rows) return;
   const auto rows = ac6::aircraft_mods::NewRows(count);
@@ -1486,8 +1511,11 @@ PPC_FUNC_IMPL(rex_sub_821CD168) {
     return;
   }
   const uint32_t old = PPC_LOAD_U32(number);
+  if (REXCVAR_GET(ac6_aircraft16_log) && ((old >= 340 && old < 420) || (old >= 920 && old < 1500)))  // DIAGNÓSTICO
+    REXLOG_WARN("AC6 avión 16: se pide el recurso {} (Harrier del jugador {}, del compañero {})", old,
+                Context(base) ? SelectedFor(base, 0) : false, Context(base) ? SelectedFor(base, 1) : false);
   uint32_t row = t_row;
-  if (!row && OwnRow(old) && SelectedAny(base)) row = OwnRow(old);
+  if (!row && !t_real_host && OwnRow(old) && SelectedAny(base)) row = OwnRow(old);
   if (row) PPC_STORE_U32(number, row);
   if (row && REXCVAR_GET(ac6_aircraft16_log)) REXLOG_WARN("AC6 avión 16: recurso {} -> fila {}", old, row);
   __imp__rex_sub_821CD168(ctx, base);
@@ -1506,12 +1534,30 @@ PPC_FUNC_IMPL(rex_sub_821D1190) {
   // En misión, las pinturas 4.ª en adelante piden un recurso por encima de 925, que el juego busca en el contenido
   // descargable: se lee como una pintura del disco con la fila propia.
   const bool extra = !mine && number >= kExtraPaints && OwnRow(number) && SelectedAny(base);
+  const bool host = number >= kVirtualHost && number <= kVirtualHost + kDiscPaints;
+  if (host) {
+    PPC_STORE_U32(node + 16, kHostModel + number - kVirtualHost);
+    t_real_host = true;
+  }
   if (mine || extra) {
     PPC_STORE_U32(node + 16, extra ? kHostModel + kDiscPaints : kHostModel + std::min(number - kVirtual, kDiscPaints));
     t_row = extra ? OwnRow(number) : kDiscRows + number - kVirtual;
   }
   const uint32_t state = PPC_LOAD_U32(node + 12);
+  if (REXCVAR_GET(ac6_aircraft16_log) &&
+      ((number >= 340 && number < 420) || (number >= 920 && number < 1500) || mine)) {  // DIAGNÓSTICO
+    // Una línea por cambio de (nodo, número, estado): también los nodos ya cargados que se sondean.
+    static std::set<std::tuple<uint32_t, uint32_t, uint32_t>> s_seen;
+    if (s_seen.size() < 4000 && s_seen.insert({node, number, std::min(state, 2u)}).second)
+      REXLOG_WARN("AC6 avión 16: nodo {:08X} número {} estado {} búfer {:08X} (jugador {}, compañero {})", node,
+                  number, state, PPC_LOAD_U32(node + 4), Context(base) ? SelectedFor(base, 0) : false,
+                  Context(base) ? SelectedFor(base, 1) : false);
+  }
   __imp__rex_sub_821D1190(ctx, base);
+  if (host) {
+    t_real_host = false;
+    PPC_STORE_U32(node + 16, number);
+  }
   if (mine || extra) {
     t_row = 0;
     PPC_STORE_U32(node + 16, number);
@@ -1565,6 +1611,8 @@ constexpr struct {
 
 PPC_FUNC_IMPL(rex_sub_821C2B10) {
   PPC_FUNC_PROLOGUE();
+  if (g_rows && ctx.r4.u32 >= kVirtualHost && ctx.r4.u32 <= kVirtualHost + kDiscPaints)
+    ctx.r4.u64 = kHostModel + ctx.r4.u32 - kVirtualHost;
   if (g_rows && ctx.r4.u32 == kVirtual && ctx.r5.u32 < std::size(kGround)) {
     const auto& g = kGround[ctx.r5.u32];
     ctx.r4.u64 = g.model;
@@ -1575,6 +1623,8 @@ PPC_FUNC_IMPL(rex_sub_821C2B10) {
 
 PPC_FUNC_IMPL(rex_sub_821C2DC8) {
   PPC_FUNC_PROLOGUE();
+  if (g_rows && ctx.r4.u32 >= kVirtualHost && ctx.r4.u32 <= kVirtualHost + kDiscPaints)
+    ctx.r4.u64 = kHostModel + ctx.r4.u32 - kVirtualHost;
   if (g_rows && ctx.r4.u32 == kVirtual) ctx.r4.u64 = kStrikeEagleModel;
   __imp__rex_sub_821C2DC8(ctx, base);
 }

@@ -658,5 +658,12 @@
  "Este juego usa NVIDIA DLSS. NVIDIA, el logotipo de NVIDIA, GeForce RTX y DLSS son marcas comerciales o marcas registradas de NVIDIA Corporation. También usa AMD FidelityFX Super Resolution 3.1 e Intel XeSS.": "This game uses NVIDIA DLSS. NVIDIA, the NVIDIA logo, GeForce RTX and DLSS are trademarks or registered trademarks of NVIDIA Corporation. It also uses AMD FidelityFX Super Resolution 3.1 and Intel XeSS.",
  "Ver licencias": "View licenses",
  "Las licencias se copian al compilar e instalar el juego.": "The licenses are copied when the game is built and installed.",
- "Las licencias completas, incluidas las condiciones de uso de DLSS, FSR y XeSS, están en la carpeta «licencias» del juego.": "The full licenses, including the terms of use of DLSS, FSR and XeSS, are in the game's \"licencias\" folder."
+ "Las licencias completas, incluidas las condiciones de uso de DLSS, FSR y XeSS, están en la carpeta «licencias» del juego.": "The full licenses, including the terms of use of DLSS, FSR and XeSS, are in the game's \"licencias\" folder.",
+ "Texturas propias (solo para crear mods)": "Custom textures (for making mods only)",
+ "Cargar mis texturas (.dds)": "Load my textures (.dds)",
+ "Usa tus DDS de mods\\<mod>\\textures u override\\textures en lugar de las del juego. La instalación no trae ninguno: para jugar, déjalo apagado (activado sin archivos no cambia nada).": "Uses your DDS files from mods\\<mod>\\textures or override\\textures instead of the game's. The install ships none: leave it off to play (on without files it changes nothing).",
+ "Volcar las texturas del juego (.dds)": "Dump the game's textures (.dds)",
+ "Guarda cada textura que carga el juego para poder editarla. Ocupa disco y no mejora la imagen: solo para hacer mods.": "Saves every texture the game loads so you can edit it. Uses disk space and does not improve the image: for making mods only.",
+ "Texturas remasterizadas (recomendado)": "Remastered textures (recommended)",
+ "Activado: menús, hangar y briefings con texturas tres veces más detalladas, creadas desde tu ISO. Desactivado: las texturas originales de la consola. Se activa solo si tu PC tiene 4 GB de vídeo y 12 GB de RAM.": "On: menus, hangar and briefings with textures three times more detailed, made from your ISO. Off: the original console textures. Turned on automatically if your PC has 4 GB of video memory and 12 GB of RAM."
 }

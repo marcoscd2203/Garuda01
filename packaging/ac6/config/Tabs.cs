@@ -601,11 +601,11 @@ partial class ConfigForm
         t.Controls.Add(f);
         t.SetColumnSpan(f, 2);
         AmmoRows(t);
-        Header(t, L.T("Texturas propias"));
-        ckTexSwaps = Check(L.T("Activar el sistema de texturas (volcado y reemplazo)"));
-        Row(t, "", ckTexSwaps, L.T("Desactivado por defecto: comprueba el disco en cada carga de textura."));
-        ckTexReplace = Check(L.T("Cargar texturas de reemplazo (.dds)"));
-        Row(t, "", ckTexReplace, L.T("Usa tus texturas en lugar de las del juego."));
+        Header(t, L.T("Texturas propias (solo para crear mods)"));
+        ckTexReplace = Check(L.T("Cargar mis texturas (.dds)"));
+        Row(t, "", ckTexReplace, L.T("Usa tus DDS de mods\\<mod>\\textures u override\\textures en lugar de las del juego. La instalación no trae ninguno: para jugar, déjalo apagado (activado sin archivos no cambia nada)."));
+        ckTexSwaps = Check(L.T("Volcar las texturas del juego (.dds)"));
+        Row(t, "", ckTexSwaps, L.T("Guarda cada textura que carga el juego para poder editarla. Ocupa disco y no mejora la imagen: solo para hacer mods."));
         return Page(L.T("Mods"), t);
     }
 

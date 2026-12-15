@@ -6,6 +6,15 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 #include <rex/graphics/pipeline/texture/cache.h>
 #include <rex/logging.h>
 
@@ -65,6 +74,66 @@ bool StableKey(const rex::graphics::xenos::xe_gpu_texture_fetch_t& fetch, bool i
 std::unordered_set<std::string> g_warned, g_dumped;
 std::unordered_map<std::string, std::shared_ptr<const Image>> g_replacements;  // solo el hilo de grabación
 }  // namespace
+
+// AC6Recomp (15/12/2026): el volcado escribía cuatro archivos por textura nueva en el hilo de grabación (tirones al
+// activarlo). Ahora la copia va a una cola y un hilo de baja prioridad la escribe; con más de 256 MB pendientes se
+// descarta lo nuevo (se volverá a pedir la próxima vez que se cargue esa textura en otra sesión).
+namespace {
+struct DumpJob {
+  std::string key;
+  textures::DdsImageData dds;
+  textures::TextureDumpMetadata meta;
+  size_t bytes = 0;
+};
+std::mutex g_dump_mutex;
+std::condition_variable g_dump_cv;
+std::deque<DumpJob> g_dump_queue;
+size_t g_dump_bytes = 0;
+constexpr size_t kDumpMaxBytes = size_t(256) << 20;
+
+void DumpWorker() {
+#if defined(_WIN32)
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+  for (;;) {
+    DumpJob job;
+    {
+      std::unique_lock lock(g_dump_mutex);
+      g_dump_cv.wait(lock, [] { return !g_dump_queue.empty(); });
+      job = std::move(g_dump_queue.front());
+      g_dump_queue.pop_front();
+      g_dump_bytes -= job.bytes;
+    }
+    std::string error;
+    if (textures::DumpExists(job.key)) {
+      textures::MirrorDumpToCurrentSession(job.key, &error);
+      continue;
+    }
+    if (!textures::WriteDdsToFile(textures::GetTextureDumpDdsPath(job.key), job.dds, &error) ||
+        !textures::WriteDumpMetadata(textures::GetTextureDumpMetadataPath(job.key), job.meta, &error) ||
+        !textures::WriteDdsToFile(textures::GetTextureDumpCurrentSessionDdsPath(job.key), job.dds, &error) ||
+        !textures::WriteDumpMetadata(textures::GetTextureDumpCurrentSessionMetadataPath(job.key), job.meta, &error))
+      REXLOG_WARN("AC6 VK mods: no se pudo volcar {} ({})", job.key, error);
+  }
+}
+}  // namespace
+
+void QueueDump(std::string key, textures::DdsImageData dds, textures::TextureDumpMetadata meta) {
+  static std::once_flag s_once;
+  std::call_once(s_once, [] { std::thread(DumpWorker).detach(); });
+  size_t bytes = 0;
+  for (const auto& sub : dds.subresources) bytes += sub.data.size();
+  std::lock_guard lock(g_dump_mutex);
+  if (g_dump_bytes + bytes > kDumpMaxBytes) {
+    static int s_dropped = 0;
+    if (++s_dropped <= 8) REXLOG_WARN("AC6 VK volcado: cola llena, {} queda para otra vez", key);
+    g_dumped.erase(key);
+    return;
+  }
+  g_dump_bytes += bytes;
+  g_dump_queue.push_back({std::move(key), std::move(dds), std::move(meta), bytes});
+  g_dump_cv.notify_one();
+}
 
 bool ReplaceActive() { return textures::TextureReplacementSourcesPresent(); }
 bool DumpActive() { return textures::TextureDumpEnabled(); }
@@ -126,11 +195,6 @@ void Dump(const rex::graphics::xenos::xe_gpu_texture_fetch_t& fetch, bool is_sig
   }
   key = textures::BuildContentKey(content_hash, width, height, meta.mip_count, meta.guest_format);
   if (!g_dumped.insert(key).second) return;
-  std::string error;
-  if (textures::DumpExists(key)) {
-    textures::MirrorDumpToCurrentSession(key, &error);
-    return;
-  }
   textures::DdsImageData dds;
   dds.format = format;
   dds.dimension = ::ac6::textures::DdsDimension::kTexture2D;
@@ -151,11 +215,7 @@ void Dump(const rex::graphics::xenos::xe_gpu_texture_fetch_t& fetch, bool is_sig
   meta.height = height;
   meta.dxgi_format = dxgi_format;
   meta.frame_index = frame;
-  if (!textures::WriteDdsToFile(textures::GetTextureDumpDdsPath(key), dds, &error) ||
-      !textures::WriteDumpMetadata(textures::GetTextureDumpMetadataPath(key), meta, &error) ||
-      !textures::WriteDdsToFile(textures::GetTextureDumpCurrentSessionDdsPath(key), dds, &error) ||
-      !textures::WriteDumpMetadata(textures::GetTextureDumpCurrentSessionMetadataPath(key), meta, &error))
-    REXLOG_WARN("AC6 VK mods: no se pudo volcar {} ({})", key, error);
+  QueueDump(std::move(key), std::move(dds), std::move(meta));
 }
 
 }  // namespace ac6::vk::remaster

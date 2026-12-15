@@ -101,6 +101,7 @@ Image* GetImage(Renderer& r, const SurfKey& k) {
                                          ? (k.format ? plume::RenderFormat::D32_FLOAT_S8_UINT : r.d24s8)
                                          : ColorFormat(k.format);
   const plume::RenderMultisampling ms(plume::RenderSampleCounts(1u << k.samples));
+  const auto created0 = std::chrono::steady_clock::now();
   img->texture = CreateTargetTexture(r,
       k.depth ? plume::RenderTextureDesc::DepthTarget(img->width, img->height, format, ms)
               : plume::RenderTextureDesc::ColorTarget(img->width, img->height, format, ms));
@@ -123,6 +124,8 @@ Image* GetImage(Renderer& r, const SurfKey& k) {
   r.image_bytes += bytes;
   REXLOG_INFO("AC6 VK: imagen {} -> {}x{} formato {} ({} KB)", Describe(k), img->width,
               img->height, int(format), bytes / 1024);
+  if (const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - created0).count(); ms > 5.0)
+    REXLOG_WARN("AC6 VK: imagen {} ({}x{}, {} KB) creada en {:.1f} ms", Describe(k), img->width, img->height, bytes / 1024, ms);
   r.index.emplace(k, img->index);
   r.images.push_back(std::move(img));
   return r.images.back().get();
@@ -292,7 +295,10 @@ bool TransferTiles(Renderer& r, Image& dst, Image& src, const std::vector<uint32
       d.renderTargetFormat[0] = dst.format;
       d.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
     }
+    const auto t0 = std::chrono::steady_clock::now();
     pipeline = r.device->createGraphicsPipeline(d);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (ms > 5.0) REXLOG_WARN("AC6 VK transferencia: pipeline {} creado en {:.1f} ms", Describe(dst.key), ms);
     if (!pipeline) return false;
   }
   if (r.trace) TraceEvent(r, fmt::format("TRANSFERENCIA {} <- {} ({} de {} bloques)", Describe(dst.key), Describe(src.key), tiles.size(), dst.tiles));
@@ -718,12 +724,18 @@ void ClearImage(Renderer& r, Image& img, const Cmd& c, bool clear_depth, bool cl
   }
   if (c.rect_count && !n) return;  // todos los rectángulos vacíos
   if (r.hud.image == &img) r.hud.valid = false;
+  const auto model0 = std::chrono::steady_clock::now();
   if (n) ModelWrite(r, img);  // parcial: lo demás sigue siendo lo que había
   else if (!r.tiled_keys.count(img.key)) TakeTiles(r, img, nullptr);
   else if (r.tiling) r.alias_latest[{img.key.base, img.key.depth}] = img.key;
+  const auto list0 = std::chrono::steady_clock::now();
   plume::RenderCommandList& list = r.List();
   Transition(r, img, img.key.depth ? plume::RenderTextureLayout::DEPTH_WRITE
                                    : plume::RenderTextureLayout::COLOR_WRITE);
+  if (const auto now = std::chrono::steady_clock::now(); now - model0 > std::chrono::milliseconds(10))
+    REXLOG_WARN("AC6 VK borrado lento de {}: modelo de la EDRAM {:.1f} ms, lista y transición {:.1f} ms", Describe(img.key),
+                std::chrono::duration<double, std::milli>(list0 - model0).count(),
+                std::chrono::duration<double, std::milli>(now - list0).count());
   list.setFramebuffer(img.framebuffer.get());
   r.current_fb = img.framebuffer.get();
   if (r.crumbs.enabled()) r.crumbs.Begin(&list, r.slot, "borrado " + Describe(img.key));
@@ -905,9 +917,17 @@ bool PrepareGammaPass(Renderer& r) {
 // Aplica la gamma del juego a la imagen que se va a presentar. nullptr: no se aplica.
 std::unique_ptr<plume::RenderTexture> CreateTargetTexture(Renderer& r, const plume::RenderTextureDesc& desc) {
   std::unique_ptr<plume::RenderTexture> t;
+  const auto t0 = std::chrono::steady_clock::now();
   if (r.target_pool) t = r.target_pool->createTexture(desc);
   if (t && !static_cast<plume::VulkanTexture*>(t.get())->vk) t.reset();  // no cupo o el tipo de memoria no sirve
+  const auto t1 = std::chrono::steady_clock::now();
+  const bool fallback = !t;
   if (!t) t = r.device->createTexture(desc);
+  const auto t2 = std::chrono::steady_clock::now();
+  if (t2 - t0 > std::chrono::milliseconds(10))  // DIAGNÓSTICO del tirón al empezar a volar (15/12/2026)
+    REXLOG_WARN("AC6 VK destino {}x{}: reserva {:.1f} ms{}, aparte {:.1f} ms", desc.width, desc.height,
+                std::chrono::duration<double, std::milli>(t1 - t0).count(), fallback ? " (no cupo)" : "",
+                std::chrono::duration<double, std::milli>(t2 - t1).count());
   return t;
 }
 
