@@ -36,17 +36,17 @@ std::atomic<float> g_ahead{0};  // velocidad hacia adelante (m/s) en el modo
 // levanta un poco el morro y se va frenando solo. Velocidades máximas (m/s).
 // Como el AV-8B real en estacionario: el acelerador da el empuje vertical (más empuje sube, menos baja, con la inercia del
 // motor), el stick inclina el avión con las toberas de control de la actitud y la inclinación lo desplaza, y los pedales
-// (aquí los gatillos) lo giran. Mandos del modo (pedido del usuario, 14/12): RB acelera y LB frena (o va atrás), LT y RT
-// giran, el stick izquierdo atrás sube y adelante baja, y a los lados desliza. Aceleración y frenada más fuertes que antes.
-constexpr float kFwd = 45.0f, kBack = 16.0f, kLat = 20.0f, kVert = 24.0f;
-constexpr float kDown = 20.0f, kDownGear = 6.0f;  // bajada; más suave con el tren fuera (aterrizaje)
+// (aquí los gatillos) lo giran. Mandos del modo (pedido del usuario, 15/12): el stick izquierdo lo mueve adelante, atrás y
+// a los lados, RB sube y LB baja, y LT y RT lo giran. Subida y bajada más rápidas que antes.
+constexpr float kFwd = 45.0f, kBack = 16.0f, kLat = 20.0f, kVert = 35.0f;
+constexpr float kDown = 32.0f, kDownGear = 10.0f;  // bajada; más suave con el tren fuera (aterrizaje)
 // Actitud (radianes): morro abajo para avanzar, arriba para retroceder o frenar, y alabeo hacia donde se desliza.
 constexpr float kNoseDown = 0.30f, kNoseUp = 0.24f, kBank = 0.42f;
 constexpr float kTiltGear = 0.5f;  // con el tren fuera se inclina la mitad
 // Muelle de la actitud: frecuencia (rad/s) y amortiguación (cerca de 1: llega sin pasarse ni rebotar).
 constexpr float kPitchW = 2.4f, kRollW = 2.8f, kDamp = 0.9f;
 // Constante de tiempo (s) y aceleración máxima (m/s²) en horizontal y en vertical (subida y bajada).
-constexpr float kTauH = 0.8f, kAccH = 16.0f, kAccBrake = 22.0f, kTauV = 0.35f, kAccUp = 18.0f, kAccDown = 20.0f;
+constexpr float kTauH = 0.8f, kAccH = 16.0f, kAccBrake = 22.0f, kTauV = 0.3f, kAccUp = 26.0f, kAccDown = 28.0f;
 // Estabilizador: sin mando, la velocidad que queda se anula con al menos esta deceleración (m/s²), así que el avión
 // se queda quieto del todo en vez de ir arrastrándose cada vez más despacio.
 constexpr float kAccHold = 5.0f;
@@ -82,7 +82,11 @@ void Sw(uint8_t* base, uint32_t ea, uint32_t v) { rex::memory::store_and_swap<ui
 constexpr uint32_t kGear = 10108;
 constexpr float kGearMaxSpeed = 420.0f;   // km/h: por encima se recoge solo
 constexpr float kGearManualSpeed = 650.0f;  // km/h: igual, si se sacó a mano (por encima, L3 no lo saca)
-constexpr float kGearDownTime = 0.8f;     // s bajando en estacionario para sacarlo
+constexpr float kGearDownTime = 0.3f;     // s en VTOL por debajo de kGearHeight para sacarlo
+// ...y solo a menos de esta altura (m) sobre el suelo (pedido del usuario, 15/12). El juego no da el terreno bajo el
+// avión: se toma la última pista que tocó o, si no tocó ninguna, el nivel del mar (aproximado sobre montañas).
+constexpr float kGearHeight = 200.0f;
+float g_ground_ref = 0.0f;
 std::atomic<bool> g_gear_toggle{false};
 
 bool GearOut(uint8_t* base, uint32_t actor) { return Lw(base, actor + kGear) >= 3; }
@@ -209,14 +213,13 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
     rex::memory::store_and_swap<uint16_t>(st + 4, btn);
     return;
   }
-  // RB acelera, LB frena y va atrás; los gatillos giran; el stick izquierdo atrás sube y adelante baja. Los botones y el
-  // gatillo que se tenían pulsados al entrar (el freno) no cuentan hasta soltarlos.
+  // El stick izquierdo lo mueve; RB sube y LB baja; los gatillos giran. Los botones y el gatillo que se tenían pulsados
+  // al entrar (el freno) no cuentan hasta soltarlos.
   s_btn_held &= btn;
   const uint16_t push = btn & ~s_btn_held;
-  const float fwd = ((push & 0x0200) ? 1.0f : 0.0f) - ((push & 0x0100) ? 1.0f : 0.0f);
-  g_fwd.store(fwd, std::memory_order_relaxed);
+  g_fwd.store(Axis(rex::memory::load_and_swap<int16_t>(st + 10)), std::memory_order_relaxed);
   g_lat.store(Axis(rex::memory::load_and_swap<int16_t>(st + 8)), std::memory_order_relaxed);
-  g_vert.store(-Axis(rex::memory::load_and_swap<int16_t>(st + 10)), std::memory_order_relaxed);
+  g_vert.store(((push & 0x0200) ? 1.0f : 0.0f) - ((push & 0x0100) ? 1.0f : 0.0f), std::memory_order_relaxed);
   if (lt < 30) s_lt_held = false;
   if (rt < 30) s_rt_held = false;
   g_yaw.store(((s_rt_held ? 0 : int(rt)) - (s_lt_held ? 0 : int(lt))) / 255.0f, std::memory_order_relaxed);
@@ -260,11 +263,12 @@ void Tick(uint8_t* base, uint32_t fm, uint32_t actor) {
     s.auto_time = 0.0f;
   }
   s.stalling = false;
-  // Tren: a mano (L3 mantenido), solo al bajar despacio en estacionario, y dentro al salir del modo o al correr.
+  // Tren: a mano (L3 mantenido), solo en VTOL a menos de 200 m del suelo, y dentro al salir del modo o al correr.
   const bool toggle_gear = g_gear_toggle.exchange(false, std::memory_order_relaxed);
+  if (ground) g_ground_ref = Ld(base, actor + 84);
   if (!ground) {
-    const bool sinking = on && s.active && g_vert.load(std::memory_order_relaxed) < -0.2f &&
-                         std::hypot(s.vel[0], s.vel[2]) < 20.0f;
+    // En VTOL, a menos de 200 m del suelo el tren sale solo para aterrizar (pedido del usuario, 15/12).
+    const bool sinking = on && s.active && Ld(base, actor + 84) - g_ground_ref < kGearHeight;
     s.down_time = sinking ? s.down_time + dt : 0.0f;
     const float speed = -Ld(base, fm + 1320);
     if (toggle_gear) {

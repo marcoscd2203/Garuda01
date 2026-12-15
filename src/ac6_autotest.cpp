@@ -26,6 +26,7 @@
 
 #include "ac6_autotest.h"
 #include "ac6_ammo.h"
+#include "ac6_aircraft16.h"
 #include "render_hooks.h"
 #include "ac6_issue_log.h"
 #include "ac6_menu.h"
@@ -83,6 +84,9 @@ REXCVAR_DEFINE_INT32(ac6_pad_hangar_paint, 0, "AC6/Testing",
 REXCVAR_DEFINE_INT32(ac6_pad_hangar_weapons, 0, "AC6/Testing",
                      "Con ac6_pad_hangar: confirma el avión y se queda N segundos en cada una de las tres primeras "
                      "armas especiales antes de seguir");
+REXCVAR_DEFINE_INT32(ac6_pad_hangar_wingman, 0, "AC6/Testing",
+                     "Con guion: en la elección del avión del compañero, el guion se detiene, "
+                     "mueve el cursor N puestos (negativo = arriba) y sigue");
 REXCVAR_DEFINE_BOOL(ac6_perf_log, false, "AC6/Testing",
                     "Log fps / worst frame time periodically ('AC6 perf:' lines)");
 REXCVAR_DEFINE_BOOL(hidden, false, "AC6/Testing",
@@ -621,6 +625,20 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
       if (show > 0 && tw >= 0 && tw < 0.2) buttons = 0x1000;
       for (int k = 1; k <= 3 && show > 0; ++k)
         if (tw >= 2.0 + k * each && tw < 2.2 + k * each) buttons = 0x0008;
+    }
+  }
+  // ac6_pad_hangar_wingman: lo mismo en la elección del avión del compañero (segunda entrada a la pantalla).
+  if (const int moves = REXCVAR_GET(ac6_pad_hangar_wingman); moves != 0) {
+    static double s_wing_at = -1;
+    if (s_wing_at < 0 && ac6::CurrentScreenId() == 0x8206341Cu && ac6::aircraft16::HangarPlayer() == 1) {
+      s_wing_at = secs;
+      REXLOG_ERROR("AC6 autotest: compañero a los {:.1f}s, cursor {:+d}", secs, moves);
+    }
+    const int n = moves < 0 ? -moves : moves;
+    if (s_wing_at >= 0 && secs < s_wing_at + 2.5 + 0.5 * n) {
+      buttons = 0;
+      const double t = secs - s_wing_at - 1.5;
+      if (t >= 0 && t < 0.5 * n && std::fmod(t, 0.5) < 0.2) buttons = moves < 0 ? 0x0001 : 0x0002;
     }
   }
   // Un paquete distinto cada vez que cambia el estado, como un mando real.

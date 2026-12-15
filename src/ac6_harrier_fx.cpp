@@ -214,16 +214,19 @@ PPC_FUNC_IMPL(rex_sub_8229D868) {
   if (anim != 0 && values != 0) {
     const float angle = ac6::vtol::NozzleAngle();
     const uint32_t actor = PlayerActor(base);
-    if (actor != 0 && anim == actor + 9460 && REXCVAR_GET(ac6_harrier_canales)) {
-      static int s_n = 0;
-      if (++s_n % 20 == 0) {
+    if (REXCVAR_GET(ac6_harrier_canales)) {
+      // Todos los modelos animados (cinemáticas incluidas), uno de cada 30 pasos por modelo.
+      static std::vector<std::pair<uint32_t, int>> s_n;
+      auto it = std::find_if(s_n.begin(), s_n.end(), [&](auto& p) { return p.first == anim; });
+      if (it == s_n.end()) s_n.push_back({anim, 0}), it = s_n.end() - 1;
+      if (it->second++ % 30 == 0) {
         std::string t;
-        for (int i = 0; i < 24; ++i) t += fmt::format(" {:.2f}", Lf(base, values + 4 * i));
-        REXLOG_WARN("AC6 canales:{}", t);
+        for (int i = 0; i < 20; ++i) t += fmt::format(" {:.2f}", Lf(base, values + 4 * i));
+        REXLOG_WARN("AC6 canales {:08X} (jugador {:08X}):{}", anim, actor ? actor + 9460 : 0, t);
       }
     }
     if (actor != 0 && anim == actor + 9460 && ac6::aircraft16::Selected(base)) {
-      Sf(base, values + 52, angle / 98.0f);
+      Sf(base, values + 52, -angle / 98.0f);  // negativo = toberas abajo (ver harrier.py)
       // Alerones que también siguen al cabeceo, como los estabilizadores (pedido del usuario, 14/12): los canales 0 y 1
       // son los estabilizadores (cabeceo más alabeo: tirando, los dos +0,8) y 4 y 5 los alerones (solo alabeo,
       // +0,8 y -0,8). Se suma a los alerones la parte de cabeceo de los estabilizadores: tirando, suben los dos;

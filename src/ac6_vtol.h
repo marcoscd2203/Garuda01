@@ -4,14 +4,14 @@
 // Se activa y desactiva con la cruceta derecha (desde el 14/12; antes un toque de L3) o con la tecla de la acción «vtol» del
 // teclado (H por defecto). También entra solo, como el AV-8 de Project Wingman, al mantener el freno 1 s por debajo de
 // 300 km/h con el tren recogido o al quedarse sin velocidad (el Harrier no entra en pérdida). Con el modo activo:
-//   - RB acelera y LB frena (o va atrás); LT y RT lo giran; el stick izquierdo atrás sube, adelante baja y a los
-//     lados desliza. Sin mando, el estabilizador lo deja quieto (desde el 14/12).
+//   - El stick izquierdo lo mueve adelante, atrás y a los lados; RB sube y LB baja; LT y RT lo giran (desde el 15/12).
+//     Sin mando, el estabilizador lo deja quieto.
 //   - El juego recibe el stick, los gatillos y LB/RB en reposo, sea cual sea su tipo de control.
 //   - El paso de fuerzas del jugador fija la posición (actor+80) y la velocidad ([1312..1320]) a las del vuelo
 //     estacionario, con inercia, y anula la velocidad mínima ([1280]) y el aviso de pérdida.
-//   - Funciona también en la pista: con el stick izquierdo atrás despega en vertical aunque esté parado.
+//   - Funciona también en la pista: con RB despega en vertical aunque esté parado.
 //   - Se sale con la cruceta derecha.
-//   - Al bajar despacio saca el tren solo, y lo recoge al salir del modo.
+//   - Al bajar a menos de 200 m del suelo saca el tren solo, y lo recoge al salir del modo.
 //   - Al salir en el aire, las toberas vuelven atrás y el avión acelera recto hasta la velocidad de vuelo.
 // Tren: L3 mantenido medio segundo lo saca o lo recoge en cualquier momento; por encima de
 // 420 km/h se recoge solo.

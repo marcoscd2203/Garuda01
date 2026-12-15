@@ -16,6 +16,8 @@ using GuestFunc = void (*)(PPCContext&, uint8_t*);
 bool Available();
 // El jugador lleva el avión 16 (elegido en el hangar).
 bool Selected(uint8_t* base);
+// Jugador de la última lista de aviones del hangar (0 jugador, 1 compañero, 4 tienda). Para las pruebas.
+uint32_t HangarPlayer();
 // Consulta 0x8214DE20 del menú del hangar. Devuelve false si el avión 16 no interviene.
 bool SelectionStat(PPCContext& ctx, uint8_t* base, GuestFunc original);
 

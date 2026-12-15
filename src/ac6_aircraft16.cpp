@@ -96,15 +96,17 @@ constexpr uint32_t kRowSize = 1840;
 
 struct Slot {
   std::array<uint8_t, kPlayers> sel{};  // jugadores que lo llevan
+  // Dos especiales a elegir (pedido del usuario, 15/12): la última confirmada en el hangar (la que guarda la partida) y
+  // la anterior, si era otra. Casilla + 1; 0 = ninguna.
+  std::array<uint8_t, kPlayers> second{}, last{};
 };
 
-// Repertorio del Harrier, por casilla: ids de arma del juego (0 UGB, 4 XMA4, 12 RCL, 11 XAGM) y munición. Son dos
-// conjuntos de dos armas: el 0 (aire-tierra) lleva las casillas 0 y 2, y el 1 (aire-aire / aire-tierra) la 1 y la
-// 3. En el hangar solo se elige el conjunto; la compañera de la casilla c es c ^ 2.
+// Repertorio del Harrier, por casilla: ids de arma del juego (0 UGB, 4 XMA4, 12 RCL, 11 XAGM) y munición. Cada una en su
+// fila del hangar; se llevan hasta dos (Pair). Del 14 al 15/12/2026 iban en dos conjuntos fijos.
 constexpr std::array<uint32_t, 4> kRepertoire = {0, 4, 12, 11};
 constexpr std::array<uint32_t, 4> kRepCount = {40, 52, 24, 32};
 constexpr std::array<const char*, 4> kRepName = {"UGB", "XMA4", "RCL", "XAGM"};
-constexpr uint32_t kSets = 2;
+constexpr uint32_t kNoSlot = 4;
 
 std::array<Slot, 3> g_slots;
 bool g_loaded = false, g_dirty = false;
@@ -428,9 +430,14 @@ void Load() {
   while (std::getline(in, line)) {
     std::istringstream is(line);
     size_t n = 0;
-    std::string sel;  // hasta el 14/12/2026 iba detrás la primera especial; ya no se usa
+    std::string sel, extra;  // hasta el 14/12/2026 iba detrás la primera especial; ya no se usa
     if (!(is >> n >> sel) || n >= g_slots.size()) continue;
     Parse(sel, g_slots[n].sel);
+    while (is >> extra) {  // «s:» segunda especial y «l:» última elegida, una cifra por jugador (casilla + 1)
+      auto& v = extra.rfind("s:", 0) == 0 ? g_slots[n].second : extra.rfind("l:", 0) == 0 ? g_slots[n].last : g_slots[n].sel;
+      if (&v == &g_slots[n].sel) continue;
+      for (size_t i = 0; i < kPlayers && i + 2 < extra.size(); ++i) v[i] = uint8_t(std::clamp(extra[i + 2] - '0', 0, 4));
+    }
   }
 }
 
@@ -444,7 +451,13 @@ void Save() {
   {
     std::ofstream out(tmp, std::ios::trunc);
     out << "# Avion 16 (Harrier): ranura y jugadores que lo llevan\n";
-    for (size_t i = 0; i < g_slots.size(); ++i) out << i << ' ' << Text(g_slots[i].sel) << '\n';
+    for (size_t i = 0; i < g_slots.size(); ++i) {
+      out << i << ' ' << Text(g_slots[i].sel) << " s:";
+      for (uint8_t v : g_slots[i].second) out << char('0' + v);
+      out << " l:";
+      for (uint8_t v : g_slots[i].last) out << char('0' + v);
+      out << '\n';
+    }
     if (!out) return;
   }
   std::error_code ec;
@@ -487,6 +500,33 @@ void Select(uint8_t* base, uint32_t player, bool on) {
   if (s == uint8_t(on)) return;
   s = on;
   MarkDirty();
+}
+
+// La partida guarda una sola especial por jugador (la última confirmada en WEAPON SELECT). Al confirmar otra, la de antes
+// pasa a ser la segunda: así se lleva la pareja que se quiera eligiendo una y luego la otra.
+void TrackChoice(uint8_t* base) {
+  for (uint32_t j = 0; j < 2; ++j) {
+    if (!SelectedFor(base, j)) continue;
+    const uint32_t cur = Ld(base, Record(base) + kChoice + 8 + 12 * j);
+    if (cur >= kRepertoire.size()) continue;
+    Slot& r = Reg(base);
+    if (r.last[j] == cur + 1) continue;
+    if (r.last[j] != 0) r.second[j] = r.last[j];
+    r.last[j] = uint8_t(cur + 1);
+    MarkDirty();
+    if (REXCVAR_GET(ac6_aircraft16_log))
+      REXLOG_WARN("AC6 avión 16: jugador {} lleva {} y {}", j, kRepName[cur], r.second[j] ? kRepName[r.second[j] - 1] : "nada");
+  }
+}
+
+// Las dos especiales del jugador: la elegida y la segunda (kNoSlot si no hay).
+bool Pair(uint8_t* base, uint32_t player, uint32_t& first, uint32_t& second) {
+  if (!SelectedFor(base, player)) return false;
+  first = Ld(base, Record(base) + kChoice + 8 + 12 * player);
+  if (first >= kRepertoire.size()) return false;
+  const uint32_t s = Reg(base).second[player];
+  second = s >= 1 && s <= 4 && s - 1 != first ? s - 1 : kNoSlot;
+  return true;
 }
 
 // --- Intercambio con los datos del F-2A ----------------------------------------------------------
@@ -578,9 +618,9 @@ void BuildRow(uint8_t* base, uint32_t hangar) {
   const uint32_t rows = g_guest_row - kMenuId * kRowSize;
   if (table != rows) std::memcpy(base + rows, base + table, kMenuId * kRowSize);
   std::memcpy(base + g_guest_row, base + rows + kHost * kRowSize, kRowSize);
-  // Repertorio propio: 2 conjuntos a elegir y 4 especiales (cuenta en +0, tipos en +16..19) y, desde +20, un bloque de 52 bytes por pintura con
+  // Repertorio propio: 4 especiales a elegir (cuenta en +0, tipos en +16..19) y, desde +20, un bloque de 52 bytes por pintura con
   // sus estadísticas y su munición (+32 misiles, +36.. especiales). Los del F-2A solo están llenos en sus tres pinturas.
-  St(base, g_guest_row, kSets);
+  St(base, g_guest_row, uint32_t(kRepertoire.size()));
   St(base, g_guest_row + 16, kRepertoire[0] << 24 | kRepertoire[1] << 16 | kRepertoire[2] << 8 | kRepertoire[3]);
   for (uint32_t d = kDiscPaints; d < Paints(); ++d)
     std::memcpy(base + g_guest_row + 20 + 52 * d, base + g_guest_row + 20, 52);
@@ -692,7 +732,7 @@ void BuildNode(uint8_t* base, uint32_t hangar) {
   if (PPC_LOAD_U8(hangar + kBuying)) return;  // en la tienda no sale
   std::vector<uint32_t> paints, specials;
   for (uint32_t i = 0; i < Paints(); ++i) paints.push_back(i);
-  const uint32_t count_sp = g_guest_row ? std::min(Ld(base, g_guest_row), kSpecials) : kSets;
+  const uint32_t count_sp = g_guest_row ? std::min(Ld(base, g_guest_row), kSpecials) : uint32_t(kRepertoire.size());
   for (uint32_t i = 0; i < count_sp; ++i) specials.push_back(i);
   if (paints.empty()) return;
   if (!g_guest_nodes) g_guest_nodes = GuestAlloc(kNodeSize * (1 + 2 * (kMaxPaints + kSpecials)));
@@ -841,49 +881,18 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
     o.rec = d;
     g_own.push_back(o);
   };
-  // Cada opción del hangar es un conjunto de dos armas.
-  own(kPanelNames + kNamePos[0], u"UGBL");       // panel WEAPONS: las cuatro, cada una con su munición
-  own(kSelectNames + kNamePos[0], u"UGBL+RCL");  // WEAPON SELECT: el conjunto entero
-  own(kSelectNames + kNamePos[4], u"XMA4+XAGM");
-  // Subtítulo de WEAPON SELECT (textos 2406 + puesto, debajo del nombre): las dos armas del conjunto. El idioma sale
-  // del subtítulo original de la UGB: inglés del disco o traducción propia; con otro idioma se deja el del juego.
-  auto read = [&](uint32_t txt) {
-    std::u16string s;
-    const uint32_t d = rec + txt * 32, d_text = text + u32(d + 4) * 2;
-    for (uint32_t c = 0; c < PPC_LOAD_U16(d); ++c) {
-      const uint32_t code = PPC_LOAD_U16(d_text + c * 2);
-      s += code < n ? char16_t(PPC_LOAD_U16(map + code * 8)) : u'?';
-    }
-    return s;
-  };
-  if (rec_len < (kSelectSubtitles + kNamePos[4] + 1) * 32 || rec_len < (kSelectSubtitles + kNamePos[0] + 1) * 32) return;
-  const std::u16string ugb = read(kSelectSubtitles + kNamePos[0]);
-  const uint32_t br = newline_of(kSelectSubtitles + kNamePos[4]);  // el de XMA4 tiene dos líneas; el de la UGB, una
-  if (br == ~0u) return;
-  if (ugb == u"UNGUIDED BOMB") {
-    own(kSelectSubtitles + kNamePos[0], u"UNGUIDED BOMB\nROCKET LAUNCHER", br);
-    own(kSelectSubtitles + kNamePos[4], u"AIR-TO-AIR MISSILE\nAIR-TO-GROUND MISSILE", br);
-  } else if (ugb == u"BOMBA NO GUIADA") {
-    own(kSelectSubtitles + kNamePos[0], u"BOMBA NO GUIADA\nLANZACOHETES", br);
-    own(kSelectSubtitles + kNamePos[4], u"MISIL AIRE-AIRE\nMISIL AIRE-TIERRA", br);
-  }
+  own(kPanelNames + kNamePos[0], u"UGBL");  // panel WEAPONS: las cuatro, cada una con su munición
+  // WEAPON SELECT: cada arma con su nombre y su subtítulo del juego (del 14 al 15/12 eran conjuntos «UGBL+RCL»).
+  (void)kSelectNames;
+  (void)kSelectSubtitles;
+  (void)newline_of;
 }
 
-// --- Las dos especiales del conjunto ---------------------------------------------------------------
+// --- Las dos especiales elegidas ---------------------------------------------------------------------
 
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
       .count();
-}
-
-// Conjunto elegido en el hangar (el juego guarda la casilla en su partida; las de antes del 14/12/2026 podían
-// llevar la 2, que ahora es la compañera de la 0).
-bool Loadout(uint8_t* base, uint32_t player, uint32_t& set) {
-  if (!SelectedFor(base, player)) return false;
-  const uint32_t slot = Ld(base, Record(base) + kChoice + 8 + 12 * player);
-  if (slot >= kRepertoire.size()) return false;
-  set = slot % kSets;
-  return true;
 }
 
 // El hilo de entrada pide el cambio de arma (SELECT); la simulación lo aplica.
@@ -908,7 +917,7 @@ struct WeaponState {
   std::vector<Reload> reloads;
 };
 struct {
-  uint32_t actor = 0, set = 0;
+  uint32_t actor = 0, first = 0, second = kNoSlot;
   double time = 0;
   std::array<WeaponState, 4> slot;  // munición y recargas de cada casilla mientras no está puesta
   bool forced = false;              // el cambio lo pidió SELECT: se borra la marca tras el paso
@@ -918,7 +927,7 @@ struct {
 struct {
   std::atomic<bool> on{false};
   std::atomic<uint32_t> count[2]{};
-  std::atomic<uint32_t> set{0};
+  std::atomic<uint32_t> slot[2]{};
   std::atomic<int> active{0};
 } g_hud;
 
@@ -1011,8 +1020,8 @@ void Mount(PPCContext& ctx, uint8_t* base, uint32_t actor, uint32_t target) {
 
 void BeforeWeaponUpdate(PPCContext& ctx, uint8_t* base, uint32_t actor) {
   if (!g_rows || !Context(base) || !actor) return;
-  uint32_t set = 0;
-  if (Ld(base, actor + 180) != kHost || !Loadout(base, 0, set) || Ld(base, actor + kActorSlot) >= 4) {
+  uint32_t first = 0, second = kNoSlot;
+  if (Ld(base, actor + 180) != kHost || !Pair(base, 0, first, second) || Ld(base, actor + kActorSlot) >= 4) {
     g_hud.on.store(false);
     return;
   }
@@ -1025,7 +1034,8 @@ void BeforeWeaponUpdate(PPCContext& ctx, uint8_t* base, uint32_t actor) {
     g_change.store(false);
   }
   const uint32_t mounted = Ld(base, actor + kActorSlot);
-  g_mission.set = mounted % kSets;
+  g_mission.first = first;
+  g_mission.second = second;
   g_mission.time += std::clamp(ctx.f1.f64, 0.0, 0.2);
   g_armed_ms.store(NowMs(), std::memory_order_relaxed);
   if (g_change.exchange(false) && Ld(base, actor + kChangePressed) == 0) {
@@ -1035,11 +1045,12 @@ void BeforeWeaponUpdate(PPCContext& ctx, uint8_t* base, uint32_t actor) {
   if (Ld(base, actor + kChangePressed) == 0) return;
   // Vuelta completa: misiles -> primera especial -> segunda -> misiles, saltando las que no tienen disparos. Al montar
   // otra casilla el arma puesta vuelve a ser el misil y el juego, en este mismo paso, pasa de ahí a la especial.
-  const uint32_t first = g_mission.set, second = first + kSets;
-  auto count = [&](uint32_t slot) { return slot == mounted ? Ld(base, actor + kSpecialAmmo) : g_mission.slot[slot].count; };
+  auto count = [&](uint32_t slot) {
+    return slot >= kNoSlot ? 0u : slot == mounted ? Ld(base, actor + kSpecialAmmo) : g_mission.slot[slot].count;
+  };
   const bool special = Ld(base, actor + kCurrentWeapon) == 1;
   uint32_t target = mounted;
-  if (!special) target = int32_t(count(first)) > 0 ? first : second;
+  if (!special) target = int32_t(count(first)) > 0 || second >= kNoSlot ? first : second;
   else if (mounted == first && int32_t(count(second)) > 0) target = second;
   else return;  // de la última especial a los misiles: lo hace el juego
   if (target != mounted && int32_t(count(target)) > 0) Mount(ctx, base, actor, target);
@@ -1049,13 +1060,17 @@ void AfterWeaponUpdate(uint8_t* base, uint32_t actor) {
   if (!actor || actor != g_mission.actor) return;
   if (g_mission.forced) St(base, actor + kChangePressed, 0);
   g_mission.forced = false;
-  const uint32_t mounted = Ld(base, actor + kActorSlot) & 3, set = mounted % kSets;
-  for (uint32_t i = 0; i < 2; ++i) {
-    const uint32_t slot = set + i * kSets;
-    g_hud.count[i].store(slot == mounted ? Ld(base, actor + kSpecialAmmo) : g_mission.slot[slot].count);
+  const uint32_t mounted = Ld(base, actor + kActorSlot) & 3;
+  if (g_mission.second >= kNoSlot) {  // una sola especial: el panel del juego tal cual
+    g_hud.on.store(false);
+    return;
   }
-  g_hud.set.store(set);
-  g_hud.active.store(mounted >= kSets ? 1 : 0);
+  const uint32_t pair[2] = {g_mission.first, g_mission.second};
+  for (uint32_t i = 0; i < 2; ++i) {
+    g_hud.count[i].store(pair[i] == mounted ? Ld(base, actor + kSpecialAmmo) : g_mission.slot[pair[i]].count);
+    g_hud.slot[i].store(pair[i]);
+  }
+  g_hud.active.store(mounted == g_mission.second ? 1 : 0);
   g_hud.on.store(true);
 }
 
@@ -1064,15 +1079,26 @@ void OnRearm(uint8_t* base, uint32_t actor) {
   if (actor && actor == g_mission.actor) g_mission.actor = 0;
 }
 
+uint32_t HangarPlayer() { return g_player; }
+
 bool Selected(uint8_t* base) {
   if (!g_rows || !Context(base)) return false;
   std::lock_guard lock(g_mutex);
   return SelectedFor(base, g_player < 2 ? g_player : 0);
 }
 
+// Recursos del modelo: Garuda 2 lleva el Harrier si lo eligió él, aunque el jugador no (pedido del usuario, 15/12).
+// Los dos piden los mismos números de recurso (los del F-2A), así que basta con que lo lleve uno de los dos.
+bool SelectedAny(uint8_t* base) {
+  if (!g_rows || !Context(base)) return false;
+  std::lock_guard lock(g_mutex);
+  return SelectedFor(base, 0) || SelectedFor(base, 1);
+}
+
 bool SelectionStat(PPCContext& ctx, uint8_t* base, GuestFunc original) {
   if (!g_rows) return false;
   Poll();
+  TrackChoice(base);
   const uint32_t hangar = ctx.r3.u32, what = ctx.r4.u32, out = ctx.r5.u32, index = ctx.r6.u32;
   if (what == 220) {
     if (index != kMenuId) return false;
@@ -1138,7 +1164,7 @@ PPC_FUNC_IMPL(rex_sub_821CD168) {
   }
   const uint32_t old = PPC_LOAD_U32(number);
   uint32_t row = t_row;
-  if (!row && OwnRow(old) && Selected(base)) row = OwnRow(old);
+  if (!row && OwnRow(old) && SelectedAny(base)) row = OwnRow(old);
   if (row) PPC_STORE_U32(number, row);
   if (row && REXCVAR_GET(ac6_aircraft16_log)) REXLOG_WARN("AC6 avión 16: recurso {} -> fila {}", old, row);
   __imp__rex_sub_821CD168(ctx, base);
@@ -1156,7 +1182,7 @@ PPC_FUNC_IMPL(rex_sub_821D1190) {
   const bool mine = number >= kVirtual && number < kVirtual + g_rows;
   // En misión, las pinturas 4.ª en adelante piden un recurso por encima de 925, que el juego busca en el contenido
   // descargable: se lee como una pintura del disco con la fila propia.
-  const bool extra = !mine && number >= kExtraPaints && OwnRow(number) && Selected(base);
+  const bool extra = !mine && number >= kExtraPaints && OwnRow(number) && SelectedAny(base);
   if (mine || extra) {
     PPC_STORE_U32(node + 16, extra ? kHostModel + kDiscPaints : kHostModel + std::min(number - kVirtual, kDiscPaints));
     t_row = extra ? OwnRow(number) : kDiscRows + number - kVirtual;
@@ -1265,10 +1291,6 @@ PPC_FUNC_IMPL(rex_sub_82146160) {
     return;
   }
   g_node = 0;
-  for (uint32_t j = 0; j < 2; ++j) {  // elección anterior al 14/12/2026 (casilla 2): pasa a su conjunto
-    const uint32_t at = Record(base) + kChoice + 8 + 12 * j;
-    if (SelectedFor(base, j) && Ld(base, at) >= kSets) St(base, at, Ld(base, at) % kSets);
-  }
   MaskOwnership(base);
   __imp__rex_sub_82146160(ctx, base);
   UnmaskOwnership(base);
@@ -1386,9 +1408,9 @@ PPC_FUNC_IMPL(rex_sub_821B7620) {
   }
 }
 
-// --- Modelos de las dos armas del conjunto a la vista -----------------------------------------------
+// --- Modelos de las dos especiales a la vista ------------------------------------------------------
 // Los cuatro modelos de especiales están siempre cargados y el juego enseña el de una casilla (ids 128..131). En el
-// Harrier se ven los dos del conjunto: al enseñar una casilla se enseña su compañera, que no se oculta mientras tanto.
+// Harrier se ven las dos elegidas: al enseñar una casilla se enseña su compañera, que no se oculta mientras tanto.
 PPC_FUNC_IMPL(rex_sub_82223C50) {
   PPC_FUNC_PROLOGUE();
   const uint32_t model = ctx.r3.u32, slot = ctx.r4.u32 - 128;
@@ -1403,8 +1425,13 @@ PPC_FUNC_IMPL(rex_sub_82223C50) {
   const bool hangar = (lr >= 0x8214F000 && lr < 0x82151000) || (lr >= 0x821C0000 && lr < 0x821C0400);
   const uint32_t manager = Global(base) ? Ld(base, Global(base) + 0x29FC4) : 0;
   const uint32_t player = manager ? Ld(base, manager + 0x1008) : 0;
+  const uint32_t who = lr == 0x822A4028 ? 1 : 0;
   const bool mine = lr == 0x822A4028 ? SelectedFor(base, 1)
                                      : (hangar || (player && Ld(base, player + 348) == model)) && Selected(base);
+  // Compañera: la otra de las dos elegidas; en el hangar, mientras se elige, ninguna (se ve el arma de la fila).
+  uint32_t p_first = 0, p_second = kNoSlot;
+  const bool has_pair = !hangar && Pair(base, who, p_first, p_second) && p_second < kNoSlot;
+  const uint32_t mate = !has_pair ? kNoSlot : slot == p_first ? p_second : slot == p_second ? p_first : kNoSlot;
   std::unique_lock lock(s_mutex);
   auto it = std::find_if(s_shown.begin(), s_shown.end(), [&](const auto& p) { return p.first == model; });
   auto call = [&](uint32_t k) {
@@ -1423,15 +1450,15 @@ PPC_FUNC_IMPL(rex_sub_82223C50) {
     if (it == s_shown.end()) s_shown.emplace_back(model, slot);
     else it->second = slot;
     if (s_shown.size() > 16) s_shown.erase(s_shown.begin());
-    call(slot ^ 2);
+    if (mate < kNoSlot) call(mate);
     ctx.r3.u64 = call(slot);
     return;
   }
   if (it != s_shown.end()) {
-    if ((slot ^ 2) == it->second) return;  // la compañera de la que está a la vista
+    if (mate < kNoSlot && mate == it->second) return;  // la compañera de la que está a la vista
     if (slot == it->second) {
       s_shown.erase(it);
-      call(slot ^ 2);
+      if (mate < kNoSlot) call(mate);
     }
   }
   ctx.r3.u64 = call(slot);
@@ -1509,14 +1536,14 @@ PPC_FUNC_IMPL(rex_sub_822AC800) {
 // --- HUD: renglón de la segunda especial ------------------------------------------------------------
 // El panel del juego (82238948) escribe cinco renglones (ESM, GUN, MSSL, la especial puesta y DMG) con su tabla de rótulos,
 // su fuente y sus colores. Con el Harrier los cuatro primeros suben un renglón (debajo de DMG van las barras del port), el
-// cuarto es siempre la primera especial del conjunto y en el hueco que deja se escribe otro igual para la segunda. El
+// cuarto es siempre la primera de las dos especiales y en el hueco que deja se escribe otro igual para la segunda. El
 // recuadro del arma elegida (sprites 13, misil, y 14, especial) va con su renglón.
 namespace {
 struct PanelPass {
   bool on = false;
   int value = 0, label = 0;             // renglón en curso de cifras y de rótulos
   float value_y = 0;
-  uint32_t set = 0, count[2] = {};
+  uint32_t slot[2] = {}, count[2] = {};
   int active = 0;
 };
 thread_local PanelPass t_panel;
@@ -1530,7 +1557,7 @@ PPC_FUNC_IMPL(rex_sub_82238948) {
   t_panel = {};
   if (g_rows && g_hud.on.load() && NowMs() - g_armed_ms.load(std::memory_order_relaxed) < 1000) {
     t_panel.on = true;
-    t_panel.set = g_hud.set.load();
+    for (int i = 0; i < 2; ++i) t_panel.slot[i] = g_hud.slot[i].load();
     t_panel.active = g_hud.active.load();
     for (int i = 0; i < 2; ++i) t_panel.count[i] = g_hud.count[i].load();
   }
@@ -1581,7 +1608,7 @@ PPC_FUNC_IMPL(rex_sub_8224EBD0) {
   }
   for (uint32_t i = 0; i < 2; ++i) {
     PPCContext c = ctx;
-    c.r4.u64 = kRepertoire[t_panel.set + i * kSets] + 3;  // rótulo de cada arma: 3 + id
+    c.r4.u64 = kRepertoire[t_panel.slot[i] & 3] + 3;  // rótulo de cada arma: 3 + id
     StF(base, pos + 4, y - pitch * (1.0f - i));
     __imp__rex_sub_8224EBD0(c, base);
   }
