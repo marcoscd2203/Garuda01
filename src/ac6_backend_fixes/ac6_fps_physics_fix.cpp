@@ -491,8 +491,15 @@ PPC_FUNC_IMPL(rex_sub_82233208) {
 
   ac6KbmNotifyFlightStep();
   const uint32_t actor = ctx.r3.u32;
+  const bool player = actor != 0 && actor == PlayerActor(base);
+  const uint32_t damage_before = player ? ac6::vtol::DamageRequest(base, actor) : 0;
   __imp__rex_sub_82233208(ctx, base);
-  if (actor != 0 && actor == PlayerActor(base)) ac6::vtol::AfterGroundState(base, PlayerFlightModel(base), actor);
+  if (player) {
+    // Los choques de esta función (aterrizaje fuera de pista con el tren, 8222EB88; casco contra el terreno,
+    // 8222FC00 -> 82227100) piden el daño con el bit 1 de actor+548. En VTOL el Harrier se posa (15/12).
+    ac6::vtol::AfterContacts(base, actor, damage_before);
+    ac6::vtol::AfterGroundState(base, PlayerFlightModel(base), actor);
+  }
 }
 
 // Mid-asm hook (registered in ac6recomp_config.toml at 0x82304F40, the

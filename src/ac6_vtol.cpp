@@ -109,6 +109,10 @@ struct StepState {
   float pos[3] = {};
   float vel[3] = {};  // m/s en el mundo
   float ground_y = 0;
+  // Posado en el terreno (fuera de la pista): suelo donde tocó y punto del contacto (x, z). Vale mientras el avión siga
+  // cerca de ese punto y a poca altura; otro contacto lo vuelve a poner.
+  bool on_terrain = false;
+  float floor_y = 0, floor_x = 0, floor_z = 0;
   float pitch = 0, roll = 0;                         // actitud (rad): morro arriba y ala derecha abajo, positivos
   float pitch_rate = 0, roll_rate = 0, yaw_rate = 0;  // rad/s
   double t = 0;
@@ -308,6 +312,25 @@ void AfterGroundState(uint8_t* base, uint32_t fm, uint32_t actor) {
   Sw(base, fm + kMode, mode);
 }
 
+uint32_t DamageRequest(uint8_t* base, uint32_t actor) { return Lw(base, actor + 548) & 1u; }
+
+void AfterContacts(uint8_t* base, uint32_t actor, uint32_t damage_before) {
+  if (damage_before || !DamageRequest(base, actor)) return;
+  if (!s.active || s.fm == 0 || Lw(base, actor + 4912) != s.fm) return;
+  // Saliendo del modo con velocidad ya de vuelo, el choque es el del juego.
+  if (s.leaving && std::hypot(s.vel[0], s.vel[2]) > 40.0f) return;
+  Sw(base, actor + 548, Lw(base, actor + 548) & ~1u);
+  St(base, actor + 556, 0.0f);
+  if (!s.on_terrain)
+    REXLOG_WARN("AC6 VTOL: posado en el terreno (bajaba a {:.1f} m/s, altura {:.0f} m)", -s.vel[1], s.pos[1]);
+  // Se apoya donde tocó; el contacto se repite en cada paso mientras está posado, así que el suelo no sube.
+  s.floor_y = s.on_terrain ? std::max(s.floor_y, s.pos[1]) : s.pos[1];
+  s.floor_x = s.pos[0];
+  s.floor_z = s.pos[2];
+  s.on_terrain = true;
+  if (s.vel[1] < 0.0f) s.vel[1] = 0.0f;
+}
+
 void AfterStall(uint8_t* base, uint32_t fm) {
   // Solo en el modo: en vuelo normal la pérdida es la del juego (pedido del usuario, 15/12).
   if (s.fm != fm || fm == 0 || !s.active) return;
@@ -352,7 +375,7 @@ void AfterStep(uint8_t* base, uint32_t fm, uint32_t actor) {
     want_roll -= (1.0f - std::fabs(l)) * std::clamp(side / kLat, -1.0f, 1.0f) * 0.14f;
     want_roll += std::clamp(s.yaw_rate * ahead / 9.8f, -0.35f, 0.35f);
     if (gear) want_pitch *= kTiltGear, want_roll *= kTiltGear;
-    const float still = (s.grounded ? 0.0f : 1.0f) * (1.0f - 0.6f * std::min(1.0f, std::hypot(ahead, side) / 20.0f));
+    const float still = (s.grounded || s.on_terrain ? 0.0f : 1.0f) * (1.0f - 0.6f * std::min(1.0f, std::hypot(ahead, side) / 20.0f));
     const float t = float(std::fmod(s.t, 4000.0));
     want_pitch += still * (0.010f * std::sin(0.83f * t) + 0.006f * std::sin(1.9f * t + 1.0f));
     want_roll += still * (0.014f * std::sin(0.67f * t + 2.0f) + 0.008f * std::sin(1.63f * t));
@@ -410,7 +433,8 @@ void AfterStep(uint8_t* base, uint32_t fm, uint32_t actor) {
     s.vel[2] = fz * nf + rz * nl;
     const float v = g_vert.load(std::memory_order_relaxed);
     float want_v = v * (v > 0.0f ? kVert : gear ? kDownGear : kDown);
-    if (!s.grounded && std::fabs(v) < 0.05f) want_v = 0.25f * std::sin(0.71f * float(std::fmod(s.t, 4000.0)));
+    if (!s.grounded && !s.on_terrain && std::fabs(v) < 0.05f)
+      want_v = 0.25f * std::sin(0.71f * float(std::fmod(s.t, 4000.0)));
     s.vel[1] += std::clamp((want_v - s.vel[1]) * (1.0f - std::exp(-dt / kTauV)), -kAccDown * dt, kAccUp * dt);
   }
   const float* vw = s.vel;
@@ -425,8 +449,18 @@ void AfterStep(uint8_t* base, uint32_t fm, uint32_t actor) {
   for (int i = 0; i < 3; ++i) {
     St(base, actor + 160 + 4 * i, s.pos[i]);
     s.pos[i] += vw[i] * dt;
-    St(base, actor + 80 + 4 * i, s.pos[i]);
   }
+  // Posado en el terreno: no baja del suelo donde tocó. Lejos del punto de contacto o subiendo, el suelo se olvida
+  // (el terreno puede ser otro); si vuelve a tocar, el juego avisa otra vez (TerrainContact).
+  if (s.on_terrain) {
+    if (std::hypot(s.pos[0] - s.floor_x, s.pos[2] - s.floor_z) > 6.0f || s.pos[1] > s.floor_y + 3.0f) {
+      s.on_terrain = false;
+    } else if (s.pos[1] < s.floor_y) {
+      s.pos[1] = s.floor_y;
+      if (s.vel[1] < 0.0f) s.vel[1] = 0.0f;
+    }
+  }
+  for (int i = 0; i < 3; ++i) St(base, actor + 80 + 4 * i, s.pos[i]);
   // Velocidad del modelo de vuelo en ejes del avión (km/h), coherente con el desplazamiento.
   for (int i = 0; i < 3; ++i)
     St(base, fm + 1312 + 4 * i, 3.6f * (vw[0] * r[i][0] + vw[1] * r[i][1] + vw[2] * r[i][2]));
