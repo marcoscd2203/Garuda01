@@ -315,9 +315,9 @@ def cupula():
 
 
 def fuselaje():
-    zs = np.concatenate([9.10 - 1.1 * np.linspace(0, 1, 26) ** 1.6, np.linspace(7.95, -4.80, 150), np.linspace(-4.84, -4.90, 4)])
+    zs = np.concatenate([9.10 - 1.1 * np.linspace(0, 1, 26) ** 1.6, np.linspace(7.95, -4.80, 136), np.linspace(-4.84, -4.90, 4)])
     k = suave(FUSELAJE, zs)
-    lados = 96
+    lados = 76
     ang = np.linspace(-np.pi / 2, 3 * np.pi / 2, lados + 1)        # costura por debajo
     filas = []
     ensanche, pa = np.interp(zs, PANZA[::-1, 0], PANZA[::-1, 1]), np.interp(zs, PANZA[::-1, 0], PANZA[::-1, 2])
@@ -413,14 +413,14 @@ def tobera(cx, cy, cz, r, x0, x1, z_fin, a, b):
 def gondola():
     """Góndola ventral izquierda (cañón; la otra lleva la munición): tubo angosto y alto en el borde de la panza, de frente romo y
     cola que se mete hacia el eje."""
-    ang = np.linspace(np.pi / 2, 5 * np.pi / 2, 37)
+    ang = np.linspace(np.pi / 2, 5 * np.pi / 2, 29)
     filas = []
     for z, x, a, b, y in ((3.80, 0.515, 0.004, 0.004, -0.670), (3.785, 0.515, 0.065, 0.060, -0.670), (3.72, 0.515, 0.112, 0.110, -0.672), (3.55, 0.515, 0.142, 0.152, -0.676),
                           (3.20, 0.510, 0.150, 0.170, -0.680), (2.60, 0.500, 0.146, 0.165, -0.680), (2.10, 0.482, 0.136, 0.152, -0.678), (1.75, 0.450, 0.122, 0.132, -0.674),
                           (1.48, 0.405, 0.100, 0.106, -0.668), (1.28, 0.365, 0.066, 0.068, -0.662), (1.20, 0.350, 0.004, 0.004, -0.660)):
         c, s_ = np.cos(ang), np.sin(ang)
         filas.append(np.stack([x + a * np.sign(c) * np.abs(c) ** (2 / 2.5), y + b * np.sign(s_) * np.abs(s_) ** (2 / 2.5), np.full_like(c, z)], 1))
-    return rejilla(suavizar_filas(np.array(filas)))[0]
+    return rejilla(suavizar_filas(np.array(filas), 4))[0]
 
 
 def detalles_panza():

@@ -4,6 +4,25 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 14/12/2026 (21:15): Harrier, segunda vuelta instalada (manda sobre lo de abajo)
+
+**Hecho e instalado** (port `29F25E55D1B7`, paquete `aviones.pak` `e393eecb0fc8` de 12,3 MB en las dos carpetas de mods con
+su `aviones.huella`; launcher, setup y zip del 14/12 21:11). Detalle del trabajo en `documentos/TRASPASO.md`, sección 0.
+
+- Luces y efectos: `rex_sub_822AC800` en `ac6_aircraft16.cpp` da al Harrier una copia de la tabla `0x82765B30` (94
+  registros de 24 B {0, tipo, 0, x, y, z}, cm, x positiva = ala derecha) con sus puntos (`kEffects`, los mismos que `LENTES`
+  de `harrier.py`). `Esqueleto.copiar_puntos` lleva los puntos a los esqueletos de menos detalle (hijos 4, 6, 8, 12).
+- Panel del tren recogido: objeto «ldgf» (pieza 95).
+- **Probado** (`prueba-20261214-210043`): ocho pinturas, lista WEAPONS (MSSL 110, UGBL 40, XMA4 52, RCL 24, XAGM 32), los
+  dos conjuntos en WEAPON SELECT, vuelo con XMA4/XAGM en el HUD, luces roja y verde en las puntas (vistas en la repetición).
+
+**Queda:**
+- **Sin probar:** disparo de UGBL y RCL y SELECT en vuelo con este paquete. Ojo con los guiones: los pasos `!Ns` usan el
+  tiempo total de la prueba y solo cuentan en vuelo (el despegue llega hacia los 90 s en `vuelo-avion.ps1`).
+- En WEAPON SELECT, bajo «XMA4+XAGM», la segunda línea del subtítulo sale como letras al azar que cambian
+  («APWUTBBBDMAZ95D»). Puede ser la animación del juego que no termina; sin investigar.
+- El autopiloto de `vuelo-avion.ps1` estrella el Harrier en el giro de alta G (~35 s de vuelo).
+
 ## 14/12/2026 (14:05): el Harrier sale como avión nuevo en la lista del hangar (manda sobre lo de abajo)
 
 **Hecho, probado e instalado** (port `A780C920A131`, código `77c76802`, paquete `aviones.pak` `60a8be9a5315`; launcher, setup y

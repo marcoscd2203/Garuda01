@@ -217,9 +217,18 @@ def construir(receta: dict, d: Disco, vista: Path | None):
         b = fhm_get(modelo, ruta)
         hijos[ruta[1:]] = an.escribir(b, t, g or an.giro_original(b))
     esq2 = an.Esqueleto(fhm_get(modelo, (0, 10)), fhm_get(modelo, (0, 3)))
-    for e in (esq, esq2):
+    puntos = {h: t for h, t in mo.fijos.items() if h < 157}
+    for h in (4, 6, 8, 12):
+        hijos[h] = esq.copiar_puntos(fhm_get(modelo, (0, h)), puntos)
+    original, original2 = (an.Esqueleto(fhm_get(modelo, (0, k)), fhm_get(modelo, (0, 3))) for k in (2, 10))
+
+    def igual(h):
+        """El mismo punto en el segundo esqueleto, que lleva en otro orden los de los pilones y las balizas."""
+        grupo = next((g for g in (range(132, 136), range(137, 143), range(144, 148), range(149, 153), range(116, 118)) if h in g), [h])
+        return min(grupo, key=lambda k: np.abs(original2.traslacion(k) - original.traslacion(h))[:2].sum())
+    for e, donde in ((esq, lambda h: h), (esq2, igual)):
         for h, t in mo.fijos.items():
-            e.poner(h, t, (0, 0, 0) if h in (167, 171, 174, 184, 187) else None)
+            e.poner(donde(h), t, (0, 0, 0) if h in (167, 171, 174, 184, 187) else None)
     hijos[2], hijos[10] = bytes(esq.b), bytes(esq2.b)
 
     # ---- Lejano (una textura, todo en el cuerpo y sin tren) y sombras.

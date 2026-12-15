@@ -102,10 +102,11 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
     def corte(m, x, z):
         return pz.recortar(m, [((1, 0, 0), -x), ((-1, 0, 0), -x), ((0, 0, 1), z[0]), ((0, 0, -1), -z[1])], panza)
 
-    mec = []
+    mec, cerradas = [], []
     for nombre, x, z, techo, obs in (('morro', MORRO_X, MORRO_Z, -0.12, (101, 104)),
                                      ('principal', PRINCIPAL_X, PRINCIPAL_Z, 0.16, (102, 103))):
         puerta, casco = corte(casco, x, z)
+        cerradas.append(puerta)
         mec.append(pz.pozo(puerta, (-x, x), z, techo, _z('pozo'), _z('pozo')))
         izq, der = pz.cortar(puerta, (1, 0, 0), 0.0)       # x >= 0 y x <= 0
         for ob, h, m in ((obs[0], 1, izq), (obs[1], -1, der)):
@@ -120,6 +121,9 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
             g = h * 92.0
             HUESO = {101: 153, 104: 157, 102: 155, 103: 156}[ob]
             mo.animadas[HUESO] = mo.animadas[hueso2] = (lambda f, e=eje: e, lambda f, g=g: an.cuaternion((0, 0, 1), g * an.entre(f, 0, 13)))
+    # Con el tren recogido el juego esconde el tren entero, compuertas incluidas, y enseña este panel (objeto «ldgf»).
+    mo.piezas[95] = [('pintura', pz.unir(*cerradas))]
+    mo.huesos[95] = np.zeros(3)
     freno, casco = corte(casco, FRENO_X, FRENO_Z)
     mec.append(pz.pozo(freno, (-FRENO_X, FRENO_X), FRENO_Z, -0.18, _z('pozo'), _z('pozo')))
     borde = freno.pos[freno.pos[:, 2] > FRENO_Z[1] - 0.03]
@@ -183,10 +187,7 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
     mo.cuerpo = pz.unir(casco, hilo)
 
     # ------------------------------------------------ cristal: cúpula y lentes de las luces
-    luces = []
-    for lado in (1, -1):
-        luces.append(pz.elipsoide((lado * 4.535, -0.045, 0.45), (0.035, 0.026, 0.085), me.zona_cristal(LUZ[lado]), n=(12, 8)))
-    luces.append(pz.elipsoide((0, 0.52, -4.86), (0.028, 0.028, 0.05), me.zona_cristal('blanco'), n=(10, 8)))
+    luces = [pz.elipsoide(p, r, me.zona_cristal(c), n=(12, 8)) for p, r, c in LENTES]
     caj = cabina.pos
     f = np.stack([(caj[:, 0] - caj[:, 0].min()) / np.ptp(caj[:, 0]), (caj[:, 2] - caj[:, 2].min()) / np.ptp(caj[:, 2])], 1)
     cab = nw.Malla(cabina.pos, cabina.nrm, cabina.tan, cabina.bit, pz.en_zona(f, me.zona_cristal('cupula')), cabina.tris)
@@ -197,8 +198,13 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
     return mo
 
 
-# En AC6 la x positiva es el ala izquierda: luz roja.
-LUZ = {1: 'rojo', -1: 'verde'}
+# Luces del AV-8B (manual de vuelo: roja y verde en la parte delantera de las puntas de ala, blanca en la cola y dos de
+# anticolisión; los destellos los pone el port en estos mismos sitios: kEffects de ac6_aircraft16.cpp; y la blanca de la punta de la deriva, como en las capturas de referencia). La x positiva es el ala izquierda.
+LUZ_ALA, LUZ_COLA, LUZ_DERIVA = np.array([4.55, -0.035, 0.46]), np.array([0, 0.50, -4.90]), np.array([0, 2.80, -4.00])
+BALIZA_LOMO, BALIZA_PANZA = np.array([0, 1.075, 2.95]), np.array([0, -0.665, 0.0])
+LENTES = [(LUZ_ALA, (0.035, 0.028, 0.095), 'rojo'), (LUZ_ALA * [-1, 1, 1], (0.035, 0.028, 0.095), 'verde'),
+          (LUZ_COLA, (0.030, 0.030, 0.050), 'blanco'), (LUZ_DERIVA, (0.022, 0.030, 0.060), 'blanco'),
+          (BALIZA_LOMO, (0.045, 0.050, 0.060), 'rojo'), (BALIZA_PANZA, (0.045, 0.045, 0.060), 'rojo')]
 
 
 def _uv_tren(m: nw.Malla) -> nw.Malla:
@@ -453,15 +459,15 @@ def puntos() -> dict:
     for (a, b), x in parejas.items():
         P[('par', a, b)] = punto(x)
     # Misiles de serie: en el pilón de delante de cada apoyo de ala, como los Sidewinder del AV-8B.
-    P[('par', 111, 113)] = punto(2.55, 0.02)
-    P[('par', 112, 114)] = punto(2.55, 0.02)
+    P[('par', 106, 107)] = punto(2.55, 0.02)
     P[('par', 125, 127)] = punto(3.94, 0.02)
-    P[('par', 106, 107)] = np.array([4.54, -0.04, 0.28])       # estelas de la punta del ala
+    P[('par', 111, 113)] = LUZ_ALA + [0.02, 0.015, 0]             # luces y estela de la punta del ala
+    P[('par', 112, 114)] = LUZ_ALA + [0.02, -0.015, 0]
     P[('par', 122, 123)] = np.array([4.54, -0.04, 0.0])
     for k in [k for k in P if isinstance(k, tuple)]:
         v = P.pop(k)
         P[k[1]], P[k[2]] = v, v * [-1, 1, 1]
     P[115] = np.array([0.556, -0.632, 3.80])                      # boca del cañón
-    P[116] = np.array([0, 1.22, 2.0])                           # balizas
-    P[117] = np.array([0, -0.62, 2.6])
+    P[82], P[83] = LUZ_COLA + [0, 0, -0.04], LUZ_DERIVA + [0, 0.02, 0]
+    P[116], P[117] = BALIZA_LOMO + [0, 0.04, 0], BALIZA_PANZA - [0, 0.04, 0]
     return P

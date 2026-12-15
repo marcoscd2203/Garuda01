@@ -3,6 +3,15 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 14/12/2026, 21:15 — Harrier, segunda vuelta: instalado
+
+- Según las capturas de referencia: modelo, panza, carlinga, pintura y cabina rehechos; dos conjuntos de especiales en el
+  hangar (UGBL+RCL y XMA4+XAGM), SELECT cambia de arma en vuelo, segunda especial en el panel del HUD y VTOL más suave.
+- Cierres del hangar arreglados: eran por memoria (paquete de 60 a 24,5 MB en memoria; el archivo pesa 12,3 MB).
+- Luces de navegación, balizas y estelas en su sitio (antes, las del F-2A) y panel del tren recogido.
+- Probado en el hangar (ocho pinturas, lista WEAPONS, los dos conjuntos) y en vuelo con XMA4/XAGM. La prueba de bombas y
+  cohetes se canceló a pedido del usuario. Instalado `29F25E55D1B7` con el paquete `e393eecb0fc8`; setup y zip de las 21:11.
+
 ## 14/12/2026, 14:05 — El Harrier aparece como avión nuevo en la lista del hangar
 
 - El menú del hangar solo tenía 15 renglones y el Harrier escribía su nombre encima del F-2A. Ahora la lista tiene 16: el

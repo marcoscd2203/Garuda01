@@ -32,6 +32,21 @@ class Esqueleto:
             elif a == 0x20010:
                 self.nombre[b >> 16], self.fichero[b >> 16] = nombres[b & 0xFFFF]
 
+    def copiar_puntos(self, otro: bytes, fijos: dict) -> bytes:
+        """Otro esqueleto del avión (los de menos detalle repiten los puntos de armas y luces con otros números): cada hueso que está donde
+        estaba uno de `fijos` en este (sin cambiar) se lleva al mismo sitio nuevo."""
+        b = bytearray(otro)
+        t = _u32(otro, 0x30)
+        viejos = [(self.traslacion(h), p) for h, p in fijos.items() if np.abs(self.traslacion(h)).max() > 0.3]
+        for i in range(_u32(otro, 8)):
+            o = t + 48 * i + 32
+            p = np.array(struct.unpack_from('>3f', otro, o))
+            for v, nuevo in viejos:
+                if np.abs(p - v).max() < 0.0015:
+                    struct.pack_into('>3f', b, o, *map(float, nuevo))
+                    break
+        return bytes(b)
+
     def traslacion(self, h):
         return np.array(struct.unpack_from('>3f', self.b, self.trans + 48 * h + 32))
 

@@ -1,6 +1,6 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **14/12/2026, 19:31**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **14/12/2026, 21:15**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
@@ -38,10 +38,17 @@ con AMRAAM y MLAG):
 
 **Estado:** hechos y vistos en Blender: carlinga nueva y **panza rehecha** (pedida el 14/12 a la tarde: `PANZA`, `HUNDIDO`, `gondola`, `detalles_panza`, `carenado`). Probado en el juego: las 7 primeras pinturas en el hangar sin cierres (antes 60 MB, ahora 24,5), SELECT, HUD, MLAG y VTOL. Corregida la lista WEAPONS del hangar (falta verla). Sin instalar.
 
-**Falta, en orden:**
-1. Construir el paquete con la panza nueva y probar: lista WEAPONS, octava pintura, bombas y cohetes.
-2. Instalar (`instalar.ps1`), copiar `aviones.pak` y `aviones.huella` a las dos carpetas de mods y rehacer launcher y setup.
-3. PENDIENTES, RESUMEN, memoria, commits en `proyecto` y `vulkan-propio`, `respaldar.ps1`. **Preguntar antes de subir el código a GitHub.**
+**Añadido sin anotar (encontrado el 14/12 por la noche, sin commit ni prueba):**
+- Luces, estelas y efectos en su sitio: `ac6_aircraft16.cpp` reemplaza `822AC800` y da al Harrier una copia propia de la tabla
+  `0x82765B30` (antes llevaba las del F-2A); lentes `LENTES` y puntos `LUZ_*`/`BALIZA_*` en `harrier.py`;
+  `Esqueleto.copiar_puntos` lleva los puntos a los esqueletos de menos detalle (`construir.py`).
+- Panel del tren recogido (objeto «ldgf», pieza 95) y menos polígonos en `fuselaje` y `gondola`.
+
+**Hecho el 14/12 a las 21:15:** compilado, paquete construido (`e393eecb0fc8`), probado en el hangar y en vuelo con XMA4/XAGM,
+instalado (`29F25E55D1B7`), paquete y huella copiados, setup y zip rehechos, commits locales. **Sin subir a GitHub: preguntar antes.**
+
+**Falta:** probar en vuelo el disparo de UGBL y RCL y el cambio con SELECT (la prueba se canceló), y el subtítulo con letras al
+azar bajo «XMA4+XAGM» en WEAPON SELECT (ver PENDIENTES).
 
 Vistas en Blender: `python -X utf8 vista_blender.py CARPETA --pintura N` (6 = `pw`). Paquete: `construir.py --salida ...`.
 
