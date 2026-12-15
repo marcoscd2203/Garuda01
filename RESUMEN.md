@@ -3,6 +3,13 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 14:35 — F-15 S/MTD: toberas 2D móviles y modelo según la guía del usuario
+
+Canards y toberas medidos en la guía del usuario; carenados que pasan a la caja de la tobera; toberas y canards con
+la pintura del avión. Los flaps van en los pétalos del F-15E con animación propia: cerrados en ralentí, abiertos a
+toda potencia (visto en el juego). Sombra, vista de cabina y silueta del HUD al día. Repertorio decidido: QAAM, XMA6,
+FAEB y GPB. Sin instalar.
+
 ## 15/12/2026, 13:55 — F-15 S/MTD: plan completo y primer exterior en el juego
 
 Plan en seis fases (`documentos/PLAN-F15MTD.md`), con el F-15E como anfitrión. `f15mtd.py --prueba-en-hueco` escribe

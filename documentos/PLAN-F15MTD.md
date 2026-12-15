@@ -73,9 +73,11 @@ vista lejana. Solo cambia la geometría del exterior y lo propio del S/MTD.
   - más régimen de giro y de cabeceo a baja velocidad (canards y vectorización);
   - mismo empuje.
   - Fuente de números: tablas del FS15MTD de Project Wingman (solo números, en la receta) o valores propios.
-- **Especiales.** Primero, **las del F-15E** (su repertorio de serie): no hace falta cambiar ni nombres, ni iconos,
-  ni textos de WEAPON SELECT. Si el usuario quiere otras, se reutiliza la máquina del Harrier (`kRepertoire`,
-  iconos de `wp_icon_*`, textos).
+- **Especiales (decisión del usuario, 15/12/2026): repertorio propio** con bombas grandes, misiles aire-aire
+  múltiples y QAAM: **QAAM (6), XMA6 (3), FAEB (1), GPB (15)**. El S/MTD real no llevaba armas (era un demostrador);
+  en Ace Combat 7 (DLC) lleva HPAA, FAEB y HVAA. Cuentas propuestas, a la medida de las de serie (volcado del
+  hangar con `--ac6_aircraft16_log`): QAAM 24 (serie 15-40), XMA6 48 (30-72), FAEB 24 (25), GPB 32 (20-65);
+  misiles 160 (F-15E 180). Se usa la máquina del Harrier (`kRepertoire`, iconos, textos de WEAPON SELECT).
 - **Vectorización** (opcional, fase 6): en AC6 no existe. Se podría parecer a ella con más giro en LB+RB o con la
   tobera animada (los flaps siguiendo al timón de profundidad).
 
@@ -133,7 +135,7 @@ renglón (menú 15, filas 926.., números 3000/3100, `avion16.txt`).
 
 ## Decisiones del usuario (con propuesta por defecto)
 
-1. **Especiales:** las del F-15E (por defecto) o un repertorio propio.
+1. **Especiales:** repertorio propio QAAM, XMA6, FAEB y GPB (decidido el 15/12/2026).
 2. **Pinturas:** las cinco de la fase 2.
 3. **Canards y toberas móviles:** sí, en la fase 6. Mientras tanto, fijos.
 4. **Nombre en la lista:** «F-15 S/MTD».

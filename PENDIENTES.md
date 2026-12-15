@@ -4,6 +4,36 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (14:35): F-15 S/MTD, toberas 2D móviles, canards de la guía, sombra, cabina y silueta
+
+Sin instalar ni subir: todo en `herramientas/aviones-adicionales/f15mtd.py` y el paquete de prueba
+`E:/AC6/mods-locales/f15mtd-prueba/aviones.pak` (S/MTD encima del F-15E, `--prueba-en-hueco`).
+- **Repertorio decidido por el usuario:** QAAM, XMA6, FAEB y GPB (cuentas propuestas 24, 48, 24 y 32, de las de
+  serie volcadas del hangar; misiles 160). En `documentos/PLAN-F15MTD.md`. Falta llevarlo al código (fase 4).
+- **Modelo según la guía del usuario** (imagen «F-15 MTD · guía de modelado 3D», medida a 49,6 px/m):
+  - canards: raíz en x = 1,55, de z = 7,84 a 4,70; punta de z = 6,00 a 4,55; envergadura 2,40; diedro 18°;
+  - toberas: caja de 1,12 × 0,88 desde z = -2,25, bisagra de los flaps en -3,35 y boca en -4,1; placas laterales,
+    rejillas de la reversa arriba y abajo, barra en el borde de cada flap e interior oscuro de doble cara;
+  - el carenado redondo pasa a la sección exacta de la caja (posiciones y normales) desde z = -0,8;
+  - tanques conformados desinflados (`sin_cft`).
+- **Mismo texturizado que el avión:** la difusa del F-15E lleva el avión visto desde arriba y desde abajo en mapas
+  planos (u = 0,5669 - 0,0508·x, v = 0,7301 - 0,0508·z; abajo u = 0,9898 - 0,0508·|x|, v = 0,2699 + 0,0508·z).
+  Toberas y canards se proyectan sobre zonas limpias de esos mapas (`uv_pintura`).
+- **Toberas móviles:** los flaps de arriba y de abajo van en los pétalos nzln0 (objetos 1 y 76) y nzln10 (45 y
+  120), cuyos soportes giran 0° y 180°; sus animaciones (FHM (0, 1, 50) y (0, 1, 52)) se reescriben con la bisagra
+  de la caja. El F-15E abre en el fotograma 0 y en el 100 y cierra en el 50 (tobera del F100); el S/MTD, como
+  pidió el usuario, se cierra 20° en ralentí y se abre a toda potencia. **Visto en el juego**
+  (`prueba-20261215-142941`, RB 84-90 s): abiertas con la llama entre los flaps y cerradas al soltar. Captura en
+  `documentos/f15mtd-flaps-20261215.png`.
+- Sombra (hijo 18) con volúmenes de canards y toberas; vista de cabina (hijo 16) con canards y sin pilones; silueta
+  del HUD (hijo 5) con canards y toberas 2D. 60 FPS en el juego.
+- Investigación de las toberas reales: los informes de NASA (TP-2253, TP-1890, CR-135252, TM-100872) son escaneos
+  sin texto; de sus resúmenes y otras fuentes: 2D convergente-divergente, flaps de arriba y de abajo, reversa por
+  puertos arriba y abajo antes de la garganta, vectorización de ±20° en cabeceo. Sin ley de apertura publicada en
+  texto: la curva es la pedida por el usuario.
+- Siguiente: pinturas (fase 2), avión 17 en el código (fase 4), receta (fase 5), vuelo y armas (fase 3), pulido.
+  `blender_escena.py` admite ahora vistas propias en `escena.json` («vistas»).
+
 ## 15/12/2026 (13:55): F-15 S/MTD, plan completo y primer exterior en el juego
 
 - Plan para terminar el avión 17 en `documentos/PLAN-F15MTD.md`, en seis fases:

@@ -31,7 +31,7 @@ import vista_blender as vb  # noqa: E402
 
 F15E = 378
 PINTURAS = (379, 380, 381)
-EXTERIOR, TEXTURAS = 14, 20
+EXTERIOR, SOMBRA, TEXTURAS = 14, 18, 20
 
 
 class Malla:
@@ -81,15 +81,23 @@ def f15e(d: Disco):
 # Medidas del F-15E de AC6 (metros; x izquierda, y arriba, z morro): toberas redondas centradas en x = ±0,78, y = 0,
 # radio ~0,62, de z = -2,45 a -2,9 (pétalos hasta -3,7); tomas de x = 0,5 a 1,9 y de y = -0,8 a 0,65 entre z = 4 y 7,5.
 TOBERA_X, TOBERA_Y, TOBERA_R, TOBERA_Z0 = 0.78, 0.0, 0.66, -2.25
-# Tobera 2D del S/MTD: tramo de transición redondo -> rectángulo y caja con los flaps de arriba y abajo, que
-# convergen hacia la salida (vectorización ±20° y reversa en el avión de verdad).
-TOBERA_ANCHO, TOBERA_ALTO, TOBERA_SALIDA = 1.22, 0.92, 0.56
-TOBERA_Z1, TOBERA_Z2 = -2.95, -3.95
-# Canards (estabilizadores del F/A-18 adaptados): eje de giro sobre la toma, diedro de 20°.
-CANARD_RAIZ = np.array([1.72, 0.42, 6.05])          # punto medio de la cuerda en la raíz
-CANARD_CUERDA_RAIZ, CANARD_CUERDA_PUNTA, CANARD_ENVERGADURA = 2.05, 0.78, 1.95
-CANARD_FLECHA, CANARD_DIEDRO = 40.0, 20.0
-
+# Tobera 2D del S/MTD, medida en la guía del usuario (vistas del FS15MTD, 15/12/2026; escala 49,6 px/m):
+#   - los carenados redondos de los motores se cuadran hacia atrás (CUADRA_Z0 -> TOBERA_Z0, deformando el cuerpo);
+#   - de ahí sale una caja de techo plano, más angosta que el carenado (TOBERA_ANCHO x TOBERA_ALTO en TOBERA_Z1);
+#   - a cada lado, una placa vertical oscura que sobresale arriba y abajo, hasta la boca (TOBERA_Z2);
+#   - entre las placas, el flap de arriba y el de abajo, convergentes, con la abertura oscura en medio;
+#   - en el techo y en la panza, antes de los flaps, el panel de rejillas de la reversa.
+CABINA_FUERA = 16                    # hijo con lo que se ve desde la cabina (cuerpo, alas, pilones)
+CUADRA_Z0 = -0.8
+TOBERA_ANCHO, TOBERA_ALTO, TOBERA_SALIDA = 1.12, 0.88, 0.46
+TOBERA_Z1, TOBERA_Z2 = -3.35, -4.1
+TOBERA_PLACA = 0.05                  # grosor de las placas de los lados
+# Canards (estabilizadores del F/A-18 en el avión real), medidos en la guía: raíz sobre el borde exterior de la toma.
+CANARD_RAIZ_X, CANARD_RAIZ_Y = 1.55, 0.62
+CANARD_RAIZ_Z = (7.84, 4.70)         # borde de ataque y de salida en la raíz
+CANARD_PUNTA_Z = (6.00, 4.55)        # ídem en la punta
+CANARD_ENVERGADURA = 2.40            # en planta, de la raíz a la punta
+CANARD_DIEDRO = 18.0
 
 def normales(pos, tris):
     n = np.zeros_like(pos)
@@ -98,6 +106,29 @@ def normales(pos, tris):
     for k in range(3):
         np.add.at(n, tris[:, k], f)
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+
+
+def uv_pintura(dz_arriba=0.0, dx_abajo=0.0, dz_abajo=0.0, solo_arriba=False):
+    """UV de la pintura del F-15E para una pieza propia, con el mismo texturizado que el avión (paneles, desgaste):
+    la difusa lleva el avión visto desde arriba en un mapa plano (u = 0,5669 - 0,0508·x, v = 0,7301 - 0,0508·z, medido
+    en el ala y el techo) y visto desde abajo (u = 0,9898 - 0,0508·|x|, v = 0,2699 + 0,0508·z, en el ala). Las caras
+    de arriba y de abajo se proyectan; los costados se despliegan desde el borde. Los desplazamientos (metros) llevan
+    la proyección a una zona de pintura limpia: donde irían las toberas redondas, la difusa tiene su metal y hollín."""
+    def f(pos, nrm):
+        p = np.asarray(pos, float)
+        n = np.asarray(nrm, float)[:, :3]
+        x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        costado = np.abs(n[:, 0]) > np.abs(n[:, 1])
+        xd = np.where(costado, x + np.sign(n[:, 0]) * np.abs(y - TOBERA_Y) * 0.5, x)
+        arriba = np.where(costado, y >= TOBERA_Y, n[:, 1] >= 0) | solo_arriba
+        u = np.where(arriba, 0.5669 - 0.0508 * xd, 0.9898 - 0.0508 * (np.abs(xd) + dx_abajo))
+        v = np.where(arriba, 0.7301 - 0.0508 * (z + dz_arriba), 0.2699 + 0.0508 * (z + dz_abajo))
+        return np.column_stack([u, v])
+    return f
+
+
+UV_TOBERA = uv_pintura(dz_arriba=2.8, dx_abajo=2.0)
+UV_CANARD = uv_pintura(dz_arriba=-1.5, solo_arriba=True)   # las dos caras del mapa de arriba, en el lomo
 
 
 def lofting(anillos, uv, cerrar_ultimo=False, al_reves=False):
@@ -118,7 +149,9 @@ def lofting(anillos, uv, cerrar_ultimo=False, al_reves=False):
     tris = np.array(tris)
     if al_reves:
         tris = tris[:, ::-1]
-    return Malla(pos, normales(pos, tris), np.tile(uv, (len(pos), 1)), tris)
+    nrm = normales(pos, tris)
+    uvs = uv(pos, nrm) if callable(uv) else np.tile(uv, (len(pos), 1))
+    return Malla(pos, nrm, uvs, tris)
 
 
 def rect_redondo(cx, cy, ancho, alto, radio, n=24):
@@ -132,62 +165,100 @@ def rect_redondo(cx, cy, ancho, alto, radio, n=24):
     return np.stack([cx + x, cy + y], 1)
 
 
-def tobera(lado: int, uv_metal, uv_oscuro):
-    """Tobera 2D de un motor (lado 1 = izquierda, x > 0)."""
-    cx = lado * TOBERA_X
+def caja(x0, x1, y0, y1, z0, z1, uv):
+    """Prisma recto (para placas y listones)."""
+    def anillo(z):
+        return [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+    m = lofting([anillo(z0), anillo(z1)], uv, cerrar_ultimo=True)
+    m2 = lofting([anillo(z1), anillo(z0)], uv, cerrar_ultimo=True)
+    return unir([m, m2])
+
+
+def prisma(r0, r1, uv):
+    """Sólido entre dos anillos de 4 puntos, con caras por los dos lados."""
+    return unir([lofting([r0, r1], uv, cerrar_ultimo=True), lofting([r1, r0], uv, cerrar_ultimo=True)])
+
+
+# Flaps móviles: cada uno gira sobre su bisagra (en el techo o la panza de la caja, en TOBERA_Z1). Fuentes: NASA
+# TP-2253 y TP-1890 (tobera 2D convergente-divergente: flaps de arriba y de abajo; la reversa sale por puertos arriba
+# y abajo antes de la garganta) y la guía del usuario. Abiertos (como se modelan) a toda potencia, cerrados en
+# ralentí (pedido del usuario, 15/12/2026): FLAP_CERRADO grados hacia el eje.
+FLAP_GROSOR, FLAP_CERRADO = 0.08, 20.0
+
+
+def bisagra(lado: int, sy: int):
+    return np.array([lado * TOBERA_X, TOBERA_Y + sy * (TOBERA_ALTO / 2 - FLAP_GROSOR / 2), TOBERA_Z1])
+
+
+def tobera_piezas(lado: int, uv_pint, uv_oscuro):
+    """Tobera 2D de un motor (lado 1 = izquierda, x > 0) en coordenadas del avión, abierta: {'fijo': caja, placas,
+    reversa e interior; 1: flap de arriba; -1: flap de abajo}."""
+    cx, cy = lado * TOBERA_X, TOBERA_Y
+    w, h = TOBERA_ANCHO, TOBERA_ALTO
+    # Caja fija: del carenado ya cuadrado a la bisagra de los flaps.
     anillos = []
-    pasos = [(TOBERA_Z0, 0.0, TOBERA_R * 2, TOBERA_R * 2), (TOBERA_Z0 - 0.18, 0.35, None, None),
-             (TOBERA_Z1, 1.0, TOBERA_ANCHO, TOBERA_ALTO), (TOBERA_Z1 - 0.35, 1.0, TOBERA_ANCHO, TOBERA_ALTO * 0.96),
-             (TOBERA_Z2, 1.0, TOBERA_ANCHO * 0.98, TOBERA_SALIDA)]
-    for z, f, w, h in pasos:
-        w = w or TOBERA_R * 2 * (1 - f) + TOBERA_ANCHO * f
-        h = h or TOBERA_R * 2 * (1 - f) + TOBERA_ALTO * f
-        radio = 1.0 - 0.85 * f            # 1 = círculo; 0,15 = esquinas casi rectas
-        xy = rect_redondo(cx, TOBERA_Y, w, h, radio)
+    for z in (TOBERA_Z0 + 0.05, TOBERA_Z0 - 0.45, TOBERA_Z1):
+        xy = rect_redondo(cx, cy, w, h, 0.1, n=32)
         anillos.append(np.column_stack([xy, np.full(len(xy), z)]))
-    fuera = lofting(anillos, uv_metal, al_reves=lado < 0)
-    # Conducto oscuro: el mismo contorno de la salida un poco hacia dentro, hasta el fondo.
-    dentro_an = []
-    for z, w, h in ((TOBERA_Z2, TOBERA_ANCHO * 0.98 - 0.08, TOBERA_SALIDA - 0.08), (TOBERA_Z1, TOBERA_ANCHO - 0.1,
-                                                                                    TOBERA_ALTO - 0.12)):
-        xy = rect_redondo(cx, TOBERA_Y, w, h, 0.15)
-        dentro_an.append(np.column_stack([xy, np.full(len(xy), z)]))
-    dentro = lofting(dentro_an, uv_oscuro, cerrar_ultimo=True, al_reves=lado < 0)
-    labio = lofting([anillos[-1], dentro_an[0]], uv_metal, al_reves=lado < 0)
-    # Rejillas de la reversa: tres listones arriba y tres abajo sobre la caja.
-    listones = []
-    for k in range(3):
-        z = TOBERA_Z1 - 0.06 - 0.11 * k
-        for sy in (1, -1):
-            y = TOBERA_Y + sy * (TOBERA_ALTO / 2 + 0.012)
-            xy = rect_redondo(cx, y, TOBERA_ANCHO * 0.7, 0.025, 0.2, n=8)
-            listones.append(lofting([np.column_stack([xy, np.full(8, z)]), np.column_stack([xy, np.full(8, z - 0.05)])],
-                                    uv_oscuro, al_reves=lado < 0))
-    return unir([fuera, dentro, labio] + listones)
+    fijo = [lofting(anillos, uv_pint)]
+    # Interior oscuro: del borde de la caja hacia dentro, cerrado al fondo.
+    xy = rect_redondo(cx, cy, w - 0.02, h - 0.02, 0.1, n=32)
+    fondo = rect_redondo(cx, cy, w - 0.24, h - 0.3, 0.1, n=32)
+    conducto = [np.column_stack([xy, np.full(32, TOBERA_Z1)]), np.column_stack([fondo, np.full(32, TOBERA_Z1 + 0.45)])]
+    # de doble cara: el juego descarta las caras traseras y, sin las de dentro, se veía el paisaje por la tobera
+    fijo += [lofting(conducto, uv_oscuro, cerrar_ultimo=True), lofting(conducto, uv_oscuro, cerrar_ultimo=True, al_reves=True)]
+    # Placas de los lados (oscuras), un poco más altas que la caja, de la bisagra a la boca.
+    for sx in (-1, 1):
+        x = cx + sx * (w / 2 + TOBERA_PLACA / 2)
+        fijo.append(caja(x - TOBERA_PLACA / 2, x + TOBERA_PLACA / 2, cy - h / 2 - 0.05, cy + h / 2 + 0.05,
+                         TOBERA_Z1 + 0.12, TOBERA_Z2 - 0.04, uv_oscuro))
+    out = {}
+    x0, x1 = cx - w / 2 + 0.005, cx + w / 2 - 0.005
+    for sy in (1, -1):
+        # rejillas de la reversa: listones oscuros sobre el techo (y la panza) de la caja, antes de la bisagra
+        for k in range(7):
+            z = TOBERA_Z1 + 0.9 - 0.12 * k
+            yy = cy + sy * (h / 2 - 0.005)
+            fijo.append(caja(cx - w * 0.38, cx + w * 0.38, min(yy, yy + sy * 0.03), max(yy, yy + sy * 0.03),
+                             z, z - 0.05, uv_oscuro))
+
+        def anillo(z, y_fuera, grosor):
+            ya, yb = cy + sy * y_fuera, cy + sy * (y_fuera - grosor)
+            return [(x0, ya, z), (x1, ya, z), (x1, yb, z), (x0, yb, z)]
+        flap = [prisma(anillo(TOBERA_Z1, h / 2, FLAP_GROSOR), anillo(TOBERA_Z2, TOBERA_SALIDA / 2 + 0.05, 0.05), uv_pint)]
+        # borde de salida: barra oscura a lo ancho
+        flap.append(prisma(anillo(TOBERA_Z2 + 0.05, TOBERA_SALIDA / 2 + 0.07, 0.08),
+                           anillo(TOBERA_Z2 - 0.04, TOBERA_SALIDA / 2 + 0.07, 0.08), uv_oscuro))
+        out[sy] = unir(flap)
+    out['fijo'] = unir(fijo)
+    return out
+
+
+def tobera(lado: int, uv_pint, uv_oscuro):
+    """La tobera entera (abierta), para las vistas y la sombra."""
+    p = tobera_piezas(lado, uv_pint, uv_oscuro)
+    return unir([p['fijo'], p[1], p[-1]])
 
 
 def canard(lado: int, uv):
-    """Canard de un lado: perfil delgado con flecha en el borde de ataque y diedro, desde la toma hacia fuera."""
+    """Canard de un lado, con las medidas de la guía: trapecio con flecha, perfil delgado y diedro."""
     perfil = np.array([[0.5, 0], [0.3, 0.45], [0.0, 0.6], [-0.3, 0.45], [-0.5, 0.0], [-0.3, -0.3], [0.0, -0.4],
                        [0.3, -0.3]])  # (cuerda, grosor relativo): borde de ataque en +0,5
     secciones = []
     for f in np.linspace(0, 1, 5):
-        cuerda = CANARD_CUERDA_RAIZ * (1 - f) + CANARD_CUERDA_PUNTA * f
-        grosor = 0.07 * (1 - f) + 0.03 * f
-        s = f * CANARD_ENVERGADURA
-        # borde de ataque con flecha: el centro de la cuerda se retrasa
-        z_ba = CANARD_CUERDA_RAIZ / 2 - s * np.tan(np.radians(CANARD_FLECHA))
-        zc = z_ba - cuerda / 2
-        pts = np.column_stack([np.full(8, s), perfil[:, 1] * grosor, zc + perfil[:, 0] * cuerda])
-        secciones.append(pts)
+        ba = CANARD_RAIZ_Z[0] * (1 - f) + CANARD_PUNTA_Z[0] * f
+        bs = CANARD_RAIZ_Z[1] * (1 - f) + CANARD_PUNTA_Z[1] * f
+        cuerda, zc = ba - bs, (ba + bs) / 2
+        grosor = 0.08 * (1 - f) + 0.03 * f
+        s_ = f * CANARD_ENVERGADURA / np.cos(np.radians(CANARD_DIEDRO))
+        secciones.append(np.column_stack([np.full(8, s_), perfil[:, 1] * grosor, zc + perfil[:, 0] * cuerda]))
     S = np.array(secciones)
     d = np.radians(CANARD_DIEDRO)
     x = S[..., 0] * np.cos(d) - S[..., 1] * np.sin(d)
     y = S[..., 0] * np.sin(d) + S[..., 1] * np.cos(d)
-    S = np.stack([CANARD_RAIZ[0] + x, CANARD_RAIZ[1] + y, CANARD_RAIZ[2] + S[..., 2]], -1)
+    S = np.stack([CANARD_RAIZ_X + x, CANARD_RAIZ_Y + y, S[..., 2]], -1)
     S[..., 0] *= lado
     return lofting(S, uv, cerrar_ultimo=True, al_reves=lado < 0)
-
 
 def uvs(objetos, dif):
     """Puntos de la difusa del F-15E para las piezas propias: metal de las toberas, gris de los estabilizadores y el
@@ -211,6 +282,61 @@ def uvs(objetos, dif):
     return metal, uv_de('elvl01'), oscuro
 
 
+# Tanques conformados (CFT) del F-15E: son los lóbulos de abajo de los costados, de |x| = 1,45 a 2,05 bajo el ala, de
+# z = -1,5 a 5,8 (cortes del 15/12/2026). El S/MTD no los llevaba: se desinflan hacia el costado del F-15C.
+CFT_X0, CFT_ENCOGE = 1.45, 0.38
+CFT_Z = (-1.9, -0.9, 5.0, 6.1)      # rampa de entrada, tramo entero, rampa de salida
+CFT_Y = (-0.05, 0.15)               # entero por debajo de y = -0,05; nada por encima de 0,15 (ala)
+
+
+def _rampa(v, a, b):
+    t = np.clip((v - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def sin_cft(pos):
+    """Vértices del cuerpo con los tanques conformados metidos hacia dentro."""
+    p = np.array(pos, float)
+    ax = np.abs(p[:, 0])
+    w = (_rampa(p[:, 2], CFT_Z[0], CFT_Z[1]) * (1 - _rampa(p[:, 2], CFT_Z[2], CFT_Z[3])) *
+         (1 - _rampa(p[:, 1], CFT_Y[0], CFT_Y[1])) * (ax > CFT_X0) * (ax < 2.2))
+    nuevo = CFT_X0 + (ax - CFT_X0) * CFT_ENCOGE
+    p[:, 0] = np.sign(p[:, 0]) * (ax + (nuevo - ax) * w)
+    return p
+
+
+def carenado_cuadrado(pos, nrm=None):
+    """Los carenados redondos de los motores pasan, hacia atrás, a la sección exacta de la caja de la tobera (ancho
+    TOBERA_ANCHO, alto TOBERA_ALTO, esquinas casi vivas): de nada en CUADRA_Z0 a todo en TOBERA_Z0, donde empieza
+    la caja. Así no queda escalón entre el cuerpo y la tobera (guía del usuario, vista posterior)."""
+    p = np.array(pos, float)
+    n = None if nrm is None else np.array(nrm, float)[:, :3].copy()
+    t = _rampa(-p[:, 2], -CUADRA_Z0, -TOBERA_Z0)
+    a, b = TOBERA_ANCHO / 2, TOBERA_ALTO / 2
+    for lado in (1, -1):
+        dx, dy = p[:, 0] - lado * TOBERA_X, p[:, 1] - TOBERA_Y
+        r = np.hypot(dx, dy)
+        cerca = (t > 0) & (r > 1e-6) & (r < TOBERA_R + 0.16) & (np.sign(p[:, 0]) == lado)
+        c, s_ = np.abs(dx) / np.maximum(r, 1e-6), np.abs(dy) / np.maximum(r, 1e-6)
+        # distancia del centro al borde del rectángulo en esa dirección
+        borde = 1 / np.maximum(c / a, s_ / b)
+        # el vértice conserva su distancia relativa al carenado (los de dentro, dentro)
+        objetivo = r * borde / TOBERA_R
+        f = np.where(cerca, 1 + (objetivo / np.maximum(r, 1e-6) - 1) * t, 1.0)
+        p[:, 0] = lado * TOBERA_X + dx * f
+        p[:, 1] = TOBERA_Y + dy * f
+        if n is not None:
+            # normales de caja: hacia el lado de la caja que mira el vértice (las del F-15E son de carenado redondo)
+            costado = (c / a) > (s_ / b)
+            caja_n = np.zeros_like(n)
+            caja_n[:, 0] = np.where(costado, np.sign(dx), 0)
+            caja_n[:, 1] = np.where(costado, 0, np.sign(dy))
+            w = np.where(cerca, t, 0)[:, None]
+            n = n * (1 - w) + caja_n * w
+            n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    return p if n is None else (p, n)
+
+
 def tobera_redonda(pos, tris):
     """Triángulos del cuerpo que son la tobera redonda de un motor (detrás de z = -2,25)."""
     c = pos[tris].mean(1)
@@ -218,11 +344,56 @@ def tobera_redonda(pos, tris):
     return (c[:, 2] < TOBERA_Z0 + 0.02) & (r < TOBERA_R + 0.16)
 
 
-def piezas_propias(uv_metal, uv_gris, uv_oscuro):
+def piezas_propias(uv_metal, uv_gris, uv_oscuro, con_flaps=True):
+    """Toberas y canards. La caja de la tobera lleva la pintura del avión (guía): oscuros solo reversa, placas,
+    barras e interior. Sin flaps para el juego: allí van en los huesos de los pétalos (flaps_juego)."""
     out = []
     for lado in (1, -1):
-        out += [tobera(lado, uv_metal, uv_oscuro), canard(lado, uv_gris)]
+        out += [tobera(lado, UV_TOBERA, uv_oscuro) if con_flaps else tobera_piezas(lado, UV_TOBERA, uv_oscuro)['fijo'],
+                canard(lado, UV_CANARD)]
     return unir(out)
+
+
+# Pétalos del F-15E que llevan los flaps: (objeto del exterior, flap 1 arriba / -1 abajo). Cada uno cuelga de un
+# soporte en el eje del motor (x = ±0,663) girado 0° (arriba) o 180° (abajo) en z; su animación (FHM (0, 1, 50) para
+# los nzln0, (0, 1, 52) para los nzln10) gira el pétalo sobre su x local, el canal de la tobera del F-15E.
+PETALOS = {1: 1, 76: 1, 45: -1, 120: -1}
+ANIM_FLAP = {1: 50, -1: 52}
+
+
+def flaps_juego(d: Disco, objs, esq, uv_oscuro):
+    """{(objeto, 0): Malla} con cada flap en las coordenadas de su pétalo (bisagra en el origen)."""
+    import ndxr_escribir as nw
+    nuevos = {}
+    for oi, sy in PETALOS.items():
+        ob = objs[oi]
+        sop = esq.padre[ob.hueso]
+        hx = esq.traslacion(sop)[0]
+        ang = struct.unpack_from('>3f', esq.b, esq.trans + 48 * sop + 16)[2]
+        giro = 1.0 if abs(ang) < 0.1 else -1.0           # 0° o 180° en z
+        if (sy == 1) != (giro > 0) or not ob.nombre.startswith(('nzln0', 'nzln10')):
+            raise SystemExit(f'el pétalo {oi} del F-15E no es el esperado')
+        lado = 1 if hx > 0 else -1
+        m = tobera_piezas(lado, UV_TOBERA, uv_oscuro)[sy]
+        q = m.pos - [hx, 0, 0]
+        q[:, :2] *= giro
+        q -= [0, TOBERA_ALTO / 2 - FLAP_GROSOR / 2, TOBERA_Z1]
+        n = np.asarray(m.nrm, float).copy()
+        n[:, :2] *= giro
+        t, b = _tangentes(n)
+        partes = nw.trozos(nw.Malla(q, n, t, b, np.asarray(m.uv, float), m.tris))
+        if len(partes) != 1:
+            raise SystemExit(f'el flap {oi} necesita {len(partes)} trozos')
+        nuevos[(oi, 0)] = partes[0]
+    return nuevos
+
+
+def animacion_flap(original: bytes) -> bytes:
+    """Animación del pétalo con la bisagra del flap: cerrado FLAP_CERRADO grados en ralentí (fotograma 0), abierto
+    a toda potencia (100). El F-15E abre en 0 y en 100 y cierra en 50 (tobera del F100); el S/MTD, como pidió el
+    usuario, se abre al acelerar y se cierra en ralentí."""
+    bis = np.array([0.0, TOBERA_ALTO / 2 - FLAP_GROSOR / 2, TOBERA_Z1])
+    return an.escribir(original, lambda f: bis, lambda f: an.cuaternion((1, 0, 0), -FLAP_CERRADO * (1 - f / 100)))
 
 
 def s_mtd(objetos, dif):
@@ -231,8 +402,9 @@ def s_mtd(objetos, dif):
     for n, m in objetos:
         if n.startswith(('nzln', 'swp')):   # pétalos redondos y pilones de armas (el S/MTD no los llevaba)
             continue
-        if n == 'p':        # cuerpo: sin la tobera redonda de cada motor
-            m = Malla(m.pos, m.nrm, m.uv, m.tris[~tobera_redonda(m.pos, m.tris)])
+        if n == 'p':        # cuerpo: sin la tobera redonda de cada motor ni los tanques conformados
+            q, nq = carenado_cuadrado(sin_cft(m.pos), m.nrm)
+            m = Malla(q, nq, m.uv, m.tris[~tobera_redonda(m.pos, m.tris)])
         piezas.append(m)
     piezas.append(piezas_propias(*uvs(objetos, dif)))
     return unir(piezas)
@@ -247,15 +419,16 @@ def _tangentes(nrm):
     return t, np.cross(nrm, t)
 
 
-def exterior_juego(d: Disco) -> bytes:
+def exterior_juego(d: Disco, hijo: int = EXTERIOR, cuerpo: str = 'p_f15e_body') -> bytes:
     """Hijo (0, 14) del F-15E convertido en S/MTD: el cuerpo (objeto 0, en el hueso raíz) sin las toberas redondas y
-    con las piezas propias en su polígono 0; los pétalos (nzln*) y los pilones (swp*) quedan degenerados (ocultos)."""
+    con las piezas propias en su polígono 0; los pétalos (nzln*) y los pilones (swp*) quedan degenerados (ocultos).
+    Con hijo = 16 (lo que se ve desde la cabina, cuerpo «p_f15e_c2»), lo mismo."""
     import ndxr_escribir as nw
     ent = d.entry(F15E)
-    ext = fhm_get(ent, (0, EXTERIOR))
+    ext = fhm_get(ent, (0, hijo))
     h, objs = ndxr.leer(ext)
-    if objs[0].hueso != 0 or not objs[0].nombre.startswith('p_f15e_body'):
-        raise SystemExit('el objeto 0 del F-15E no es el cuerpo en el hueso raíz')
+    if objs[0].hueso != 0 or not objs[0].nombre.startswith(cuerpo):
+        raise SystemExit(f'el objeto 0 del hijo {hijo} del F-15E no es el cuerpo en el hueso raíz')
     nuevos = {}
     for pi, pl in enumerate(objs[0].polis):
         if pl.tipo_uv != 0x11 or pl.tipo_vert not in (6, 7):
@@ -271,9 +444,10 @@ def exterior_juego(d: Disco) -> bytes:
         bit = a['b'][:, :3].astype(float) if pl.tipo_vert == 7 else np.zeros_like(nrm)
         tris = np.asarray(pl.caras, int).reshape(-1, 3)
         tris = tris[~tobera_redonda(pos, tris)]
+        pos, nrm = carenado_cuadrado(sin_cft(pos), nrm)
         if pi == 0:
             objetos, dif = f15e(d)
-            pz = piezas_propias(*uvs(objetos, dif))
+            pz = piezas_propias(*uvs(objetos, dif), con_flaps=hijo != EXTERIOR)
             t, b = _tangentes(pz.nrm)
             tris = np.vstack([tris, pz.tris + len(pos)])
             pos, nrm = np.vstack([pos, pz.pos]), np.vstack([nrm, pz.nrm])
@@ -285,10 +459,84 @@ def exterior_juego(d: Disco) -> bytes:
         if len(partes) != 1:
             raise SystemExit(f'el polígono {pi} del cuerpo necesita {len(partes)} trozos')
         nuevos[(0, pi)] = partes[0]
+    if hijo == EXTERIOR:
+        esq = an.Esqueleto(fhm_get(ent, (0, 2)), fhm_get(ent, (0, 3)))
+        nuevos.update(flaps_juego(d, objs, esq, uvs(*f15e(d))[2]))
     fuera = {i for i, o in enumerate(objs) if o.nombre.startswith(('nzln', 'swp'))}
     conservar = [i for i in range(len(objs)) if i and i not in fuera]
-    print(f'  exterior: {sum(len(m.tris) for m in nuevos.values())} triángulos en el cuerpo; {len(fuera)} objetos ocultos')
+    print(f'  hijo {hijo}: {sum(len(m.tris) for m in nuevos.values())} triángulos en el cuerpo; {len(fuera)} objetos ocultos')
     return nw.reconstruir(ext, nuevos, conservar)
+
+
+def sombra_juego(d: Disco) -> bytes:
+    """Hijo (0, 18), el volumen de sombra: el del cuerpo del F-15E (sin los tanques conformados) más los volúmenes
+    de los canards y de las toberas 2D (volumen_sombra.py, como el Harrier)."""
+    import ndxr_escribir as nw
+    import volumen_sombra as vs
+    nd = fhm_get(d.entry(F15E), (0, SOMBRA))
+    h, objs = ndxr.leer(nd)
+    pl = objs[0].polis[0]
+    if not objs[0].nombre.startswith('p_f15e_shadow') or pl.tipo_vert != 6 or len(objs[0].polis) != 1:
+        raise SystemExit('el objeto 0 de la sombra del F-15E no es el cuerpo')
+    a = np.frombuffer(nd, np.dtype([('pos', '>f4', (3,)), ('n', '>f2', (4,)), ('uv', '>f4', (2,))]), pl.n_vert,
+                      h['p_vert'] + pl.ofs_vert)
+    pos, nrm = carenado_cuadrado(sin_cft(a['pos'].astype(float)), a['n'][:, :3].astype(float))
+    cero = np.zeros_like(nrm)
+    cuerpo = nw.Malla(pos, nrm, cero, cero, a['uv'].astype(float), np.asarray(pl.caras, int).reshape(-1, 3))
+    extra = []
+    for lado in (1, -1):
+        for m in (canard(lado, (0, 0)), tobera(lado, (0, 0), (0, 0))):
+            z = np.zeros_like(m.pos)
+            extra.append(nw.Malla(m.pos, m.nrm, z, z, m.uv, m.tris))
+    vol = vs.volumen(nw.Malla(*[np.vstack([x.__getattribute__(c) for x in extra]) for c in ('pos', 'nrm', 'tan', 'bit', 'uv')],
+                              np.vstack([x.tris + sum(len(y.pos) for y in extra[:i]) for i, x in enumerate(extra)])),
+                     largo=9.0, minimo=0.3, dentro=0.004)   # sin listones ni barras: no se verían
+    vol = nw.Malla(vol.pos, vol.nrm, np.zeros_like(vol.pos), np.zeros_like(vol.pos),
+                   np.zeros((len(vol.pos), 2)), vol.tris)
+    todo = nw.Malla(np.vstack([cuerpo.pos, vol.pos]), np.vstack([cuerpo.nrm, vol.nrm]), np.zeros((len(cuerpo.pos) + len(vol.pos), 3)),
+                    np.zeros((len(cuerpo.pos) + len(vol.pos), 3)), np.vstack([cuerpo.uv, np.zeros((len(vol.pos), 2))]),
+                    np.vstack([cuerpo.tris, vol.tris + len(cuerpo.pos)]))
+    partes = nw.trozos(todo)
+    if len(partes) != 1:
+        raise SystemExit(f'la sombra necesita {len(partes)} polígonos y hay 1')
+    print(f'  sombra: {len(cuerpo.tris)} + {len(vol.tris)} triángulos')
+    return nw.reconstruir(nd, {(0, 0): partes[0]}, list(range(1, len(objs))))
+
+
+def silueta_hud(d: Disco) -> bytes:
+    """Hijo 5 (silueta del indicador de daños, 128x128, dibujo en el alfa): la del F-15E con los canards y las
+    toberas 2D vistos desde arriba. Escala medida en la del F-15E: morro (z = 14,2) en y = 0, cola (z = -5,2) en
+    y = 105, alas (x = ±6,5) de x = 17 a 87."""
+    from PIL import ImageDraw, ImageFilter
+    import ntxr_escribir as tw
+    b = fhm_get(d.entry(F15E), (5,))
+    im = ntxr.decodificar(b, ntxr.listar(b)[0]).copy()
+    ss = 8
+    esc = 105 / (14.2 + 5.2)
+    a = lambda x, z: ((52.0 - x * esc) * ss, (14.2 - z) * esc * ss)  # noqa: E731
+    capa = Image.new('L', (128 * ss, 128 * ss), 0)
+    dr = ImageDraw.Draw(capa)
+    contornos = []
+    for lado in (1, -1):
+        c = canard(lado, (0, 0))
+        # planta: borde de ataque de la raíz a la punta y vuelta por el de salida (5 secciones de 8 puntos)
+        sec = c.pos[:40, [0, 2]].reshape(5, 8, 2)
+        ataque = [s_[np.argmax(s_[:, 1])] for s_ in sec]
+        salida = [s_[np.argmin(s_[:, 1])] for s_ in sec]
+        contornos.append([a(*p_) for p_ in ataque + salida[::-1]])
+        x0, x1 = lado * TOBERA_X - TOBERA_ANCHO / 2, lado * TOBERA_X + TOBERA_ANCHO / 2
+        contornos.append([a(x0, TOBERA_Z1), a(x1, TOBERA_Z1), a(x1, TOBERA_Z2), a(x0, TOBERA_Z2)])
+    for pts in contornos:
+        dr.polygon(pts, fill=77)
+    relleno = np.array(capa.resize((128, 128), Image.BOX), float)
+    borde = Image.new('L', (128 * ss, 128 * ss), 0)
+    db = ImageDraw.Draw(borde)
+    for pts in contornos:
+        db.line(pts + [pts[0]], fill=255, width=ss + 2)
+    linea = np.array(borde.resize((128, 128), Image.BOX), float) / 255 * 205
+    alfa = np.maximum(im[..., 3].astype(float), np.maximum(relleno, linea))
+    im[..., 3] = np.clip(alfa, 0, 255).astype(np.uint8)
+    return tw.poner(b, 0, im)
 
 
 def paquete_prueba(d: Disco, salida: Path):
@@ -296,6 +544,11 @@ def paquete_prueba(d: Disco, salida: Path):
     from ac6_formatos import fhm_replace
     import construir
     modelo = fhm_replace(d.entry(F15E), (0, EXTERIOR), exterior_juego(d))
+    modelo = fhm_replace(modelo, (0, CABINA_FUERA), exterior_juego(d, CABINA_FUERA, 'p_f15e_c2'))
+    modelo = fhm_replace(modelo, (0, SOMBRA), sombra_juego(d))
+    modelo = fhm_replace(modelo, (5,), silueta_hud(d))
+    for f in set(ANIM_FLAP.values()):
+        modelo = fhm_replace(modelo, (0, 1, f), animacion_flap(fhm_get(d.entry(F15E), (0, 1, f))))
     construir.empaquetar([(F15E, modelo)], d, salida, en_hueco=True)
 
 
@@ -321,7 +574,13 @@ def main():
     Image.fromarray(dif).save(out / 'difusa.png')
     vb.a_obj(cuerpo, out / 'cuerpo.obj')
     esc = [{'obj': 'cuerpo.obj', 'textura': 'difusa.png'}]
-    (out / 'escena.json').write_text(json.dumps({'mallas': esc, 'ojo': [0.0, 1.2, 5.0]}), encoding='utf-8')
+    # Las mismas vistas que la guía del usuario (ejes de AC6: x izquierda, y arriba, z morro).
+    vistas = {'arriba': [[0, 40, 4.5], [0, 0, 4.5], None, 36], 'lado': [[-40, 0.6, 4.5], [0, 0.6, 4.5], None, 21],
+              'frente': [[0, 0.6, 40], [0, 0.6, 0], None, 15], 'tres_cuartos': [[-13, 7, 20], [0, 0, 4], 50, None],
+              'toberas': [[0.0, 5.5, -13.5], [0, -0.2, -3.0], 50, None],
+              'toberas_lado': [[-5.5, 1.5, -8.0], [0, 0, -3.0], 50, None],
+              'detalle': [[4.0, 6.5, -11.0], [0, 0, -2.2], 50, None]}
+    (out / 'escena.json').write_text(json.dumps({'mallas': esc, 'vistas': vistas}), encoding='utf-8')
     subprocess.Popen(vb.blender(a.blender) + ['-b', '--factory-startup', '--python', str(AQUI / 'blender_escena.py'),
                                               '--', str(out)])
     for _ in range(600):

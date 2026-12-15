@@ -120,6 +120,20 @@ vistas = {
     'apoyo_atras': (Vector((-3.6, -2.6, -0.9)), None),
     'apoyo_abajo': (Vector((-3.4, 2.2, -2.6)), None),
 }
+# Vistas propias de la escena (escena.json «vistas»: nombre -> [desde, hacia, lente o null, orto o null], en ejes de
+# AC6 x izquierda, y arriba, z morro): sustituyen a las de serie (F-15 S/MTD, 15/12/2026).
+propias = {n: (Vector((-v[0][0], v[0][2], v[0][1])), Vector((-v[1][0], v[1][2], v[1][1])), v[2], v[3])
+           for n, v in esc.get('vistas', {}).items()}
+if propias:
+    vistas = {}
+    for nombre, (desde, hacia, lente, orto) in propias.items():
+        mirar(desde, hacia, orto, lente or 50)
+        if orto:
+            cam_d.type, cam_d.ortho_scale = 'ORTHO', orto
+        else:
+            cam_d.type = 'PERSP'
+        scn.render.filepath = str(d / f'vista_{nombre}.png')
+        bpy.ops.render.render(write_still=True)
 for nombre, (desde, orto) in vistas.items():
     if nombre == 'arriba':
         cam.location = desde
