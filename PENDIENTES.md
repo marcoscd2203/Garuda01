@@ -4,6 +4,21 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (17:40): F-15 S/MTD, estadísticas adaptadas al juego (aceleración bajada)
+
+Pedido del usuario: bajar la aceleración, adaptar al juego con lo que sirva del avión real y de Project Wingman, y
+que sea jugable y parecido a PW. `AJUSTE_SMTD` en `f15mtd.py` (proporciones sobre el F-15E de AC6):
+velocidad ×1,12, aceleración ×1,20, alabeo ×0,95, giro ×1,10, guiñada ×1,20.
+- PW (F-15SMTD frente a su F-15E): ×1,28, ×1,6, ×0,95, ×1,10, ×1,20. Las dos primeras, recortadas: con ×1,6 pasaba
+  de ~1700 a ~3000 en 5 s; con ×1,28 y ×1,2 todavía llegaba a ~2500 (el F-15E, ~1770 en el mismo guion).
+- Real (Wikipedia «F-15 STOL/MTD», AFTC, SAE 901843): F-15B con F100-PW-220, canards de estabilizadores del F/A-18,
+  toberas 2D de ±20° con reversa; despegue con 25 % menos de carrera (rotación a ~68 km/h), aterrizaje en ~500 m frente
+  a ~2300 m. No más rápido que un F-15: agilidad en cabeceo y campo corto. Las cifras de régimen de cabeceo y alabeo
+  no aparecen publicadas en lo encontrado (los informes de la NASA son escaneos).
+- `prueba-20261215-173515`: vuela, pero el guion de prueba (sin corregir la picada desde 4400 m) choca contra un edificio
+  a los 105 s porque baja más rápido; no es un problema de manejo. Para las pruebas visuales del S/MTD, acortar el
+  tramo con RB o cortar antes de los 100 s.
+
 ## 15/12/2026 (17:35): F-15 S/MTD, rejillas que se iluminan, toberas integradas, reflejo y estadísticas de PW
 
 Solo en el paquete de pruebas (`f15mtd.py --prueba-en-hueco`, encima del F-15E); el Garuda.exe instalado no cambia.

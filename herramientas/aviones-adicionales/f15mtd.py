@@ -188,11 +188,20 @@ FLAP_GROSOR, FLAP_CERRADO = 0.08, 20.0
 # Fuego del postquemador que asoma por las rejillas de la reversa (pedido del usuario): una placa de color fuego bajo
 # los listones, en el hueso del flap contrario; al cerrarse en ralentí, ese hueso la mete dentro de la caja. El color
 # es un parche propio en un hueco de la difusa de cada pintura que ninguna cara usa (FUEGO_PARCHE, en texeles de 1024).
-# Estadísticas (pedido del usuario): las de Project Wingman (tabla DB_Aircraft, BaseStats; solo los números) del
-# F-15SMTD frente a su F-15E, aplicadas al F-15E de AC6 con construir.parametros (como el Harrier frente al F-16C).
-# PW además le da CanUseAoA (alto ángulo de ataque), que AC6 no tiene.
-PW_SMTD = {"MaxSpeed": 3200, "Acceleration": 120, "RollSpeed": 190, "TurnSpeed": 110, "YawSpeed": 15}
-PW_F15E = {"MaxSpeed": 2500, "Acceleration": 75, "RollSpeed": 200, "TurnSpeed": 100, "YawSpeed": 12.5}
+# Estadísticas adaptadas al juego (pedido del usuario, 15/12): proporciones sobre el F-15E de AC6 que mezclan el S/MTD
+# real con el F-15SMTD de Project Wingman (DB_Aircraft -> BaseStats, solo números: 3200/120/190/110/15 frente a su
+# F-15E 2500/75/200/100/12,5; además CanUseAoA).
+# Real (Wikipedia «F-15 STOL/MTD», AFTC 31/1/1989, SAE 901843): F-15B con F100-PW-220 (menos empuje que los -229 del
+# F-15E, pero sin tanques conformados ni equipo de ataque), canards de estabilizadores del F/A-18 y toberas 2D de ±20°
+# con reversa: carrera de despegue -25 %, rotación a ~68 km/h, aterrizaje en ~500 m frente a ~2300 m. No era más rápido
+# que un F-15: lo suyo era el cabeceo a baja velocidad y el campo corto.
+# Criterio del usuario: jugable y parecido a PW, tomando de ambos lo que sirva. Mismo orden que PW (más rápido, más
+# aceleración, algo menos de alabeo, más giro y guiñada), con los dos primeros recortados para que se pueda pilotar:
+# - velocidad punta ×1,12 (PW ×1,28; el real no era más rápido que un F-15): con ×1,28 llegaba a ~2500 y se estrellaba
+#   en el guion de prueba, donde el F-15E llega a ~1770;
+# - aceleración ×1,20 (PW ×1,6, inmanejable: de ~1700 a ~3000 en 5 s);
+# - alabeo ×0,95, giro ×1,10 y guiñada ×1,20, los de PW (el giro, además, coincide con los canards y la vectorización).
+AJUSTE_SMTD = {"MaxSpeed": 1.12, "Acceleration": 1.20, "RollSpeed": 0.95, "TurnSpeed": 1.10, "YawSpeed": 1.20}
 BRILLO_PINTURA = (1.25, 6)    # leve: media 47 -> 65 (con 2,5 y 30 ya se ve claramente que es este mapa)   # (escala, suma) del mapa de brillo de las pinturas
 FUEGO_PARCHE = (770, 16, 12)
 def uv_fuego(t):
@@ -621,7 +630,7 @@ def pintura_con_fuego(d: Disco, entrada: int) -> bytes:
     br[..., :3] = np.clip(br[..., :3].astype(float) * k_esc + k_suma, 0, 255).astype(np.uint8)
     ent = fhm_replace(ent, (0, 3), tw.poner(b, 1, br))
     import construir
-    par, r = construir.parametros(fhm_get(ent, (3,)), PW_SMTD, PW_F15E)
+    par, r = construir.parametros(fhm_get(ent, (3,)), AJUSTE_SMTD, {k: 1.0 for k in AJUSTE_SMTD})
     print(f'  entrada {entrada}: estadísticas ' + ', '.join(f'{k} ×{v:.2f}' for k, v in r.items()))
     return fhm_replace(ent, (3,), par)
 

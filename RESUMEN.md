@@ -3,6 +3,11 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 17:40 — F-15 S/MTD: estadísticas jugables
+
+Estadísticas adaptadas al juego con el avión real y Project Wingman: algo más rápido (×1,12) y con más aceleración
+(×1,2) que el F-15E, con el alabeo, el giro y la guiñada de PW.
+
 ## 15/12/2026, 17:35 — F-15 S/MTD: rejillas iluminadas, reflejo y estadísticas de Project Wingman
 
 Las rejillas de la reversa se iluminan al acelerar (antes, lenguas de fuego); placas de las toberas con la pintura

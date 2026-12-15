@@ -1,13 +1,13 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **15/12/2026, 17:35**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **15/12/2026, 17:40**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
 ## 0. ÚLTIMO (15/12/2026, 17:35): F-15 S/MTD, rejillas iluminadas y estadísticas de PW
 
 Rejillas que se iluminan al acelerar (hueso hijo del flap con animación propia), toberas con la pintura del avión,
-reflejo leve (mapa de brillo de las pinturas) y estadísticas del F-15SMTD de Project Wingman. Sin hacer: destellos de
+reflejo leve (mapa de brillo de las pinturas) y estadísticas adaptadas al juego (`AJUSTE_SMTD`: PW y avión real, 17:40). Sin hacer: destellos de
 las luces de los aviones (no es el VS 9081DE69) y postquemador más detallado. Detalle en `PENDIENTES.md` (17:35).
 
 ## 0. Anterior (15/12/2026, 14:55): F-15 S/MTD, fuego por las rejillas
