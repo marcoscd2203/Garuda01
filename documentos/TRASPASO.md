@@ -1,15 +1,26 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **15/12/2026, 01:50**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **15/12/2026, 04:30**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 03:55): sexta vuelta del Harrier instalada
+## 0. ÚLTIMO (15/12/2026, 04:30): aterrizaje en VTOL fuera de la pista sin daño
+
+Los contactos con el suelo del avión del jugador (`rex_sub_82233208`) piden el daño con el bit 1 de actor+548 (cantidad
+en +556): casco contra el terreno (`8222FC00` -> `82227100`) y aterrizaje con el tren fuera de una pista (`8222EB88`,
+daño entero o roce por paso). En VTOL el port anula esa petición (`ac6::vtol::AfterContacts`, llamado desde el gancho
+de `82233208` en `ac6_fps_physics_fix.cpp`) y el avión se apoya donde tocó; con RB despega. Probado en la misión 1
+sobre la ciudad (`prueba-20261215-041504` y `-042023`; antes de los 112 s de vuelo debajo está el mar). Instalado
+(`5358B39A75E5`), commits `e658f5eb` (`vulkan-propio`) y `72eda896` (`proyecto`), sin subir a GitHub. **Por decidir
+con el usuario:** si en el mar también puede posarse (sin probar; hoy no se distingue el material). Siguen pendientes
+el icono de la UGB y la vista previa de la carga en el hangar.
+
+## 0. Anterior (15/12/2026, 03:55): sexta vuelta del Harrier instalada
 
 WEAPON SELECT en dos pasos (el primero lo filtra el port en el mando: `PadHangar`; la misma dos veces = sola), carga
 fija en los pilones según el hangar (`ArrangeSkeleton` reescribe los grupos `swp1-4` del esqueleto al cargar el
 modelo), silueta del HUD con la carga (`DrawStores`), VTOL con un toque de L3 y sin entrada automática. Faltan el
-icono de la UGB, aterrizar en el terreno sin daño y la vista previa en el hangar: ver `PENDIENTES.md` (03:55).
+icono de la UGB, aterrizar en el terreno sin daño (hecho a las 04:30) y la vista previa en el hangar: ver `PENDIENTES.md` (03:55).
 Pruebas: `--ac6_pad_hangar_weapons=3 --ac6_pad_hangar_second=-1` elige XAGM y luego RCL. Sin subir a GitHub.
 
 ## 0. Anterior (15/12/2026, 01:50): quinta vuelta del Harrier instalada
@@ -93,7 +104,7 @@ propio (`AC6 Vulkan.exe`) e instalador sin datos del juego («Ace Combat 6 Port 
 | Proyecto | `E:\AC6\AC6Recomp-vulkan` (repo git, rama **`proyecto`**: herramientas, documentos, notas) |
 | Código del port | `E:\AC6\AC6Recomp-vulkan\Source` (repo git, rama **`vulkan-propio`**) |
 | GitHub | `https://github.com/marcoscd2203/Garuda01` (público): ramas `proyecto` y `vulkan-propio`, `proyecto` al día el 14/12; código del Harrier subido el 14/12, incluido el renglón 16 del hangar (`77c76802`), autorizado por el usuario |
-| Instalación de prueba | `E:\AC6\Garuda-Vulkan\juego` (port instalado `A780C920A131`); launcher `E:\AC6\Garuda-Vulkan\AC6 Vulkan.exe` |
+| Instalación de prueba | `E:\AC6\Garuda-Vulkan\juego` (port instalado `5358B39A75E5`); launcher `E:\AC6\Garuda-Vulkan\AC6 Vulkan.exe` |
 | Instaladores | `E:\AC6\instaladores` (solo «Ace Combat 6 Port Setup.exe» y el zip más reciente) |
 | Mod de aviones (pruebas) | `E:\AC6\mods-locales\aviones-adicionales\aviones.pak` y `E:\AC6\Garuda-Vulkan\juego\mods\aviones-adicionales\aviones.pak` |
 | Python del proyecto | `E:\AC6\AC6Recomp-vulkan\herramientas-compilador\python\python.exe` |
@@ -175,7 +186,7 @@ Cierres del juego: informe `registros\<prueba>\crash-*.txt`; traducir la pila co
   - ocho pinturas propias (`textura_propia.py`, `calcas.py`; nombres en la receta), también en misión;
   - estadísticas de PW en la receta (`estadisticas_pw`), aplicadas a los parámetros del F-16C de AC6;
   - tres especiales (XMA4, XAGM, UGBL; dos por misión, selector en vuelo con L3 + cruceta), modo VTOL con
-    toberas giratorias (LT + L3 / H), llamas, nombre y textos en el hangar;
+    toberas giratorias (toque de L3 / H desde el 15/12; se posa en el terreno sin daño), llamas, nombre y textos en el hangar;
   - jugable y probado en FREE MISSION (14/12, `prueba-20261214-035656`).
   - Código del port: `Source\src\ac6_aircraft16.cpp` (avión 16, hangar, textos, especiales, VTOL) y
     `Source\src\ac6_aircraft_mods.cpp` (sirve el paquete sin tocar el disco).
