@@ -4,7 +4,15 @@ Estado al **15/12/2026, 01:50**. Documento para seguir el trabajo desde otra cue
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 01:50): quinta vuelta del Harrier instalada
+## 0. ÚLTIMO (15/12/2026, 03:55): sexta vuelta del Harrier instalada
+
+WEAPON SELECT en dos pasos (el primero lo filtra el port en el mando: `PadHangar`; la misma dos veces = sola), carga
+fija en los pilones según el hangar (`ArrangeSkeleton` reescribe los grupos `swp1-4` del esqueleto al cargar el
+modelo), silueta del HUD con la carga (`DrawStores`), VTOL con un toque de L3 y sin entrada automática. Faltan el
+icono de la UGB, aterrizar en el terreno sin daño y la vista previa en el hangar: ver `PENDIENTES.md` (03:55).
+Pruebas: `--ac6_pad_hangar_weapons=3 --ac6_pad_hangar_second=-1` elige XAGM y luego RCL. Sin subir a GitHub.
+
+## 0. Anterior (15/12/2026, 01:50): quinta vuelta del Harrier instalada
 
 Armas sueltas (hasta dos, a elegir), Garuda 2 con Harrier, toberas atrás en cinemáticas, VTOL con stick/RB/LB, tren a
 200 m. Abierto: sombra clara en las cinemáticas (renderer, también el F-16C); ver en vuelo el HUD con una pareja libre

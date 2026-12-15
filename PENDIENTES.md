@@ -4,7 +4,47 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## 15/12/2026 (01:50): Harrier, quinta vuelta instalada (manda sobre lo de abajo)
+## 15/12/2026 (03:55): Harrier, armas en pilones fijos y VTOL con L3 (manda sobre lo de abajo)
+
+**Instalado** (Garuda.exe `3A8B6D1C3648`, `aviones.pak` `8315c777d98e` en `mods-locales` y en `juego/mods`, con su
+huella para que el launcher no lo rehaga). Sin subir a GitHub.
+
+Pedido del usuario (captura de WEAPON SELECT de la misión 05):
+- **WEAPON SELECT en dos pasos** (`PadHangar` en el hilo del mando y `rex_sub_8214B918`): en el primer paso la A no
+  llega al menú (si le llega, el guion pasa solo a su página siguiente aunque el juego siga en WEAPON SELECT:
+  `prueba-20261215-032932`) y el port anota la especial resaltada; en el segundo la A sí llega y el menú avanza. B en
+  el segundo vuelve al primero. **La misma otra vez = sola**, en los seis pilones (sin la celda «NINGUNA»: el guion no
+  tiene una quinta lista). Aviso arriba de la pantalla con el paso (ARMA ESPECIAL 1/2 y 2/2, `HangarNotice`, menú del
+  port). La partida guarda la primera (el juego escribe la resaltada al confirmar: se repone después); la segunda va
+  en `avion16.txt` (`s:`). Se quitó `TrackChoice` (el juego escribe en la partida la especial resaltada al mover el
+  cursor). Probado: «primera especial XAGM; elige la segunda» y «lleva XAGM y RCL» (`prueba-20261215-033915`).
+- **Pilones fijos** (`ArrangeSkeleton`/`ArrangeModel`, al cargar el modelo): MSL en el pilón exterior (`harrier.py`,
+  huesos 106/107 pasados de 2,55 a 3,94; paquete reconstruido), la primera especial en los cuatro del medio y la segunda
+  en los dos interiores; sola, en los seis. Se reescriben los grupos `swp1-4` y sus puntos (786+12·casilla+k) en los
+  esqueletos 2, 6 y 10. Al cambiar de arma en vuelo con SELECT no se mueve nada. Visto en vuelo con XAGM sola: tres por ala.
+- **Probado en vuelo con XAGM + RCL** (`prueba-20261215-034529`): «pilones con XAGM en el medio y RCL», SELECT pasa
+  XAGM -> RCL, el panel de dos renglones cuenta (XAGM 32 -> 28, RCL 24 -> 23), aparece STALL al frenar.
+- **Salvas:** la segunda tiene dos puntos y dispara de a 2; sola, seis puntos. **Sin medir** el número por salva.
+- **Duda:** bajo cada ala se ve un cilindro gris azulado cerca del pilón del medio en todas las cargas (también antes de
+  este cambio). Sin identificar: puede ser una pieza del modelo o el punto de id 86 (huesos 125/127).
+- **Silueta del HUD con la carga** (`DrawStores`): en el alfa de la textura de la silueta (hijo 5, 128x128 en mosaico de
+  Xbox) se dibuja cada pilón con su forma: MSL fino, misil con aletas, bomba gruesa, contenedor de cohetes. Visto en vuelo.
+- **Icono de la UGB: SIN ARREGLAR.** Los iconos de ELEGIR son los de las cuatro casillas del F-2A (LASM, QAAM, XMA4,
+  UGB): por eso la UGB (casilla 1) enseña un misil y la XAGM (casilla 4) una bomba. No salen de `wp_N_list` (que el port
+  ya cambia: nombres, textos y el gráfico `wp_chart` vía `_root.wpID`); el guion solo pone a los `wp_icon_parts_i` los
+  cuadros `default`/`selected`/`noWP`, y a `wp_icons` el cuadro `sl_k`. El dibujo de cada arma lo decide otra cosa
+  (probablemente el código nativo con la fila del F-2A). Salida rápida si no se encuentra: reordenar las casillas
+  (XAGM 1, RCL 2, XMA4 3, UGB 4): tres iconos bien y el de los cohetes con un misil.
+- **Vista previa en el hangar** (`HangarPreview`): reescribe el esqueleto al cambiar la elección, pero el hangar no lo
+  vuelve a leer: el avión del hangar enseña la carga que tenía al cargarse. Queda pendiente.
+- **VTOL:** la cruceta vuelve a su función del juego. **Un toque de L3 entra y sale del VTOL**; mantenido medio segundo
+  saca o recoge el tren. Sin entrada automática al frenar: el Harrier entra en pérdida como cualquier avión.
+- **Falta:** aterrizar en VTOL sobre el terreno sin daño (hay que encontrar la función de choque con el terreno; el
+  juego tampoco da la altura del terreno bajo el avión); icono de la UGB (arriba); vista previa en el hangar (el
+  esqueleto del modelo cargado ya no está en su búfer: el nodo de carga queda con +4 = 0 tras cargarlo).
+- Pruebas: cvar nueva `ac6_pad_hangar_second=N` (tras las especiales, confirma, mueve N casillas y confirma la segunda).
+
+## 15/12/2026 (01:50): Harrier, quinta vuelta instalada
 
 Subida a GitHub el 15/12 (`proyecto` `cee054e4`, `vulkan-propio` `3072db10`, autorizado por el usuario).
 

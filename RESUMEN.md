@@ -3,6 +3,15 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 03:55 — Harrier, sexta vuelta: WEAPON SELECT en dos pasos, pilones fijos y VTOL con L3
+
+- Hangar: la primera especial no pasa al compañero; se elige la segunda en el mismo menú (la misma otra vez = sola),
+  con un aviso arriba (ARMA ESPECIAL 1/2, 2/2). Carga fija para toda la misión: MSL en el pilón exterior, la primera en
+  los cuatro del medio, la segunda en los dos interiores (sola, en los seis). La silueta del HUD dibuja la carga de
+  cada pilón. VTOL: toque de L3 entra y sale, la cruceta vuelve a su función, y frenando ya no entra solo (hay pérdida).
+  Instalado (`3A8B6D1C3648`, paquete `8315c777d98e`). Falta: icono de la UGB (son los del F-2A), aterrizar en el
+  terreno sin daño y la vista previa de la carga en el hangar. Detalle en `PENDIENTES.md`.
+
 ## 15/12/2026, 01:50 — Harrier, quinta vuelta: cuatro armas sueltas, Garuda 2, toberas, VTOL nuevo y tren a 200 m
 
 - Hangar: las cuatro especiales en su fila; se llevan hasta dos, en cualquier combinación. Garuda 2 lleva el Harrier si

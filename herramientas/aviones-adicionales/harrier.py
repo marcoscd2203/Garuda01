@@ -461,8 +461,9 @@ def puntos() -> dict:
                (144, 145): 3.19, (146, 147): 1.88, (149, 150): 3.94, (151, 152): 3.19}
     for (a, b), x in parejas.items():
         P[('par', a, b)] = punto(x)
-    # Misiles de serie: en el pilón de delante de cada apoyo de ala, como los Sidewinder del AV-8B.
-    P[('par', 106, 107)] = punto(2.55, 0.02)
+    # Misiles de serie (ids 65 y 66): en el pilón exterior, como los Sidewinder del AV-8B (pedido del usuario, 15/12: los
+    # dos del medio y el interior son de las especiales, que reparte el port según la elección; ac6_aircraft16.cpp).
+    P[('par', 106, 107)] = punto(3.94, 0.02)
     P[('par', 125, 127)] = punto(3.94, 0.02)
     P[('par', 111, 113)] = LUZ_ALA + [0.02, 0.015, 0]             # luces y estela de la punta del ala
     P[('par', 112, 114)] = LUZ_ALA + [0.02, -0.015, 0]
