@@ -88,7 +88,8 @@ TOBERA_X, TOBERA_Y, TOBERA_R, TOBERA_Z0 = 0.78, 0.0, 0.66, -2.25
 #   - entre las placas, el flap de arriba y el de abajo, convergentes, con la abertura oscura en medio;
 #   - en el techo y en la panza, antes de los flaps, el panel de rejillas de la reversa.
 CABINA_FUERA = 16                    # hijo con lo que se ve desde la cabina (cuerpo, alas, pilones)
-CUADRA_Z0 = -0.8
+CUADRA_Z0 = -0.3                     # desde aquí el lomo redondo de cada motor se va aplanando hacia la caja
+CUADRA_ALCANCE = 0.32                # hasta TOBERA_R + esto del eje del motor
 TOBERA_ANCHO, TOBERA_ALTO, TOBERA_SALIDA = 1.12, 0.88, 0.46
 TOBERA_Z1, TOBERA_Z2 = -3.35, -4.1
 TOBERA_PLACA = 0.05                  # grosor de las placas de los lados
@@ -184,6 +185,21 @@ def prisma(r0, r1, uv):
 # y abajo antes de la garganta) y la guía del usuario. Abiertos (como se modelan) a toda potencia, cerrados en
 # ralentí (pedido del usuario, 15/12/2026): FLAP_CERRADO grados hacia el eje.
 FLAP_GROSOR, FLAP_CERRADO = 0.08, 20.0
+# Fuego del postquemador que asoma por las rejillas de la reversa (pedido del usuario): una placa de color fuego bajo
+# los listones, en el hueso del flap contrario; al cerrarse en ralentí, ese hueso la mete dentro de la caja. El color
+# es un parche propio en un hueco de la difusa de cada pintura que ninguna cara usa (FUEGO_PARCHE, en texeles de 1024).
+FUEGO_PARCHE = (770, 16, 12)
+def uv_fuego(t):
+    """UV del parche de fuego: t = 0 rojo (base de la lengua) ... 1 amarillo (punta)."""
+    x0, y0, n = FUEGO_PARCHE
+    return ((x0 + 1.5 + (n - 3) * np.clip(t, 0, 1)) / 1024, (y0 + n / 2) / 1024)
+
+
+def UV_FUEGO(pos, nrm):
+    """Por altura sobre la piel de la caja: la base roja, la punta amarilla."""
+    alto = np.abs(np.asarray(pos)[:, 1] - TOBERA_Y) - (TOBERA_ALTO / 2 - 0.01)
+    u, v = uv_fuego(alto / 0.06)
+    return np.column_stack([np.broadcast_to(u, alto.shape), np.full(alto.shape, v)])
 
 
 def bisagra(lado: int, sy: int):
@@ -230,6 +246,18 @@ def tobera_piezas(lado: int, uv_pint, uv_oscuro):
         flap.append(prisma(anillo(TOBERA_Z2 + 0.05, TOBERA_SALIDA / 2 + 0.07, 0.08),
                            anillo(TOBERA_Z2 - 0.04, TOBERA_SALIDA / 2 + 0.07, 0.08), uv_oscuro))
         out[sy] = unir(flap)
+        # fuego por las rejillas: una lengua baja en cada ranura entre listones, tumbada hacia atrás por el chorro
+        # (de lejos la cámara mira rasante y una placa bajo los listones no se veía)
+        lenguas = []
+        for k in (1, 3, 5):           # una pequeña parte (pedido del usuario): ranuras alternas, lenguas bajas
+            z0 = TOBERA_Z1 + 0.9 - 0.12 * k - 0.058
+            z1 = z0 - 0.054
+            y0, y1 = cy + sy * (h / 2 - 0.01), cy + sy * (h / 2 + 0.05)
+            base = [(cx - w * 0.26, y0, z0), (cx + w * 0.26, y0, z0), (cx + w * 0.26, y0, z1), (cx - w * 0.26, y0, z1)]
+            punta = [(cx - w * 0.18, y1, z0 - 0.06), (cx + w * 0.18, y1, z0 - 0.06), (cx + w * 0.18, y1, z1 - 0.08),
+                     (cx - w * 0.18, y1, z1 - 0.08)]
+            lenguas.append(prisma(base, punta, UV_FUEGO))
+        out[('fuego', sy)] = unir(lenguas)
     out['fijo'] = unir(fijo)
     return out
 
@@ -237,7 +265,7 @@ def tobera_piezas(lado: int, uv_pint, uv_oscuro):
 def tobera(lado: int, uv_pint, uv_oscuro):
     """La tobera entera (abierta), para las vistas y la sombra."""
     p = tobera_piezas(lado, uv_pint, uv_oscuro)
-    return unir([p['fijo'], p[1], p[-1]])
+    return unir([p['fijo'], p[1], p[-1], p[('fuego', 1)], p[('fuego', -1)]])
 
 
 def canard(lado: int, uv):
@@ -316,7 +344,7 @@ def carenado_cuadrado(pos, nrm=None):
     for lado in (1, -1):
         dx, dy = p[:, 0] - lado * TOBERA_X, p[:, 1] - TOBERA_Y
         r = np.hypot(dx, dy)
-        cerca = (t > 0) & (r > 1e-6) & (r < TOBERA_R + 0.16) & (np.sign(p[:, 0]) == lado)
+        cerca = (t > 0) & (r > 1e-6) & (r < TOBERA_R + CUADRA_ALCANCE) & (np.sign(p[:, 0]) == lado)
         c, s_ = np.abs(dx) / np.maximum(r, 1e-6), np.abs(dy) / np.maximum(r, 1e-6)
         # distancia del centro al borde del rectángulo en esa dirección
         borde = 1 / np.maximum(c / a, s_ / b)
@@ -374,7 +402,8 @@ def flaps_juego(d: Disco, objs, esq, uv_oscuro):
         if (sy == 1) != (giro > 0) or not ob.nombre.startswith(('nzln0', 'nzln10')):
             raise SystemExit(f'el pétalo {oi} del F-15E no es el esperado')
         lado = 1 if hx > 0 else -1
-        m = tobera_piezas(lado, UV_TOBERA, uv_oscuro)[sy]
+        tp = tobera_piezas(lado, UV_TOBERA, uv_oscuro)
+        m = unir([tp[sy], tp[('fuego', -sy)]])     # el fuego del lado contrario: se esconde al cerrar
         q = m.pos - [hx, 0, 0]
         q[:, :2] *= giro
         q -= [0, TOBERA_ALTO / 2 - FLAP_GROSOR / 2, TOBERA_Z1]
@@ -389,11 +418,12 @@ def flaps_juego(d: Disco, objs, esq, uv_oscuro):
 
 
 def animacion_flap(original: bytes) -> bytes:
-    """Animación del pétalo con la bisagra del flap: cerrado FLAP_CERRADO grados en ralentí (fotograma 0), abierto
-    a toda potencia (100). El F-15E abre en 0 y en 100 y cierra en 50 (tobera del F100); el S/MTD, como pidió el
+    """Animación del pétalo con la bisagra del flap: cerrado FLAP_CERRADO grados del ralentí a media potencia
+    (fotogramas 0-50) y abriéndose hasta toda potencia (100); cerrado, el fuego de las rejillas queda dentro. El F-15E abre en 0 y en 100 y cierra en 50 (tobera del F100); el S/MTD, como pidió el
     usuario, se abre al acelerar y se cierra en ralentí."""
     bis = np.array([0.0, TOBERA_ALTO / 2 - FLAP_GROSOR / 2, TOBERA_Z1])
-    return an.escribir(original, lambda f: bis, lambda f: an.cuaternion((1, 0, 0), -FLAP_CERRADO * (1 - f / 100)))
+    return an.escribir(original, lambda f: bis,
+                       lambda f: an.cuaternion((1, 0, 0), -FLAP_CERRADO * (1 - an.entre(f, 50, 100))))
 
 
 def s_mtd(objetos, dif):
@@ -539,6 +569,25 @@ def silueta_hud(d: Disco) -> bytes:
     return tw.poner(b, 0, im)
 
 
+def pintura_con_fuego(d: Disco, entrada: int) -> bytes:
+    """La entrada de una pintura del F-15E con el parche de color fuego en su difusa (hijo (0, 3), textura 0)."""
+    from ac6_formatos import fhm_replace
+    import ntxr_escribir as tw
+    ent = d.entry(entrada)
+    b = fhm_get(ent, (0, 3))
+    t = ntxr.listar(b)[0]
+    im = ntxr.decodificar(b, t).copy()
+    k = im.shape[1] / 1024
+    x0, y0, n = (int(round(v * k)) for v in FUEGO_PARCHE)
+    t = np.clip((np.arange(n) - 1.5) / (n - 3), 0, 1)[None, :, None] * np.ones((n, 1, 1))
+    # rojo -> naranja -> amarillo (uv_fuego)
+    color = np.where(t < 0.5, np.array([255, 50, 0]) + (np.array([255, 140, 10]) - [255, 50, 0]) * (t / 0.5),
+                     np.array([255, 140, 10]) + (np.array([255, 235, 110]) - [255, 140, 10]) * ((t - 0.5) / 0.5))
+    im[y0:y0 + n, x0:x0 + n, :3] = color.astype(np.uint8)
+    im[y0:y0 + n, x0:x0 + n, 3] = 255
+    return fhm_replace(ent, (0, 3), tw.poner(b, 0, im))
+
+
 def paquete_prueba(d: Disco, salida: Path):
     """Solo pruebas locales: el S/MTD escrito encima del F-15E (fila 378), en un paquete AC6AV001."""
     from ac6_formatos import fhm_replace
@@ -549,7 +598,7 @@ def paquete_prueba(d: Disco, salida: Path):
     modelo = fhm_replace(modelo, (5,), silueta_hud(d))
     for f in set(ANIM_FLAP.values()):
         modelo = fhm_replace(modelo, (0, 1, f), animacion_flap(fhm_get(d.entry(F15E), (0, 1, f))))
-    construir.empaquetar([(F15E, modelo)], d, salida, en_hueco=True)
+    construir.empaquetar([(F15E, modelo)] + [(e, pintura_con_fuego(d, e)) for e in PINTURAS], d, salida, en_hueco=True)
 
 
 def main():
@@ -579,7 +628,9 @@ def main():
               'frente': [[0, 0.6, 40], [0, 0.6, 0], None, 15], 'tres_cuartos': [[-13, 7, 20], [0, 0, 4], 50, None],
               'toberas': [[0.0, 5.5, -13.5], [0, -0.2, -3.0], 50, None],
               'toberas_lado': [[-5.5, 1.5, -8.0], [0, 0, -3.0], 50, None],
-              'detalle': [[4.0, 6.5, -11.0], [0, 0, -2.2], 50, None]}
+              'detalle': [[4.0, 6.5, -11.0], [0, 0, -2.2], 50, None],
+              'guia_posterior': [[1.5, -2.6, -11.5], [0, 0.2, -2.6], 50, None],
+              'persecucion': [[0, 3.2, -17], [0, 0.6, 0], 40, None]}
     (out / 'escena.json').write_text(json.dumps({'mallas': esc, 'vistas': vistas}), encoding='utf-8')
     subprocess.Popen(vb.blender(a.blender) + ['-b', '--factory-startup', '--python', str(AQUI / 'blender_escena.py'),
                                               '--', str(out)])

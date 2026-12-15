@@ -4,6 +4,22 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (14:55): F-15 S/MTD, fuego del postquemador por las rejillas; instalado el diagnóstico de efectos
+
+Instalado en `E:/AC6/Garuda-Vulkan/juego` (Garuda.exe SHA-256 5021B220…): solo añade, con `--ac6_aircraft16_log`,
+el volcado de la tabla de efectos del avión que vuela (`AC6 efectos avión N puesto i: tipo t en x y z`, cm). Sin subir.
+- **Tabla de efectos del F-15E** (avión 8): puestos 0-1 tipo 101 en (±66,3; 0; -96,1) (llama del motor, dentro),
+  2-3 tipo 116 en z = -290 (boca), 41 tipo 86 en z = -290; los libres (-1) no se usan: el juego busca cada efecto por
+  su puesto. Para el S/MTD habrá que llevar los puestos 2-3 a la boca nueva (z ≈ -410) en la fase 4.
+- **Fuego por las rejillas** (pedido del usuario, «una pequeña parte nomás»): tres lenguas bajas en ranuras alternas
+  de la reversa, arriba y abajo, con un degradé rojo-naranja-amarillo pintado en un hueco libre de la difusa de las
+  tres pinturas (texeles 770,16, 12×12; `pintura_con_fuego`). Van en el hueso del flap contrario: al cerrarse, la
+  lengua baja dentro de la caja. La curva de los flaps es ahora: cerrados 20° de ralentí a media potencia
+  (fotogramas 0-50) y abriéndose hasta toda potencia. **Visto en el juego** (`prueba-20261215-145128`): fuego a
+  fondo, nada en ralentí; 60 FPS. Captura en `documentos/f15mtd-fuego-rejillas-20261215.png`.
+- El lomo de los carenados se aplana hacia la caja desde z = -0,3 (antes -0,8), con más alcance (0,32 m).
+- Ojo: el mapa de normales del F-15E (0x10000EAD) codifica el neutro como (0, 127, 0, 128), no (128, 128, 255).
+
 ## 15/12/2026 (14:35): F-15 S/MTD, toberas 2D móviles, canards de la guía, sombra, cabina y silueta
 
 Sin instalar ni subir: todo en `herramientas/aviones-adicionales/f15mtd.py` y el paquete de prueba

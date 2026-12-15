@@ -1,10 +1,16 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **15/12/2026, 14:35**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **15/12/2026, 14:55**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 14:35): F-15 S/MTD, fase 1 casi terminada
+## 0. ÚLTIMO (15/12/2026, 14:55): F-15 S/MTD, fuego por las rejillas
+
+Fuego del postquemador por las rejillas de la reversa (solo a toda potencia). Instalado `5021B220…` (volcado de la
+tabla de efectos con `--ac6_aircraft16_log`). Siguiente: pinturas y el avión 17 en el código. Detalle en
+`PENDIENTES.md` (14:55).
+
+## 0. Anterior (15/12/2026, 14:35): F-15 S/MTD, fase 1 casi terminada
 
 `f15mtd.py --prueba-en-hueco` hace el exterior completo del S/MTD sobre el F-15E: canards y toberas 2D medidos en
 la guía del usuario, con la pintura del avión, flaps móviles en los pétalos (cerrados en ralentí, abiertos a toda

@@ -3,6 +3,11 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 14:55 — F-15 S/MTD: fuego del postquemador por las rejillas de la reversa
+
+A toda potencia asoma un poco de fuego por las rejillas de arriba y de abajo de cada tobera; en ralentí, nada (las
+lenguas van en los huesos de los flaps). Instalado un volcado de diagnóstico de la tabla de efectos de los aviones.
+
 ## 15/12/2026, 14:35 — F-15 S/MTD: toberas 2D móviles y modelo según la guía del usuario
 
 Canards y toberas medidos en la guía del usuario; carenados que pasan a la caja de la tobera; toberas y canards con
