@@ -4,6 +4,12 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (04:48): setup y zip rehechos
+
+`E:\AC6\instaladores`: «Ace Combat 6 Port Setup.exe» (396 MB) y `Garuda01-20261215-portable-sin-datos.zip` (391 MB),
+con el código de `vulkan-propio` `e658f5eb` (sexta vuelta del Harrier y aterrizaje en VTOL). Solo esos dos archivos en
+la carpeta. Sin subir a GitHub (faltan 4 commits de `proyecto` y 2 de `vulkan-propio`).
+
 ## 15/12/2026 (04:30): Harrier, aterrizaje en VTOL fuera de la pista sin daño (manda sobre lo de abajo)
 
 **Instalado** (Garuda.exe `5358B39A75E5`; el paquete no cambia). Sin subir a GitHub.

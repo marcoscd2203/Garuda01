@@ -1,10 +1,15 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **15/12/2026, 04:30**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **15/12/2026, 04:48**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 04:30): aterrizaje en VTOL fuera de la pista sin daño
+## 0. ÚLTIMO (15/12/2026, 04:48): setup y zip rehechos
+
+Instalador y zip de `E:\AC6\instaladores` regenerados con el código `e658f5eb`: ya llevan la sexta vuelta del Harrier y
+el aterrizaje en VTOL. Sin subir a GitHub.
+
+## 0. Anterior (15/12/2026, 04:30): aterrizaje en VTOL fuera de la pista sin daño
 
 Los contactos con el suelo del avión del jugador (`rex_sub_82233208`) piden el daño con el bit 1 de actor+548 (cantidad
 en +556): casco contra el terreno (`8222FC00` -> `82227100`) y aterrizaje con el tren fuera de una pista (`8222EB88`,

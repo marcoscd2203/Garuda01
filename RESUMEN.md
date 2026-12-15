@@ -3,6 +3,11 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 04:48 — Setup y zip rehechos
+
+- «Ace Combat 6 Port Setup.exe» y el zip portátil vuelven a estar al día con el port instalado (sexta vuelta del
+  Harrier y aterrizaje en VTOL). Los anteriores eran de la 01:49.
+
 ## 15/12/2026, 04:30 — Harrier: aterrizaje en VTOL fuera de la pista sin daño
 
 - En VTOL se anula el daño que piden los contactos con el suelo (casco contra el terreno y aterrizaje fuera de pista) y
