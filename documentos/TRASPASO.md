@@ -1,8 +1,14 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **14/12/2026, 21:15**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **15/12/2026, 01:50**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
+
+## 0. ÚLTIMO (15/12/2026, 01:50): quinta vuelta del Harrier instalada
+
+Armas sueltas (hasta dos, a elegir), Garuda 2 con Harrier, toberas atrás en cinemáticas, VTOL con stick/RB/LB, tren a
+200 m. Abierto: sombra clara en las cinemáticas (renderer, también el F-16C); ver en vuelo el HUD con una pareja libre
+y las ruedas de ala de lado. Ver `PENDIENTES.md` (15/12).
 
 ## 0. ÚLTIMO (14/12/2026, 23:55): cuarta vuelta del Harrier instalada
 

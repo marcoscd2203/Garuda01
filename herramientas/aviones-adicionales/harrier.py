@@ -169,7 +169,9 @@ def montar(cuerpo: nw.Malla, dom, nombres, cabina: nw.Malla, asiento: nw.Malla =
         mo.piezas[ob] = [('pintura', grupo[g])]
         mo.huesos[ob] = c_
         mo.animadas[hueso] = (lambda f, c=c_: c - [0, 0.034, 0],
-                              lambda f: an.cuaternion(X, -98 * np.clip((f - 50) / 50, 0, 1)))
+                              # Abajo con el canal negativo (cuadros 0..50): el juego pone el canal 13 entre 0 y 1
+                              # (postcombustión) en las cinemáticas, y así ahí quedan hacia atrás (15/12).
+                              lambda f: an.cuaternion(X, -98 * np.clip((50 - f) / 50, 0, 1)))
 
     if tren_pw:
         tren_de_pw(mo, tren_pw)

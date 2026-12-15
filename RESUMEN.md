@@ -3,6 +3,13 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 01:50 — Harrier, quinta vuelta: cuatro armas sueltas, Garuda 2, toberas, VTOL nuevo y tren a 200 m
+
+- Hangar: las cuatro especiales en su fila; se llevan hasta dos, en cualquier combinación. Garuda 2 lleva el Harrier si
+  lo elige. Toberas hacia atrás en las cinemáticas. VTOL: stick para moverse, RB sube y LB baja, más rápidos. Tren a 200
+  m en VTOL. La sombra clara de la cinemática también pasa con el F-16C: es del renderer y queda aparte. Instalado
+  (Garuda.exe EACCDAFA41A2, paquete 0d8110f7). Detalle en `AC6Recomp-vulkan/PENDIENTES.md`.
+
 ## 14/12/2026, 23:55 — Harrier, cuarta vuelta: sombra sin rayas, piloto de AC6, alerones, VTOL y baja altura
 
 La cámara con RS no iba por una reasignación RS=LS en la configuración del usuario (quitada). Las rayas estiradas eran

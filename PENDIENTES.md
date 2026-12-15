@@ -4,6 +4,32 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (01:50): Harrier, quinta vuelta instalada (manda sobre lo de abajo)
+
+Pedido del usuario (con capturas de la sombra en la cinemática y de la rueda de ala):
+- **Armas:** sin conjuntos fijos. WEAPON SELECT enseña las cuatro (UGB, XMA4, RCL, XAGM), cada una en su fila con
+  su nombre y subtítulo del juego. Se llevan hasta dos, en la combinación que se quiera: la partida guarda solo
+  la última confirmada; al confirmar otra, la de antes pasa a segunda (`TrackChoice`, `Pair`, `avion16.txt` con
+  `s:` y `l:` por jugador). Si las dos son la misma, va una sola y el HUD queda como el del juego. SELECT, el HUD
+  de dos renglones y los modelos a la vista usan la pareja. En prueba: «jugador 0 lleva XAGM y UGB». **Sin ver
+  en vuelo** el cambio de arma y el HUD con una pareja libre.
+- **Garuda 2 con el Harrier:** los recursos del modelo se cambian si lo eligió el jugador **o** el compañero
+  (`SelectedAny`). Visto en la cinemática de la campaña (Harrier gris de Garuda 2) y en STANDBY. Si uno lleva el
+  F-2A de verdad y el otro el Harrier, los dos salen Harrier (piden el mismo recurso).
+- **Toberas:** el canal 13 lo pone el juego entre 0 y 1 (postcombustión) en las cinemáticas: ahora las toberas
+  solo bajan con valores negativos (cuadros 0..50, `harrier.py`) y el port escribe `-ángulo/98`. Sin ver aún
+  en pantalla.
+- **VTOL:** stick izquierdo = adelante, atrás y a los lados; RB sube y LB baja; LT/RT giran. Subida 35 m/s
+  (medido), bajada 32 m/s (10 con el tren fuera, medido). Tren: sale solo en VTOL a menos de 200 m del suelo (la
+  última pista tocada o, si no, el nivel del mar: sobre montañas puede salir antes); L3 sigue a mano.
+- **Ruedas de ala:** ya existían (huesos `lsus01`/`rsus01`, que siguen al tren). La rueda de la captura es la de
+  ala recogida, que asoma por la cola de su góndola. Se ven fuera en el hangar y en la cinemática. **Sin ver** de
+  lado en vuelo con el tren fuera.
+- **Sombra fantasma de la cinemática:** el F-16C de serie hace lo mismo (sombra más clara que el asfalto, en
+  `prueba-20261215-013947`): es del renderer, no del Harrier. Queda abierta, para una tarea aparte.
+- Pruebas: cvar nueva `ac6_pad_hangar_wingman=N` (mueve el cursor en la elección del avión del compañero). La
+  campaña nueva hasta el despegue: `probar.ps1 -Ruta mision1_cine -Segundos 330 -Capturas 1` (cinemática ~280-315 s).
+
 ## 14/12/2026 (23:55): Harrier, cuarta vuelta instalada (manda sobre lo de abajo)
 
 Pedido del usuario (con una captura de las rayas):
