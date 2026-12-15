@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 #include <rex/ppc.h>
 
@@ -24,6 +25,11 @@ bool SelectionStat(PPCContext& ctx, uint8_t* base, GuestFunc original);
 // El Harrier lleva las dos especiales del conjunto elegido en el hangar. SELECT (BACK) pasa en vuelo por misiles, primera
 // y segunda, igual que el botón de cambio de arma del juego. Hilo de entrada; quita SELECT de lo que ve el juego.
 void PadWeapon(uint16_t& buttons);
+// WEAPON SELECT del Harrier en dos pasos: en el primero la A no llega al menú (se anota la especial resaltada) y en el
+// segundo B vuelve al primero. Hilo de entrada.
+void PadHangar(uint8_t* base, uint16_t& buttons);
+// Texto del aviso del paso (1/2 o 2/2) mientras se eligen las especiales del Harrier; vacío fuera de ahí.
+std::string HangarNotice();
 // Hilo de la simulación, antes y después de la actualización de armas del jugador.
 void BeforeWeaponUpdate(PPCContext& ctx, uint8_t* base, uint32_t actor);
 void AfterWeaponUpdate(uint8_t* base, uint32_t actor);

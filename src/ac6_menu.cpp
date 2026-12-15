@@ -19,6 +19,7 @@
 #include "ac6_sysmon.h"
 #include "render_hooks.h"
 #include "ac6_autotest.h"
+#include "ac6_aircraft16.h"
 #include "ac6_backend_fixes/ac6_widescreen.h"
 #include "vk/ac6_vk_glyphs.h"
 
@@ -1782,7 +1783,7 @@ SettingsMenu::~SettingsMenu() {
 
 bool SettingsMenu::IsVisible() const {
   return g_visible.load() || (g_in_game_menu.load(std::memory_order_relaxed) && REXCVAR_GET(ac6_menu_in_game)) ||
-         !ac6::quick::Toast().empty() || !ac6::media::Toast().empty() ||
+         !ac6::quick::Toast().empty() || !ac6::media::Toast().empty() || !ac6::aircraft16::HangarNotice().empty() ||
          ac6::media::RecordingSeconds() >= 0.0;
 }
 
@@ -1798,6 +1799,20 @@ void DrawQuickToast(ImGuiIO& io) {
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                    ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
+  ImGui::TextUnformatted(text.c_str());
+  ImGui::End();
+}
+
+// Paso de WEAPON SELECT del Harrier (dos especiales): arriba, centrado, sin quitar el mando al juego.
+void DrawHangarNotice(ImGuiIO& io) {
+  const std::string text = ac6::aircraft16::HangarNotice();
+  if (text.empty()) return;
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.035f), ImGuiCond_Always,
+                          ImVec2(0.5f, 0.0f));
+  ImGui::SetNextWindowBgAlpha(0.75f);
+  ImGui::Begin("##ac6_hangar_notice", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
   ImGui::TextUnformatted(text.c_str());
   ImGui::End();
 }
@@ -2008,6 +2023,7 @@ void DrawMenuHint(ImGuiIO& io) {
 
 void SettingsMenu::OnDraw(ImGuiIO& io) {
   DrawQuickToast(io);
+  DrawHangarNotice(io);
   DrawRecording(io);
   DrawMenuHint(io);
   static bool test_open = false;

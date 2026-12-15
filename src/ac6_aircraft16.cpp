@@ -34,7 +34,10 @@
 #include <rex/memory.h>
 #include <rex/system/kernel_state.h>
 
+#include <fmt/format.h>
+
 #include "ac6_aircraft_mods.h"
+#include "ac6_backend_fixes/ac6_widescreen.h"
 #include "ac6_ammo.h"
 #include "ac6_vtol.h"
 
@@ -176,7 +179,10 @@ constexpr uint32_t kScriptResource = 227;
 constexpr uint32_t kScriptName0 = 0x140;  // constante «wp_0_list»; las otras tres van detrás
 constexpr struct {
   uint32_t list, index;
-} kScriptOwn[] = {{2, 12}, {0, 0}, {2, 0}, {2, 2}};  // UGB (aquí «UGBL»), XMA4, RCL y XAGM, como kRepertoire
+// UGB, XMA4, RCL y XAGM, como kRepertoire (la UGB, de la casilla 4 del F-2A, avión 5). Solo nombres, textos y gráfico
+// (_root.wpID -> wp_chart): los iconos de ELEGIR no salen de estas listas sino de las casillas del F-2A (LASM, QAAM,
+// XMA4, UGB), por eso la UGB enseña un misil y la XAGM una bomba. Pendiente (15/12): no los pone el guion por arma.
+} kScriptOwn[] = {{3, 5}, {0, 0}, {2, 0}, {2, 2}};
 struct ScriptUse {
   uint32_t at, slot, variable;
 };
@@ -502,22 +508,19 @@ void Select(uint8_t* base, uint32_t player, bool on) {
   MarkDirty();
 }
 
-// La partida guarda una sola especial por jugador (la última confirmada en WEAPON SELECT). Al confirmar otra, la de antes
-// pasa a ser la segunda: así se lleva la pareja que se quiera eligiendo una y luego la otra.
-void TrackChoice(uint8_t* base) {
-  for (uint32_t j = 0; j < 2; ++j) {
-    if (!SelectedFor(base, j)) continue;
-    const uint32_t cur = Ld(base, Record(base) + kChoice + 8 + 12 * j);
-    if (cur >= kRepertoire.size()) continue;
-    Slot& r = Reg(base);
-    if (r.last[j] == cur + 1) continue;
-    if (r.last[j] != 0) r.second[j] = r.last[j];
-    r.last[j] = uint8_t(cur + 1);
-    MarkDirty();
-    if (REXCVAR_GET(ac6_aircraft16_log))
-      REXLOG_WARN("AC6 avión 16: jugador {} lleva {} y {}", j, kRepName[cur], r.second[j] ? kRepName[r.second[j] - 1] : "nada");
-  }
-}
+// WEAPON SELECT en dos pasos (pedido del usuario, 15/12): la partida guarda una sola especial por jugador, la primera; la
+// segunda (o ninguna) va en el registro propio. Ojo: el juego escribe en la partida la especial resaltada al mover el
+// cursor, no al confirmar (hasta el 15/12 se tomaba eso por una elección y la segunda salía sola).
+// El primer paso no pasa por el menú: si el guion del menú recibe la A, avanza solo a su página siguiente aunque el juego
+// siga en WEAPON SELECT (prueba-20261215-032932). Así que en el primer paso la A no le llega (PadHangar, hilo del mando)
+// y el port anota la especial resaltada; la A del segundo paso sí le llega y avanza como siempre.
+// Paso por jugador: 0 fuera de WEAPON SELECT o en la primera, 2 eligiendo la segunda; y la primera ya elegida.
+std::array<std::atomic<uint8_t>, 2> g_step{};
+std::array<std::atomic<uint32_t>, 2> g_first_pick{};
+// Aviso en pantalla (PadHangar lo pone, el menú del port lo dibuja): 0 nada, 1 primer paso, 2 segundo; y la primera.
+std::atomic<uint8_t> g_ws_show{0};
+std::atomic<uint32_t> g_ws_first{0};
+std::atomic<int64_t> g_ws_ms{0};
 
 // Las dos especiales del jugador: la elegida y la segunda (kNoSlot si no hay).
 bool Pair(uint8_t* base, uint32_t player, uint32_t& first, uint32_t& second) {
@@ -953,6 +956,56 @@ void PadWeapon(uint16_t& buttons) {
   buttons &= ~uint16_t(0x0020);
 }
 
+void PadHangar(uint8_t* base, uint16_t& buttons) {
+  // WEAPON SELECT del Harrier en dos pasos (ver g_step). Como en PadWeapon, un botón se da por soltado tras 80 ms sin
+  // verlo; mientras sigue pulsado, se le sigue quitando al juego si se le quitó al pulsarlo.
+  static int64_t s_a_last = 0, s_b_last = 0;
+  static bool s_a_eat = false, s_b_eat = false;
+  const int64_t now = NowMs();
+  const bool a_fresh = (buttons & 0x1000) && now - s_a_last > 80;
+  const bool b_fresh = (buttons & 0x2000) && now - s_b_last > 80;
+  if (buttons & 0x1000) s_a_last = now;
+  if (buttons & 0x2000) s_b_last = now;
+  if (a_fresh) s_a_eat = false;
+  if (b_fresh) s_b_eat = false;
+  uint32_t player = 2;
+  const uint32_t hangar = g_hangar;
+  if (g_rows && hangar && g_node && Context(base) && ac6::CurrentScreenId() == 0x8206341Cu &&
+      Ld(base, hangar + kStage) == 1)
+    player = Ld(base, hangar + kPlayer);
+  if (player >= 2 || !SelectedFor(base, player)) {
+    g_ws_show.store(0);
+  } else {
+    const uint32_t pick = Ld(base, Record(base) + kChoice + 8 + 12 * player);
+    if (a_fresh && g_step[player] != 2 && pick < kNoSlot) {
+      g_first_pick[player] = pick;
+      g_step[player] = 2;
+      s_a_eat = true;
+      REXLOG_WARN("AC6 avión 16: jugador {}: primera especial {}; elige la segunda (la misma = sola)", player,
+                  kRepName[pick]);
+    } else if (b_fresh && g_step[player] == 2) {
+      g_step[player] = 0;
+      s_b_eat = true;
+      REXLOG_WARN("AC6 avión 16: jugador {}: vuelve a la primera especial", player);
+    }
+    g_ws_first.store(g_first_pick[player]);
+    g_ws_show.store(g_step[player] == 2 ? 2 : 1);
+    g_ws_ms.store(now);
+  }
+  if (s_a_eat) buttons &= ~uint16_t(0x1000);
+  if (s_b_eat) buttons &= ~uint16_t(0x2000);
+}
+
+std::string HangarNotice() {
+  const uint8_t show = g_ws_show.load();
+  if (!show || NowMs() - g_ws_ms.load() > 300) return {};
+  if (show == 1) return "HARRIER  ·  ARMA ESPECIAL 1/2\nA: elegir la primera (va en los cuatro pilones del medio)";
+  const uint32_t f = std::min<uint32_t>(g_ws_first.load(), kNoSlot - 1);
+  return fmt::format("HARRIER  ·  ARMA ESPECIAL 2/2  (primera: {})\nA: elegir la segunda (los dos pilones interiores)\n"
+                     "{} otra vez: llevar solo {}, en los seis pilones  ·  B: volver",
+                     kRepName[f], kRepName[f], kRepName[f]);
+}
+
 namespace {
 
 // Quita la especial puesta (guardando munición y recargas) y monta la de otra casilla. Como el rearme del mensaje 2005,
@@ -1095,11 +1148,272 @@ bool SelectedAny(uint8_t* base) {
   return SelectedFor(base, 0) || SelectedFor(base, 1);
 }
 
+namespace {
+// --- Carga fija en los pilones ------------------------------------------------------------------------
+// Pedido del usuario (15/12): ocho pilones. Los exteriores llevan siempre los misiles de serie (harrier.py); la primera
+// especial va en los cuatro del medio, la segunda en los dos interiores y, si se lleva una sola, en los seis.
+// En el esqueleto (hijos 2, 6 y 10 del modelo; el 12 es la colocación del suelo del hangar) las especiales cuelgan de
+// cuatro grupos (ids 128..131, uno por casilla; el juego enseña u oculta el grupo de cada casilla) y cada punto lleva el
+// id 786 + 12 · casilla + k, que es por donde el juego los busca al montar el arma (822322E0) y desde donde dispara.
+// Los 18 puntos del F-2A (4 + 6 + 4 + 4) se reparten aquí según la elección, sin que el modelo cambie de tamaño: el
+// primer grupo se queda con la primera especial y el segundo con la segunda; los otros dos, ocultos, con lo que sobra.
+// Nodo: 48 bytes {índice, hash, hijos, lista, padre, hermano, ?, ?, id << 16, ...}; traslación en la tabla de +0x30,
+// 48 bytes por hueso, en +32.
+struct Vec3 {
+  float x, y, z;
+};
+// Puntos de armas de los pilones del ala izquierda (harrier.py: PILONES, colgando 0,15 m y adelantados 0,40 m).
+constexpr Vec3 kPylonMid1 = {3.19f, -0.51f, 2.03f}, kPylonMid2 = {2.55f, -0.32f, 2.64f},
+               kPylonInner = {1.88f, -0.29f, 2.38f};
+constexpr uint32_t kGroupId = 128, kPointId = 786, kPointsPerSlot = 12;
+
+uint32_t g_model_buf = 0, g_model_size = 0;  // modelo del Harrier cargado (para volver a repartir en el hangar)
+uint32_t g_layout_key = ~0u;
+
+uint32_t FhmChild(uint8_t* base, uint32_t f, uint32_t end, uint32_t i, uint32_t& len) {
+  if (f + 0x18 > end || PPC_LOAD_U32(f) != 0x46484D20) return 0;
+  const uint32_t n = PPC_LOAD_U32(f + 0x10);
+  if (i >= n || n > 4096 || f + 0x14 + 8 * n > end) return 0;
+  const uint32_t at = f + PPC_LOAD_U32(f + 0x14 + 4 * i);
+  len = PPC_LOAD_U32(f + 0x14 + 4 * n + 4 * i);
+  return at + len <= end ? at : 0;
+}
+
+// Posiciones de una casilla: kSlotMid (4 del medio), kSlotInner (2 interiores) o kSlotAll (6).
+enum Place { kSlotMid, kSlotInner, kSlotAll };
+std::vector<Vec3> Places(Place p) {
+  std::vector<Vec3> left;
+  if (p != kSlotInner) left = {kPylonMid1, kPylonMid2};
+  if (p != kSlotMid) left.push_back(kPylonInner);
+  std::vector<Vec3> out;
+  for (const Vec3& v : left) {  // por parejas, izquierda y derecha: las salvas salen iguales de las dos alas
+    out.push_back(v);
+    out.push_back({-v.x, v.y, v.z});
+  }
+  return out;
+}
+
+bool ArrangeSkeleton(uint8_t* base, uint32_t blk, uint32_t len, uint32_t first, uint32_t second) {
+  auto u32 = [&](uint32_t ea) { return PPC_LOAD_U32(ea); };
+  if (len < 0x40 || u32(blk) != 0x91) return false;
+  const uint32_t n = u32(blk + 8), nodes = blk + u32(blk + 12) + 4, tr = blk + u32(blk + 0x30);
+  if (n == 0 || n > 1024 || nodes + 48 * n > blk + len || tr + 48 * n > blk + len) return false;
+  auto node = [&](uint32_t i) { return nodes + 48 * i; };
+  auto id_of = [&](uint32_t i) { return u32(node(i) + 32) >> 16; };
+  std::vector<uint32_t> groups;
+  for (uint32_t i = 0; i < n; ++i)
+    if (id_of(i) >= kGroupId && id_of(i) < kGroupId + 4 && u32(node(i) + 8) > 0) groups.push_back(i);
+  if (groups.size() != 4) return false;
+  // Listas de hijos seguidas y solo con puntos (la del suelo del hangar lleva otras piezas: no se toca).
+  const uint32_t list0 = u32(node(groups[0]) + 12);
+  uint32_t total = 0;
+  std::vector<uint32_t> pool;
+  for (uint32_t g : groups) {
+    const uint32_t c = u32(node(g) + 8), l = u32(node(g) + 12);
+    if (l != list0 + 4 * total || blk + l + 4 * c > blk + len) return false;
+    for (uint32_t k = 0; k < c; ++k) {
+      const uint32_t child = u32(blk + l + 4 * k);
+      if (child >= n || id_of(child) < kPointId || id_of(child) >= kPointId + 4 * kPointsPerSlot) return false;
+      pool.push_back(child);
+    }
+    total += c;
+  }
+  std::sort(pool.begin(), pool.end());
+  // Casillas por grupo: la primera, la segunda (o ninguna) y las demás.
+  std::vector<uint32_t> order = {first};
+  if (second < kNoSlot) order.push_back(second);
+  for (uint32_t s = 0; s < 4; ++s)
+    if (s != first && s != second) order.push_back(s);
+  if (order.size() != 4) return false;
+  const std::vector<Vec3> place_first = Places(second < kNoSlot ? kSlotMid : kSlotAll), place_second = Places(kSlotInner);
+  std::array<std::vector<uint32_t>, 4> take;
+  std::vector<bool> used(pool.size(), false);
+  // Los grupos a la vista toman puntos con índice mayor que el suyo (el padre antes que el hijo, por si el juego
+  // calcula los huesos en orden).
+  auto grab = [&](uint32_t gi, size_t count) {
+    for (size_t k = 0; k < pool.size() && take[gi].size() < count; ++k)
+      if (!used[k] && pool[k] > groups[gi]) used[k] = true, take[gi].push_back(pool[k]);
+    return take[gi].size() == count;
+  };
+  if (!grab(0, place_first.size())) return false;
+  if (second < kNoSlot && !grab(1, place_second.size())) return false;
+  // Lo que sobra, a los grupos ocultos, repartido.
+  const uint32_t hidden0 = second < kNoSlot ? 2 : 1;
+  for (size_t k = 0, h = 0; k < pool.size(); ++k)
+    if (!used[k]) take[hidden0 + (h++ % (4 - hidden0))].push_back(pool[k]);
+  uint32_t at = list0;
+  for (uint32_t gi = 0; gi < 4; ++gi) {
+    const uint32_t g = groups[gi], slot = order[gi];
+    const auto& kids = take[gi];
+    PPC_STORE_U32(node(g) + 8, uint32_t(kids.size()));
+    PPC_STORE_U32(node(g) + 12, kids.empty() ? 0 : at);
+    PPC_STORE_U32(node(g) + 32, ((kGroupId + slot) << 16) | (u32(node(g) + 32) & 0xFFFF));
+    const std::vector<Vec3>* place = gi == 0 ? &place_first : gi == 1 && second < kNoSlot ? &place_second : nullptr;
+    for (uint32_t k = 0; k < kids.size(); ++k) {
+      const uint32_t c = kids[k];
+      PPC_STORE_U32(blk + at + 4 * k, c);
+      PPC_STORE_U32(node(c) + 16, g);
+      PPC_STORE_U32(node(c) + 20, k + 1 < kids.size() ? kids[k + 1] : 0xFFFFFFFFu);
+      PPC_STORE_U32(node(c) + 32, ((kPointId + kPointsPerSlot * slot + k) << 16) | (u32(node(c) + 32) & 0xFFFF));
+      if (place && k < place->size()) {
+        const Vec3 v = (*place)[k];
+        PPC_STORE_U32(tr + 48 * c + 32, std::bit_cast<uint32_t>(v.x));
+        PPC_STORE_U32(tr + 48 * c + 36, std::bit_cast<uint32_t>(v.y));
+        PPC_STORE_U32(tr + 48 * c + 40, std::bit_cast<uint32_t>(v.z));
+      }
+    }
+    at += 4 * uint32_t(kids.size());
+  }
+  return true;
+}
+
+// Silueta del indicador de daños del HUD (hijo 5 de la entrada: NTXR de 128x128 ARGB en mosaico, el dibujo en el alfa;
+// silueta_hud.py): se le dibuja la carga de cada pilón, MSL fuera, la primera especial en medio y la segunda dentro
+// (pedido del usuario, 15/12). Posiciones en píxeles de la silueta (silueta_hud.py: centro 53, 7,3136 px/m, morro arriba;
+// la x positiva del avión, el ala izquierda, va a la izquierda).
+constexpr float kSilCenter = 53.0f, kSilScale = 7.3136f, kSilTop = 1.5f, kSilNose = 9.32f;
+std::vector<uint8_t> g_sil_alpha;  // alfa original de la silueta, para volver a dibujar
+uint32_t g_sil_at = 0;
+
+uint32_t TiledOffset(uint32_t x, uint32_t y, uint32_t width, uint32_t log_bpp) {  // como ntxr_escribir._tiled
+  const uint32_t aw = (width + 31) & ~31u;
+  const uint32_t macro = ((x >> 5) + (y >> 5) * (aw >> 5)) << (log_bpp + 7);
+  const uint32_t micro = ((x & 7) + ((y & 0xE) << 2)) << log_bpp;
+  const uint32_t off = macro + ((micro & ~0xFu) << 1) + (micro & 0xF) + ((y & 1) << 4);
+  return (((off & ~0x1FFu) << 3) + ((y & 16) << 7) + ((off & 0x1C0) << 2) + (((((y & 8) >> 2) + (x >> 3)) & 3) << 6) +
+          (off & 0x3F)) >>
+         log_bpp;
+}
+
+enum Store { kStoreMsl, kStoreMissile, kStoreBomb, kStorePod };
+Store StoreOf(uint32_t slot) { return slot == 0 ? kStoreBomb : slot == 2 ? kStorePod : kStoreMissile; }
+
+void DrawStores(uint8_t* base, uint32_t entry, uint32_t size, uint32_t first, uint32_t second) {
+  uint32_t len = 0;
+  const uint32_t tex = FhmChild(base, entry, entry + size, 5, len);
+  if (!tex || len < 0x40 || PPC_LOAD_U32(tex) != 0x4E545852) return;  // «NTXR»
+  const uint32_t h = tex + 0x10;
+  const uint32_t pixels = h + PPC_LOAD_U32(h + 0x20);
+  if (PPC_LOAD_U8(h + 0x13) != 0x13 || PPC_LOAD_U16(h + 0x14) != 128 || PPC_LOAD_U16(h + 0x16) != 128 ||
+      pixels + 128 * 128 * 4 > tex + len)
+    return;
+  if (g_sil_at != pixels) {
+    g_sil_at = pixels;
+    g_sil_alpha.resize(128 * 128);
+    for (uint32_t i = 0; i < 128 * 128; ++i) g_sil_alpha[i] = PPC_LOAD_U8(pixels + 4 * i);
+  }
+  for (uint32_t i = 0; i < 128 * 128; ++i) PPC_STORE_U8(pixels + 4 * i, g_sil_alpha[i]);
+  auto plot = [&](int x, int y, uint8_t a) {
+    if (x < 0 || y < 0 || x >= 128 || y >= 128) return;
+    const uint32_t at = pixels + 4 * TiledOffset(uint32_t(x), uint32_t(y), 128, 2);
+    const uint8_t now = PPC_LOAD_U8(at);
+    if (now < a) PPC_STORE_U8(at, a);
+  };
+  // Cada carga, de morro (arriba) a cola, centrada en el punto del arma.
+  auto draw = [&](Store s, float px, float pz) {
+    const int x = int(std::lround(px)), y0 = int(std::lround(kSilTop + (kSilNose - pz) * kSilScale)) - 4;
+    constexpr uint8_t a = 235;
+    switch (s) {
+      case kStoreMsl:  // fino, con aletas pequeñas
+        for (int k = 0; k < 8; ++k) plot(x, y0 + k, a);
+        plot(x - 1, y0 + 7, a), plot(x + 1, y0 + 7, a);
+        break;
+      case kStoreMissile:  // más largo, con canards y aletas
+        for (int k = 0; k < 10; ++k) plot(x, y0 - 1 + k, a);
+        plot(x - 1, y0 + 2, a), plot(x + 1, y0 + 2, a);
+        plot(x - 1, y0 + 8, a), plot(x + 1, y0 + 8, a);
+        break;
+      case kStoreBomb:  // gruesa y redondeada, con cola en cruz
+        for (int k = 0; k < 8; ++k)
+          for (int d = -1; d <= 1; ++d)
+            if (!((k == 0 || k == 6) && d != 0)) plot(x + d, y0 + k, a);
+        plot(x - 1, y0 + 8, a), plot(x + 1, y0 + 8, a);
+        break;
+      case kStorePod:  // contenedor de cohetes: rectángulo con la boca abierta
+        for (int k = 0; k < 7; ++k)
+          for (int d = -1; d <= 1; ++d)
+            if (!(k == 0 && d == 0)) plot(x + d, y0 + k, a);
+        break;
+    }
+  };
+  auto both = [&](Store s, const Vec3& v) {
+    draw(s, kSilCenter - v.x * kSilScale, v.z);
+    draw(s, kSilCenter + v.x * kSilScale, v.z);
+  };
+  both(kStoreMsl, {3.94f, 0.0f, 1.54f});
+  const Store sf = StoreOf(first);
+  both(sf, kPylonMid1);
+  both(sf, kPylonMid2);
+  both(second < kNoSlot ? StoreOf(second) : sf, kPylonInner);
+}
+
+// Reparte los puntos de todos los esqueletos del modelo. second = kNoSlot: una sola especial.
+void ArrangeModel(uint8_t* base, uint32_t model, uint32_t size, uint32_t first, uint32_t second) {
+  if (!model || first >= kNoSlot) return;
+  g_model_buf = model;
+  g_model_size = size;
+  const uint32_t key = first * 8 + second;
+  const uint32_t end = model + size;
+  uint32_t len = 0;
+  const uint32_t root = FhmChild(base, model, end, 0, len);
+  if (!root) return;
+  const uint32_t root_end = root + len;
+  int done = 0;
+  for (uint32_t k : {2u, 6u, 10u}) {
+    uint32_t blen = 0;
+    const uint32_t blk = FhmChild(base, root, root_end, k, blen);
+    if (blk && ArrangeSkeleton(base, blk, blen, first, second)) ++done;
+  }
+  DrawStores(base, model, size, first, second);
+  g_layout_key = key;
+  REXLOG_WARN("AC6 avión 16: pilones con {} en el medio{}{} ({} esqueletos)", kRepName[first],
+              second < kNoSlot ? " y " : " (sola, en los seis)", second < kNoSlot ? kRepName[second] : "", done);
+}
+
+// Recurso del modelo del hangar (nodo de carga y número): solo se vuelve a repartir mientras siga siendo ese, para no
+// tocar otro modelo que haya ocupado su memoria.
+uint32_t g_model_node = 0, g_model_number = 0;
+
+// En el hangar el avión enseña lo que llevaría (si el juego vuelve a leer el esqueleto): en la primera elección, la
+// resaltada sola; en la segunda, la primera en medio y la resaltada dentro (la misma = sola).
+void HangarPreview(uint8_t* base, uint32_t hangar) {
+  static int last_why = -1;
+  auto why = [&](int w) {
+    if (w != last_why && REXCVAR_GET(ac6_aircraft16_log))
+      REXLOG_WARN("AC6 avión 16: vista previa del hangar parada ({}): nodo {:08X} número {} búfer {:08X}/{:08X}", w,
+                  g_model_node, g_model_node ? Ld(base, g_model_node + 16) : 0, g_model_buf,
+                  g_model_node ? Ld(base, g_model_node + 4) : 0);
+    last_why = w;
+  };
+  if (!g_model_node || !g_model_buf || !Context(base) || !hangar) return why(0);
+  if (Ld(base, g_model_node + 16) != g_model_number || Ld(base, g_model_node + 4) != g_model_buf) return why(1);
+  last_why = -1;
+  const uint32_t player = Ld(base, hangar + kPlayer);
+  if (player >= 2 || !SelectedFor(base, player)) return;
+  uint32_t first = 0, second = kNoSlot;
+  const uint32_t pick = Ld(base, Record(base) + kChoice + 8 + 12 * player);
+  if (pick >= kNoSlot) return;
+  if (Ld(base, hangar + kStage) == 1) {
+    if (g_step[player] == 2) {
+      first = g_first_pick[player];
+      second = pick == first ? kNoSlot : pick;
+    } else {
+      first = pick;
+    }
+  } else if (!Pair(base, player, first, second)) {
+    return;
+  }
+  if (first * 8 + second == g_layout_key) return;
+  ArrangeModel(base, g_model_buf, g_model_size, first, second);
+}
+
+}  // namespace
+
 bool SelectionStat(PPCContext& ctx, uint8_t* base, GuestFunc original) {
   if (!g_rows) return false;
   Poll();
-  TrackChoice(base);
   const uint32_t hangar = ctx.r3.u32, what = ctx.r4.u32, out = ctx.r5.u32, index = ctx.r6.u32;
+  HangarPreview(base, hangar);
   if (what == 220) {
     if (index != kMenuId) return false;
     if (out) St(base, out, PPC_LOAD_U8(hangar + kBuying) ? 0 : Paints());
@@ -1129,6 +1443,15 @@ bool SelectionStat(PPCContext& ctx, uint8_t* base, GuestFunc original) {
 }  // namespace ac6::aircraft16
 
 using namespace ac6::aircraft16;
+
+namespace {
+// Carga elegida para los pilones: la del jugador; sin elegir (hangar), la UGB sola.
+void ArrangeChosen(uint8_t* base, uint32_t model, uint32_t size) {
+  uint32_t first = 0, second = kNoSlot;
+  if (!Pair(base, 0, first, second) && !Pair(base, 1, first, second)) first = 0, second = kNoSlot;
+  ArrangeModel(base, model, size, first, second);
+}
+}  // namespace
 
 PPC_FUNC_IMPL(rex_sub_821CC288) {
   PPC_FUNC_PROLOGUE();
@@ -1198,6 +1521,14 @@ PPC_FUNC_IMPL(rex_sub_821D1190) {
     if (buffer && size > 0x1000 && size < 0x4000000) {
       FindScriptUses(base, buffer, size);
       AddMenuRow(base, buffer, size);
+    }
+  }
+  if (ctx.r3.s32 == 1 && state != 0 && ((mine && number == kVirtual) || (number == kHostModel && SelectedAny(base)))) {
+    const uint32_t buffer = PPC_LOAD_U32(node + 4), size = PPC_LOAD_U32(node + 20);
+    if (buffer && size > 0x1000 && size < 0x8000000) {
+      g_model_node = node;
+      g_model_number = number;
+      ArrangeChosen(base, buffer, size);
     }
   }
   if (number >= 2 && number <= 8 && ctx.r3.s32 == 1 && state != 0) {
@@ -1347,13 +1678,57 @@ PPC_FUNC_IMPL(rex_sub_8214C300) {
 PPC_FUNC_IMPL(rex_sub_8214B918) {
   PPC_FUNC_PROLOGUE();
   const uint32_t hangar = ctx.r3.u32;
+  if (g_rows && REXCVAR_GET(ac6_aircraft16_log)) {  // DIAGNÓSTICO: flujo del hangar al confirmar o volver
+    const uint32_t r4 = ctx.r4.u32, r5 = ctx.r5.u32;
+    const uint32_t st = PPC_LOAD_U32(hangar + kStage), pl = PPC_LOAD_U32(hangar + kPlayer);
+    const uint32_t rec = Context(base) ? Record(base) : 0;
+    const uint32_t sp0 = rec ? Ld(base, rec + kChoice + 8) : 0, sp1 = rec ? Ld(base, rec + kChoice + 20) : 0;
+    REXLOG_WARN("AC6 avión 16: hangar confirma r4={:X} r5={:X} fase {} jugador {} especiales {}/{} lr={:08X}", r4, r5, st,
+                pl, sp0, sp1, uint32_t(ctx.lr));
+  }
   if (!g_rows || !g_node || g_hangar != hangar) {
     __imp__rex_sub_8214B918(ctx, base);
+    if (g_rows && REXCVAR_GET(ac6_aircraft16_log))
+      REXLOG_WARN("AC6 avión 16: hangar tras confirmar: fase {} jugador {} r3={:X}", PPC_LOAD_U32(hangar + kStage),
+                  PPC_LOAD_U32(hangar + kPlayer), ctx.r3.u32);
     return;
   }
-  AsStock stock(base);
-  AfterMove(base, hangar);
-  __imp__rex_sub_8214B918(ctx, base);
+  // WEAPON SELECT del Harrier en dos pasos (pedido del usuario, 15/12). r4 = 1 confirmar (M200_select_OK), 0 volver.
+  // La primera confirmación no avanza: se guarda la especial y el menú sigue en WEAPON SELECT para elegir la segunda.
+  // En la segunda, la misma que la primera = llevar solo esa (en los seis pilones). Volver en la segunda deshace la
+  // primera. La partida se queda con la primera, que es la que el juego monta al empezar.
+  uint32_t keep_at = 0, keep = 0;  // la primera, que se vuelve a escribir en la partida tras la confirmación del juego
+  {
+    const uint32_t stage = PPC_LOAD_U32(hangar + kStage), player = PPC_LOAD_U32(hangar + kPlayer);
+    if (stage == 0 && ctx.r4.u32 == 1 && player < 2) g_step[player] = 0;  // de la elección del avión a la del arma
+    if (stage == 1 && player < 2 && SelectedFor(base, player)) {
+      const uint32_t choice_at = Record(base) + kChoice + 8 + 12 * player;
+      const uint32_t pick = Ld(base, choice_at);
+      if (ctx.r4.u32 == 1 && pick < kNoSlot) {
+        // Sin primer paso (no debería pasar: la A del primero no llega al menú), la resaltada va sola.
+        const uint32_t first = g_step[player] == 2 ? g_first_pick[player].load() : pick;
+        Slot& r = Reg(base);
+        r.second[player] = pick == first ? 0 : uint8_t(pick + 1);
+        MarkDirty();
+        keep_at = choice_at;
+        keep = first;
+        g_step[player] = 0;
+        REXLOG_WARN("AC6 avión 16: jugador {} lleva {}{}{}", player, kRepName[first], pick == first ? " sola" : " y ",
+                    pick == first ? "" : kRepName[pick]);
+      }
+    }
+  }
+  {
+    AsStock stock(base);
+    AfterMove(base, hangar);
+    __imp__rex_sub_8214B918(ctx, base);
+  }
+  // Al confirmar, el juego escribe en la partida la especial resaltada (la segunda): se deja la primera
+  // (prueba-20261215-033915: «lleva XAGM y RCL» salía en misión como RCL sola).
+  if (keep_at) St(base, keep_at, keep);
+  if (REXCVAR_GET(ac6_aircraft16_log))
+    REXLOG_WARN("AC6 avión 16: hangar tras confirmar: fase {} jugador {} r3={:X}", PPC_LOAD_U32(hangar + kStage),
+                PPC_LOAD_U32(hangar + kPlayer), ctx.r3.u32);
   g_player = PPC_LOAD_U32(hangar + kPlayer);
   PointHead(base, hangar);
 }

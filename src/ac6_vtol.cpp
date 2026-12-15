@@ -64,8 +64,6 @@ int64_t NowMs() {
       .count();
 }
 
-constexpr uint16_t kDpadRight = 0x0008;
-
 float Axis(int16_t v) {
   float a = v / 32767.0f;
   if (std::fabs(a) < 0.2f) return 0.0f;
@@ -97,15 +95,6 @@ void MoveGear(uint8_t* base, uint32_t actor, bool out) {
 }
 
 std::atomic<float> g_nozzle{0};
-std::atomic<bool> g_auto{false};  // la simulación pide entrar en el modo (frenada o falta de velocidad)
-
-// Entrada automática, como el AV-8 de Project Wingman (sin pérdida y con una velocidad mínima de 40 km/h): frenando
-// a propósito (freno solo, sin acelerador, mantenido) por debajo de esta velocidad (km/h) con el tren recogido, o al
-// quedarse de verdad sin velocidad. Un giro de alta G (freno y acelerador a la vez) no cuenta: antes dejaba el avión
-// parado en pleno combate.
-constexpr float kAutoSpeed = 300.0f, kAutoStallSpeed = 170.0f;
-constexpr float kAutoHold = 1.0f;       // s seguidos con la condición
-constexpr int64_t kAutoPauseMs = 5000;  // tras salir no vuelve a entrar solo (recupera la velocidad sin pérdida)
 
 // Estado del paso (solo hilo de la simulación).
 struct StepState {
@@ -113,8 +102,6 @@ struct StepState {
   bool leaving = false;   // transición de salida en el aire
   bool grounded = false;  // en contacto con la pista (bit 0x40) mientras el modo está activo
   int64_t left_ms = -1000000;  // última salida del modo
-  bool stalling = false;  // el juego iba a poner la pérdida en vuelo normal
-  float auto_time = 0;    // s que lleva cumpliéndose la entrada automática
   float down_time = 0;    // s bajando despacio en estacionario
   bool gear_manual = false;  // sacado con L3: aguanta hasta kGearManualSpeed
   uint32_t fm = 0;
@@ -165,16 +152,17 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
   uint16_t btn = rex::memory::load_and_swap<uint16_t>(st + 4);
   const uint8_t lt = st[6], rt = st[7];
   ac6::aircraft16::PadWeapon(btn);  // SELECT: cambio de arma
+  ac6::aircraft16::PadHangar(base, btn);  // WEAPON SELECT del Harrier en dos pasos
   static bool s_key = false;
   // Botones pulsados al entrar (el freno): no bajan ni giran hasta soltarlos.
   static bool s_lt_held = false, s_rt_held = false;
   static uint16_t s_btn_held = 0;
   // Se salió empujando el stick adelante: el juego no lo ve hasta soltarlo (si no, el avión pica nada más salir).
   static bool s_push_held = false;
-  // Cruceta derecha: entra y sale del modo (pedido del usuario el 14/12: ni L3 ni R3). L3 mantenido medio segundo saca o
-  // recoge el tren; un toque no hace nada. El mismo estado puede pasar por aquí más de una vez ya sin el botón: se da
-  // por soltado tras 80 ms sin verlo.
-  static int64_t s_l3_first = 0, s_l3_last = 0, s_right_last = 0;
+  // L3: un toque entra y sale del modo; mantenido medio segundo saca o recoge el tren. La cruceta queda para el juego
+  // (pedido del usuario, 15/12; del 14 al 15/12 el modo iba en la cruceta derecha). El mismo estado puede pasar por aquí
+  // más de una vez ya sin el botón: se da por soltado tras 80 ms sin verlo.
+  static int64_t s_l3_first = 0, s_l3_last = 0;
   static bool s_l3_done = true;
   bool toggle = false;
   const int64_t now = NowMs();
@@ -188,18 +176,13 @@ void OnPad(uint8_t* base, uint32_t state_ptr, bool key_held) {
     btn &= ~uint16_t(0x0040);
   } else if (!s_l3_done && now - s_l3_last > 80) {
     s_l3_done = true;
-  }
-  if (available && (btn & kDpadRight)) {
-    if (now - s_right_last > 80) toggle = true;
-    s_right_last = now;
-    btn &= ~kDpadRight;
+    toggle = available;  // soltado antes del medio segundo: toque
   }
   if (key_held && !s_key && available) toggle = true;
   s_key = key_held;
   bool on = g_on.load(std::memory_order_relaxed);
   if (!available) on = false;
-  const bool automatic = g_auto.exchange(false, std::memory_order_relaxed);
-  if (toggle || (automatic && available && !on)) {
+  if (toggle) {
     on = !on;
     s_lt_held = s_rt_held = on;  // acelerando al entrar, RT haría girar el avión (prueba-20261214-234459)
     s_btn_held = on ? uint16_t(btn & 0x0300) : uint16_t(0);
@@ -249,20 +232,8 @@ void Tick(uint8_t* base, uint32_t fm, uint32_t actor) {
   const float dt = StepDt();
   const bool on = g_on.load(std::memory_order_relaxed);
   const bool ground = (Lw(base, fm + kMode) & kModeGround) != 0;
-  if (!on && !s.active && !ground && !GearOut(base, actor) &&
-      NowMs() - s.left_ms > kAutoPauseMs) {
-    const float speed = -Ld(base, fm + 1320);
-    const bool braking = Ld(base, fm + 364) > 0.3f && Ld(base, fm + 360) < 0.1f;
-    const bool slow = (braking && speed < kAutoSpeed) || (s.stalling && speed < kAutoStallSpeed);
-    s.auto_time = slow ? s.auto_time + dt : 0.0f;
-    if (s.auto_time >= kAutoHold) {
-      s.auto_time = 0.0f;
-      g_auto.store(true, std::memory_order_relaxed);
-    }
-  } else {
-    s.auto_time = 0.0f;
-  }
-  s.stalling = false;
+  // Sin entrada automática: frenando en vuelo normal el Harrier entra en pérdida como los demás (pedido del usuario,
+  // 15/12). El modo solo se activa con L3.
   // Tren: a mano (L3 mantenido), solo en VTOL a menos de 200 m del suelo, y dentro al salir del modo o al correr.
   const bool toggle_gear = g_gear_toggle.exchange(false, std::memory_order_relaxed);
   if (ground) g_ground_ref = Ld(base, actor + 84);
@@ -338,12 +309,8 @@ void AfterGroundState(uint8_t* base, uint32_t fm, uint32_t actor) {
 }
 
 void AfterStall(uint8_t* base, uint32_t fm) {
-  if (s.fm != fm || fm == 0) return;
-  if (!s.active) {
-    // El Harrier no entra en pérdida: sigue volando y, si de verdad se queda sin velocidad, pasa al estacionario.
-    if (!(Lw(base, fm + kMode) & kModeStall)) return;
-    s.stalling = true;
-  }
+  // Solo en el modo: en vuelo normal la pérdida es la del juego (pedido del usuario, 15/12).
+  if (s.fm != fm || fm == 0 || !s.active) return;
   St(base, fm + 340, 0.0f);
   St(base, fm + 344, 0.0f);
   Sw(base, fm + kMode, Lw(base, fm + kMode) & ~kModeStall);

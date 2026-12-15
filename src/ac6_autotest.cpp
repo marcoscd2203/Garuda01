@@ -84,6 +84,9 @@ REXCVAR_DEFINE_INT32(ac6_pad_hangar_paint, 0, "AC6/Testing",
 REXCVAR_DEFINE_INT32(ac6_pad_hangar_weapons, 0, "AC6/Testing",
                      "Con ac6_pad_hangar: confirma el avión y se queda N segundos en cada una de las tres primeras "
                      "armas especiales antes de seguir");
+REXCVAR_DEFINE_INT32(ac6_pad_hangar_second, 0, "AC6/Testing",
+                     "Con ac6_pad_hangar_weapons: confirma la especial resaltada, mueve el cursor N casillas (negativo, "
+                     "a la izquierda) y confirma la segunda (Harrier)");
 REXCVAR_DEFINE_INT32(ac6_pad_hangar_wingman, 0, "AC6/Testing",
                      "Con guion: en la elección del avión del compañero, el guion se detiene, "
                      "mueve el cursor N puestos (negativo = arriba) y sigue");
@@ -610,7 +613,12 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
     const double paint = 4.0 * std::max(0, REXCVAR_GET(ac6_pad_hangar_paint));
     const double desc = (REXCVAR_GET(ac6_pad_hangar_description) ? 7.0 : 0.0) + paint;
     const double each = std::max(0, REXCVAR_GET(ac6_pad_hangar_weapons));
-    const double show = each > 0 ? 6.0 + 3 * each : 0.0;  // 6 s: confirmar el avión y su cambio de cámara
+    // ac6_pad_hangar_second: tras recorrer las especiales confirma la resaltada (primera del Harrier), mueve el cursor
+    // N casillas (negativo, a la izquierda) y confirma la segunda.
+    const int second = REXCVAR_GET(ac6_pad_hangar_second);
+    const int ns = second < 0 ? -second : second;
+    const double pick2 = each > 0 && second != 0 ? 3.5 + 0.5 * ns : 0.0;
+    const double show = each > 0 ? 6.0 + 3 * each + pick2 : 0.0;  // 6 s: confirmar el avión y su cambio de cámara
     if (s_hangar_at >= 0 && secs < s_hangar_at + 2.5 + 0.5 * n + desc + show) {
       buttons = 0;
       const double t = secs - s_hangar_at - 1.5;
@@ -625,6 +633,11 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
       if (show > 0 && tw >= 0 && tw < 0.2) buttons = 0x1000;
       for (int k = 1; k <= 3 && show > 0; ++k)
         if (tw >= 2.0 + k * each && tw < 2.2 + k * each) buttons = 0x0008;
+      const double t2 = tw - 3.0 - 3 * each;
+      if (pick2 > 0 && t2 >= 0 && t2 < 0.2) buttons = 0x1000;
+      if (pick2 > 0 && t2 >= 1.5 && t2 < 1.5 + 0.5 * ns && std::fmod(t2 - 1.5, 0.5) < 0.2)
+        buttons = second < 0 ? 0x0004 : 0x0008;
+      if (pick2 > 0 && t2 >= 2.0 + 0.5 * ns && t2 < 2.2 + 0.5 * ns) buttons = 0x1000;
     }
   }
   // ac6_pad_hangar_wingman: lo mismo en la elección del avión del compañero (segunda entrada a la pantalla).
