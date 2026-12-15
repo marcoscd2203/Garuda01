@@ -150,6 +150,7 @@ std::vector<OwnText> g_own;
 // Panel WEAPONS del hangar: el guion pone los nombres de las especiales del anfitrión por id (LASM, QAAM, XMA4,
 // UGB), con las cuentas de la fila del Harrier; sus textos (2342.., en orden de lista) dicen los del Harrier.
 constexpr uint32_t kPanelNames = 2342, kSelectNames = 2387;  // juegos de nombres del panel y de WEAPON SELECT
+constexpr uint32_t kSelectSubtitles = 2406;                  // WEAPON SELECT: subtítulo bajo el nombre («UNGUIDED BOMB»)
 constexpr std::array<uint32_t, 17> kNamePos = {5, 7, 2, 4, 3, 1, 0, 9, 11, 10, 13, 14, 12, 17, 16, 8, 15};
 
 void ShowOwnDescription(uint8_t* base, bool mine) {
@@ -812,19 +813,23 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
   REXLOG_INFO("AC6 avión 16: nombre completo puesto");
 
   // Textos propios en los registros del anfitrión, guardados aparte (ShowOwnDescription los pone y los quita).
-  auto own = [&](uint32_t txt, std::u16string_view str) {
+  // Salto de línea: el código del texto que no es una letra imprimible.
+  auto newline_of = [&](uint32_t txt) {
+    const uint32_t d = rec + txt * 32, d_text = text + u32(d + 4) * 2;
+    for (uint32_t c = 0; c < PPC_LOAD_U16(d); ++c) {
+      const uint32_t code = PPC_LOAD_U16(d_text + c * 2);
+      const uint32_t ch = code < n ? PPC_LOAD_U16(map + code * 8) : 0xFFFF;
+      if (ch < 0x20 || ch == 0xFFFF) return code;
+    }
+    return ~0u;
+  };
+  auto own = [&](uint32_t txt, std::u16string_view str, uint32_t newline = ~0u) {
     if (rec_len < (txt + 1) * 32) return;
     std::erase_if(g_own, [&](const OwnText& o) { return o.rec == rec + txt * 32 || !o.rec; });
     OwnText o;
     const uint32_t d = rec + txt * 32;
     const uint32_t d_text = text + u32(d + 4) * 2;
-    // Salto de línea: el código del texto original que no es una letra imprimible.
-    uint32_t newline = ~0u;
-    for (uint32_t c = 0; c < PPC_LOAD_U16(d) && newline == ~0u; ++c) {
-      const uint32_t code = PPC_LOAD_U16(d_text + c * 2);
-      const uint32_t ch = code < n ? PPC_LOAD_U16(map + code * 8) : 0xFFFF;
-      if (ch < 0x20 || ch == 0xFFFF) newline = code;
-    }
+    if (newline == ~0u) newline = newline_of(txt);
     uint8_t host[32];
     std::memcpy(host, base + d, 32);
     if (!put(txt, str, PPC_LOAD_U16(d_text), newline)) {
@@ -841,6 +846,28 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
   own(kPanelNames + kNamePos[0], u"UGBL");       // panel WEAPONS: las cuatro, cada una con su munición
   own(kSelectNames + kNamePos[0], u"UGBL+RCL");  // WEAPON SELECT: el conjunto entero
   own(kSelectNames + kNamePos[4], u"XMA4+XAGM");
+  // Subtítulo de WEAPON SELECT (textos 2406 + puesto, debajo del nombre): las dos armas del conjunto. El idioma sale
+  // del subtítulo original de la UGB: inglés del disco o traducción propia; con otro idioma se deja el del juego.
+  auto read = [&](uint32_t txt) {
+    std::u16string s;
+    const uint32_t d = rec + txt * 32, d_text = text + u32(d + 4) * 2;
+    for (uint32_t c = 0; c < PPC_LOAD_U16(d); ++c) {
+      const uint32_t code = PPC_LOAD_U16(d_text + c * 2);
+      s += code < n ? char16_t(PPC_LOAD_U16(map + code * 8)) : u'?';
+    }
+    return s;
+  };
+  if (rec_len < (kSelectSubtitles + kNamePos[4] + 1) * 32 || rec_len < (kSelectSubtitles + kNamePos[0] + 1) * 32) return;
+  const std::u16string ugb = read(kSelectSubtitles + kNamePos[0]);
+  const uint32_t br = newline_of(kSelectSubtitles + kNamePos[4]);  // el de XMA4 tiene dos líneas; el de la UGB, una
+  if (br == ~0u) return;
+  if (ugb == u"UNGUIDED BOMB") {
+    own(kSelectSubtitles + kNamePos[0], u"UNGUIDED BOMB\nROCKET LAUNCHER", br);
+    own(kSelectSubtitles + kNamePos[4], u"AIR-TO-AIR MISSILE\nAIR-TO-GROUND MISSILE", br);
+  } else if (ugb == u"BOMBA NO GUIADA") {
+    own(kSelectSubtitles + kNamePos[0], u"BOMBA NO GUIADA\nLANZACOHETES", br);
+    own(kSelectSubtitles + kNamePos[4], u"MISIL AIRE-AIRE\nMISIL AIRE-TIERRA", br);
+  }
 }
 
 // --- Las dos especiales del conjunto ---------------------------------------------------------------
