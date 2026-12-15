@@ -3,6 +3,12 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 14/12/2026, 22:05 — Harrier: el subtítulo de cada conjunto nombra sus dos armas
+
+- En la selección de armas, bajo «UGBL+RCL» y «XMA4+XAGM», salen las dos armas (en inglés o con la traducción propia).
+  Probado en inglés. Setup y zip de las 22:02; falta instalar (el juego estaba abierto).
+- Las letras al azar que se veían antes eran la animación del juego, no un fallo.
+
 ## 14/12/2026, 21:15 — Harrier, segunda vuelta: instalado
 
 - Según las capturas de referencia: modelo, panza, carlinga, pintura y cabina rehechos; dos conjuntos de especiales en el

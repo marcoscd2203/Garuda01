@@ -4,6 +4,16 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 14/12/2026 (22:05): subtítulos de WEAPON SELECT con las dos armas del conjunto
+
+- `PatchName` (`ac6_aircraft16.cpp`) pone en los textos 2406 + puesto (`kSelectSubtitles`, el subtítulo bajo el nombre) las
+  dos armas: «UNGUIDED BOMB / ROCKET LAUNCHER» y «AIR-TO-AIR MISSILE / AIR-TO-GROUND MISSILE»; con la traducción propia
+  «BOMBA NO GUIADA / LANZACOHETES» y «MISIL AIRE-AIRE / MISIL AIRE-TIERRA» (se reconoce por el subtítulo original de la UGB;
+  otro idioma deja el del juego). El salto de línea se toma del subtítulo de XMA4.
+- **Probado en inglés** (`prueba-20261214-215943`). Sin probar: en español y que los demás aviones conserven el suyo.
+- Setup y zip rehechos a las 22:02 con este código. **Sin instalar en Garuda-Vulkan:** el usuario tenía el juego abierto;
+  ejecutar `instalar.ps1` cuando lo cierre.
+
 ## 14/12/2026 (21:15): Harrier, segunda vuelta instalada (manda sobre lo de abajo)
 
 **Hecho e instalado** (port `29F25E55D1B7`, paquete `aviones.pak` `e393eecb0fc8` de 12,3 MB en las dos carpetas de mods con
