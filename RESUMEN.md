@@ -3,6 +3,15 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 13:20 — Icono de la UGB, pasada baja en la misión 4 y tirón del comienzo del vuelo
+
+El hangar enseña los dibujos de UGB, XMA4, RCL y XAGM con el Harrier. `probar.ps1 -Mision` no entraba en ninguna
+misión desde que se salta la intro (el recorrido de la mañana no vale); corregido. Piloto de prueba de pasada baja
+(`ac6_autotest_low_pass`): en la misión 4, a 1500 m sobre 22-48 objetivos, 59,9 FPS sin cuadros > 25 ms. Las reservas
+de memoria de vídeo usan bloques fijos (antes cada destino de render pedía memoria dedicada, ~130 ms); el cuadro de
+~250 ms al empezar a volar en la misión 4 sigue (texturas nuevas y un draw lento). Ruedas de los apoyos de ala: no
+giran (no hay hueso libre). F-15 S/MTD: diseño en Blender, sin integrar. Instalado; detalle en PENDIENTES.
+
 ## 15/12/2026, 08:25 — Harrier: compuertas y ruedas de los apoyos de ala; compañero; recorrido de rendimiento
 
 Compuertas animadas en los carenados de los apoyos de ala y ruedas recogidas visibles en vuelo; tomas más angostas;

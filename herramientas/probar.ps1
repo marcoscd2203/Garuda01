@@ -128,13 +128,16 @@ if ($Mision -gt 0) {
     # Los pasos de los menús van con '^' (solo antes de 3 s seguidos en vuelo): luego dejan de pulsarse para
     # siempre, así no abren la pausa si la carga tarda o la misión detiene el vuelo (el falso vuelo de 0,5 s
     # al acabar la carga no cuenta; 01/12).
-    $pasos = @('^6s-36s/2s:START', '^10s-43.6s/1.5s:A', '^9.6s-43.6s/1.5s:LEFT*0.2s', '^54s:A',
-               '^58s:DOWN*0.15s', '^59s:DOWN*0.15s', '^60s:DOWN*0.15s', '^62s:A')
+    # Tiempos sin la intro (ac6_skip_intro, 14/12), los mismos que vuelo-avion.ps1: con los de antes (24 s más
+    # tarde) los pasos caían en otras pantallas y TODAS las misiones acababan en la misma pista con el avión parado
+    # (recorrido del 15/12 por la mañana, sin validez; corregido el 15/12 a las 12:40).
+    $pasos = @('^6s-13s/2s:START', '^10s-13.5s/1.5s:A', '^9.6s-13.5s/1.5s:LEFT*0.2s', '^30s:A',
+               '^34s:DOWN*0.15s', '^35s:DOWN*0.15s', '^36s:DOWN*0.15s', '^38s:A')
     $inv = [Globalization.CultureInfo]::InvariantCulture   # decimales con punto en el guion
-    for ($i = 0; $i -lt $nivel; $i++) { $pasos += [string]::Format($inv, '^{0}s:DOWN*0.15s', 64 + 0.5 * $i) }
-    $pasos += '^67s:A'
-    for ($i = 0; $i -lt $Mision - 1; $i++) { $pasos += [string]::Format($inv, '^{0}s:RIGHT*0.15s', 71 + 0.8 * $i) }
-    $a = [math]::Ceiling(71 + 0.8 * ($Mision - 1) + 3)
+    for ($i = 0; $i -lt $nivel; $i++) { $pasos += [string]::Format($inv, '^{0}s:DOWN*0.15s', 40 + 0.5 * $i) }
+    $pasos += '^43s:A'
+    for ($i = 0; $i -lt $Mision - 1; $i++) { $pasos += [string]::Format($inv, '^{0}s:RIGHT*0.15s', 47 + 0.8 * $i) }
+    $a = [math]::Ceiling(47 + 0.8 * ($Mision - 1) + 3)
     $pasos += "^${a}s-600s/1.2s:A", ("^{0}s-600s/4s:START" -f ($a + 2)), $Autopiloto
     if ($guionExtra) { $pasos += $guionExtra }
     $Guion = $pasos -join '; '

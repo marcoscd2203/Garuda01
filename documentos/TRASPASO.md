@@ -1,10 +1,18 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **15/12/2026, 08:25**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **15/12/2026, 13:20**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 08:25): plan de mejoras en curso
+## 0. ÚLTIMO (15/12/2026, 13:20): icono UGB, pasada baja, tirón del vuelo
+
+Icono de la UGB resuelto; `probar.ps1 -Mision` corregido (no entraba en la misión pedida desde el 14/12: repetir el
+recorrido de rendimiento); piloto de pasada baja `--ac6_autotest_low_pass=1500` (el acelerador es RB); reservas de
+memoria de vídeo con bloques fijos de 256 MB. Queda: el cuadro de ~250 ms al empezar a volar en la misión 4 (texturas
+nuevas + un draw de 131 ms), ruedas de los apoyos de ala sin giro y el F-15 S/MTD (avión 17, `f15mtd.py`, sin
+integrar). Detalle en `PENDIENTES.md` (entrada de las 13:20). Instalado `F3BF15EA…`; setup y zip de las 04:48.
+
+## 0. Anterior (15/12/2026, 08:25): plan de mejoras en curso
 
 Plan completo del usuario en `documentos/PLAN-MEJORAS-20261215.md` (Harrier A1-A7, F-15 MTD como avión 17,
 texturas, rendimiento como prioridad, otros errores). Hecho e instalado: compuertas y ruedas recogidas de los apoyos de

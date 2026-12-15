@@ -4,6 +4,45 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (13:20): icono UGB, pasada baja en la misión 4, tirón del comienzo del vuelo; instalado
+
+Instalado en `E:/AC6/Garuda-Vulkan/juego` (Garuda.exe SHA-256 F3BF15EA…). Sin subir a GitHub. Setup y zip: todavía
+los de las 04:48.
+
+- **Icono de la UGB (A1): resuelto.** `wp_icon_0..3` (piezas 198..201 del menú 227, «acSelect») tienen un cuadro por
+  avión; con el Harrier el juego usa el del F-2A (cuadro 5). `AddMenuRow` cambia la pieza de ese cuadro (etiquetas
+  0x18FC8/0x19184/0x19340/0x194C0) por las de UGB 43, XMA4 31, RCL 33 y XAGM 55, solo con el Harrier elegido. Visto
+  en el juego (`prueba-20261215-122016`, t=74 s): bomba, misil, contenedor de cohetes y AGM. Sin comprobar: pasar el
+  cursor directamente del F-2A al Harrier (no son vecinos en la lista).
+- **`probar.ps1 -Mision` estaba roto desde que se salta la intro (14/12):** los pasos de menú caían en otras pantallas
+  y TODAS las misiones acababan en la misma pista con el avión parado. **El recorrido de las 15 misiones de esta
+  mañana no vale** (midió un avión parado). Corregido con los tiempos de `vuelo-avion.ps1`; comprobado que entra en
+  la misión 4 (Bartolomeo). Hay que repetir el recorrido.
+- **Pasada baja (C):** cvar de prueba `ac6_autotest_low_pass=<metros>` (`ac6_autotest.cpp`): con el pase de
+  marcadores del HUD (`ac6_ammo.cpp`, `rex_sub_8224EC20`) recoge los enemigos de tierra (bando distinto, tipo fuera de
+  400-499, vida > 0) y vuela hacia el más cercano a esa altura sobre él: alabeo ≤ 60°, picado/subida ≤ 15°, RB a
+  fondo, dispara A+B cerca. **El acelerador de AC6 es RB, no RT** (con RT el avión no se movía). A 150 y 400 m se
+  estrelló contra las crestas de la misión 4; a 1500 m sobrevuela 22-48 objetivos sin chocar. Misión 4
+  (`prueba-20261215-125318` y `-130101`): **59,9 FPS, 0 de 39 ventanas de 5 s con un cuadro > 25 ms**: en este equipo no
+  se reproduce la caída que ve el usuario. Falta probar más bajo (sin datos del terreno el piloto no esquiva crestas) y
+  con combate de verdad.
+- **Tirón del comienzo del vuelo (C), en parte:** la reserva de destinos no tenía tamaño de bloque y VMA daba memoria
+  dedicada (una reserva del driver de ~130 ms) a cada destino de render: 30 bloques y 108 MB usados de 853. Ahora
+  bloques fijos de 256 MB (destinos y texturas; si un destino no cabe, `CreateTargetTexture` lo crea aparte) y ya no
+  aparece ninguna imagen lenta. **Pero el cuadro de ~250 ms sigue** en la misión 4: 113 ms preparando 51 texturas
+  (153 MB; 110.000 fallos de página de memoria recién escrita) y un draw de 131 ms («resto», sin textura ni pipeline):
+  siguiente pista. Probado y quitado: llenar la reserva al arrancar (no sirvió). En Gracemeria con el Harrier el
+  vuelo empieza sin tirón (peor 23 ms).
+- **Ruedas (A7): sin cambios.** Las ruedas principal y de morro del Harrier van en los huesos de rueda del F-2A
+  (tire01..03, huesos 166/173/186) y giran como las suyas. Las de los apoyos de ala van dentro de las patas
+  (objetos 114/125) y **no giran**: no queda ningún hueso con animación de rueda libre (194-197 son de las compuertas).
+  Haría falta otro hueso animado; sin comprobar en el juego.
+- **F-15 S/MTD como avión 17 (A4): diseño en marcha, sin integrar.** `herramientas/aviones-adicionales/f15mtd.py`
+  parte del F-15E de AC6 (378, pintura 379): canards (tipo F/A-18, diedro 20°), toberas 2D rectangulares con rejillas
+  de reversa, sin pétalos redondos ni pilones (`swp*`). Faltan: tanques conformados, pintura propia y, sobre todo,
+  generalizar `ac6_aircraft16.cpp` (hoy es de un solo avión) para el anfitrión F-15E (id 8), el renglón 17 y sus
+  datos. Varias sesiones de trabajo.
+
 ## 15/12/2026 (08:25): plan de mejoras en curso (documentos/PLAN-MEJORAS-20261215.md), instalado
 
 Instalado en `E:/AC6/Garuda-Vulkan/juego` (Garuda.exe SHA-256 77AB5AFB…) y paquete nuevo del Harrier en
@@ -23,8 +62,7 @@ Instalado en `E:/AC6/Garuda-Vulkan/juego` (Garuda.exe SHA-256 77AB5AFB…) y paq
   F-2A. En STANDBY el compañero sale con el Harrier (ya salía antes). En la misión el juego no vuelve a pedir ningún
   modelo (ni el del jugador): usa los que cargó el hangar. **Falta verlo en vuelo** (el compañero no entra en cuadro
   en las pruebas) y en las cinemáticas de la campaña.
-- **Icono de la UGB (A1):** sigue pendiente. Volcado de la imagen del juego hecho (`%TEMP%/ac6-imagen-82000000.bin`,
-  con `--ac6_aircraft16_log=true`): buscar ahí el código que pone `wp_icon_0..3`.
+- **Icono de la UGB (A1):** resuelto a las 13:20 (entrada de arriba).
 - **Rendimiento (C):** recorrido de 5 min de vuelo por cada misión libre (1-15, en ventana, ajustes del usuario,
   piloto automático): todas 59,9 FPS de media, mínimo de 5 s 55-57, vuelo estable 1 % más lento 17,6-17,7 ms; el peor
   cuadro, 216-278 ms, siempre al empezar a volar. Misión 4 durante 15 min: 59,8 FPS, sin caída con el tiempo. El
