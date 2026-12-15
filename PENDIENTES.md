@@ -6,6 +6,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
 ## 15/12/2026 (01:50): Harrier, quinta vuelta instalada (manda sobre lo de abajo)
 
+Subida a GitHub el 15/12 (`proyecto` `cee054e4`, `vulkan-propio` `3072db10`, autorizado por el usuario).
+
 Pedido del usuario (con capturas de la sombra en la cinemática y de la rueda de ala):
 - **Armas:** sin conjuntos fijos. WEAPON SELECT enseña las cuatro (UGB, XMA4, RCL, XAGM), cada una en su fila con
   su nombre y subtítulo del juego. Se llevan hasta dos, en la combinación que se quiera: la partida guarda solo
