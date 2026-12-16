@@ -715,10 +715,15 @@ std::atomic<const Loadout*> g_ws_loadout{nullptr};
 std::atomic<uint32_t> g_ws_first{0};
 std::atomic<int64_t> g_ws_ms{0};
 
+// Elección del hangar del jugador 0 mientras Mount pone la casilla nueva en la partida para montarla (kNoSlot fuera de
+// Mount). Sin esto, al cambiar de especial con BACK la compañera parecía la misma arma y se ocultaba (16/12).
+std::atomic<uint32_t> g_mount_saved_choice{kNoSlot};
+
 // Las dos especiales del jugador: la elegida y la segunda (kNoSlot si no hay).
 bool Pair(uint8_t* base, uint32_t player, uint32_t& first, uint32_t& second) {
   if (!SelectedFor(base, player)) return false;
-  first = Ld(base, Record(base) + kChoice + 8 + 12 * player);
+  const uint32_t saved = player == 0 ? g_mount_saved_choice.load() : kNoSlot;
+  first = saved < kNoSlot ? saved : Ld(base, Record(base) + kChoice + 8 + 12 * player);
   if (first >= kNoSlot) return false;
   const uint32_t s = Reg(base).second[player];
   second = s >= 1 && s <= 4 && s - 1 != first ? s - 1 : kNoSlot;
@@ -1298,6 +1303,7 @@ void Mount(PPCContext& ctx, uint8_t* base, uint32_t actor, uint32_t target) {
   for (auto [at, n] : kKeep) keep.insert(keep.end(), base + actor + at, base + actor + at + n);
 
   const uint32_t choice = Record(base) + kChoice + 8, saved = Ld(base, choice);
+  g_mount_saved_choice.store(saved);
   St(base, choice, target);
   // Sin el rearme completo del avión (82230A68): hacía desaparecer el avión y saltar la cámara un cuadro (video del
   // usuario, 14/12). Basta con volver a montar las armas, como al cambiar de especial cualquier otro avión.
@@ -1314,6 +1320,7 @@ void Mount(PPCContext& ctx, uint8_t* base, uint32_t actor, uint32_t target) {
   call.lr = 0x82232960;
   rex_sub_8222CF38(call, base);
   St(base, choice, saved);  // la partida conserva la elección del hangar
+  g_mount_saved_choice.store(kNoSlot);
 
   size_t k = 0;
   for (auto [at, n] : kKeep) {
