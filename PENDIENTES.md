@@ -41,6 +41,13 @@ Sin subir a GitHub. Código en `src/ac6_aircraft16.cpp` y `src/ac6_harrier_fx.cp
   juego, como «[STATISTIQC]»). Las pruebas cambian de pantalla rápido y las capturas caen en mitad de la animación.
   Descartado con datos: con un aviso en la caché de texturas (cambio de textura sin cambio de la muestra de 3 KB)
   no hubo ni uno en una corrida con «letras cambiadas». El aviso se quitó.
+- **Vuelos de comprobación (01:30)**: toberas cerradas al ralentí y abiertas a fondo, postquemador rosado, canards
+  visibles de frente y de costado, pintura DESERT bien (`prueba-20261216-012156`, `-012519` con `RX=100` = cámara de
+  frente, `-012823` con `RX=55` = de costado; lámina `documentos/smtd-animaciones-20261216.jpg`). Lo blanco que se
+  levanta detrás de la cabina al frenar es el aerofreno del F-15 (canal 14), no un fallo. El registro de
+  `--ac6_harrier_canales` se escribe ANTES de `Vectoring`: enseña los valores del juego (que reescribe 7, 11 y 12 cada
+  cuadro), no los del port. Con el stick atrás el cabeceo llega a 0,97 y el canard a -0,70. **Sin ver de cerca** la
+  desviación de las toberas con el cabeceo (desde atrás no se distingue a esta resolución).
 - **Aviones del mod en la campaña (01:15)**: el usuario pide que el avión elegido (S/MTD o Harrier) salga en las
   cinemáticas de las misiones y en el juego, para el jugador y para Garuda 2. Comprobado con la campaña FILE 01 de la
   partida «misiones» (misión 2): jugador S/MTD y Garuda 2 Harrier en STANDBY; el juego pide los modelos del F-15E
