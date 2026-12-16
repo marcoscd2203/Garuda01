@@ -1062,12 +1062,12 @@ class BuildJob
                       // sin el pack de shaders de D3D12; con los shaders del disco para el motor Vulkan (se traducen en la
                       // precarga); la traducción, solo con «Español (neutro)»
                       + (soloXex ? " --solo disco --sin-datos"
-                         : Builder.WantsSpanish() ? " --solo disco traduccion texturas remaster shaders aviones" : " --solo disco texturas remaster shaders aviones")
+                         : Builder.WantsSpanish() ? " --solo disco traduccion texturas remaster shaders videos aviones" : " --solo disco texturas remaster shaders videos aviones")
                       ;
         if (!soloXex)
             Log(Builder.WantsSpanish() ? L.T("Idioma: español neutro, se prepara la traducción.")
                                        : L.T("Idioma distinto de «Español (neutro)»: no se crea la traducción."));
-        string[] pasos = { "Disco", "Traducción", "Texturas", "Remasterización", "Pack", "Shaders", "Aviones" };
+        string[] pasos = { "Disco", "Traducción", "Texturas", "Remasterización", "Pack", "Shaders", "Videos", "Aviones" };
         string fase = "";
         double en = contentBase;
         var cuenta = new Regex(@"^\s+(\d+)/(\d+)$");
@@ -1142,6 +1142,15 @@ class BuildJob
                 string dst = Path.Combine(Builder.Root, "remaster", f.Substring(rem.Length).TrimStart('\\'));
                 Directory.CreateDirectory(Path.GetDirectoryName(dst));
                 CopyIfNew(f, dst);
+            }
+        // La apertura remasterizada (paso «videos»).
+        string vid = Path.Combine(dev, "remaster", "videos");
+        if (Directory.Exists(vid))
+            foreach (string f in Directory.GetFiles(vid, "*.mp4"))
+            {
+                string d = Path.Combine(Builder.Root, "remaster", "videos");
+                Directory.CreateDirectory(d);
+                CopyIfNew(f, Path.Combine(d, Path.GetFileName(f)));
             }
         string pak = Path.Combine(dev, "traduccion", "es-419", "ac6_es419.pak");
         if (File.Exists(pak))

@@ -182,6 +182,7 @@ struct Cmd {
   uint8_t mask = 0;  // bit r: RT r enlazado (0-3); bit 4: profundidad enlazada
   SurfKey keys[5];
   uint32_t flags = 0, color = 0, stencil = 0, rect_count = 0;
+  uint64_t movie = 0;  // kSwap: video del disco dibujado ((posición << 32) | cuadro), 0 si no hay
   float z = 0.0f;
   int32_t rects[kMaxClearRects][4] = {};  // D3DRECT del juego: x1, y1, x2, y2
   // Argumentos crudos de los ganchos del paso 7 (ver On* en ac6_vk.h).

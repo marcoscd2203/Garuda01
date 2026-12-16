@@ -86,6 +86,7 @@ struct TemporalPlan {
   bool generate = false;
   bool movie = false;  // interpolación espacial de dos cuadros completos del video
   bool disc_movie = false;  // cuadro de un video del disco (se remasteriza antes de reescalar)
+  uint64_t movie_tag = 0;   // de ese video: (posición en moviepack.bin << 32) | cuadro del decodificador
   uint64_t frame = 0;  // número de cuadro del CP (si no es el siguiente al anterior, la generación empieza de nuevo)
 };
 // Hilo del CP: plan del cuadro. TemporalAvailable: la composición sabe hacer ese modo en esta PC.

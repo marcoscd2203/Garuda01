@@ -96,7 +96,8 @@ thread_local double g_fraction = 0.0;
 thread_local double g_advanced = 0.0;
 thread_local bool g_interpolate = false;
 thread_local bool g_eval = false;
-std::atomic<bool> g_disc_movie_draw{false};
+// Video del disco dibujado en este cuadro: (posición en moviepack.bin << 32) | cuadro del decodificador (desde 1).
+std::atomic<uint64_t> g_disc_movie_draw{0};
 
 uint32_t Load32(uint8_t* base, uint32_t address) {
   return rex::memory::load_and_swap<uint32_t>(base + address);
@@ -266,8 +267,8 @@ void Exec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*
 }  // namespace
 
 namespace ac6 {
-bool ConsumeDiscMovieDraw() {
-  return g_disc_movie_draw.exchange(false, std::memory_order_relaxed);
+uint64_t ConsumeDiscMovieDraw() {
+  return g_disc_movie_draw.exchange(0, std::memory_order_relaxed);
 }
 
 void CutsceneExec(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*), bool em) {
@@ -306,7 +307,9 @@ PPC_FUNC_IMPL(rex_sub_821D9140) {
   const uint32_t player = ctx.r3.u32;
   const uint32_t state = Load32(base, player + 12);
   if ((state == 3 || state == 4) && Load32(base, player + 64)) {
-    g_disc_movie_draw.store(true, std::memory_order_relaxed);
+    // player+8: posición del video en moviepack.bin (identifica cuál es); decodificador +16: último cuadro decodificado.
+    const uint32_t shown = std::max<uint32_t>(1, Load32(base, Load32(base, player + 64) + 16));
+    g_disc_movie_draw.store((uint64_t(Load32(base, player + 8)) << 32) | shown, std::memory_order_relaxed);
     if (REXCVAR_GET(ac6_cutscene_log)) {
       static thread_local uint64_t previous = 0;
       const uint64_t frame = ac6::GetFrameStats().frame_count + 1;

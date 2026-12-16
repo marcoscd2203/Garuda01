@@ -248,7 +248,7 @@ void Process(Renderer& r, const Cmd& c_in, const uint32_t* payload) {
           r.present_copied = present::Copy(r.device.get(), &r.List(), gamma ? gamma : it->second.texture.get(),
                                            it->second.width, it->second.height,
                                            it->second.format == F::R10G10B10A2_UNORM,
-                                           disc_movie ? nullptr : &r.fsr, gamma != nullptr, disc_movie);
+                                           disc_movie ? nullptr : &r.fsr, gamma != nullptr, c.movie);
         }
       }
     }
@@ -1641,7 +1641,8 @@ void OnSwap(uint32_t device, uint32_t front_buffer, const uint8_t* base) {
   ReportSlowSwap();
   g_swap_seen.store(true, std::memory_order_relaxed);
   Cmd c{CmdType::kSwap};
-  c.flags = ac6::ConsumeDiscMovieDraw();
+  c.movie = ac6::ConsumeDiscMovieDraw();
+  c.flags = c.movie != 0;
   ReadBound(device, base, c);
   c.a = front_buffer;
   ReadFetch(base, front_buffer, c);

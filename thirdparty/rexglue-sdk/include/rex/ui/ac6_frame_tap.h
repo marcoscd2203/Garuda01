@@ -14,6 +14,7 @@ struct Frame {
   uint32_t width = 0, height = 0, pitch = 0;
   int64_t time_us = 0;  // steady_clock
   int slot = -1;
+  uint64_t movie_tag = 0;  // video del disco: (posición en moviepack.bin << 32) | cuadro; 0 si no hay
 };
 
 inline std::atomic<bool> enabled{false};
@@ -22,7 +23,8 @@ inline std::atomic<bool> enabled{false};
 bool Next(Frame& out, uint32_t timeout_ms);
 // Productor (composición Vulkan): el cuadro ya está en memoria de la CPU y se copia. time_us: cuando
 // se pintó. Sin hueco libre, se descarta.
-void Push(const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t pitch, bool rgba8, int64_t time_us);
+void Push(const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t pitch, bool rgba8, int64_t time_us,
+          uint64_t movie_tag = 0);
 // Lectura en 10 bits (R en los bits bajos) de un píxel de una fila, sea cual sea el formato del cuadro.
 inline uint32_t Pixel10(const Frame& f, const uint8_t* row, uint32_t x) {
   const uint32_t p = reinterpret_cast<const uint32_t*>(row)[x];

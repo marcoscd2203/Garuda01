@@ -39,7 +39,8 @@ bool IsCinematicActive();
 bool CinematicPlaying();
 
 // Consume en el Swap la señal de que el cuadro dibujó un video del disco.
-bool ConsumeDiscMovieDraw();
+// (posición del video en moviepack.bin << 32) | cuadro del decodificador; 0 si no hubo video.
+uint64_t ConsumeDiscMovieDraw();
 
 // FPS objetivo del limitador (cadencia del desbloqueo).
 double ResolvePacingTargetFps();

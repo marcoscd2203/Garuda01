@@ -38,7 +38,8 @@ std::atomic<float> g_ahead{0};  // velocidad hacia adelante (m/s) en el modo
 // motor), el stick inclina el avión con las toberas de control de la actitud y la inclinación lo desplaza, y los pedales
 // (aquí los gatillos) lo giran. Mandos del modo (pedido del usuario, 15/12): el stick izquierdo lo mueve adelante, atrás y
 // a los lados, RB sube y LB baja, y LT y RT lo giran. Subida y bajada más rápidas que antes.
-constexpr float kFwd = 45.0f, kBack = 16.0f, kLat = 20.0f, kVert = 35.0f;
+// Como un helicóptero (pedido del usuario, 16/12): atrás y a los lados responde casi como adelante (antes 16 y 20 m/s).
+constexpr float kFwd = 45.0f, kBack = 25.0f, kLat = 30.0f, kVert = 35.0f;
 constexpr float kDown = 32.0f, kDownGear = 10.0f;  // bajada; más suave con el tren fuera (aterrizaje)
 // Actitud (radianes): morro abajo para avanzar, arriba para retroceder o frenar, y alabeo hacia donde se desliza.
 constexpr float kNoseDown = 0.30f, kNoseUp = 0.24f, kBank = 0.42f;

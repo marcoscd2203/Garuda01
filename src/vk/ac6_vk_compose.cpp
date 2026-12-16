@@ -32,6 +32,7 @@
 #include "ac6_vk_dlss_xess.h"
 #include "shaders/ac6_movie_interpolation.h"
 #include "shaders/ac6_movie_remaster.h"
+#include "../ac6_movie_hd.h"
 #include "shaders/ac6_nis_vk_cs.h"
 
 #include <algorithm>
@@ -63,6 +64,7 @@ REXCVAR_DEFINE_DOUBLE(ac6_hdr_peak, 1000.0, "AC6/Vulkan",
                       "blanco = sin expansión)");
 REXCVAR_DEFINE_BOOL(ac6_vk_compose_test, false, "AC6/Testing",
                     "E1 (diagnóstico): el último pase lee la imagen con un shader propio (Load, sin muestreador)");
+REXCVAR_DECLARE(bool, ac6_movie_hd);
 REXCVAR_DEFINE_BOOL(ac6_movies_60, false, "AC6",
                    "Interpola los videos del disco de 30 a 60 FPS (experimental: donde el movimiento se estima mal, "
                    "la imagen ondula)");
@@ -190,6 +192,11 @@ struct Slot {
   plume::RenderFormat tap_format = plume::RenderFormat::UNKNOWN;
   uint32_t tap_w = 0, tap_h = 0;
   int64_t tap_time = 0;
+  uint64_t tap_movie = 0;  // cuadro de un video del disco (ac6_movie_hd lo vuelca)
+  // Video del disco remasterizado: subida del cuadro HD de este cuadro.
+  std::unique_ptr<plume::RenderBuffer> movie_up;
+  void* movie_map = nullptr;
+  uint64_t movie_bytes = 0;
 };
 
 struct State {
@@ -297,7 +304,7 @@ void WaitSlot(Slot& s) {
         p = s.tap_rgbx.data();
         rgba8 = true;
       }
-      rex::ui::ac6_tap::Push(p, s.tap_w, s.tap_h, s.tap_w * 4, rgba8, s.tap_time);
+      rex::ui::ac6_tap::Push(p, s.tap_w, s.tap_h, s.tap_w * 4, rgba8, s.tap_time, s.tap_movie);
       s.tap->unmap();
     }
   }
@@ -1280,6 +1287,41 @@ bool InitMovieInterpolation() {
   return true;
 }
 
+// Video del disco remasterizado (ac6_movie_hd): el cuadro HD del mismo número, subido a una textura propia. Va en
+// lugar del cuadro del juego, sin el remaster por shader ni el reescalado (ya viene a más resolución).
+Intermediate g_movie_hd;
+
+Intermediate* MovieHdFrame(plume::RenderCommandList& list, Slot& s, uint64_t tag) {
+  Intermediate* out = nullptr;
+  ac6::movie_hd::Frame(tag, [&](const uint8_t* rgba, uint32_t w, uint32_t h, uint32_t pitch) {
+    const uint64_t bytes = uint64_t(w) * h * 4;
+    if (s.movie_bytes < bytes) {
+      if (s.movie_up && s.movie_map) s.movie_up->unmap();
+      s.movie_up.reset();
+      s.movie_map = nullptr;
+      s.movie_bytes = 0;
+      s.movie_up = g.device->createBuffer(plume::RenderBufferDesc::UploadBuffer(bytes));
+      s.movie_map = s.movie_up ? s.movie_up->map() : nullptr;
+      if (s.movie_map) s.movie_bytes = bytes;
+    }
+    if (!s.movie_map) return;
+    Intermediate* tex = EnsureTarget(g_movie_hd, w, h, plume::RenderFormat::R8G8B8A8_UNORM);
+    if (!tex) return;
+    for (uint32_t y = 0; y < h; ++y)
+      std::memcpy(static_cast<uint8_t*>(s.movie_map) + size_t(y) * w * 4, rgba + size_t(y) * pitch, size_t(w) * 4);
+    list.barriers(plume::RenderBarrierStage::COPY,
+                  plume::RenderTextureBarrier(tex->texture.get(), plume::RenderTextureLayout::COPY_DEST));
+    list.copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(tex->texture.get()),
+                           plume::RenderTextureCopyLocation::PlacedFootprint(s.movie_up.get(),
+                                                                             plume::RenderFormat::R8G8B8A8_UNORM, w, h,
+                                                                             1, w));
+    list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                  plume::RenderTextureBarrier(tex->texture.get(), plume::RenderTextureLayout::SHADER_READ));
+    out = tex;
+  });
+  return out;
+}
+
 // Remasterización del video del disco (ac6_movie_remaster.h): misma resolución, en coma flotante para que el
 // degradado limpio llegue entero al reescalado.
 struct MovieRemaster {
@@ -1799,6 +1841,7 @@ bool Paint(const Frame& frame, uint64_t* out_value, uint64_t* out_semaphore) {
   }
   plume::RenderCommandList& list = *s.list;
   list.begin();
+  uint64_t movie_tag = 0;  // cuadro de un video del disco, si lo es
   Intermediate* chain = nullptr;  // E5: sin imagen del juego (token 0), negro con la interfaz
   if (token) {
   // La imagen del cuadro se copia a una textura propia y se muestrea esa (muestrear la del anillo leía contenido
@@ -1818,7 +1861,16 @@ bool Paint(const Frame& frame, uint64_t* out_value, uint64_t* out_semaphore) {
   // E2: reescalado del cuadro (si el CP lo planeó); su salida entra en la cadena de efectos.
   chain = input;
   TemporalPlan plan;
-  if (TakePlan(token, plan)) {
+  const bool have_plan = TakePlan(token, plan);
+  Intermediate* movie_hd = nullptr;
+  if (have_plan) movie_tag = plan.movie_tag;
+  if (have_plan && plan.disc_movie && plan.movie_tag && REXCVAR_GET(ac6_movie_hd))
+    movie_hd = MovieHdFrame(list, s, plan.movie_tag);
+  if (movie_hd) {
+    g_up.last_token = token;
+    g_up.last_real = movie_hd;
+    g_up.last_generated = nullptr;
+  } else if (have_plan) {
     if (plan.disc_movie && REXCVAR_GET(ac6_movies_remaster))
       if (Intermediate* clean = RemasterMovie(list, s, *input)) input = clean;
     UpResult up = plan.mode == kNone ? UpResult{input, nullptr} : RunUpscale(list, s, src, plan, input);
@@ -1864,6 +1916,7 @@ bool Paint(const Frame& frame, uint64_t* out_value, uint64_t* out_semaphore) {
         s.tap_format = chain->format;
         s.tap_w = chain->w;
         s.tap_h = chain->h;
+        s.tap_movie = movie_tag;
         s.tap_time = std::chrono::duration_cast<std::chrono::microseconds>(
                          std::chrono::steady_clock::now().time_since_epoch())
                          .count();
@@ -2267,6 +2320,7 @@ void Shutdown() {
   g_up = Up{};
   g_movie = MovieInterpolation{};
   g_remaster_movie = MovieRemaster{};
+  g_movie_hd = Intermediate{};
   for (Intermediate& m : g.intermediate) m = Intermediate{};
   g.input = Intermediate{};
   for (Slot& s : g.slots) s = Slot{};

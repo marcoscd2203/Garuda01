@@ -16,6 +16,7 @@
 
 #include "ac6_backend_fixes/ac6_widescreen.h"
 #include "ac6_media.h"
+#include "ac6_movie_hd.h"
 #include "ac6_session_log.h"
 #include "ac6_native_graphics.h"
 #include "ac6_native_graphics_overlay.h"
@@ -131,6 +132,8 @@ class Ac6recompApp : public rex::ReXApp {
         // AC6Recomp: capturas periódicas para las pruebas (ac6_screenshot_dir).
         ::ac6::autotest::StartScreenshotThread(graphics_sys->presenter());
         ::ac6::media::Initialize(graphics_sys->presenter());
+        // Videos del disco remasterizados: codificación del compilador (termina aquí) o volcado de cuadros.
+        ::ac6::movie_hd::Start();
         ::ac6::session::Start();
     }
   }
@@ -183,6 +186,7 @@ class Ac6recompApp : public rex::ReXApp {
     if (prep_dialog_) prep_dialog_->Stop();
     ::ac6::autotest::ShutdownStep("video y capturas");
     ::ac6::media::Shutdown();
+    ::ac6::movie_hd::Shutdown();
     ::ac6::autotest::ShutdownStep("sesión");
     ::ac6::session::Finish("normal");
     ::ac6::WidescreenShutdown();

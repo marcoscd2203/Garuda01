@@ -29,7 +29,8 @@ std::atomic<uint64_t> g_dropped{0};
 
 }  // namespace
 
-void Push(const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t pitch, bool rgba8, int64_t time_us) {
+void Push(const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t pitch, bool rgba8, int64_t time_us,
+          uint64_t movie_tag) {
   if (!enabled.load(std::memory_order_acquire) || !pixels || !width || !height) return;
   std::lock_guard lock(g_mutex);
   int index = -1;
@@ -51,6 +52,7 @@ void Push(const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t pitch
   s.frame.pitch = pitch;
   s.frame.time_us = time_us;
   s.frame.slot = index;
+  s.frame.movie_tag = movie_tag;
   g_queue.push_back(index);
   g_cv.notify_one();
 }

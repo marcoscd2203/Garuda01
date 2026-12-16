@@ -38,6 +38,7 @@ struct FsrFrame {
 struct FsrShared {
   bool valid = false;
   bool disc_movie = false;
+  uint64_t movie_tag = 0;  // (posición en moviepack.bin << 32) | cuadro del decodificador
   bool depth = false;
   bool prehud = false;
   bool hud = false;
@@ -53,7 +54,7 @@ struct FsrShared {
 // del anillo. Falso si el CP aún no ha llamado a SetNative o no se pudo crear la imagen.
 // gamma: la imagen ya lleva la rampa de gamma del juego (E1.1).
 bool Copy(plume::RenderDevice* device, plume::RenderCommandList* list, plume::RenderTexture* source,
-          uint32_t width, uint32_t height, bool ten_bits, FsrFrame* fsr, bool gamma = false, bool disc_movie = false);
+          uint32_t width, uint32_t height, bool ten_bits, FsrFrame* fsr, bool gamma = false, uint64_t movie_tag = 0);
 // Tras enviar el cuadro: señala la barrera y publica la imagen (o un cuadro sin imagen).
 void Submitted(plume::RenderCommandQueue* queue, bool copied);
 // Lo activa el CP Vulkan (Ac6VkCommandProcessor) antes del primer cuadro.
