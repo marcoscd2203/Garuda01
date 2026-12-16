@@ -661,6 +661,14 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
       if (DxgiOf(*vk_format) == g->dxgi_format && g->mips.size() == shape.levels) hd = std::move(g);
     }
   }
+  if (dim == 0 && layers == 1 && shape.levels == 1) {  // HD hecha por el port (silueta del HUD de los aviones del mod)
+    if (auto dyn = remaster::FindDynamic(hash)) {
+      const uint32_t k = width ? dyn->width / width : 0;
+      if (DxgiOf(*vk_format) == dyn->dxgi_format && dyn->mips.size() == 1 && k >= 1 && k <= 8 &&
+          dyn->width == width * k && dyn->height == height * k)
+        hd = std::move(dyn);
+    }
+  }
   const bool signed_format = (f.dword_0 & 0xC) == 0x4;
   if (dim == 0 && layers == 1 && remaster::ReplaceActive()) {  // un mod manda sobre la remasterización
     if (auto mod = remaster::FindReplacement(f, signed_format, DxgiOf(*vk_format), width, height, shape.levels, content))
@@ -880,6 +888,7 @@ void PrefetchTextures(Renderer& r, const std::vector<Cmd>& cmds, const uint32_t*
     if (!REXCVAR_GET(ac6_vk_texture_prepare) || !CanPrepareTexture(j.f, j.dim, j.shape)) continue;
     bool hd_pending = false;
     if (j.dim == 0 && j.shape.layers == 1 && glyphs::IsGlyph(j.pre.hash)) continue;  // icono: lo hace GetTexture
+    if (j.dim == 0 && j.shape.layers == 1 && remaster::FindDynamic(j.pre.hash)) continue;  // HD del port: GetTexture
     if (j.dim == 0 && j.shape.layers == 1 && remaster::Active() &&
         (remaster::Find(j.pre.hash, j.shape.width, j.shape.height, uint32_t(j.f.mip_max_level) + 1, uint32_t(j.f.format),
                         &hd_pending) || hd_pending))

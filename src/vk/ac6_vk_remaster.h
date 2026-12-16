@@ -26,6 +26,10 @@ bool Active();
 std::shared_ptr<const Image> Find(uint64_t content_hash, uint32_t width, uint32_t height, uint32_t mips,
                                   uint32_t guest_format, bool* pending = nullptr);
 
+// Imágenes HD hechas en tiempo de ejecución (la silueta del HUD de los aviones del mod): la huella es la del contenido
+// del invitado que sustituyen. Se guardan las últimas; cualquier hilo.
+void SetDynamic(uint64_t content_hash, std::shared_ptr<const Image> image);
+std::shared_ptr<const Image> FindDynamic(uint64_t content_hash);
 // Mods de texturas (ac6_texture_swaps_*): claves, carpetas y archivos DDS de siempre.
 // Aquí el reemplazo puede ser además un múltiplo entero del tamaño original.
 bool ReplaceActive();

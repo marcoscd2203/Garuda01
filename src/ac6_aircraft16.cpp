@@ -12,6 +12,7 @@
 //     jugador lo tiene disponible con todas sus pinturas y armas. Solo se guarda aparte quién lo
 //     lleva elegido (avion16.txt, junto a las partidas), cuando el juego guarda la suya.
 #include "ac6_aircraft16.h"
+#include "vk/ac6_vk_remaster.h"
 
 #include <algorithm>
 #include <array>
@@ -34,6 +35,7 @@
 #include <tuple>
 #include <vector>
 
+#include <xxhash.h>
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
@@ -238,6 +240,7 @@ struct Guest {
   // Pilones: modelo cargado (para volver a repartir en el hangar), su nodo de carga y número, y la silueta original.
   uint32_t model_buf = 0, model_size = 0, layout_key = ~0u, model_node = 0, model_number = 0;
   std::vector<uint8_t> sil_alpha;
+  std::vector<uint8_t> sil_hd;  // la silueta de 512 del paquete, sin cargas (vacía si no la trae)
   uint32_t sil_at = 0;
 
   uint32_t HostModel() const { return 346 + 4 * host; }
@@ -1605,17 +1608,48 @@ void DrawStores(uint8_t* base, uint32_t entry, uint32_t size, uint32_t first, ui
   if (PPC_LOAD_U8(h + 0x13) != 0x13 || PPC_LOAD_U16(h + 0x14) != 128 || PPC_LOAD_U16(h + 0x16) != 128 ||
       pixels + 128 * 128 * 4 > tex + len)
     return;
+  // Versión nítida (512x512, solo el alfa y sin mosaico) que el paquete deja detrás del NTXR tras «SILHD512»
+  // (silueta_hud.con_hd): se dibuja igual a x4 y el renderer la usa en lugar de la de 128 (remaster::SetDynamic).
+  constexpr uint32_t kHd = 4, kHdSide = 128 * kHd;
+  const uint32_t hd_at = tex + len - kHdSide * kHdSide;
+  const bool has_hd = len > kHdSide * kHdSide + 16 && hd_at - 16 >= pixels + 128 * 128 * 4 &&
+                      PPC_LOAD_U32(hd_at - 16) == 0x53494C48 && PPC_LOAD_U32(hd_at - 12) == 0x44353132;  // SILHD512
+  auto publish = [&](const std::vector<uint8_t>& alpha) {
+    auto rgba = std::make_shared<std::vector<uint8_t>>(size_t(kHdSide) * kHdSide * 4, uint8_t(255));
+    for (size_t i = 0; i < alpha.size(); ++i) (*rgba)[4 * i + 3] = alpha[i];
+    auto image = std::make_shared<ac6::vk::remaster::Image>();
+    image->dxgi_format = 28;  // R8G8B8A8, como el 8888 del juego en el renderer
+    image->width = image->height = kHdSide;
+    image->mips.push_back({rgba->data(), rgba->size(), kHdSide * 4});
+    image->owner = rgba;
+    ac6::vk::remaster::SetDynamic(XXH3_64bits(base + pixels, 128 * 128 * 4), std::move(image));
+  };
   if (G().sil_at != pixels) {
     G().sil_at = pixels;
     G().sil_alpha.resize(128 * 128);
     for (uint32_t i = 0; i < 128 * 128; ++i) G().sil_alpha[i] = PPC_LOAD_U8(pixels + 4 * i);
+    G().sil_hd.clear();
+    if (has_hd) {
+      G().sil_hd.assign(base + hd_at, base + hd_at + kHdSide * kHdSide);
+      publish(G().sil_hd);  // la silueta sin cargas, por si se ve antes de repartirlas
+    }
   }
   for (uint32_t i = 0; i < 128 * 128; ++i) PPC_STORE_U8(pixels + 4 * i, G().sil_alpha[i]);
+  std::vector<uint8_t> hd = G().sil_hd;
   auto plot = [&](int x, int y, uint8_t a) {
     if (x < 0 || y < 0 || x >= 128 || y >= 128) return;
     const uint32_t at = pixels + 4 * TiledOffset(uint32_t(x), uint32_t(y), 128, 2);
     const uint8_t now = PPC_LOAD_U8(at);
     if (now < a) PPC_STORE_U8(at, a);
+    if (hd.empty()) return;
+    // En la HD, el píxel a x4 con un margen de un cuarto de píxel de 128 (más fino y con los bordes suaves).
+    for (uint32_t v = 0; v < kHd; ++v)
+      for (uint32_t u = 0; u < kHd; ++u) {
+        const bool edge = u == 0 || v == 0 || u == kHd - 1 || v == kHd - 1;
+        uint8_t& d = hd[size_t(y * kHd + v) * kHdSide + x * kHd + u];
+        const uint8_t want = edge ? uint8_t(a * 3 / 4) : a;
+        if (d < want) d = want;
+      }
   };
   // Cada carga, de morro (arriba) a cola, centrada en el punto del arma.
   auto draw = [&](Store s, float px, float pz) {
@@ -1680,6 +1714,7 @@ void DrawStores(uint8_t* base, uint32_t entry, uint32_t size, uint32_t first, ui
     draw(per_side[i].s, L().sil_center - off, per_side[i].z + dz);
     draw(per_side[i].s, L().sil_center + off, per_side[i].z + dz);
   }
+  if (!hd.empty()) publish(hd);
 }
 
 // Reparte los puntos de todos los esqueletos del modelo. second = kNoSlot: una sola especial.

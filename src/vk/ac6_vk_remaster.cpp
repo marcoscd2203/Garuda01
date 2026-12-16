@@ -22,6 +22,25 @@ namespace ac6::vk::remaster {
 
 bool Active() { return textures::RemasterActive(); }
 
+namespace {
+std::mutex g_dynamic_mutex;
+std::vector<std::pair<uint64_t, std::shared_ptr<const Image>>> g_dynamic;  // las más recientes al final
+}  // namespace
+
+void SetDynamic(uint64_t content_hash, std::shared_ptr<const Image> image) {
+  std::lock_guard lock(g_dynamic_mutex);
+  std::erase_if(g_dynamic, [&](const auto& e) { return e.first == content_hash; });
+  g_dynamic.emplace_back(content_hash, std::move(image));
+  if (g_dynamic.size() > 32) g_dynamic.erase(g_dynamic.begin());
+}
+
+std::shared_ptr<const Image> FindDynamic(uint64_t content_hash) {
+  std::lock_guard lock(g_dynamic_mutex);
+  for (const auto& e : g_dynamic)
+    if (e.first == content_hash) return e.second;
+  return nullptr;
+}
+
 std::shared_ptr<const Image> Find(uint64_t content_hash, uint32_t width, uint32_t height, uint32_t mips,
                                   uint32_t guest_format, bool* pending) {
   const auto dds =
