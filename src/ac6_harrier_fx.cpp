@@ -440,37 +440,37 @@ PPC_FUNC_IMPL(rex_sub_822B9FD0) {
     }
 }
 
-// Toberas vectoriales del F-15 S/MTD (16/12/2026, con los videos de referencia del usuario). El paquete pone los
-// flaps de arriba y de abajo en los canales vctl (7) y vctr (8) y el resplandor de las rejillas (sus hijos) en spll
-// (11) y splr (12): ver f15mtd.py, NOMBRES_TOBERA. Ángulo de cada flap en grados (negativo = cerrando), ±kFlapMax en
-// los extremos del canal: cerrado kFlapClosed al ralentí, recto a toda potencia, y los dos desviados hacia el mismo
-// lado con el cabeceo (tirando, el borde de salida sube, como los estabilizadores). Suavizado para que no salte.
-// También los canards (16/12, canal 9).
-constexpr float kFlapMax = 40.0f, kFlapClosed = 20.0f, kVector = 18.0f, kGlowFrom = 0.4f, kCanard = 15.0f;
+// Toberas vectoriales del F-15 S/MTD (16/12/2026, con los videos de referencia del usuario). El paquete pone cada flap
+// en su canal (f15mtd.py, TABLA_TOBERA): arriba y abajo del motor izquierdo en vctl (7) y vctr (8), los del derecho en
+// spll (11) y splr (12). El resplandor de las rejillas lee solo el acelerador (canal 13). Ángulo de cada flap en
+// grados (negativo = cerrando), ±kFlapMax en los extremos del canal: cerrado kFlapClosed al ralentí, recto a toda
+// potencia, y los dos de cada tobera desviados como el estabilizador de su lado (canales 0 y 1: cabeceo y alabeo;
+// tirando, el borde de salida sube), como las del F-22. Suavizado para que no salte. También los canards (canal 9).
+constexpr float kFlapMax = 40.0f, kFlapClosed = 20.0f, kVector = 18.0f, kCanard = 15.0f;
 struct Nozzle2D {
-  float open = 0.0f, vec = 0.0f, canard = 0.0f;
+  float open = 0.0f, vec_l = 0.0f, vec_r = 0.0f, canard = 0.0f;
 };
 Nozzle2D g_nozzle;
 
 void Vectoring(uint8_t* base, uint32_t values) {
   const float throttle = std::clamp(Lf(base, values + 4 * 13), 0.0f, 1.0f);
-  const float pitch = std::clamp(0.5f * (Lf(base, values + 0) + Lf(base, values + 4)), -1.0f, 1.0f);
+  const float stab_l = std::clamp(Lf(base, values + 0), -1.0f, 1.0f);
+  const float stab_r = std::clamp(Lf(base, values + 4), -1.0f, 1.0f);
   g_nozzle.open += 0.08f * (throttle - g_nozzle.open);
-  g_nozzle.vec += 0.15f * (pitch * kVector - g_nozzle.vec);
+  g_nozzle.vec_l += 0.15f * (stab_l * kVector - g_nozzle.vec_l);
+  g_nozzle.vec_r += 0.15f * (stab_r * kVector - g_nozzle.vec_r);
   const float closed = -kFlapClosed * (1.0f - g_nozzle.open);
-  const float up = closed + g_nozzle.vec, down = closed - g_nozzle.vec;
   const auto chan = [](float deg) { return std::clamp(deg / kFlapMax, -1.0f, 1.0f); };
-  Sf(base, values + 4 * 7, chan(up));
-  Sf(base, values + 4 * 8, chan(down));
-  // Resplandor: fotogramas 20..100 = deshacer -40..40 grados; por debajo de 20, escondido (acelerador bajo).
-  const auto glow = [&](float deg) {
-    const float f = g_nozzle.open < kGlowFrom ? 5.0f : 20.0f + 80.0f * (std::clamp(deg, -kFlapMax, kFlapMax) + kFlapMax) / (2.0f * kFlapMax);
-    return f / 50.0f - 1.0f;
-  };
-  Sf(base, values + 4 * 11, glow(up));
-  Sf(base, values + 4 * 12, glow(down));
+  Sf(base, values + 4 * 7, chan(closed + g_nozzle.vec_l));   // izquierdo, arriba
+  Sf(base, values + 4 * 8, chan(closed - g_nozzle.vec_l));   // izquierdo, abajo
+  // Los canales de los spoilers (11 y 12) van de 0 a 1 (fotograma = 100 x valor), no de -1 a 1 como 7 y 8: con la
+  // misma escala los flaps derechos quedaban cerrados del todo (prueba-20261216-044600).
+  const auto chan01 = [&](float deg) { return 0.5f * (chan(deg) + 1.0f); };
+  Sf(base, values + 4 * 11, chan01(closed + g_nozzle.vec_r));  // derecho, arriba
+  Sf(base, values + 4 * 12, chan01(closed - g_nozzle.vec_r));  // derecho, abajo
   // Canards (canal 9, cndn20 en el paquete; ±25° en los extremos, positivo = borde de ataque abajo): tirando, el borde
   // de ataque sube, hasta kCanard grados.
+  const float pitch = 0.5f * (stab_l + stab_r);
   g_nozzle.canard += 0.15f * (-pitch * kCanard - g_nozzle.canard);
   Sf(base, values + 4 * 9, std::clamp(g_nozzle.canard / 25.0f, -1.0f, 1.0f));
 }
