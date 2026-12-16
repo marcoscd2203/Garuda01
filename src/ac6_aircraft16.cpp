@@ -1351,6 +1351,7 @@ void BeforeWeaponUpdate(PPCContext& ctx, uint8_t* base, uint32_t actor) {
   Guest* hg = GuestOfHost(Ld(base, actor + 180));
   if (!hg) {
     g_hud.on.store(false);
+    g_mission.actor = 0;  // otro avión: nada de la misión anterior (la compañera en los pilones, sobre todo)
     return;
   }
   Use use(*hg);
@@ -2442,6 +2443,174 @@ PPC_FUNC_IMPL(rex_sub_82223C50) {
     }
   }
   ctx.r3.u64 = call(slot);
+}
+
+// --- La otra especial a la vista en sus pilones ------------------------------------------------------------
+// Pedido del usuario (16/12): con dos especiales, las dos colgadas siempre. El juego (8209E180, que dibuja el avión del
+// jugador) solo cuelga la casilla montada: recorre las 12 fichas de 112 bytes desde actor+8112 (+0 cargada, +32..+80
+// giro, +80 posición, +96 punto del esqueleto) y dibuja en cada una el modelo de esa casilla, que vive en el actor
+// (actor+6480+288·casilla, cargados los cuatro). Aquí se hace lo mismo para la otra casilla: sus puntos (786+12·casilla+k,
+// ya colocados en los pilones por ArrangeSkeleton) se buscan una vez (82224630) en un actor de mentira donde solo valen
+// la matriz del avión (+32..+96) y los punteros a los puntos, se calculan giro y posición como el paso del juego
+// (822299E8 y 82229D38, 8222CC40) y se dibuja el modelo de la casilla (82224640 + 822247F0) con la vista del avión.
+// Se esconden las que se dispararon y aún no se recargaron (las recargas guardadas por Mount) y las que no tienen munición.
+// Se dibuja justo antes de la primera arma del juego (mismo estado de luces); si no cuelga ninguna, al terminar.
+PPC_EXTERN_FUNC(__imp__rex_sub_8209E180);  // dibuja el avión del jugador (r3 = gestor; actor en +4104)
+PPC_EXTERN_FUNC(__imp__rex_sub_822247F0);  // dibuja una instancia de modelo (r4 = vista)
+PPC_EXTERN_FUNC(rex_sub_82224630);         // busca un punto del esqueleto por id
+PPC_EXTERN_FUNC(rex_sub_82224640);         // pone al día una instancia de modelo
+PPC_EXTERN_FUNC(rex_sub_822299E8);         // posición de una ficha de arma
+PPC_EXTERN_FUNC(rex_sub_82229D38);         // giro de una ficha de arma
+
+namespace {
+constexpr uint32_t kHangSlots = 8112, kHangSize = 112, kHangPoint = 96, kHangCount = 12, kWeaponModels = 6480,
+                   kWeaponModelSize = 288, kMissileModel = 6192, kActorModel = 348;
+struct MateDraw {
+  uint32_t actor = 0, slot = kNoSlot, model = 0;
+  uint32_t fake = 0, out = 0, view = 0;  // actor de mentira, salida de las matrices y copia de la vista
+  std::array<bool, kHangCount> found{};
+};
+MateDraw g_mate;
+struct MateFrame {
+  bool active = false, done = false;
+  uint32_t actor = 0, slot = kNoSlot;
+  std::array<bool, kHangCount> show{};
+};
+thread_local MateFrame t_mate;
+
+// Casilla de la compañera y qué fichas suyas van a la vista (false si no hay nada que dibujar).
+bool MateToDraw(uint8_t* base, uint32_t actor, uint32_t& slot, std::array<bool, kHangCount>& show) {
+  if (!g_rows || !actor || actor != g_mission.actor || g_mission.second >= kNoSlot) return false;
+  const uint32_t mounted = Ld(base, actor + kActorSlot);
+  if (mounted >= 4) return false;
+  slot = mounted == g_mission.first ? g_mission.second : mounted == g_mission.second ? g_mission.first : kNoSlot;
+  if (slot >= 4) return false;
+  const WeaponState& ws = g_mission.slot[slot];
+  if (int32_t(ws.count) <= 0) return false;
+  show.fill(true);
+  if (ws.used)
+    for (const Reload& r : ws.reloads)
+      if (r.point < kHangCount && g_mission.time - ws.at < r.left) show[r.point] = false;
+  return true;
+}
+
+bool MateBuffers(uint8_t* base) {
+  if (!g_mate.fake) {
+    g_mate.fake = GuestAlloc(kHangSlots + kHangSize * kHangCount + 64);
+    g_mate.out = GuestAlloc(64);
+    g_mate.view = GuestAlloc(64);
+    if (g_mate.fake) std::memset(base + g_mate.fake, 0, kHangSlots + kHangSize * kHangCount + 64);
+  }
+  return g_mate.fake && g_mate.out && g_mate.view;
+}
+
+void DrawMate(PPCContext& ctx, uint8_t* base, uint32_t actor, uint32_t slot, const std::array<bool, kHangCount>& show,
+              uint32_t view) {
+  const uint32_t model = Ld(base, actor + kActorModel), global = Global(base);
+  if (!model || !global) return;
+  const uint32_t camera = Ld(base, global + 0x2F9A0);
+  if (!camera || !MateBuffers(base)) return;
+  const uint32_t fake = g_mate.fake;
+  if (g_mate.actor != actor || g_mate.slot != slot || g_mate.model != model) {
+    g_mate.actor = actor, g_mate.slot = slot, g_mate.model = model;
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < kHangCount; ++k) {
+      const uint32_t at = fake + kHangSlots + kHangSize * k + kHangPoint;
+      St(base, at, 0);
+      PPCContext c = ctx;
+      c.r3.u64 = model;
+      c.r4.u64 = at;
+      c.r5.u64 = kPointId + kPointsPerSlot * slot + k;
+      c.r6.s64 = -1;
+      c.r7.u64 = 1;
+      rex_sub_82224630(c, base);
+      g_mate.found[k] = Ld(base, at) != 0;
+      n += g_mate.found[k];
+    }
+    REXLOG_WARN("AC6 aviones invitados: casilla {} a la vista en {} pilones (sin montar)", slot, n);
+  }
+  std::memcpy(base + fake + 32, base + actor + 32, 64);  // giro y posición del avión
+  const uint32_t inst = actor + kWeaponModels + kWeaponModelSize * slot, out = g_mate.out;
+  uint32_t shown = 0;
+  for (uint32_t k = 0; k < kHangCount; ++k) {
+    if (!g_mate.found[k] || !show[k]) continue;
+    if (++shown > g_mission.slot[slot].count) break;  // con menos munición que pilones, solo las que quedan
+    PPCContext c = ctx;
+    c.r3.u64 = fake;
+    c.r4.u64 = out + 48;
+    c.r5.u64 = k;
+    std::memset(base + out + 48, 0, 16);
+    rex_sub_822299E8(c, base);
+    c = ctx;
+    c.r3.u64 = fake;
+    c.r4.u64 = out;
+    c.r5.u64 = k;
+    rex_sub_82229D38(c, base);
+    std::memcpy(base + inst, base + out, 48);
+    for (uint32_t i = 0; i < 4; ++i) {  // posición relativa a la cámara, como el juego (vsubfp)
+      const float p = std::bit_cast<float>(Ld(base, out + 48 + 4 * i));
+      const float cam = std::bit_cast<float>(Ld(base, camera + 384 + 4 * i));
+      St(base, inst + 48 + 4 * i, std::bit_cast<uint32_t>(p - cam));
+    }
+    int32_t mode = -1;
+    if (Ld(base, inst + 136) & 0x200) {
+      std::memset(base + inst + 259, 0, 10);
+      base[inst + 263] = 1;
+      mode = 4;
+    }
+    c = ctx;
+    c.r3.u64 = inst;
+    c.r4.s64 = -1;
+    c.r5.u64 = 1;
+    c.r6.u64 = 0;
+    rex_sub_82224640(c, base);
+    c = ctx;
+    c.r3.u64 = inst;
+    c.r4.u64 = view;
+    c.r5.s64 = mode;
+    __imp__rex_sub_822247F0(c, base);
+  }
+}
+}  // namespace
+
+PPC_FUNC_IMPL(rex_sub_8209E180) {
+  PPC_FUNC_PROLOGUE();
+  const uint32_t manager = ctx.r3.u32, sp = ctx.r1.u32;
+  const bool weapons = (ctx.r5.u32 & 0xFF) == 0;  // con r5 el juego no cuelga armas
+  MateFrame frame;
+  const uint32_t actor = manager ? Ld(base, manager + 4104) : 0;
+  if (weapons && actor) {
+    const uint32_t f = Ld(base, actor + 280);
+    if (((f & 34) == 34 || (f & 1026) == 1026) && MateToDraw(base, actor, frame.slot, frame.show)) {
+      frame.active = true;
+      frame.actor = actor;
+    }
+  }
+  const MateFrame saved = t_mate;
+  t_mate = frame;
+  __imp__rex_sub_8209E180(ctx, base);
+  if (t_mate.active && !t_mate.done && MateBuffers(base)) {
+    // Ninguna arma del juego colgada: se dibuja ahora con la vista que el juego dejó en su pila (r1 + 176).
+    std::memcpy(base + g_mate.view, base + sp - 544 + 176, 64);
+    PPCContext c = ctx;
+    c.r1.u64 = sp;
+    t_mate.done = true;
+    DrawMate(c, base, t_mate.actor, t_mate.slot, t_mate.show, g_mate.view);
+  }
+  t_mate = saved;
+}
+
+PPC_FUNC_IMPL(rex_sub_822247F0) {
+  PPC_FUNC_PROLOGUE();
+  MateFrame& m = t_mate;
+  const uint32_t inst = ctx.r3.u32;
+  if (m.active && !m.done && inst >= m.actor + kMissileModel &&
+      inst < m.actor + kWeaponModels + kWeaponModelSize * 4) {
+    m.done = true;
+    PPCContext c = ctx;
+    DrawMate(c, base, m.actor, m.slot, m.show, ctx.r4.u32);
+  }
+  __imp__rex_sub_822247F0(ctx, base);
 }
 
 // --- Luces, estelas y efectos en su sitio -------------------------------------------------------------
