@@ -20,7 +20,14 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   cada uno como el estabilizador de su lado (cabeceo y alabeo), ±22° de uso y ±30° de rango, más rápidos que las
   toberas. Pruebas `prueba-20261216-051316` (izquierda) y `051606` (derecha).
 - [x] **Maniobrabilidad (05:30):** `AJUSTE_SMTD` giro ×1,30 (antes 1,10) y alabeo ×1,00 (antes 0,95).
-- [ ] Siguiente del plan: estudio del S/MTD de AC7, interior al ralentí y llama 2D,
+- [x] **Estudio del S/MTD de AC7** (`documentos/ESTUDIO-AC7-SMTD.md`, solo nombres de los mods del usuario, nada
+  copiado): 9 huesos por tobera y lado, canards por lado, animaciones close/afterburn y 4 puntos de llama (2 por motor
+  a lo ancho).
+- [x] **Llama 2D** (`ShapePlume`): el penacho del S/MTD se ensancha ×1,45 en x y se aplana ×0,55 en y (matriz del
+  nodo, sin acumular). `prueba-20261216-052350`. Instalado `88402BAD98A0`.
+- [ ] Falta del pedido de las toberas: el calor (distorsión) al ralentí; ver si el juego tiene un efecto de
+  distorsión que se pueda colgar de la boca.
+- [ ] Siguiente del plan:
   indicador del juego, HUD nítido; los adornos de armas al final (pedido del usuario).
 
 ## 16/12/2026 (04:10): armas de los aviones del mod y NASA ACTIVE del S/MTD; instalado `DB06C011A1E9`
