@@ -4,7 +4,14 @@ Estado al **15/12/2026, 21:35**. Documento para seguir el trabajo desde otra cue
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (16/12/2026, 04:10): pulido de armas y del S/MTD en curso
+## 0. ÚLTIMO (16/12/2026, 05:15): toberas del S/MTD arregladas
+
+- Toberas: `f15mtd.TABLA_TOBERA` + `animaciones.reordenar_hijos` + `Vectoring` (canales 7/8 izquierda, 11/12 derecha
+  en escala 0..1). Detalle en `PENDIENTES.md` (16/12 05:15).
+- Orden pedido por el usuario: resto del plan primero (canards, maniobrabilidad, AC7, ralentí y llama, indicador,
+  HUD nítido); los adornos de armas al final.
+
+## 0a. (16/12/2026, 04:10): pulido de armas y del S/MTD en curso
 
 - Plan de trabajo: `documentos/PLAN-SMTD-PULIDO.md` (pedidos del usuario del 16/12, un punto por vez). Estado
   detallado en `PENDIENTES.md` (entrada 16/12 04:10).

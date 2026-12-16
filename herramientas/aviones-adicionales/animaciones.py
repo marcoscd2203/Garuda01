@@ -109,3 +109,38 @@ def entre(f, a, b):
     """0 antes de a, 1 después de b, suave en medio."""
     x = np.clip((f - a) / (b - a), 0, 1)
     return float(x * x * (3 - 2 * x))
+
+
+def reordenar_hijos(esq: bytes, padres: dict) -> bytes:
+    """Esqueleto (0, 2) con otros padres ({hueso: padre nuevo}). Cada nodo (48 B desde u32(+12) + 4): índice, hash,
+    cantidad de hijos, offset de su lista de hijos (u32 en el mismo bloque), padre, siguiente hermano (-1 = último).
+    Rehace las listas (mismo lugar, en el orden de los nodos) y las cadenas de hermanos; antes comprueba que con los
+    padres de siempre sale lo mismo que trae el fichero."""
+    b = bytearray(esq)
+    n = _u32(esq, 8)
+    nodos = _u32(esq, 12) + 4
+    padre = [_u32(esq, nodos + 48 * i + 16) for i in range(n)]
+
+    def rehacer(padre):
+        hijos = {i: [] for i in range(n)}
+        for i in range(n):
+            if padre[i] != 0xFFFFFFFF:
+                hijos[padre[i]].append(i)
+        offs = [_u32(esq, nodos + 48 * i + 12) for i in range(n) if _u32(esq, nodos + 48 * i + 8)]
+        o = min(offs)
+        out = bytearray(b)
+        for i in range(n):
+            h = sorted(hijos[i])
+            struct.pack_into('>II', out, nodos + 48 * i + 8, len(h), o if h else 0)
+            for k, c in enumerate(h):
+                struct.pack_into('>I', out, o + 4 * k, c)
+                struct.pack_into('>I', out, nodos + 48 * c + 20, h[k + 1] if k + 1 < len(h) else 0xFFFFFFFF)
+            o += 4 * len(h)
+        return out
+
+    if bytes(rehacer(padre)) != bytes(esq):
+        raise SystemExit('no sé rehacer las listas de hijos de este esqueleto')
+    for h, p in padres.items():
+        padre[h] = p
+        struct.pack_into('>I', b, nodos + 48 * h + 16, p)
+    return bytes(rehacer(padre))

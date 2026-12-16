@@ -234,7 +234,7 @@ def uv_fuego(t):
 def UV_FUEGO(pos, nrm):
     """Resplandor de las rejillas: del borde (rojo brasa, delante y detrás) al centro (naranja) a lo largo de z."""
     z = np.asarray(pos)[:, 2]
-    za, zb = REJ_Z0 + 0.01, REJ_Z0 - REJ_PASO * (REJ_N - 1) - 0.06
+    za, zb = REJ_Z0 - 0.005, REJ_Z0 - REJ_PASO * (REJ_N - 1) - 0.035
     u, v = uv_fuego(1 - np.abs(z - (za + zb) / 2) / ((za - zb) / 2))
     return np.column_stack([np.broadcast_to(u, z.shape), np.full(z.shape, v)])
 
@@ -319,8 +319,10 @@ def tobera_piezas(lado: int, uv_pint, uv_oscuro):
         out[sy] = unir(flap)
         # resplandor por las rejillas (pedido del usuario: que se iluminen, no fuego): una losa fina color brasa casi
         # al alto de los listones; se ve por las ranuras. En el juego va en el hijo del pétalo (animacion_brillo).
-        y0, y1 = cy + sy * (h / 2 - 0.012), cy + sy * (h / 2 + 0.017)  # casi al alto de los listones (0,025)
-        za, zb = REJ_Z0 + 0.01, REJ_Z0 - REJ_PASO * (REJ_N - 1) - 0.06
+        y0, y1 = cy + sy * (h / 2 - 0.012), cy + sy * (h / 2 + 0.006)  # bajo el alto de los listones (0,03): con 0,017 su canto asomaba como rayas rojas
+        # dentro del marco: de la cara de delante del primer listón a la de atrás del último (antes asomaba 1 cm detrás
+        # del marco y su canto se veía como una raya roja sobre la caja con el postquemador; capturas del 16/12)
+        za, zb = REJ_Z0 - 0.005, REJ_Z0 - REJ_PASO * (REJ_N - 1) - 0.035
         losa = [(cx - w * (REJ_ANCHO - 0.01), y0, za), (cx + w * (REJ_ANCHO - 0.01), y0, za),
                 (cx + w * (REJ_ANCHO - 0.01), y0, zb), (cx - w * (REJ_ANCHO - 0.01), y0, zb)]
         lenguas = [prisma(losa, [(a, y1, c) for a, _, c in losa], UV_FUEGO)]
@@ -558,13 +560,16 @@ def flaps_juego(d: Disco, objs, esq, uv_oscuro, uv_metal):
 
 # Toberas vectoriales (16/12/2026, pedido del usuario con los videos de referencia): cada flap va en un canal propio
 # del juego y el port (ac6_harrier_fx.cpp, rex_sub_8229D868) le da cada cuadro su ángulo: cerrado al ralentí, abierto
-# a toda potencia y desviado con el cabeceo, los dos flaps de cada tobera hacia el mismo lado. Los canales salen de la
-# tabla de nombres del juego (0x82671418: nombre -> canal + 1): vctl 7, vctr 8, spll 11, splr 12; nzln (13) es el
-# acelerador. El fotograma es 50 + 50 x valor del canal.
+# a toda potencia y desviado como el estabilizador de su lado (cabeceo y alabeo), los dos flaps de cada tobera hacia
+# el mismo lado. Los canales salen de la tabla de nombres del juego (0x82671418, por las 4 primeras letras: nombre ->
+# canal + 1): elvl 0, elvr 1, alrl 4, alrr 5, vctl 7, vctr 8, cndn 9, cndr 10, spll 11, splr 12, nzln 13 (acelerador),
+# abkn 14, rmpn 15, lefn 16, vwgn 17, glvn 19, fdwg 20, canp 21. El fotograma es 50 + 50 x valor del canal.
 FLAP_MAX = 40.0                       # grados de los fotogramas 0 y 100 (50 = recto)
-NOMBRES_TOBERA = {b'nzln0': b'vctl0', b'nzln10': b'vctr10', b'nzln1': b'spll1', b'nzln11': b'splr11',
-                  b'nzln20': b'cndn20'}
-BRILLO_OCULTO = 20                    # fotogramas 0..19 del resplandor: escondido dentro de la caja
+# Resplandor de las rejillas: escondido BRILLO_ESCONDIDO (y, z en el sistema de la caja: hacia dentro y hacia delante)
+# bajo el techo con el acelerador bajo. Antes colgaba del pétalo y deshacía su giro con un ángulo fijo: con el flap
+# desviado quedaba torcido y por la boca se veía como una placa naranja, y su canto asomaba como rayas rojas
+# (capturas del usuario, 16/12/2026). Ahora cuelga de la caja (soporte del pétalo) y no gira nunca.
+BRILLO_ESCONDIDO = (-0.10, 0.42)   # dentro de la caja, detrás del fondo cerrado del conducto (con 1,5 quedaba sobre el fuselaje)
 
 
 # Canards móviles (16/12/2026): van en los objetos de los pétalos nzln20 de abajo (ocultos en el S/MTD; su soporte,
@@ -621,31 +626,76 @@ def animacion_vector(original: bytes) -> bytes:
                        lambda f: an.cuaternion((1, 0, 0), FLAP_MAX * (f - 50) / 50))
 
 
-def animacion_brillo_vector(original: bytes) -> bytes:
-    """Hijo del pétalo con el resplandor de las rejillas: de BRILLO_OCULTO a 100 deshace el ángulo del flap
-    (-FLAP_MAX..FLAP_MAX, lineal), así queda quieto respecto de la caja; antes, escondido 0,3 m dentro (acelerador bajo)
-    con el giro del ralentí deshecho."""
-    def angulo(f):
-        if f < BRILLO_OCULTO:
-            return -FLAP_CERRADO
-        return -FLAP_MAX + 2 * FLAP_MAX * (f - BRILLO_OCULTO) / (100 - BRILLO_OCULTO)
-
+def animacion_brillo_caja(original: bytes) -> bytes:
+    """Resplandor de las rejillas, colgado de la caja (soporte del pétalo): en la bisagra, sin giro, y escondido
+    salvo con el acelerador alto. Lee el canal del acelerador (nzln, fotograma 50 + 50 x acelerador)."""
+    bis = np.array([0.0, TOBERA_ALTO / 2 - FLAP_GROSOR / 2, TOBERA_Z1])
     def tras(f):
-        a = np.radians(-angulo(f))
-        y = -0.3 if f < BRILLO_OCULTO else 0.0
-        return np.array([0.0, y * np.cos(a), y * np.sin(a)])
-    return an.escribir(original, tras, lambda f: an.cuaternion((1, 0, 0), -angulo(f)))
+        k = 1 - an.entre(f, *BRILLO_DESDE)
+        return bis + k * np.array([0.0, *BRILLO_ESCONDIDO])
+    return an.escribir(original, tras, lambda f: an.cuaternion((1, 0, 0), 0.0))
 
 
-def nombres_tobera(t: bytes) -> bytes:
-    """Tabla de huesos animados (FHM (0, 3)) con los pétalos y sus hijos en los canales de NOMBRES_TOBERA."""
-    b = bytearray(t)
-    for viejo, nuevo in NOMBRES_TOBERA.items():
-        i = b.find(viejo + b'\0')
-        if i < 0 or b.find(viejo + b'\0', i + 1) >= 0:
-            raise SystemExit(f'la tabla de huesos del F-15E no tiene un {viejo} único')
-        b[i:i + len(nuevo)] = nuevo
-    return bytes(b)
+# Cada hueso animado apunta a una entrada de nombre de la tabla (0, 3) y el canal sale del nombre. El F-15E usa la
+# misma entrada para los dos motores; el S/MTD reparte (16/12/2026, alabeo diferencial como el F-22):
+#   entrada nzln0  -> vctl0  (canal 7):  flap de arriba izquierdo   (huesos del motor izquierdo, fichero 50)
+#   entrada nzln10 -> vctr10 (canal 8):  flap de abajo izquierdo    (fichero 52)
+#   entrada nzln1  -> spll1  (canal 11): flap de arriba derecho     (los huesos del motor derecho; fichero 50)
+#   entrada nzln11 -> splr11 (canal 12): flap de abajo derecho      (fichero 52)
+#   entrada nzln20 -> cndn20 (canal 9):  canards
+#   entrada rmpn30 (sin huesos en el F-15E) -> nzln30 (canal 13, acelerador): resplandor de las 4 rejillas, que
+#   pasa a colgar de la caja (fichero ANIM_BRILLO_CAJA).
+ANIM_BRILLO_CAJA = 51
+TABLA_TOBERA = {'nzln0': ('vctl0', 50), 'nzln10': ('vctr10', 52), 'nzln1': ('spll1', 50), 'nzln11': ('splr11', 52),
+                'nzln20': ('cndn20', 54), 'rmpn30': ('nzln30', ANIM_BRILLO_CAJA)}
+
+
+def _tabla(t):
+    """[(índice de la entrada, nombre, fichero, offset del texto)] y [(índice de la entrada, hueso, nombre)]."""
+    nombres, uniones = [], []
+    for i in range(0xc9):
+        a, b, c, _ = struct.unpack_from('>4I', t, 0x10 + 16 * i)
+        if a == 0x10010:
+            nombres.append((i, t[c:t.index(b'\0', c)].decode(), b, c))
+        elif a == 0x20010:
+            uniones.append((i, b >> 16, b & 0xFFFF))
+    return nombres, uniones
+
+
+def nombres_tobera(t: bytes, esq: bytes):
+    """Tabla (0, 3) y esqueleto (0, 2) del S/MTD: TABLA_TOBERA, los pétalos del motor derecho (x < 0) en las entradas
+    de los resplandores y los resplandores (hijos de los pétalos) en la caja, todos en la entrada del acelerador."""
+    b, e = bytearray(t), bytearray(esq)
+    nombres, uniones = _tabla(t)
+    idx = {n: k for k, (_, n, _, _) in enumerate(nombres)}
+    if any(n not in idx for n in TABLA_TOBERA):
+        raise SystemExit('la tabla de huesos del F-15E no tiene las entradas esperadas')
+    for viejo, (nuevo, fich) in TABLA_TOBERA.items():
+        i, _, _, c = nombres[idx[viejo]]
+        if len(nuevo) != len(viejo):
+            raise SystemExit(f'{nuevo}: otro largo que {viejo}')
+        b[c:c + len(nuevo)] = nuevo.encode()
+        struct.pack_into('>I', b, 0x10 + 16 * i + 4, fich)
+    nodos = struct.unpack_from('>I', esq, 12)[0] + 4
+    padre = lambda h: struct.unpack_from('>I', e, nodos + 48 * h + 16)[0]
+    tr = struct.unpack_from('>I', esq, 0x30)[0]
+    x_de = lambda h: struct.unpack_from('>f', e, tr + 48 * h + 32)[0]
+    nuevo_de = {idx['nzln0']: idx['nzln1'], idx['nzln10']: idx['nzln11']}       # motor derecho
+    brillo = idx['rmpn30']
+    cuenta = {'der': 0, 'brillo': 0}
+    nuevos_padres = {}
+    for i, h, k in uniones:
+        if k in (idx['nzln1'], idx['nzln11']):          # resplandores: a la caja, entrada del acelerador
+            nuevos_padres[h] = padre(padre(h))
+            struct.pack_into('>I', b, 0x10 + 16 * i + 4, (h << 16) | brillo)
+            cuenta['brillo'] += 1
+        elif k in nuevo_de and x_de(padre(h)) < 0:      # pétalo del motor derecho
+            struct.pack_into('>I', b, 0x10 + 16 * i + 4, (h << 16) | nuevo_de[k])
+            cuenta['der'] += 1
+    if cuenta != {'der': 30, 'brillo': 60}:
+        raise SystemExit(f'reparto de toberas inesperado: {cuenta}')
+    # el padre solo no basta: el juego recorre las listas de hijos y las cadenas de hermanos (prueba-20261216-045438)
+    return bytes(b), an.reordenar_hijos(bytes(e), nuevos_padres)
 
 
 def animacion_flap(original: bytes) -> bytes:
@@ -883,10 +933,11 @@ def modelo_smtd(d: Disco) -> bytes:
     modelo = misiles_al_pilon(modelo)
     for f in set(ANIM_FLAP.values()):
         modelo = fhm_replace(modelo, (0, 1, f), animacion_vector(fhm_get(d.entry(F15E), (0, 1, f))))
-    for f in set(ANIM_BRILLO.values()):
-        modelo = fhm_replace(modelo, (0, 1, f), animacion_brillo_vector(fhm_get(d.entry(F15E), (0, 1, f))))
+    modelo = fhm_replace(modelo, (0, 1, ANIM_BRILLO_CAJA),
+                         animacion_brillo_caja(fhm_get(d.entry(F15E), (0, 1, ANIM_BRILLO_CAJA))))
     modelo = fhm_replace(modelo, (0, 1, ANIM_CANARD), animacion_canard(fhm_get(d.entry(F15E), (0, 1, ANIM_CANARD))))
-    modelo = fhm_replace(modelo, (0, 3), nombres_tobera(fhm_get(modelo, (0, 3))))
+    tabla, esq = nombres_tobera(fhm_get(modelo, (0, 3)), fhm_get(modelo, (0, 2)))
+    modelo = fhm_replace(fhm_replace(modelo, (0, 3), tabla), (0, 2), esq)
     return modelo
 
 

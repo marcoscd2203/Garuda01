@@ -3,6 +3,13 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 16/12/2026, 05:15 — Toberas del S/MTD: bug arreglado y alabeo diferencial
+
+El resplandor de las rejillas ya no asoma como placas naranjas ni rayas rojas (cuelga de la caja, escondido detrás
+del fondo del conducto). Cada tobera tiene su canal y se desvía como el estabilizador de su lado, con el cabeceo y
+con el alabeo. La tabla de nombres -> canal del juego quedó documentada. Los adornos de armas pasan al final del
+plan (pedido del usuario).
+
 ## 16/12/2026, 04:10 — Armas de los aviones del mod y NASA ACTIVE del S/MTD
 
 - Cada especial lleva los puntos que dispara según su papel (1.ª, 2.ª o sola): QAAM 2, XMA4 4, XAGM y XMA6 6 (en

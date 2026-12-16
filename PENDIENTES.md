@@ -4,6 +4,21 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 16/12/2026 (05:15): toberas del S/MTD sin el bug y con alabeo diferencial; instalado `06FB5E71403A`
+
+- [x] **Bug de las toberas** (capturas del usuario: placas naranjas en la boca, rayitas rojas arriba): era la losa del
+  resplandor de las rejillas, colgada del flap; «escondida» quedaba torcida dentro del conducto. Ahora cuelga de la
+  caja (`animaciones.reordenar_hijos`: el juego recorre listas de hijos y cadenas de hermanos, no solo el padre),
+  escondida detrás del fondo cerrado del conducto, más baja que los listones y sin cantos fuera del marco.
+- [x] **Cada tobera con su canal** (como el F-22): `f15mtd.TABLA_TOBERA` reparte las entradas de nombre de la tabla
+  (0, 3): flaps izquierdos vctl/vctr (7/8, -1..1), derechos spll/splr (11/12, **0..1**: fotograma = 100 × valor),
+  canards cndn (9), resplandor nzln30 (13, acelerador; entrada rmpn30 sin huesos). El port (`Vectoring`) desvía cada
+  tobera como el estabilizador de su lado (canales 0 y 1: cabeceo y alabeo). Tabla completa de canales en f15mtd.py.
+- Pruebas: `prueba-20261216-043024` (antes), `044600`, `045438`, `050322` (bien: sin placas ni rayas, alabeo
+  diferencial). Paquete `25F2915AA998`.
+- [ ] Siguiente del plan: canards, maniobrabilidad, estudio del S/MTD de AC7, interior al ralentí y llama 2D,
+  indicador del juego, HUD nítido; los adornos de armas al final (pedido del usuario).
+
 ## 16/12/2026 (04:10): armas de los aviones del mod y NASA ACTIVE del S/MTD; instalado `DB06C011A1E9`
 
 Plan de trabajo completo: `documentos/PLAN-SMTD-PULIDO.md` (se hace un punto por vez).
