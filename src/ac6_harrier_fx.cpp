@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -20,6 +21,7 @@
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/ppc.h>
+#include <rex/system/kernel_state.h>
 
 #include "ac6_aircraft16.h"
 #include "ac6_vtol.h"
@@ -96,6 +98,42 @@ std::vector<Core> g_cores;
 constexpr float kCoreWidth = 0.62f, kCoreLength = 0.55f, kCorePower = 1.35f;
 // Titileo: el largo de todas las llamas varía un poco cada cuadro (dos senos de frecuencias distintas por llama).
 constexpr float kFlicker = 0.05f;
+
+// Motor al ralentí del F-15 S/MTD (16/12/2026, pedido del usuario: «que el motor dentro de las toberas tenga una
+// animación para que se vea que están encendidos en relentí»). La llama de dentro del motor (puestos 0-1 de la tabla de
+// efectos, definición 8243BEEC: brillo fijo de 3,2 m) se acorta hasta la boca de la tobera 2D y nunca baja de
+// kIdleGlow; su brillo late despacio (respiración del motor, ~1,1 Hz) con un temblor rápido encima, distinto en cada
+// motor. Se ve por la boca, delante del anillo de brasa del modelo (f15mtd.py, motor_al_fondo).
+constexpr uint32_t kGlowDef = 0x8243BEEC;
+constexpr float kIdleGlow = 0.28f, kGlowLength = 0.22f;  // 3,2 m x 0,38: del anillo (-3,0) a la boca (-4,1)
+std::vector<uint32_t> g_idle;  // nodos de esas llamas
+
+// Penacho del postquemador del S/MTD (16/12/2026, videos de referencia del usuario: azul dentro de la caja y un penacho
+// rosado-violeta suave). Copia propia de la definición de la llama del penacho (8243DCEC, compartida por todos los
+// aviones) con otros valores en +140..+156, que son el color (visto en prueba-20261216-002115: penacho rosado-violeta);
+// solo la usan las llamas del S/MTD (g_plume). El núcleo (la copia corta de dentro) va azul, como el brillo dentro de
+// la caja de los videos.
+constexpr uint32_t kPlumeDef = 0x8243DCEC, kDefCopy = 512;
+constexpr float kPlumeTint[5] = {0.55f, 0.50f, 0.95f, 0.80f, 0.45f};
+constexpr float kCoreTint[5] = {0.30f, 0.45f, 1.00f, 0.90f, 0.60f};
+std::vector<uint32_t> g_plume;  // nodos de las llamas del penacho del S/MTD
+uint32_t g_plume_def[2] = {0, 0};
+
+uint32_t PlumeDef(uint8_t* base, bool core) {
+  uint32_t& own = g_plume_def[core ? 1 : 0];
+  if (own) return own;
+  const uint32_t d = REX_KERNEL_MEMORY()->SystemHeapAlloc(kDefCopy, 0x20);
+  if (!d) return kPlumeDef;
+  std::memcpy(base + d, base + kPlumeDef, kDefCopy);
+  for (int i = 0; i < 5; ++i) Sf(base, d + 140 + 4 * i, (core ? kCoreTint : kPlumeTint)[i]);
+  return own = d;
+}
+
+void Remember(std::vector<uint32_t>& list, uint32_t node) {
+  if (!node || std::find(list.begin(), list.end(), node) != list.end()) return;
+  if (list.size() > 16) list.erase(list.begin());
+  list.push_back(node);
+}
 
 bool Alive(uint8_t* base, const Part& p) {
   return p.effect != 0 && base[p.effect + kEffUsed] != 0 && Lw(base, p.effect + kEffNode) == p.node;
@@ -241,7 +279,24 @@ PPC_FUNC_IMPL(rex_sub_822B32C8) {
     const uint32_t effect = EffectOf(base, mgr, slot);
     if (effect == 0) return;
     if (REXCVAR_GET(ac6_fx_log)) LogGenerators(base, effect, saved);
-    if (!REXCVAR_GET(ac6_postquemador_nucleo) || !HasFlame(base, effect)) return;
+    if (!HasFlame(base, effect)) return;
+    if (ac6::aircraft16::SelectedJet(base)) {
+      bool glow = false;
+      for (uint32_t g = Lw(base, effect + kEffGen), n = 0; g != 0 && n < 8; g = Lw(base, g + kGenNext), ++n)
+        if (Lw(base, g + kGenType) == 9 && Lw(base, g + 52) == kGlowDef) glow = true;
+      if (glow) {
+        std::lock_guard lock(g_mutex);
+        const uint32_t node = Lw(base, effect + kEffNode);
+        if (node && std::find(g_idle.begin(), g_idle.end(), node) == g_idle.end()) {
+          if (g_idle.size() > 16) g_idle.erase(g_idle.begin());
+          g_idle.push_back(node);
+        }
+        return;  // sin núcleo: es el motor, no el penacho
+      }
+      std::lock_guard lock(g_mutex);
+      Remember(g_plume, Lw(base, effect + kEffNode));
+    }
+    if (!REXCVAR_GET(ac6_postquemador_nucleo)) return;
     Core c;
     c.orig = {effect, Lw(base, effect + kEffNode)};
     if (c.orig.node == 0) return;
@@ -262,6 +317,7 @@ PPC_FUNC_IMPL(rex_sub_822B32C8) {
     if (c.core.node == 0) return;
     std::lock_guard lock(g_mutex);
     std::erase_if(g_cores, [&](const Core& o) { return !Alive(base, o.orig) || o.orig.effect == effect; });
+    if (ac6::aircraft16::SelectedJet(base)) Remember(g_plume, c.core.node);
     g_cores.push_back(c);
     return;
   }
@@ -330,6 +386,24 @@ PPC_FUNC_IMPL(rex_sub_822B9FD0) {
   const uint32_t node = gen ? Lw(base, gen + kGenNode) : 0;
   if (node == 0) return;
   std::lock_guard lock(g_mutex);
+  if (Lw(base, gen + kGenType) == 9 && Lw(base, gen + 52) == kGlowDef &&
+      std::find(g_idle.begin(), g_idle.end(), node) != g_idle.end()) {
+    static uint32_t s_idle_tick = 0;
+    const float t = float(++s_idle_tick) * 0.016f / 2.0f, ph = float(node % 211) * 0.37f;
+    const float breath = 0.5f + 0.5f * std::sin(t * 6.9f + ph);  // ~1,1 Hz
+    const float shimmer = 0.6f * std::sin(t * 31.0f + ph * 2.3f) + 0.4f * std::sin(t * 47.0f + ph);
+    const float power = std::max(Lf(base, gen + kGenPower), kIdleGlow) * (0.80f + 0.20f * breath + 0.06f * shimmer);
+    Sf(base, gen + kGenPower, std::min(power, 1.3f));
+    Sf(base, gen + kGenLength, Lf(base, gen + kGenLength) * kGlowLength * (0.92f + 0.08f * breath));
+    return;
+  }
+  if (Lw(base, gen + kGenType) == 9 && std::find(g_plume.begin(), g_plume.end(), node) != g_plume.end()) {
+    const uint32_t def = Lw(base, gen + 52);
+    if (def == kPlumeDef) {
+      const bool core = std::any_of(g_cores.begin(), g_cores.end(), [&](const Core& c) { return c.core.node == node; });
+      Sw(base, gen + 52, PlumeDef(base, core));
+    }
+  }
   if (REXCVAR_GET(ac6_postquemador_nucleo) && Lw(base, gen + kGenType) == 9) {
     // Titileo de todas las llamas: cada generador con su fase (de su dirección).
     static uint32_t s_tick = 0;
@@ -366,6 +440,41 @@ PPC_FUNC_IMPL(rex_sub_822B9FD0) {
     }
 }
 
+// Toberas vectoriales del F-15 S/MTD (16/12/2026, con los videos de referencia del usuario). El paquete pone los
+// flaps de arriba y de abajo en los canales vctl (7) y vctr (8) y el resplandor de las rejillas (sus hijos) en spll
+// (11) y splr (12): ver f15mtd.py, NOMBRES_TOBERA. Ángulo de cada flap en grados (negativo = cerrando), ±kFlapMax en
+// los extremos del canal: cerrado kFlapClosed al ralentí, recto a toda potencia, y los dos desviados hacia el mismo
+// lado con el cabeceo (tirando, el borde de salida sube, como los estabilizadores). Suavizado para que no salte.
+// También los canards (16/12, canal 9).
+constexpr float kFlapMax = 40.0f, kFlapClosed = 20.0f, kVector = 18.0f, kGlowFrom = 0.4f, kCanard = 15.0f;
+struct Nozzle2D {
+  float open = 0.0f, vec = 0.0f, canard = 0.0f;
+};
+Nozzle2D g_nozzle;
+
+void Vectoring(uint8_t* base, uint32_t values) {
+  const float throttle = std::clamp(Lf(base, values + 4 * 13), 0.0f, 1.0f);
+  const float pitch = std::clamp(0.5f * (Lf(base, values + 0) + Lf(base, values + 4)), -1.0f, 1.0f);
+  g_nozzle.open += 0.08f * (throttle - g_nozzle.open);
+  g_nozzle.vec += 0.15f * (pitch * kVector - g_nozzle.vec);
+  const float closed = -kFlapClosed * (1.0f - g_nozzle.open);
+  const float up = closed + g_nozzle.vec, down = closed - g_nozzle.vec;
+  const auto chan = [](float deg) { return std::clamp(deg / kFlapMax, -1.0f, 1.0f); };
+  Sf(base, values + 4 * 7, chan(up));
+  Sf(base, values + 4 * 8, chan(down));
+  // Resplandor: fotogramas 20..100 = deshacer -40..40 grados; por debajo de 20, escondido (acelerador bajo).
+  const auto glow = [&](float deg) {
+    const float f = g_nozzle.open < kGlowFrom ? 5.0f : 20.0f + 80.0f * (std::clamp(deg, -kFlapMax, kFlapMax) + kFlapMax) / (2.0f * kFlapMax);
+    return f / 50.0f - 1.0f;
+  };
+  Sf(base, values + 4 * 11, glow(up));
+  Sf(base, values + 4 * 12, glow(down));
+  // Canards (canal 9, cndn20 en el paquete; ±25° en los extremos, positivo = borde de ataque abajo): tirando, el borde
+  // de ataque sube, hasta kCanard grados.
+  g_nozzle.canard += 0.15f * (-pitch * kCanard - g_nozzle.canard);
+  Sf(base, values + 4 * 9, std::clamp(g_nozzle.canard / 25.0f, -1.0f, 1.0f));
+}
+
 PPC_FUNC_IMPL(rex_sub_8229D868) {
   PPC_FUNC_PROLOGUE();
   const uint32_t anim = ctx.r3.u32, values = ctx.r5.u32;
@@ -383,6 +492,7 @@ PPC_FUNC_IMPL(rex_sub_8229D868) {
         REXLOG_WARN("AC6 canales {:08X} (jugador {:08X}):{}", anim, actor ? actor + 9460 : 0, t);
       }
     }
+    if (actor != 0 && anim == actor + 9460 && ac6::aircraft16::SelectedJet(base)) Vectoring(base, values);
     if (actor != 0 && anim == actor + 9460 && ac6::aircraft16::Selected(base)) {
       Sf(base, values + 52, -angle / 98.0f);  // negativo = toberas abajo (ver harrier.py)
       // Alerones que también siguen al cabeceo, como los estabilizadores (pedido del usuario, 14/12): los canales 0 y 1
