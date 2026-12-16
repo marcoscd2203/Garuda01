@@ -4,7 +4,7 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## 16/12/2026 (01:00): F-15 S/MTD terminado salvo cinemática; letras cambiadas sin resolver (PRIORIDAD)
+## 16/12/2026 (01:00): F-15 S/MTD terminado salvo cinemática
 
 Sin subir a GitHub. Código en `src/ac6_aircraft16.cpp` y `src/ac6_harrier_fx.cpp`; modelo en
 `herramientas/aviones-adicionales/f15mtd.py` y `pinturas_smtd.py`.
@@ -35,13 +35,12 @@ Sin subir a GitHub. Código en `src/ac6_aircraft16.cpp` y `src/ac6_harrier_fx.cp
   negro), EUROPE I (dos verdes y gris) y DESERT (gris claro con manchas azul grisáceo y beige). Siete pinturas en total.
   Vistas NASA 837 y EUROPE I en vuelo.
 - **Diagnóstico**: con `--ac6_aircraft16_log` el volcado de la imagen es ahora de 16 MB (código y datos).
-- **Letras cambiadas (PRIORIDAD, sin resolver)**: en muchas corridas con el paquete de dos aviones, textos con letras
-  equivocadas desde cierta posición, con el mismo largo («NASA 837» -> «NPSP E37», «MEDIUM-RANGE MISSILE» ->
-  «MEDIUM-RAL3J F52IBVGR7N», título de la misión «InvasiO EBZRBECZCEEE»). Afecta textos del juego y del paquete y
-  cambia en cada corrida. Revisado sin hallar la causa: `ShowOwnDescription`/`ShowOwnSpecials` comprueban el contenido
-  antes de escribir; la caché de texturas compara una muestra por cuadro y la textura entera cada 8-16. Siguiente:
-  probar con el paquete viejo de un avión y sin paquete; vigilar escrituras en la tabla de letras (hijo 2 del bloque de
-  textos) y en `TextAlloc`.
+- **Letras «cambiadas»: NO es un fallo** (aclarado a las 01:10). Es la animación de los textos del juego: al
+  aparecer, cada letra sale al azar y se fija de izquierda a derecha (capturas seguidas de AIRCRAFT SELECT:
+  «TTKC7TO1XODY» -> «18» -> «9» -> «U» -> «F-15 S/MTD Agile Eagle», `prueba-20261216-010004`; también en textos del
+  juego, como «[STATISTIQC]»). Las pruebas cambian de pantalla rápido y las capturas caen en mitad de la animación.
+  Descartado con datos: con un aviso en la caché de texturas (cambio de textura sin cambio de la muestra de 3 KB)
+  no hubo ni uno en una corrida con «letras cambiadas». El aviso se quitó.
 - **Falta**: cinemática de la campaña con el S/MTD (la ruta `mision1_cine` con `--ac6_pad_hangar_wingman=2` no llegó a
   elegir compañero, `prueba-20261216-004528`); contadores del Harrier en blanco en el hangar; ver el traspaso de
   contadores al acabar una misión.

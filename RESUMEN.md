@@ -12,7 +12,8 @@ El S/MTD lleva sus especiales (QAAM, XMA6, FAEB, GPB), que se eligen de a dos co
 - el motor encendido visible al fondo y un postquemador rosado con núcleo azul, como en los videos del usuario;
 - tres pinturas nuevas: NASA 837, Europe I y Desert.
 
-Queda un fallo con letras cambiadas en algunos textos (en estudio) y la cinemática sin comprobar.
+Las «letras cambiadas» de las capturas no eran un fallo: es la animación con la que el juego escribe sus textos. Queda
+la cinemática sin comprobar.
 
 ## 15/12/2026, 21:35 — F-15 S/MTD jugable como avión 17
 
