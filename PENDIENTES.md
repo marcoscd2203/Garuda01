@@ -23,6 +23,13 @@ Plan de trabajo completo: `documentos/PLAN-SMTD-PULIDO.md` (se hace un punto por
   XAGM/XMA6 3+3).
 - [ ] **Las especiales cambian en los pilones al pasar de una a otra con BACK** (el juego muestra solo el modelo del
   arma elegida). Deben quedar fijas: las dos especiales a la vista siempre.
+  - Plan elegido por el usuario (16/12): copias de adorno de cada arma en el modelo. **Comprobado
+    (`prueba-20261216-040933` y `041300`, diagnóstico ya quitado): la tabla de huesos del modelo NO se relee en
+    vuelo** (escala 0 en todos los huesos y el avión sigue igual): el juego copia el esqueleto al cargar. Para esconder
+    un adorno en vuelo hay que usar un canal de animación (como toberas y canards). Además el esqueleto no tiene huesos
+    libres suficientes (F-2A 18 puntos), así que hay que **agregar huesos** al formato 0x91 (cabecera: n en +8, nodos
+    en +12, hashes ordenados en +0x14, tabla de 48 B (escala, giro, posición) en +0x30, índices en +0x18), en los
+    esqueletos 2, 6 y 10, más las mallas de las armas en el exterior con sus texturas.
 - [ ] HUD más nítido (silueta y textos).
 
 ### Siguiente (pedido del usuario, 16/12/2026 03:50): S/MTD más maniobrable y mejores animaciones

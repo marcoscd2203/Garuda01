@@ -47,6 +47,8 @@ capturas antes y después de cada cambio (guion con pasos `!`, que son los que v
   buscar de dónde saca la cantidad y que muestre lo que se dispara.
 - Las especiales cambian en los pilones al pasar de una a otra: el juego muestra solo el modelo del arma elegida.
   Deben quedar las dos a la vista siempre.
+  Camino elegido: copias de adorno. La tabla de huesos no se relee en vuelo (comprobado): hace falta agregar huesos
+  al esqueleto, mallas y texturas de las armas, y un canal de animación por arma para esconderlas (ver PENDIENTES).
 
 ## 1c. HUD más nítido
 
