@@ -141,6 +141,11 @@ renglón (menú 15, filas 926.., números 3000/3100, `avion16.txt`).
 
 ### Fase 6 — Pulido (1 sesión)
 
+Estado al 16/12/2026, 01:00:
+- **Hecho:** toberas vectoriales, canards móviles, postquemador en la boca rectangular con el color de los videos,
+  motor a la vista, especiales propias con dos por salida, contadores propios y pinturas NASA 837, EUROPE I y DESERT.
+- **Falta:** la cinemática, el setup y el zip. Ver `PENDIENTES.md`.
+
 - Animación de las toberas (flaps con el timón de profundidad, reversa al frenar en tierra) y de los canards.
 - Efecto del motor (postquemador) recolocado en la boca rectangular, si se ve redondo.
 - Cinemáticas de la campaña con el S/MTD (compañero y jugador).

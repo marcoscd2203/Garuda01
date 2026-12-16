@@ -109,6 +109,85 @@ def esquema_noche(pos, nrm):
     return np.where(arriba[..., None], lomo, base)
 
 
+def _cuerda_envergadura(pos, zona, eje_env, eje_cuerda=2, bins=40):
+    """En una superficie (ala, estabilizador, deriva): para cada texel de `zona`, la fracción de envergadura s (0 raíz,
+    1 punta) y la de cuerda c (0 borde de salida, 1 borde de ataque), con los bordes medidos por franjas."""
+    env = np.abs(pos[..., eje_env]) if eje_env == 0 else pos[..., eje_env]
+    cu = pos[..., eje_cuerda]
+    s = np.zeros(env.shape)
+    c = np.zeros(env.shape)
+    if not zona.any():
+        return s, c
+    e0, e1 = env[zona].min(), env[zona].max()
+    s[zona] = (env[zona] - e0) / max(e1 - e0, 1e-6)
+    k = np.minimum((s * bins).astype(int), bins - 1)
+    for b in range(bins):
+        m = zona & (k == b)
+        if m.sum() < 4:
+            continue
+        lo, hi = np.percentile(cu[m], [1, 99])
+        c[m] = np.clip((cu[m] - lo) / max(hi - lo, 1e-6), 0, 1)
+    return s, c
+
+
+def _bandas_nasa(c, s, zona, out, rojo, azul):
+    """Las franjas de la NASA: rojo en el borde de salida hacia la punta, una línea blanca y una banda azul delante,
+    en diagonal desde la raíz hasta la punta (fotos del NF-15B 837)."""
+    b = 0.12 + 0.80 * s
+    out[zona & (c < b)] = rojo
+    out[zona & (c >= b + 0.06) & (c < b + 0.26)] = azul
+
+
+def esquema_nasa(pos, nrm):
+    """NF-15B 837 de la NASA (fotos del usuario, 16/12): blanco; alas, estabilizadores, canards (comparten los texeles
+    de los estabilizadores) y derivas con las franjas diagonales roja y azul; el lomo rojo de la cabina hacia atrás
+    con un filete azul; el radomo negro."""
+    blanco, rojo, azul, gris = _rgb('#e3e5e7'), _rgb('#c0242c'), _rgb('#1c3478'), _rgb('#cfd3d6')
+    negro = _rgb('#202326')
+    x, y, z = pos[..., 0], pos[..., 1], pos[..., 2]
+    ax = np.abs(x)
+    c = np.broadcast_to(blanco, pos.shape).copy()
+    c[nrm[..., 1] < -0.6] = gris
+    ala = (ax > 2.15) & (y < 0.9) & (z > -1.6)       # el borde de salida del ala llega a -1,2
+    estab = (ax > 1.9) & (y < 0.9) & (z <= -1.6)
+    deriva = (y > 1.25) & (ax > 1.2) & (ax < 2.6) & (z < -0.5)
+    for zona, eje in ((ala, 0), (estab, 0), (deriva, 1)):
+        sv, cv = _cuerda_envergadura(pos, zona, eje)
+        _bandas_nasa(cv, sv, zona, c, rojo, azul)
+    lomo = (ax < 0.85) & (y > 0.75) & (nrm[..., 1] > 0.3) & (z > 0.5) & (z < 6.5)    # la cabina empieza en 6,86
+    c[lomo] = rojo
+    c[(ax >= 0.85) & (ax < 0.97) & (y > 0.7) & (nrm[..., 1] > 0.2) & (z > 0.5) & (z < 6.5)] = azul
+    c[z > 12.6] = negro
+    return c
+
+
+def esquema_europa(pos, nrm):
+    """«Europe I» (foto del usuario del F-15B S/MTD de 1988): dos verdes oscuros y gris oscuro en manchas grandes por
+    todo el avión, arriba y abajo."""
+    verde, verde2, gris = _rgb('#3a4636'), _rgb('#55604b'), _rgb('#4b5055')
+    x, y, z = pos[..., 0], pos[..., 1], pos[..., 2]
+    n1 = _ruido(x + 0.3 * y, z, 0.42, 11)
+    n2 = _ruido(z, x - 0.3 * y, 0.38, 23)
+    c = np.broadcast_to(verde, pos.shape).copy()
+    c[n1 > 0.35] = verde2
+    c[(n2 > 0.45) & (n1 <= 0.35)] = gris
+    return c
+
+
+def esquema_desierto(pos, nrm):
+    """Desierto (la maqueta de la foto del usuario): gris muy claro con manchas grandes azul grisáceo y beige; el radomo
+    gris."""
+    base, azul, beige, nariz = _rgb('#c6cacd'), _rgb('#8c98a8'), _rgb('#c2b393'), _rgb('#a3a8ad')
+    x, y, z = pos[..., 0], pos[..., 1], pos[..., 2]
+    n1 = _ruido(x, z + 0.2 * y, 0.36, 5)
+    n2 = _ruido(z + 1.7, x + 0.4 * y, 0.33, 31)
+    c = np.broadcast_to(base, pos.shape).copy()
+    c[n1 > 0.42] = azul
+    c[(n2 > 0.5) & (n1 <= 0.42)] = beige
+    c[z > 12.6] = nariz
+    return c
+
+
 def esquema_garuda(pos, nrm):
     """Garuda: la pintura de serie del F-15E (entrada 379, gris con «GM 028», la de Garuda 1), sin repintar
     (pedido del usuario, 15/12: «tomá el diseño del F-15E»). `repintar` la devuelve tal cual."""
@@ -121,8 +200,8 @@ esquema_garuda.original = True
 # propias (fase 4).
 ESQUEMAS = (esquema_garuda, esquema_smtd, esquema_active)
 NOMBRES = ('GARUDA', 'S/MTD', 'NASA ACTIVE')
-ESQUEMAS_EXTRA = (esquema_noche,)
-NOMBRES_EXTRA = ('NIGHT',)
+ESQUEMAS_EXTRA = (esquema_noche, esquema_nasa, esquema_europa, esquema_desierto)
+NOMBRES_EXTRA = ('NIGHT', 'NASA 837', 'EUROPE I', 'DESERT')
 
 
 def repintar(dif_gris: np.ndarray, mapa, esquema) -> np.ndarray:

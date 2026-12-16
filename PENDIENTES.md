@@ -4,6 +4,48 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 16/12/2026 (01:00): F-15 S/MTD terminado salvo cinemática; letras cambiadas sin resolver (PRIORIDAD)
+
+Sin subir a GitHub. Código en `src/ac6_aircraft16.cpp` y `src/ac6_harrier_fx.cpp`; modelo en
+`herramientas/aviones-adicionales/f15mtd.py` y `pinturas_smtd.py`.
+- **Carga por invitado** (`struct Loadout`, `kHarrierLoadout`, `kSmtdLoadout`): repertorio, cuentas, celdas del guion,
+  iconos, armas en tierra, pilones y silueta de cada invitado. S/MTD: QAAM, XMA6, FAEB y GPB (24/48/24/32), con
+  WEAPON SELECT en dos pasos como el Harrier (especial 1, especial 2, después el compañero) y SELECT en vuelo.
+  Cuatro pilones por ala al estilo del Harrier (`PILONES`), misiles en el pilón de afuera (`misiles_al_pilon`).
+  Visto: hangar con MSSL 180, QAAM 24, XMA6 48, FAEB 24, GPB 32 y HUD con QAAM 24 (`prueba-20261216-002957`).
+- **Contadores propios** (SORTIE, DESTROYED y los otros dos de la partida): el juego los guarda por jugador, avión y
+  pintura (16 bytes desde la ranura + 1252; `M231_select_GetParam` 16/17/18 en 8214DE20; los suma 822CC520 al acabar
+  la misión). Cada invitado los lleva en su registro (`avion17.txt`, líneas «e»), se cambian con el resto en
+  `SwapIn`/`SwapOut` y el gancho de 822CC520 pasa al registro del invitado lo que la misión sumó al anfitrión. Visto:
+  S/MTD con 0/0 %/0 en la partida de prueba. **Sin ver** el traspaso al acabar una misión.
+- **Canards** a la altura de la toma, detrás de la cabina (envergadura 2,1, diedro 20°) y con la chapa del
+  estabilizador (`uv_estabilizador`): sin la mancha negra. **Móviles**: van en los objetos de los pétalos `nzln20` de
+  abajo (soporte a 180°), el hueso pasa a `cndn20` (canal 9) y el port les da el cabeceo (±15°).
+- **Toberas vectoriales** (videos del usuario): tabla de nombres -> canal del juego en 0x82671418 (vctl 7, vctr 8,
+  cnd 9/10, spl 11/12, nzln 13). Los flaps de arriba/abajo pasan a `vctl0`/`vctr10` y su resplandor a `spll1`/`splr11`
+  (`NOMBRES_TOBERA`); `Vectoring` (harrier_fx) les da el ángulo cada cuadro: cerrados 20° al ralentí, rectos a fondo y
+  ±18° juntos con el cabeceo. Visto: boca casi cerrada al ralentí y abierta con postquemador
+  (`prueba-20261216-004236`).
+- **Motor a la vista** (pedido del usuario): anillo de brasa y cubo al fondo de cada tobera (`motor_al_fondo`) y la
+  llama interior (puestos 0-1, def 8243BEEC) llevada a z = -300, más corta y con un latido lento (`g_idle`).
+- **Postquemador** (videos): penacho de la boca rectangular (puestos 2-3 a z = -410) con copia propia de la
+  definición 8243DCEC; +140..+156 son el color: penacho rosado-violeta y núcleo azul (`PlumeDef`). Visto
+  (`prueba-20261216-002115`).
+- **Pinturas nuevas** (fotos del usuario): NASA 837 (blanco con franjas diagonales roja y azul, lomo rojo, radomo
+  negro), EUROPE I (dos verdes y gris) y DESERT (gris claro con manchas azul grisáceo y beige). Siete pinturas en total.
+  Vistas NASA 837 y EUROPE I en vuelo.
+- **Diagnóstico**: con `--ac6_aircraft16_log` el volcado de la imagen es ahora de 16 MB (código y datos).
+- **Letras cambiadas (PRIORIDAD, sin resolver)**: en muchas corridas con el paquete de dos aviones, textos con letras
+  equivocadas desde cierta posición, con el mismo largo («NASA 837» -> «NPSP E37», «MEDIUM-RANGE MISSILE» ->
+  «MEDIUM-RAL3J F52IBVGR7N», título de la misión «InvasiO EBZRBECZCEEE»). Afecta textos del juego y del paquete y
+  cambia en cada corrida. Revisado sin hallar la causa: `ShowOwnDescription`/`ShowOwnSpecials` comprueban el contenido
+  antes de escribir; la caché de texturas compara una muestra por cuadro y la textura entera cada 8-16. Siguiente:
+  probar con el paquete viejo de un avión y sin paquete; vigilar escrituras en la tabla de letras (hijo 2 del bloque de
+  textos) y en `TextAlloc`.
+- **Falta**: cinemática de la campaña con el S/MTD (la ruta `mision1_cine` con `--ac6_pad_hangar_wingman=2` no llegó a
+  elegir compañero, `prueba-20261216-004528`); contadores del Harrier en blanco en el hangar; ver el traspaso de
+  contadores al acabar una misión.
+
 ## 15/12/2026 (21:35): F-15 S/MTD jugable como avión 17 (fase 4 y 5 hechas); instalado
 
 Instalado (Garuda.exe SHA-256 8FABD18BFB3F…) con el paquete nuevo de dos aviones en `juego/mods/aviones-adicionales`

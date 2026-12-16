@@ -3,6 +3,17 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 16/12/2026, 01:00 — F-15 S/MTD: armas propias, contadores, toberas vectoriales, canards móviles y pinturas nuevas
+
+El S/MTD lleva sus especiales (QAAM, XMA6, FAEB, GPB), que se eligen de a dos como en el Harrier. Tiene además:
+- pilones en el ala y sus propios contadores de salidas y derribos;
+- canards bien ubicados y sin mancha, que se mueven con el cabeceo;
+- toberas que se cierran al ralentí, se abren al acelerar y se desvían con el cabeceo;
+- el motor encendido visible al fondo y un postquemador rosado con núcleo azul, como en los videos del usuario;
+- tres pinturas nuevas: NASA 837, Europe I y Desert.
+
+Queda un fallo con letras cambiadas en algunos textos (en estudio) y la cinemática sin comprobar.
+
 ## 15/12/2026, 21:35 — F-15 S/MTD jugable como avión 17
 
 El S/MTD sale en el hangar como avión 17 («F-15 S/MTD»), detrás del Harrier, con su ficha, cuatro pinturas (Garuda,

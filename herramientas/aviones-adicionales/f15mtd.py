@@ -97,12 +97,24 @@ TOBERA_Z1, TOBERA_Z2 = -3.35, -4.1
 # Rejilla de la reversa: REJ_N listones cada REJ_PASO desde REJ_Z0 hacia atrás, con dos largueros a lo largo.
 REJ_Z0, REJ_N, REJ_PASO, REJ_ANCHO = TOBERA_Z1 + 0.98, 11, 0.085, 0.42
 TOBERA_PLACA = 0.05                  # grosor de las placas de los lados
-# Canards (estabilizadores del F/A-18 en el avión real), medidos en la guía: raíz sobre el borde exterior de la toma.
-CANARD_RAIZ_X, CANARD_RAIZ_Y = 1.55, 0.62
-CANARD_RAIZ_Z = (7.84, 4.70)         # borde de ataque y de salida en la raíz
-CANARD_PUNTA_Z = (6.00, 4.55)        # ídem en la punta
-CANARD_ENVERGADURA = 2.40            # en planta, de la raíz a la punta
-CANARD_DIEDRO = 18.0
+# Canards (estabilizadores del F/A-18 en el avión real): raíz en el hombro de la toma (borde de arriba y de fuera,
+# y = 0,63..0,66 de z = 5,5 a 8,5), justo detrás del final de la cúpula (z = 6,86), con 20° de diedro. Hasta el 16/12
+# nacían a media altura del costado, eran casi el doble de largos (raíz de 7,84 a 4,70, tocando el ala) y se veían
+# planos; corregidos con la imagen de referencia del usuario (16/12/2026).
+CANARD_RAIZ_X, CANARD_RAIZ_Y = 1.42, 0.66
+CANARD_RAIZ_Z = (7.10, 5.30)         # borde de ataque y de salida en la raíz
+CANARD_PUNTA_Z = (5.85, 5.00)        # ídem en la punta
+CANARD_ENVERGADURA = 2.10            # a lo largo del canard, de la raíz a la punta
+CANARD_DIEDRO = 20.0
+# Pilones (pedido del usuario, 16/12/2026: «la ubicación de los pilones basada en el diseño del Harrier, con las armas
+# de este F-15»): cuatro por ala, como el Harrier. El exterior lleva los misiles de serie; los dos del medio, la primera
+# especial; el interior, la segunda (o la primera también, si se lleva una sola). El port reparte los puntos de armas
+# del esqueleto del F-15E en ellos según la elección (ac6_aircraft16.cpp, kSmtdLoadout: los mismos números).
+# x: (centro z, abajo y); el intradós del ala está en y = 0,21..0,23 de x = 2,1 hacia fuera (medido el 16/12).
+PILONES = {2.45: 1.55, 3.25: 1.00, 4.05: 1.30, 4.85: 0.90}
+PILON_ABAJO, PILON_ARRIBA, PILON_LARGO, PILON_ANCHO = -0.08, 0.30, 1.60, 0.09
+PUNTO_BAJO, PUNTO_ADELANTE = 0.15, 0.40   # el arma cuelga algo por debajo y por delante del centro (como el Harrier)
+MSL_VIEJO = (3.34, -0.10, 3.80)           # misiles de serie del F-15E (ids 65 y 66), en el pilón del ala que ya no está
 
 def normales(pos, tris):
     n = np.zeros_like(pos)
@@ -137,8 +149,8 @@ def uv_pintura(dz_arriba=0.0, dx_abajo=0.0, dz_abajo=0.0, solo_arriba=False, esp
     return f
 
 
+UV_PILON = uv_pintura()                 # la chapa de abajo del ala en su sitio
 UV_TOBERA = uv_pintura(espejo_z=-2.2)   # TOBERA_Z0 + 0,05: donde la caja sale del carenado
-UV_CANARD = uv_pintura(dz_arriba=-1.5, solo_arriba=True)   # las dos caras del mapa de arriba, en el lomo
 
 
 def lofting(anillos, uv, cerrar_ultimo=False, al_reves=False):
@@ -227,6 +239,27 @@ def UV_FUEGO(pos, nrm):
     return np.column_stack([np.broadcast_to(u, z.shape), np.full(z.shape, v)])
 
 
+MOTOR_R = (0.30, 0.21, 0.12)   # anillo de brasa (fuera, medio, dentro) y cubo, al fondo de cada conducto
+
+
+def motor_al_fondo(cx, cy, z, uv_oscuro):
+    """Anillo del motor que se ve por la boca: tres anillos planos de brasa (UV del parche de fuego según el radio) y
+    el cubo oscuro, de doble cara (el juego descarta las de atrás)."""
+    t = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    def aro(r, dz=0.0):
+        return np.column_stack([cx + r * np.cos(t), cy + r * np.sin(t), np.full(24, z + dz)])
+    def uv_brasa(pos, nrm):
+        r = np.hypot(pos[:, 0] - cx, pos[:, 1] - cy)
+        f = np.interp(r, [MOTOR_R[2], MOTOR_R[1], MOTOR_R[0]], [0.45, 0.85, 0.10])
+        return np.column_stack([np.array(uv_fuego(f)[0]), np.full(len(r), uv_fuego(0)[1])])
+    brasa = [aro(MOTOR_R[0]), aro(MOTOR_R[1]), aro(MOTOR_R[2])]
+    cubo = [aro(MOTOR_R[2], -0.005), aro(0.07, -0.06), aro(0.02, -0.09)]
+    out = []
+    for atras in (False, True):
+        out += [lofting(brasa, uv_brasa, al_reves=atras), lofting(cubo, uv_oscuro, cerrar_ultimo=True, al_reves=atras)]
+    return out
+
+
 def bisagra(lado: int, sy: int):
     return np.array([lado * TOBERA_X, TOBERA_Y + sy * (TOBERA_ALTO / 2 - FLAP_GROSOR / 2), TOBERA_Z1])
 
@@ -249,6 +282,9 @@ def tobera_piezas(lado: int, uv_pint, uv_oscuro):
     conducto = [np.column_stack([xy, np.full(32, TOBERA_Z1)]), np.column_stack([fondo, np.full(32, TOBERA_Z1 + 0.45)])]
     # de doble cara: el juego descarta las caras traseras y, sin las de dentro, se veía el paisaje por la tobera
     fijo += [lofting(conducto, uv_oscuro, cerrar_ultimo=True), lofting(conducto, uv_oscuro, cerrar_ultimo=True, al_reves=True)]
+    # Motor encendido al fondo del conducto (imágenes de referencia del usuario, 16/12/2026: por la boca se ve un
+    # anillo rojo anaranjado): anillo color brasa, rojo fuera y naranja dentro, con el cubo de la turbina oscuro.
+    fijo += motor_al_fondo(cx, cy, TOBERA_Z1 + 0.43, uv_oscuro)
     # Placas de los lados, de la misma chapa que el fuselaje: al ras de la caja por delante (rampa desde 0,45 m antes
     # de la bisagra) y apenas más altas que los flaps en la boca. Antes eran rectángulos que sobresalían 5 cm arriba y
     # abajo desde la bisagra y parecían piezas agregadas (pedido del usuario, 15/12).
@@ -317,7 +353,16 @@ def canard(lado: int, uv):
     y = S[..., 0] * np.sin(d) + S[..., 1] * np.cos(d)
     S = np.stack([CANARD_RAIZ_X + x, CANARD_RAIZ_Y + y, S[..., 2]], -1)
     S[..., 0] *= lado
-    return lofting(S, uv, cerrar_ultimo=True, al_reves=lado < 0)
+    if not callable(uv) or not getattr(uv, 'canard', False):
+        return lofting(S, uv, cerrar_ultimo=True, al_reves=lado < 0)
+    # Con la chapa del estabilizador: cada punto del canard (fracción de envergadura y de cuerda) va al mismo punto del
+    # estabilizador. Antes se proyectaba el mapa de arriba en su sitio y del lado izquierdo caía en la zona oscura de
+    # las rampas de la toma: una mancha negra en un canard (16/12/2026).
+    m = lofting(S, (0, 0), cerrar_ultimo=True, al_reves=lado < 0)
+    f = np.repeat(np.linspace(0, 1, 5), 8)
+    c = np.tile(0.5 - perfil[:, 0], 5)            # 0 borde de ataque, 1 borde de salida
+    m.uv = uv(np.append(f, 1.0), np.append(c, 0.5))
+    return m
 
 def uvs(objetos, dif):
     """Puntos de la difusa del F-15E para las piezas propias: metal de las toberas, gris de los estabilizadores y el
@@ -338,7 +383,32 @@ def uvs(objetos, dif):
     coste = np.abs(lum - 62) + 2 * sat + 4 * pareja
     iy, ix = np.unravel_index(np.argmin(coste), coste.shape)
     metal = np.array([(ix + 0.5) / dif.shape[1], (iy + 0.5) / dif.shape[0]])
-    return metal, uv_de('elvl01'), oscuro
+    return metal, uv_estabilizador(objetos), oscuro
+
+
+def uv_estabilizador(objetos):
+    """UV para los canards: la cara de arriba del estabilizador izquierdo (elvl01) como un trapecio (raíz y punta,
+    bordes de ataque y de salida), ajustado con mínimos cuadrados a sus vértices. Devuelve f(envergadura, cuerda)."""
+    m = [mm for n, mm in objetos if n == 'elvl01'][0]
+    arriba = m.nrm[:, 1] > 0.3
+    P, U = m.pos[arriba], m.uv[arriba]
+    x0, x1 = P[:, 0].min(), P[:, 0].max()
+    A = np.column_stack([P[:, 0], P[:, 2], np.ones(len(P))])
+    coef, *_ = np.linalg.lstsq(A, U, rcond=None)
+    banda = lambda a, b: P[(P[:, 0] >= a) & (P[:, 0] <= b)]  # noqa: E731
+    raiz, punta = banda(x0, x0 + 0.15 * (x1 - x0)), banda(x1 - 0.15 * (x1 - x0), x1)
+    # Un poco hacia dentro de los bordes, para no tomar el canto oscuro.
+    ba = (raiz[:, 2].max() - 0.1, punta[:, 2].max() - 0.1)
+    bs = (raiz[:, 2].min() + 0.1, punta[:, 2].min() + 0.1)
+
+    def f(env, cuerda):
+        x = x0 + 0.1 + env * (x1 - x0 - 0.2)
+        a = ba[0] * (1 - env) + ba[1] * env
+        b = bs[0] * (1 - env) + bs[1] * env
+        z = a + cuerda * (b - a)
+        return np.column_stack([x, z, np.ones_like(x)]) @ coef
+    f.canard = True
+    return f
 
 
 # Tanques conformados (CFT) del F-15E: son los lóbulos de abajo de los costados, de |x| = 1,45 a 2,05 bajo el ala, de
@@ -415,14 +485,33 @@ def cola_castor(uv):
     return lofting(anillos, uv, cerrar_ultimo=True)
 
 
-def piezas_propias(uv_metal, uv_gris, uv_oscuro, con_flaps=True):
+def pilon(x: float, uv):
+    """Pilón de ala: losa de cantos redondos del intradós hacia abajo, afinada por delante y por detrás."""
+    z = PILONES[abs(x)]
+    alto = PILON_ARRIBA - PILON_ABAJO
+    secciones = []
+    for dz, f in ((0.80, 0.25), (0.62, 0.85), (0.45, 1.0), (-0.55, 1.0), (-0.72, 0.7), (-0.80, 0.2)):
+        h = alto * f
+        secciones.append(np.column_stack([rect_redondo(x, PILON_ARRIBA - h / 2, PILON_ANCHO * (0.5 + 0.5 * f), h, 0.6, n=16),
+                                          np.full(16, z + dz * PILON_LARGO / 1.6)]))
+    return lofting(secciones, uv, cerrar_ultimo=True, al_reves=x < 0)
+
+
+def punto_pilon(x: float) -> tuple:
+    """Punto del arma de un pilón (el port usa los mismos)."""
+    return (x, PILON_ABAJO - PUNTO_BAJO, PILONES[abs(x)] + PUNTO_ADELANTE)
+
+
+def piezas_propias(uv_metal, uv_gris, uv_oscuro, con_flaps=True, con_canards=True):
     """Toberas y canards. Sin flaps para el juego: allí van en los huesos de los pétalos (flaps_juego)."""
     # Caja, placas y flaps de metal oscuro sin pintar, como el avión real (fotos del usuario, 15/12); la cola de
     # castor, con la pintura del fuselaje del que sale.
     out = [cola_castor(UV_TOBERA)]
     for lado in (1, -1):
-        out += [tobera(lado, uv_metal, uv_oscuro) if con_flaps else tobera_piezas(lado, uv_metal, uv_oscuro)['fijo'],
-                canard(lado, UV_CANARD)]
+        out += [tobera(lado, uv_metal, uv_oscuro) if con_flaps else tobera_piezas(lado, uv_metal, uv_oscuro)['fijo']]
+        if con_canards:
+            out.append(canard(lado, uv_gris))
+        out += [pilon(lado * x, UV_PILON) for x in PILONES]
     return unir(out)
 
 
@@ -465,6 +554,98 @@ def flaps_juego(d: Disco, objs, esq, uv_oscuro, uv_metal):
                 raise SystemExit(f'el objeto {j} necesita {len(partes)} trozos')
             nuevos[(j, 0)] = partes[0]
     return nuevos
+
+
+# Toberas vectoriales (16/12/2026, pedido del usuario con los videos de referencia): cada flap va en un canal propio
+# del juego y el port (ac6_harrier_fx.cpp, rex_sub_8229D868) le da cada cuadro su ángulo: cerrado al ralentí, abierto
+# a toda potencia y desviado con el cabeceo, los dos flaps de cada tobera hacia el mismo lado. Los canales salen de la
+# tabla de nombres del juego (0x82671418: nombre -> canal + 1): vctl 7, vctr 8, spll 11, splr 12; nzln (13) es el
+# acelerador. El fotograma es 50 + 50 x valor del canal.
+FLAP_MAX = 40.0                       # grados de los fotogramas 0 y 100 (50 = recto)
+NOMBRES_TOBERA = {b'nzln0': b'vctl0', b'nzln10': b'vctr10', b'nzln1': b'spll1', b'nzln11': b'splr11',
+                  b'nzln20': b'cndn20'}
+BRILLO_OCULTO = 20                    # fotogramas 0..19 del resplandor: escondido dentro de la caja
+
+
+# Canards móviles (16/12/2026): van en los objetos de los pétalos nzln20 de abajo (ocultos en el S/MTD; su soporte,
+# quieto en el eje del motor, x = ±0,663, está girado 180° en z: x e y del hueso van al revés), uno por lado. El hueso
+# pasa a llamarse cndn20 y lee el canal 9 (canard), que el port llena con el cabeceo (tirando, el borde de ataque
+# sube). Gira sobre el eje x por (CANARD_RAIZ_Y, CANARD_PIVOTE_Z), el mismo para los dos lados.
+ANIM_CANARD = 54                      # fichero (0, 1, 54) = nzln20
+CANARD_MAX = 25.0                     # grados en los fotogramas 0 y 100
+CANARD_PIVOTE_Z = 6.35
+
+
+def canards_juego(objs, esq, uv_gris):
+    """{(objeto, 0): Malla} con cada canard en el objeto del pétalo nzln20 de abajo de su lado, en coordenadas de su
+    hueso (pivote en el origen)."""
+    import ndxr_escribir as nw
+    nuevos, lados = {}, set()
+    for oi, ob in enumerate(objs):
+        if not ob.nombre.startswith('nzln20'):
+            continue
+        sop = esq.padre[ob.hueso]
+        hx = esq.traslacion(sop)[0]
+        ang = struct.unpack_from('>3f', esq.b, esq.trans + 48 * sop + 16)[2]
+        lado = 1 if hx > 0 else -1
+        if abs(ang - np.pi) > 0.05 or lado in lados:
+            continue
+        lados.add(lado)
+        m = canard(lado, uv_gris)
+        q = m.pos - [hx, 0, 0]
+        q[:, :2] *= -1                                  # soporte girado 180° en z
+        q -= [0, -CANARD_RAIZ_Y, CANARD_PIVOTE_Z]
+        n = np.asarray(m.nrm, float).copy()
+        n[:, :2] *= -1
+        t, b = _tangentes(n)
+        partes = nw.trozos(nw.Malla(q, n, t, b, np.asarray(m.uv, float), m.tris))
+        if len(partes) != 1:
+            raise SystemExit(f'el canard del objeto {oi} necesita {len(partes)} trozos')
+        nuevos[(oi, 0)] = partes[0]
+    if lados != {1, -1}:
+        raise SystemExit(f'no hay pétalos nzln20 de arriba para los dos canards: {lados}')
+    return nuevos
+
+
+def animacion_canard(original: bytes) -> bytes:
+    """Hueso de los canards: el pivote y el giro sobre x, ±CANARD_MAX en los fotogramas 0 y 100 (fotograma alto = borde
+    de ataque abajo; el x del hueso apunta al revés que el del avión)."""
+    piv = np.array([0.0, -CANARD_RAIZ_Y, CANARD_PIVOTE_Z])
+    return an.escribir(original, lambda f: piv, lambda f: an.cuaternion((1, 0, 0), -CANARD_MAX * (f - 50) / 50))
+
+
+def animacion_vector(original: bytes) -> bytes:
+    """Pétalo con la bisagra del flap: el ángulo lineal en el fotograma, ±FLAP_MAX en 0 y 100 (negativo = cerrando)."""
+    bis = np.array([0.0, TOBERA_ALTO / 2 - FLAP_GROSOR / 2, TOBERA_Z1])
+    return an.escribir(original, lambda f: bis,
+                       lambda f: an.cuaternion((1, 0, 0), FLAP_MAX * (f - 50) / 50))
+
+
+def animacion_brillo_vector(original: bytes) -> bytes:
+    """Hijo del pétalo con el resplandor de las rejillas: de BRILLO_OCULTO a 100 deshace el ángulo del flap
+    (-FLAP_MAX..FLAP_MAX, lineal), así queda quieto respecto de la caja; antes, escondido 0,3 m dentro (acelerador bajo)
+    con el giro del ralentí deshecho."""
+    def angulo(f):
+        if f < BRILLO_OCULTO:
+            return -FLAP_CERRADO
+        return -FLAP_MAX + 2 * FLAP_MAX * (f - BRILLO_OCULTO) / (100 - BRILLO_OCULTO)
+
+    def tras(f):
+        a = np.radians(-angulo(f))
+        y = -0.3 if f < BRILLO_OCULTO else 0.0
+        return np.array([0.0, y * np.cos(a), y * np.sin(a)])
+    return an.escribir(original, tras, lambda f: an.cuaternion((1, 0, 0), -angulo(f)))
+
+
+def nombres_tobera(t: bytes) -> bytes:
+    """Tabla de huesos animados (FHM (0, 3)) con los pétalos y sus hijos en los canales de NOMBRES_TOBERA."""
+    b = bytearray(t)
+    for viejo, nuevo in NOMBRES_TOBERA.items():
+        i = b.find(viejo + b'\0')
+        if i < 0 or b.find(viejo + b'\0', i + 1) >= 0:
+            raise SystemExit(f'la tabla de huesos del F-15E no tiene un {viejo} único')
+        b[i:i + len(nuevo)] = nuevo
+    return bytes(b)
 
 
 def animacion_flap(original: bytes) -> bytes:
@@ -545,7 +726,7 @@ def exterior_juego(d: Disco, hijo: int = EXTERIOR, cuerpo: str = 'p_f15e_body') 
         pos, nrm = carenado_cuadrado(sin_cft(pos), nrm)
         if pi == 0:
             objetos, dif = f15e(d)
-            pz = piezas_propias(*uvs(objetos, dif), con_flaps=hijo != EXTERIOR)
+            pz = piezas_propias(*uvs(objetos, dif), con_flaps=hijo != EXTERIOR, con_canards=hijo != EXTERIOR)
             t, b = _tangentes(pz.nrm)
             tris = np.vstack([tris, pz.tris + len(pos)])
             pos, nrm = np.vstack([pos, pz.pos]), np.vstack([nrm, pz.nrm])
@@ -561,6 +742,7 @@ def exterior_juego(d: Disco, hijo: int = EXTERIOR, cuerpo: str = 'p_f15e_body') 
         esq = an.Esqueleto(fhm_get(ent, (0, 2)), fhm_get(ent, (0, 3)))
         u_ = uvs(*f15e(d))
         nuevos.update(flaps_juego(d, objs, esq, u_[2], u_[0]))
+        nuevos.update(canards_juego(objs, esq, u_[1]))
     fuera = {i for i, o in enumerate(objs) if o.nombre.startswith(('nzln', 'swp'))}
     conservar = [i for i in range(len(objs)) if i and i not in fuera]
     print(f'  hijo {hijo}: {sum(len(m.tris) for m in nuevos.values())} triángulos en el cuerpo; {len(fuera)} objetos ocultos')
@@ -668,6 +850,29 @@ def pintura_con_fuego(d: Disco, entrada: int, difusa=None) -> bytes:
     return fhm_replace(ent, (3,), par)
 
 
+def misiles_al_pilon(modelo: bytes) -> bytes:
+    """Los misiles de serie del F-15E colgaban del pilón de ala, que el S/MTD no lleva: van al pilón exterior. Se
+    busca el punto por su sitio en todos los esqueletos del modelo (cada uno los numera a su manera)."""
+    from ac6_formatos import fhm_replace
+    nuevo = punto_pilon(max(PILONES))
+    for k in (2, 4, 6, 8, 10, 12):
+        b = bytearray(fhm_get(modelo, (0, k)))
+        if struct.unpack_from('>I', b, 0)[0] != 0x91:
+            continue
+        n, tr = struct.unpack_from('>I', b, 8)[0], struct.unpack_from('>I', b, 0x30)[0]
+        movidos = 0
+        for i in range(n):
+            p = np.array(struct.unpack_from('>3f', b, tr + 48 * i + 32))
+            for s_ in (1, -1):
+                if np.abs(p - np.array(MSL_VIEJO) * [s_, 1, 1]).max() < 0.02:
+                    struct.pack_into('>3f', b, tr + 48 * i + 32, s_ * nuevo[0], nuevo[1], nuevo[2])
+                    movidos += 1
+        if movidos:
+            modelo = fhm_replace(modelo, (0, k), bytes(b))
+            print(f'  esqueleto {k}: {movidos} puntos de misiles al pilón exterior')
+    return modelo
+
+
 def modelo_smtd(d: Disco) -> bytes:
     """La entrada del modelo: la del F-15E con exterior, cabina por fuera, sombra, silueta y animaciones propios."""
     from ac6_formatos import fhm_replace
@@ -675,10 +880,13 @@ def modelo_smtd(d: Disco) -> bytes:
     modelo = fhm_replace(modelo, (0, CABINA_FUERA), exterior_juego(d, CABINA_FUERA, 'p_f15e_c2'))
     modelo = fhm_replace(modelo, (0, SOMBRA), sombra_juego(d))
     modelo = fhm_replace(modelo, (5,), silueta_hud(d))
+    modelo = misiles_al_pilon(modelo)
     for f in set(ANIM_FLAP.values()):
-        modelo = fhm_replace(modelo, (0, 1, f), animacion_flap(fhm_get(d.entry(F15E), (0, 1, f))))
+        modelo = fhm_replace(modelo, (0, 1, f), animacion_vector(fhm_get(d.entry(F15E), (0, 1, f))))
     for f in set(ANIM_BRILLO.values()):
-        modelo = fhm_replace(modelo, (0, 1, f), animacion_brillo(fhm_get(d.entry(F15E), (0, 1, f))))
+        modelo = fhm_replace(modelo, (0, 1, f), animacion_brillo_vector(fhm_get(d.entry(F15E), (0, 1, f))))
+    modelo = fhm_replace(modelo, (0, 1, ANIM_CANARD), animacion_canard(fhm_get(d.entry(F15E), (0, 1, ANIM_CANARD))))
+    modelo = fhm_replace(modelo, (0, 3), nombres_tobera(fhm_get(modelo, (0, 3))))
     return modelo
 
 

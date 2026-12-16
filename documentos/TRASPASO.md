@@ -4,7 +4,24 @@ Estado al **15/12/2026, 21:35**. Documento para seguir el trabajo desde otra cue
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 21:35): F-15 S/MTD como avión 17
+## 0. ÚLTIMO (16/12/2026, 01:00): F-15 S/MTD casi terminado; letras cambiadas (prioridad)
+
+`struct Loadout` por invitado en `src/ac6_aircraft16.cpp`, con dos cosas más:
+- contadores propios (ranura + 1252, gancho 822CC520, líneas «e» de `avion17.txt`);
+- tabla de efectos propia del S/MTD.
+
+En `src/ac6_harrier_fx.cpp`:
+- `Vectoring`: canales 7/8 de los flaps, 11/12 de su resplandor y 9 de los canards;
+- motor al ralentí (`g_idle`);
+- color del penacho (`PlumeDef`).
+
+La tabla de nombres de hueso a canal del juego está en 0x82671418. El modelo (`f15mtd.py`) renombra huesos
+(`NOMBRES_TOBERA`) y monta los canards en `nzln20`. Hay 7 pinturas (`pinturas_smtd.py`).
+
+Lo más urgente es el fallo de letras cambiadas, descrito en `PENDIENTES.md` (16/12, 01:00). También falta la
+cinemática.
+
+## 0. Anterior (15/12/2026, 21:35): F-15 S/MTD como avión 17
 
 `src/ac6_aircraft16.cpp` admite varios aviones invitados (`struct Guest`, `kKinds[]`, `Use`): Harrier = menú 15
 (anfitrión F-2A), S/MTD = menú 16 (anfitrión F-15E). Paquete AC6AV002 con la lista de aviones (`construir.py` +
