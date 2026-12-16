@@ -298,7 +298,8 @@ def construir(receta: dict, d: Disco, vista: Path | None):
         modelo = fhm_replace(modelo, (k,), fhm_get(d.entry(ent), (hijo,)))
         print(f'  especial {k}: {arma} (entrada {ent}, hijo {hijo})')
     # ---- Silueta del indicador de daños del HUD (hijo 5).
-    modelo = fhm_replace(modelo, (5,), tw.poner(fhm_get(modelo, (5,)), 0, silueta_hud.silueta(av)))
+    modelo = fhm_replace(modelo, (5,), silueta_hud.con_hd(tw.poner(fhm_get(modelo, (5,)), 0, silueta_hud.silueta(av)),
+                                                          silueta_hud.silueta(av, 128 * silueta_hud.HD)[..., 3]))
     # ---- Sonido: motor y empuje a fondo propios en el banco de la plantilla (hijo 7); los comunes se quedan.
     if receta.get('sonido') == 'motor_propio':
         orig = fhm_get(modelo, (7,))

@@ -845,6 +845,7 @@ def silueta_hud(d: Disco) -> bytes:
     y = 105, alas (x = ±6,5) de x = 17 a 87."""
     from PIL import ImageDraw, ImageFilter
     import ntxr_escribir as tw
+    import silueta_hud as silueta_hud_mod
     b = fhm_get(d.entry(F15E), (5,))
     im = ntxr.decodificar(b, ntxr.listar(b)[0]).copy()
     ss = 8
@@ -864,15 +865,19 @@ def silueta_hud(d: Disco) -> bytes:
         contornos.append([a(x0, TOBERA_Z1), a(x1, TOBERA_Z1), a(x1, TOBERA_Z2), a(x0, TOBERA_Z2)])
     for pts in contornos:
         dr.polygon(pts, fill=77)
-    relleno = np.array(capa.resize((128, 128), Image.BOX), float)
     borde = Image.new('L', (128 * ss, 128 * ss), 0)
     db = ImageDraw.Draw(borde)
     for pts in contornos:
         db.line(pts + [pts[0]], fill=255, width=ss + 2)
-    linea = np.array(borde.resize((128, 128), Image.BOX), float) / 255 * 205
-    alfa = np.maximum(im[..., 3].astype(float), np.maximum(relleno, linea))
-    im[..., 3] = np.clip(alfa, 0, 255).astype(np.uint8)
-    return tw.poner(b, 0, im)
+
+    def alfa(lado, base):
+        relleno = np.array(capa.resize((lado, lado), Image.BOX), float)
+        linea = np.array(borde.resize((lado, lado), Image.BOX), float) / 255 * 205
+        return np.clip(np.maximum(base, np.maximum(relleno, linea)), 0, 255).astype(np.uint8)
+    im[..., 3] = alfa(128, im[..., 3].astype(float))
+    # La versión nítida del port: la del F-15E agrandada (Real-ESRGAN) con lo propio dibujado a 512.
+    hd = silueta_hud_mod.agrandar_x4(ntxr.decodificar(b, ntxr.listar(b)[0])[..., 3].copy())
+    return silueta_hud_mod.con_hd(tw.poner(b, 0, im), alfa(512, hd.astype(float)))
 
 
 def pintura_con_fuego(d: Disco, entrada: int, difusa=None) -> bytes:
