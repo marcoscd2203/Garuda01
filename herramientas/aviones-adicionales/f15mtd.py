@@ -222,7 +222,8 @@ FLAP_GROSOR, FLAP_CERRADO = 0.08, 20.0
 #   en el guion de prueba, donde el F-15E llega a ~1770;
 # - aceleración ×1,20 (PW ×1,6, inmanejable: de ~1700 a ~3000 en 5 s);
 # - alabeo ×0,95, giro ×1,10 y guiñada ×1,20, los de PW (el giro, además, coincide con los canards y la vectorización).
-AJUSTE_SMTD = {"MaxSpeed": 1.12, "Acceleration": 1.20, "RollSpeed": 0.95, "TurnSpeed": 1.10, "YawSpeed": 1.20}
+# 16/12, 05:30 (pedido del usuario: giros de alta G más cerrados): giro ×1,30 y alabeo ×1,00.
+AJUSTE_SMTD = {"MaxSpeed": 1.12, "Acceleration": 1.20, "RollSpeed": 1.00, "TurnSpeed": 1.30, "YawSpeed": 1.20}
 BRILLO_PINTURA = (1.25, 6)    # leve: media 47 -> 65 (con 2,5 y 30 ya se ve claramente que es este mapa)   # (escala, suma) del mapa de brillo de las pinturas
 FUEGO_PARCHE = (770, 16, 12)
 def uv_fuego(t):
@@ -577,7 +578,7 @@ BRILLO_ESCONDIDO = (-0.10, 0.42)   # dentro de la caja, detrás del fondo cerrad
 # pasa a llamarse cndn20 y lee el canal 9 (canard), que el port llena con el cabeceo (tirando, el borde de ataque
 # sube). Gira sobre el eje x por (CANARD_RAIZ_Y, CANARD_PIVOTE_Z), el mismo para los dos lados.
 ANIM_CANARD = 54                      # fichero (0, 1, 54) = nzln20
-CANARD_MAX = 25.0                     # grados en los fotogramas 0 y 100
+CANARD_MAX = 30.0                     # grados en los fotogramas 0 y 100
 CANARD_PIVOTE_Z = 6.35
 
 
@@ -642,12 +643,13 @@ def animacion_brillo_caja(original: bytes) -> bytes:
 #   entrada nzln10 -> vctr10 (canal 8):  flap de abajo izquierdo    (fichero 52)
 #   entrada nzln1  -> spll1  (canal 11): flap de arriba derecho     (los huesos del motor derecho; fichero 50)
 #   entrada nzln11 -> splr11 (canal 12): flap de abajo derecho      (fichero 52)
-#   entrada nzln20 -> cndn20 (canal 9):  canards
+#   entrada nzln20 -> cndn20 (canal 9):  canard izquierdo
+#   entrada rmpn01 (sin huesos) -> cndr01 (canal 10): canard derecho (16/12, 05:30: cada canard como su estabilizador)
 #   entrada rmpn30 (sin huesos en el F-15E) -> nzln30 (canal 13, acelerador): resplandor de las 4 rejillas, que
 #   pasa a colgar de la caja (fichero ANIM_BRILLO_CAJA).
 ANIM_BRILLO_CAJA = 51
 TABLA_TOBERA = {'nzln0': ('vctl0', 50), 'nzln10': ('vctr10', 52), 'nzln1': ('spll1', 50), 'nzln11': ('splr11', 52),
-                'nzln20': ('cndn20', 54), 'rmpn30': ('nzln30', ANIM_BRILLO_CAJA)}
+                'nzln20': ('cndn20', 54), 'rmpn01': ('cndr01', 54), 'rmpn30': ('nzln30', ANIM_BRILLO_CAJA)}
 
 
 def _tabla(t):
@@ -682,17 +684,20 @@ def nombres_tobera(t: bytes, esq: bytes):
     x_de = lambda h: struct.unpack_from('>f', e, tr + 48 * h + 32)[0]
     nuevo_de = {idx['nzln0']: idx['nzln1'], idx['nzln10']: idx['nzln11']}       # motor derecho
     brillo = idx['rmpn30']
-    cuenta = {'der': 0, 'brillo': 0}
+    cuenta = {'der': 0, 'brillo': 0, 'canard': 0}
     nuevos_padres = {}
     for i, h, k in uniones:
         if k in (idx['nzln1'], idx['nzln11']):          # resplandores: a la caja, entrada del acelerador
             nuevos_padres[h] = padre(padre(h))
             struct.pack_into('>I', b, 0x10 + 16 * i + 4, (h << 16) | brillo)
             cuenta['brillo'] += 1
+        elif k == idx['nzln20'] and x_de(padre(h)) < 0:  # canard derecho
+            struct.pack_into('>I', b, 0x10 + 16 * i + 4, (h << 16) | idx['rmpn01'])
+            cuenta['canard'] += 1
         elif k in nuevo_de and x_de(padre(h)) < 0:      # pétalo del motor derecho
             struct.pack_into('>I', b, 0x10 + 16 * i + 4, (h << 16) | nuevo_de[k])
             cuenta['der'] += 1
-    if cuenta != {'der': 30, 'brillo': 60}:
+    if cuenta['der'] != 30 or cuenta['brillo'] != 60 or not cuenta['canard']:
         raise SystemExit(f'reparto de toberas inesperado: {cuenta}')
     # el padre solo no basta: el juego recorre las listas de hijos y las cadenas de hermanos (prueba-20261216-045438)
     return bytes(b), an.reordenar_hijos(bytes(e), nuevos_padres)

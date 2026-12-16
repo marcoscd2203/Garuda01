@@ -16,7 +16,11 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   tobera como el estabilizador de su lado (canales 0 y 1: cabeceo y alabeo). Tabla completa de canales en f15mtd.py.
 - Pruebas: `prueba-20261216-043024` (antes), `044600`, `045438`, `050322` (bien: sin placas ni rayas, alabeo
   diferencial). Paquete `25F2915AA998`.
-- [ ] Siguiente del plan: canards, maniobrabilidad, estudio del S/MTD de AC7, interior al ralentí y llama 2D,
+- [x] **Canards (05:30):** uno por lado: izquierdo cndn (9), derecho cndr01 (10, entrada rmpn01; escala -1..1),
+  cada uno como el estabilizador de su lado (cabeceo y alabeo), ±22° de uso y ±30° de rango, más rápidos que las
+  toberas. Pruebas `prueba-20261216-051316` (izquierda) y `051606` (derecha).
+- [x] **Maniobrabilidad (05:30):** `AJUSTE_SMTD` giro ×1,30 (antes 1,10) y alabeo ×1,00 (antes 0,95).
+- [ ] Siguiente del plan: estudio del S/MTD de AC7, interior al ralentí y llama 2D,
   indicador del juego, HUD nítido; los adornos de armas al final (pedido del usuario).
 
 ## 16/12/2026 (04:10): armas de los aviones del mod y NASA ACTIVE del S/MTD; instalado `DB06C011A1E9`
