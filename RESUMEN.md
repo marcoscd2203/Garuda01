@@ -3,6 +3,15 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 16/12/2026, 06:40 — HUD nítido (silueta HD y letras remasterizadas)
+
+- La silueta de los aviones del mod tiene una versión de 512 en el paquete; el port dibuja encima las cargas y el
+  renderer la usa en lugar de la de 128.
+- El atlas de letras e indicadores del HUD, los íconos de armas y las fuentes de los mensajes de vuelo entran en el
+  remaster (Real-ESRGAN ×3) por la receta.
+- El calor al ralentí no se puede hacer con los efectos del juego (al ralentí no dibuja el penacho); haría falta un
+  pase de distorsión propio en el renderer. Queda pendiente.
+
 ## 16/12/2026, 05:55 — Indicador de armas del HUD con lo que se dispara
 
 Junto a la silueta, los aviones del mod muestran un ícono por misil que sale en cada disparo: QAAM 1+1, XMA4 2+2,

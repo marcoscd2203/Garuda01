@@ -25,10 +25,24 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   a lo ancho).
 - [x] **Llama 2D** (`ShapePlume`): el penacho del S/MTD se ensancha ×1,45 en x y se aplana ×0,55 en y (matriz del
   nodo, sin acumular). `prueba-20261216-052350`. Instalado `88402BAD98A0`.
-- [ ] Falta del pedido de las toberas: el calor (distorsión) al ralentí; ver si el juego tiene un efecto de
-  distorsión que se pueda colgar de la boca.
-- [ ] Siguiente del plan:
-  indicador del juego, HUD nítido; los adornos de armas al final (pedido del usuario).
+- [ ] **Calor (distorsión) al ralentí: no se puede con los efectos del juego (16/12 06:40).** El juego no tiene
+  efecto de distorsión, y con el motor al ralentí no dibuja el penacho: forzar su brillo (`gen+196`) antes o
+  después de la actualización (`rex_sub_822B9FD0`) no lo enciende, ni con 0,5 (pruebas `prueba-20261216-062920`
+  y `063603`; con la prueba de crucero, el ralentí va de los 100 a los 121 s y el postquemador desde los 122 s).
+  Queda el brillo de dentro que late (`g_idle`, ya hecho). Lo único que falta es un pase de distorsión propio en el
+  renderer: proyectar las bocas a la pantalla y desplazar la escena detrás. Es grande; queda pendiente.
+- [x] **HUD nítido (16/12 06:20, instalado `A40313E1A1CB`):**
+  - **Silueta** de los aviones del mod: el paquete deja detrás del NTXR de 128 una versión de 512 (solo el alfa,
+    tras `SILHD512`; `silueta_hud.con_hd`). La del Harrier sale del modelo a 512 y la del S/MTD es la del F-15E
+    agrandada con Real-ESRGAN anime (`agrandar_x4`), más los canards y las toberas dibujados a 512. `DrawStores`
+    dibuja también las cargas a ×4 y la registra con la huella del contenido de 128 (`remaster::SetDynamic`,
+    nuevo); `GetTexture` la usa como imagen HD (R8G8B8A8, blanco y el alfa). Paquete `4cabc6e60212`.
+  - **Letras:** el atlas del HUD (`c93FC4C683E4720DD_512x512_m1_f6`: fuentes, círculos e indicadores), los íconos
+    de armas (`c4802D9DC8DD3D338_512x512_m1_f6`) y las dos fuentes de los mensajes de vuelo (`c211851EE…`,
+    `c774967EE…`) no tenían versión HD. Ya están en `receta-texturas.json` (entradas 1 y 9 del disco) y el
+    compilador las remasteriza ×3 como el resto. Las cuatro HD ya están copiadas en la instalación.
+  - Captura de antes y después a 1920x1080 con DLSS: `prueba-20261216-061601/hud-antes-despues.png`.
+- [ ] Siguiente del plan: los adornos de armas (al final, pedido del usuario).
 
 ## 16/12/2026 (04:10): armas de los aviones del mod y NASA ACTIVE del S/MTD; instalado `DB06C011A1E9`
 

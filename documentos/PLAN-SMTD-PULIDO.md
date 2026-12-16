@@ -55,7 +55,8 @@ capturas antes y después de cada cambio (guion con pasos `!`, que son los que v
 - Visto a 1920x1080 con DLSS nativo (`prueba-20261216-055700`, `hud-1080p.png`): las superficies ya van a 1080p
   (escala 1,5); los íconos de misiles se ven bien; las **letras** tienen escalones de píxel y la **silueta** de los
   aviones del mod (128x128 nuestra, retocada en vuelo por `DrawStores`) se ve borrosa.
-- Camino: (1) silueta: dibujarla en el port a 4x (512x512) con las cargas y registrarla como imagen HD de la textura
+- **Hecho (16/12 06:20):** silueta de 512 y atlas del HUD, íconos de armas y fuentes en el remaster (ver PENDIENTES).
+- Camino que se siguió: (1) silueta: dibujarla en el port a 4x (512x512) con las cargas y registrarla como imagen HD de la textura
   de 128 (el sistema de remaster ya acepta texturas N veces más grandes con las mismas coordenadas; la clave es el
   hash del contenido, que el port puede calcular tras `DrawStores`). (2) letras: volcar en vuelo la textura de la
   fuente del HUD (`ac6_remaster_dump` solo en vuelo) y hacerle una versión HD de bordes limpios (no Real-ESRGAN,
@@ -89,6 +90,8 @@ capturas antes y después de cada cambio (guion con pasos `!`, que son los que v
 
 ## 7. Interior de las toberas en ralentí y llama
 
+- (16/12 06:40) El brillo que late está hecho. El calor no se puede con los efectos del juego (al ralentí no dibuja
+  el penacho); haría falta un pase de distorsión en el renderer.
 - Fondo de la turbina con brillo tenue que late y calor que sale; la llama del postquemador con la forma rectangular
   de las toberas 2D.
 

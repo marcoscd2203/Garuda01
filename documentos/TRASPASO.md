@@ -4,7 +4,14 @@ Estado al **15/12/2026, 21:35**. Documento para seguir el trabajo desde otra cue
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (16/12/2026, 05:15): toberas del S/MTD arregladas
+## 0. ÚLTIMO (16/12/2026, 06:40): HUD nítido
+
+- Silueta HD de los aviones del mod: imagen dinámica por contenido (`remaster::SetDynamic` / `FindDynamic`,
+  `DrawStores`, `silueta_hud.con_hd`). Letras e indicadores del HUD en el remaster (`receta-texturas.json`).
+- Calor al ralentí: imposible con los efectos del juego; haría falta un pase de distorsión en el renderer.
+- Siguiente: adornos de armas fijos en los pilones (lo último del plan). Detalle en `PENDIENTES.md`.
+
+## 0z. (16/12/2026, 05:15): toberas del S/MTD arregladas
 
 - Toberas: `f15mtd.TABLA_TOBERA` + `animaciones.reordenar_hijos` + `Vectoring` (canales 7/8 izquierda, 11/12 derecha
   en escala 0..1). Detalle en `PENDIENTES.md` (16/12 05:15).
