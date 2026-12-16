@@ -4,6 +4,26 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 16/12/2026 (20:05): las dos especiales siempre a la vista en los pilones; VTOL medido; instalado `0E9FEF03E4E9`
+
+- [x] **Armas fijas en los pilones con dos especiales (pedido del usuario, «hacé esto también» / «sí, con todo»).**
+  Sin tocar el modelo: el juego (`8209E180`, dibujo del avión del jugador) cuelga solo la casilla montada, pero los
+  modelos de las cuatro especiales ya viven en el actor (`actor+6480+288·casilla`). `src/ac6_aircraft16.cpp`
+  («La otra especial a la vista»): busca una vez los puntos de la otra casilla (`82224630`, ids 786+12·casilla+k, ya
+  puestos en los pilones interiores por `ArrangeSkeleton`) en un actor de mentira, calcula giro y posición como el
+  paso del juego (`822299E8` + `82229D38`) y dibuja el modelo de esa casilla (`82224640` + `822247F0`) con la vista
+  del avión, justo antes de la primera arma del juego (gancho de `822247F0`) o al final si no cuelga ninguna. Se
+  esconden las ya disparadas sin recargar (recargas guardadas por `Mount`) y las que pasan la munición.
+  - Visto: Harrier XAGM + XMA4 con MSL, XAGM, XMA4 (BACK) y MSL otra vez, los pilones no cambian
+    (`prueba-20261216-194633`); S/MTD GPB + XMA6 igual (`195007`, registro: XMA6 en 2 pilones, GPB en 4).
+  - **Sin verificar en vuelo:** que se escondan las disparadas de la casilla sin montar (el XAGM no sale sin blanco
+    de tierra fijado; `195348`, `195728`).
+  - `BeforeWeaponUpdate` olvida la misión al volar otro avión (la memoria del actor puede repetirse).
+  - Las «copias de adorno» en el modelo ya no hacen falta.
+- [x] **VTOL con atrás 25 y lados 30 m/s medido** (`prueba-20261216-200029`): adelante 45 (morro -17°), atrás 25
+  (morro +14°), lados 30 (alabeo 24°), RB sube 35, LB baja 30, al soltar se queda quieto.
+- [x] **Siluetas del DLC:** no hacen falta (ver abajo, 14:15).
+
 ## 16/12/2026 (14:15): apertura remasterizada, siluetas HD de todos los aviones y VTOL tipo helicóptero; instalado `F4E25EC86E2C`
 
 - [x] **HUD HD en el pack del compilador:** las 4 texturas del HUD de esta mañana (atlas de letras e indicadores,
@@ -14,7 +34,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 - [x] **Siluetas del HUD de los 15 aviones del juego en HD:** hijo (5,) de las entradas 346-402 (de 4 en 4), NTXR
   128x128 formato 0x13 = clave `_128x128_m1_f6`, endian 2, como el atlas. Van en la receta (411 -> 416 texturas
   con las de esta mañana) y se remasterizan x3 (384). Probado en vuelo con el F-15E a 1080p (`prueba-20261216-140524`).
-  **Faltan los aviones del DLC** (sus siluetas están en los paquetes del DLC, no en DATA00).
+  **No hay aviones del DLC aparte** (revisado 16/12 tarde: los 20 paquetes de `dlc/4E4D07D1` son pinturas de los aviones 0-14 y misiones), así que las 15 cubren todos.
 - [x] **Apertura remasterizada** (`src/ac6_movie_hd.cpp`, `herramientas/remaster/video.py`):
   - `moviepack.bin` = 4 videos ASF/WMV con la cabecera retocada por Namco («BNK» en el tamaño); no se leen aparte.
     La apertura es el de la posición `0x9D07800`: 1280x720, 29,97 cuadros/s, 3177 cuadros (106 s). El reproductor
@@ -42,8 +62,8 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   en `prueba-20261216-140805` (guion nuevo de `vuelo-vtol.ps1` con los mandos actuales): adelante 45 m/s con el morro
   17° abajo, atrás 16 m/s, lados 20 m/s con 24° de alabeo, RB sube 35 m/s, LB baja, al soltar se queda quieto. Atrás
   y lados más rápidos: **25 y 30 m/s** (sin volver a probar en vuelo; es solo la constante).
-- [ ] **Armas especiales fijas en los pilones con BACK (14:45): el juego no las dibuja solo; siguen las copias de
-  adorno.** Pruebas con el Harrier XAGM + XMA4 (`--ac6_pad_hangar_weapons=1 --ac6_pad_hangar_second=-2`, BACK a los
+- [x] **Armas especiales fijas en los pilones con BACK (14:45): el juego no las dibuja solo** (resuelto a las 20:05
+  dibujándolas desde el código, ver arriba). Pruebas con el Harrier XAGM + XMA4 (`--ac6_pad_hangar_weapons=1 --ac6_pad_hangar_second=-2`, BACK a los
   118 s; con `-Segundos 175`, porque la prueba corta unos 25 s antes): `prueba-20261216-142105`, `142822`, `143215`,
   `143656`, `144059`.
   - Con una sola especial (UGB) los pilones ya quedan fijos al pasar MSL <-> especial (`prueba-20261216-141737`).
@@ -56,7 +76,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
     casilla montada (`actor+9456`) en las fichas de 112 bytes desde `actor+8112` (+0 cargado, +96/+100 hueso) y el
     dibujo de las armas colgadas sale de ahí; el arreglo es de 12 fichas y justo detrás está la casilla: no hay sitio
     para una segunda arma.
-  - Camino: copias de adorno en el modelo (huesos nuevos en el formato 0x91 de los esqueletos 2, 6 y 10, mallas de cada
+  - Camino que se pensó (ya no hace falta): copias de adorno en el modelo (huesos nuevos en el formato 0x91 de los esqueletos 2, 6 y 10, mallas de cada
     especial, y un canal de animación para esconder la copia de la casilla montada y las que ya se dispararon). Es el
     siguiente trabajo. Instalado `6AA582B392ED`.
 
@@ -98,7 +118,7 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
     `c774967EE…`) no tenían versión HD. Ya están en `receta-texturas.json` (entradas 1 y 9 del disco) y el
     compilador las remasteriza ×3 como el resto. Las cuatro HD ya están copiadas en la instalación.
   - Captura de antes y después a 1920x1080 con DLSS: `prueba-20261216-061601/hud-antes-despues.png`.
-- [ ] Siguiente del plan: los adornos de armas (al final, pedido del usuario).
+- [x] Siguiente del plan: los adornos de armas — hecho el 16/12 20:05 (dibujo de la otra especial desde el código).
 
 ## 16/12/2026 (04:10): armas de los aviones del mod y NASA ACTIVE del S/MTD; instalado `DB06C011A1E9`
 

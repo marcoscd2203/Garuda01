@@ -1,17 +1,25 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **15/12/2026, 21:35**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **16/12/2026, 20:05**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (16/12/2026, 14:15): apertura remasterizada y siluetas HD
+## 0. ÚLTIMO (16/12/2026, 20:05): las dos especiales a la vista en los pilones
+
+- `src/ac6_aircraft16.cpp`, «La otra especial a la vista»: ganchos de `8209E180` y `822247F0` que dibujan la especial
+  sin montar con su modelo del actor (`actor+6480+288·casilla`) en sus pilones. Harrier y S/MTD comprobados con BACK.
+  Falta comprobar en vuelo que se esconden las disparadas de la casilla sin montar.
+- VTOL medido con atrás 25 y lados 30 m/s. El DLC no trae aviones nuevos: las 15 siluetas HD cubren todos.
+- Nada subido a GitHub; setup y zip sin rehacer.
+
+## 0x. (16/12/2026, 14:15): apertura remasterizada y siluetas HD
 
 - Apertura HD: `src/ac6_movie_hd.cpp` (volcado, codificación y reproducción), `herramientas/remaster/video.py`, paso
   `videos` de `generar.py`. MP4 en `remaster/videos/<posición en moviepack.bin>.mp4` (apertura `09D07800`).
 - Siluetas del HUD de los 15 aviones del juego en `receta-texturas.json` (entradas 346-402, hijo 5).
 - VTOL: atrás 25 m/s y lados 30 m/s. Guion de `vuelo-vtol.ps1` con los mandos actuales.
-- Armas fijas en los pilones: el juego solo dibuja las de la casilla montada (ver PENDIENTES, 14:45); siguiente:
-  copias de adorno en el modelo. Nada subido a GitHub.
+- Armas fijas en los pilones: el juego solo dibuja las de la casilla montada (ver PENDIENTES, 14:45); resuelto a
+  las 20:05 sin tocar el modelo.
 
 ## 0y. (16/12/2026, 06:40): HUD nítido
 

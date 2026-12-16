@@ -113,10 +113,11 @@ capturas antes y después de cada cambio (guion con pasos `!`, que son los que v
 
 - **HUD HD en el pack que arma la primera compilación desde la ISO** — HECHO: el atlas, los íconos y las fuentes
   ya estaban en la receta (comprobado byte a byte); falta subirlo a GitHub con permiso del usuario.
-- **Siluetas del HUD de todos los aviones en HD** — HECHO para los 15 del juego (receta); faltan las del DLC.
+- **Siluetas del HUD de todos los aviones en HD** — HECHO para los 15 del juego (receta); el DLC no trae aviones nuevos (solo pinturas de los 0-14 y misiones): no falta ninguno.
 - **Apertura remasterizada** — HECHO (2560x1440, `ac6_movie_hd`, paso `videos` del compilador). Los otros 3 videos
   del disco quedan para después.
 - **VTOL del Harrier como helicóptero** — HECHO: stick izquierdo adelante, atrás y a los lados (medido); atrás 25 y
   lados 30 m/s.
-- **Armas especiales fijas en los pilones al cambiar con BACK** (1d) — el juego no dibuja las dos (comprobado 14:45);
-  SIGUIENTE: copias de adorno.
+- **Armas especiales fijas en los pilones al cambiar con BACK** (1d) — HECHO (20:05): la otra especial se dibuja desde
+  el código con su modelo del actor en sus pilones (ver PENDIENTES); visto en el Harrier y el S/MTD.
+- **VTOL** con atrás 25 / lados 30 medido en vuelo (20:00).
