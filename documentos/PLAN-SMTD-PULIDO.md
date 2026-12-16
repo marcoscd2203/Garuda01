@@ -52,6 +52,14 @@ capturas antes y después de cada cambio (guion con pasos `!`, que son los que v
 ## 1c. HUD más nítido
 
 - Más resolución para el indicador de estado del avión (silueta de daños y armas) y para todos los textos del HUD.
+- Visto a 1920x1080 con DLSS nativo (`prueba-20261216-055700`, `hud-1080p.png`): las superficies ya van a 1080p
+  (escala 1,5); los íconos de misiles se ven bien; las **letras** tienen escalones de píxel y la **silueta** de los
+  aviones del mod (128x128 nuestra, retocada en vuelo por `DrawStores`) se ve borrosa.
+- Camino: (1) silueta: dibujarla en el port a 4x (512x512) con las cargas y registrarla como imagen HD de la textura
+  de 128 (el sistema de remaster ya acepta texturas N veces más grandes con las mismas coordenadas; la clave es el
+  hash del contenido, que el port puede calcular tras `DrawStores`). (2) letras: volcar en vuelo la textura de la
+  fuente del HUD (`ac6_remaster_dump` solo en vuelo) y hacerle una versión HD de bordes limpios (no Real-ESRGAN,
+  que redondea la fuente segmentada).
 
 ## 2. Pinturas del S/MTD — HECHO (visto en vuelo, `prueba-20261216-034109`)
 

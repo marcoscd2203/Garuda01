@@ -60,7 +60,7 @@ Plan de trabajo completo: `documentos/PLAN-SMTD-PULIDO.md` (se hace un punto por
     libres suficientes (F-2A 18 puntos), así que hay que **agregar huesos** al formato 0x91 (cabecera: n en +8, nodos
     en +12, hashes ordenados en +0x14, tabla de 48 B (escala, giro, posición) en +0x30, índices en +0x18), en los
     esqueletos 2, 6 y 10, más las mallas de las armas en el exterior con sus texturas.
-- [ ] HUD más nítido (silueta y textos).
+- [ ] HUD más nítido (silueta y textos): diagnóstico y camino en `documentos/PLAN-SMTD-PULIDO.md` (1c).
 
 ### Siguiente (pedido del usuario, 16/12/2026 03:50): S/MTD más maniobrable y mejores animaciones
 
