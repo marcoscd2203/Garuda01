@@ -10,7 +10,8 @@ perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estad
   `videos` de `generar.py`. MP4 en `remaster/videos/<posición en moviepack.bin>.mp4` (apertura `09D07800`).
 - Siluetas del HUD de los 15 aviones del juego en `receta-texturas.json` (entradas 346-402, hijo 5).
 - VTOL: atrás 25 m/s y lados 30 m/s. Guion de `vuelo-vtol.ps1` con los mandos actuales.
-- Siguiente: armas fijas en los pilones. Nada subido a GitHub.
+- Armas fijas en los pilones: el juego solo dibuja las de la casilla montada (ver PENDIENTES, 14:45); siguiente:
+  copias de adorno en el modelo. Nada subido a GitHub.
 
 ## 0y. (16/12/2026, 06:40): HUD nítido
 

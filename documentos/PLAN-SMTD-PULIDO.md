@@ -118,4 +118,5 @@ capturas antes y después de cada cambio (guion con pasos `!`, que son los que v
   del disco quedan para después.
 - **VTOL del Harrier como helicóptero** — HECHO: stick izquierdo adelante, atrás y a los lados (medido); atrás 25 y
   lados 30 m/s.
-- **Armas especiales fijas en los pilones al cambiar con BACK** (1d) — SIGUIENTE.
+- **Armas especiales fijas en los pilones al cambiar con BACK** (1d) — el juego no dibuja las dos (comprobado 14:45);
+  SIGUIENTE: copias de adorno.

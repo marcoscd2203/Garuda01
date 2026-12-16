@@ -10,7 +10,9 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 - Las siluetas del HUD de los 15 aviones del juego y las texturas del HUD de esta mañana están en la receta del pack
   remasterizado que se arma desde la ISO en la primera compilación.
 - VTOL del Harrier: el stick izquierdo lo mueve como un helicóptero (comprobado); atrás y a los lados, más rápido.
-- Instalado `F4E25EC86E2C`. Falta: armas fijas en los pilones, siluetas del DLC, subir a GitHub (con permiso).
+- Armas fijas en los pilones: el juego solo dibuja las de la casilla montada (comprobado); se harán con copias de adorno
+  en el modelo. Arreglado de paso que al pulsar BACK se perdía la pareja de especiales.
+- Instalado `6AA582B392ED`. Falta: copias de adorno, siluetas del DLC, subir a GitHub (con permiso).
 
 ## 16/12/2026, 06:40 — HUD nítido (silueta HD y letras remasterizadas)
 

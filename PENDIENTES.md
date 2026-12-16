@@ -42,7 +42,23 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
   en `prueba-20261216-140805` (guion nuevo de `vuelo-vtol.ps1` con los mandos actuales): adelante 45 m/s con el morro
   17° abajo, atrás 16 m/s, lados 20 m/s con 24° de alabeo, RB sube 35 m/s, LB baja, al soltar se queda quieto. Atrás
   y lados más rápidos: **25 y 30 m/s** (sin volver a probar en vuelo; es solo la constante).
-- [ ] **Siguiente:** armas especiales fijas en los pilones al cambiar con BACK (lo último del plan; detalle abajo).
+- [ ] **Armas especiales fijas en los pilones con BACK (14:45): el juego no las dibuja solo; siguen las copias de
+  adorno.** Pruebas con el Harrier XAGM + XMA4 (`--ac6_pad_hangar_weapons=1 --ac6_pad_hangar_second=-2`, BACK a los
+  118 s; con `-Segundos 175`, porque la prueba corta unos 25 s antes): `prueba-20261216-142105`, `142822`, `143215`,
+  `143656`, `144059`.
+  - Con una sola especial (UGB) los pilones ya quedan fijos al pasar MSL <-> especial (`prueba-20261216-141737`).
+  - Con dos, el pilón interior va **vacío** desde el despegue y al pulsar BACK desaparece el XAGM y aparece el XMA4.
+  - Arreglado de paso: `Mount` pone la casilla nueva en la partida mientras monta el arma y `Pair` creía que la
+    primera y la segunda eran la misma (sin compañera). Ahora `Pair` usa la elección guardada
+    (`g_mount_saved_choice`).
+  - **Los grupos 128-131 no deciden qué arma se ve:** forzar los cuatro a la vista en cada cuadro no cambia nada, y
+    `82223C50` nunca se llama con los ids de los puntos (786-833). `822322E0` resuelve solo los 12 puntos de la
+    casilla montada (`actor+9456`) en las fichas de 112 bytes desde `actor+8112` (+0 cargado, +96/+100 hueso) y el
+    dibujo de las armas colgadas sale de ahí; el arreglo es de 12 fichas y justo detrás está la casilla: no hay sitio
+    para una segunda arma.
+  - Camino: copias de adorno en el modelo (huesos nuevos en el formato 0x91 de los esqueletos 2, 6 y 10, mallas de cada
+    especial, y un canal de animación para esconder la copia de la casilla montada y las que ya se dispararon). Es el
+    siguiente trabajo. Instalado `6AA582B392ED`.
 
 ## 16/12/2026 (05:15): toberas del S/MTD sin el bug y con alabeo diferencial; instalado `06FB5E71403A`
 
