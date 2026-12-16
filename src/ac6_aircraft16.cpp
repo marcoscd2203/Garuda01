@@ -71,6 +71,9 @@ PPC_EXTERN_FUNC(__imp__rex_sub_82238948);  // HUD: panel ESM / GUN / MSSL / espe
 PPC_EXTERN_FUNC(__imp__rex_sub_8224F010);  // HUD: texto (cifras)
 PPC_EXTERN_FUNC(__imp__rex_sub_8224EBD0);  // HUD: rótulo de la tabla
 PPC_EXTERN_FUNC(__imp__rex_sub_8224E590);  // HUD: sprite
+PPC_EXTERN_FUNC(rex_sub_8224E600);         // HUD: registro de un sprite (+20: x, y, u, v, ancho, alto...)
+PPC_EXTERN_FUNC(rex_sub_82090438);         // HUD: bloque de sprites del avión (52 por avión)
+PPC_EXTERN_FUNC(rex_sub_82144B28);         // HUD: especial puesta (12 sprites por especial)
 PPC_EXTERN_FUNC(rex_sub_82230A68);         // misión: reinicia la fijación de blancos
 PPC_EXTERN_FUNC(rex_sub_822322E0);         // misión: monta las armas de la casilla elegida
 PPC_EXTERN_FUNC(rex_sub_8222CF38);         // misión: cuentas de munición
@@ -2510,6 +2513,8 @@ float LdF(uint8_t* base, uint32_t ea) { return std::bit_cast<float>(Ld(base, ea)
 void StF(uint8_t* base, uint32_t ea, float v) { St(base, ea, std::bit_cast<uint32_t>(v)); }
 }  // namespace
 
+void IndicatorDraw(PPCContext& ctx, uint8_t* base);  // indicador de armas junto a la silueta (más abajo)
+
 PPC_FUNC_IMPL(rex_sub_82238948) {
   PPC_FUNC_PROLOGUE();
   t_panel = {};
@@ -2519,7 +2524,7 @@ PPC_FUNC_IMPL(rex_sub_82238948) {
     t_panel.active = g_hud.active.load();
     for (int i = 0; i < 2; ++i) t_panel.count[i] = g_hud.count[i].load();
   }
-  __imp__rex_sub_82238948(ctx, base);
+  IndicatorDraw(ctx, base);
   t_panel.on = false;
 }
 
@@ -2603,3 +2608,83 @@ PPC_FUNC_IMPL(rex_sub_82222D80) {
   REXLOG_WARN("AC6 memoria: montón {:08X}, {} de {:.1f} MB; quedan {:.1f} MB libres, el bloque mayor de {:.1f} MB", heap,
               ctx.r3.u32 ? "reserva" : "SIN SITIO para un bloque", size / 1048576.0, pages / 16.0, largest / 16.0);
 }
+
+// --- Indicador de armas junto a la silueta ------------------------------------------------------------------------
+// 82238948 dibuja a los lados de la silueta un ícono por lanzador del arma puesta (prueba-20261216-054635): los misiles
+// de serie con los sprites 198 + 52·X (+0 y +1) y la especial con 6 íconos desde r14 = 202 + 52·X + 12·S (X =
+// 82090438, S = 82144B28; detrás, sus 6 rellenos de recarga). El registro de cada sprite (8224E600, +20) empieza por x,
+// y, u, v, ancho y alto en píxeles de 1280x720. El juego trae 2+2 para todas las especiales (dentro x 245/357 y 219,
+// fuera 221/381 y 229) y los dos últimos vacíos. Para los aviones del mod el indicador muestra lo que dispara el arma
+// puesta (pedido del usuario, 16/12): QAAM 1+1, XMA4 2+2, XAGM y XMA6 3+3, la segunda especial 1+1 (sus puntos / 2
+// por lado). Los registros son de todos los aviones: se cambian solo mientras se dibuja y se dejan como estaban.
+namespace ac6::aircraft16 {
+namespace {
+constexpr uint32_t kSpriteWords = 13;
+using SpriteData = std::array<uint32_t, kSpriteWords>;
+
+uint32_t SpriteDataAt(PPCContext& ctx, uint8_t* base, uint32_t sprites, uint32_t id) {
+  PPCContext c = ctx;
+  c.r3.u64 = sprites;
+  c.r4.u64 = id;
+  rex_sub_8224E600(c, base);
+  return c.r3.u32 ? Ld(base, c.r3.u32 + 20) : 0;
+}
+
+uint32_t IndicatorPerSide(uint8_t* base) {
+  if (NowMs() - g_armed_ms.load(std::memory_order_relaxed) > 500 || !g_mission.guest || !g_mission.actor) return 0;
+  Use use(*static_cast<Guest*>(g_mission.guest));
+  const uint32_t mounted = Ld(base, g_mission.actor + kActorSlot) & 3;
+  const bool second = g_mission.second < kNoSlot && mounted == g_mission.second;
+  return std::clamp<uint32_t>(PointsOf(mounted, g_mission.second, second) / 2, 1, 3);
+}
+}  // namespace
+}  // namespace ac6::aircraft16
+
+void IndicatorDraw(PPCContext& ctx, uint8_t* base) {
+  using namespace ac6::aircraft16;
+  const uint32_t hud = ctx.r3.u32, global = Global(base);
+  const uint32_t per_side = hud && global ? IndicatorPerSide(base) : 0;
+  if (per_side == 0 || per_side == 2) {
+    __imp__rex_sub_82238948(ctx, base);
+    return;
+  }
+  PPCContext c = ctx;
+  c.r3.u64 = global + 112;
+  c.r4.u64 = 0;
+  rex_sub_82090438(c, base);
+  const uint32_t x = c.r3.u32;
+  c = ctx;
+  c.r3.u64 = global + 112;
+  c.r4.u64 = 0;
+  rex_sub_82144B28(c, base);
+  const uint32_t first_id = 202 + 52 * x + 12 * c.r3.u32, sprites = Ld(base, hud + 8);
+  std::array<uint32_t, 12> at{};
+  std::array<SpriteData, 12> saved{};
+  for (uint32_t k = 0; k < 12; ++k) {
+    at[k] = sprites ? SpriteDataAt(ctx, base, sprites, first_id + k) : 0;
+    if (!at[k]) {
+      __imp__rex_sub_82238948(ctx, base);
+      return;
+    }
+    for (uint32_t w = 0; w < kSpriteWords; ++w) saved[k][w] = Ld(base, at[k] + 4 * w);
+  }
+  // Íconos 0..3 = fuera izq., dentro izq., dentro der., fuera der.; 4 y 5 vacíos (lo mismo los rellenos, +6).
+  for (uint32_t g = 0; g < 12; g += 6) {
+    const auto put = [&](uint32_t k, const SpriteData& from, float dx, float dy) {
+      for (uint32_t w = 0; w < kSpriteWords; ++w) St(base, at[g + k] + 4 * w, from[w]);
+      StF(base, at[g + k], std::bit_cast<float>(from[0]) + dx);
+      StF(base, at[g + k] + 4, std::bit_cast<float>(from[1]) + dy);
+    };
+    if (per_side == 1) {
+      put(0, saved[g + 4], 0, 0);  // los de fuera, vacíos
+      put(3, saved[g + 5], 0, 0);
+    } else {  // 3 por lado: uno más afuera de cada lado, con el mismo paso (24 px a lo ancho, 10 hacia abajo)
+      put(4, saved[g + 0], -24.0f, 10.0f);
+      put(5, saved[g + 3], 24.0f, 10.0f);
+    }
+  }
+  __imp__rex_sub_82238948(ctx, base);
+  for (uint32_t k = 0; k < 12; ++k)
+    for (uint32_t w = 0; w < kSpriteWords; ++w) St(base, at[k] + 4 * w, saved[k][w]);
+}
+
