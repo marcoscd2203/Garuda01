@@ -118,7 +118,9 @@ constexpr uint32_t kNoSlot = 4;
 struct Vec3 {
   float x, y, z;
 };
-enum Store { kStoreMsl, kStoreMissile, kStoreBomb, kStorePod };
+// Dibujo de cada carga en la silueta: MSL de serie, misil aire-aire (XMA, QAAM), misil aire-tierra (XAGM), bomba y
+// contenedor de cohetes.
+enum Store { kStoreMsl, kStoreAam, kStoreAgm, kStoreBomb, kStorePod };
 
 // Carga propia de un invitado (todo dentro del mod: sin el paquete no hay invitados ni nada de esto). Repertorio de 4
 // especiales a elegir, dos por salida (WEAPON SELECT en dos pasos) y pilones fijos: misiles de serie fuera, la primera
@@ -140,6 +142,11 @@ struct Loadout {
   std::array<Store, 4> stores;                    // dibujo de cada casilla en la silueta
   const char* first_where;                        // dónde va cada una (aviso del hangar)
   const char* second_where;
+  // Puntos de lanzamiento de cada casilla según su papel {primera, segunda, sola}: el juego dispara uno por punto y su
+  // indicador junto a la silueta dibuja uno por punto del arma elegida, así que avión, silueta e indicador muestran lo
+  // que se dispara (PLAN-SMTD-PULIDO.md, regla final: la 2.ª siempre de a 2, la QAAM uno por ala, los misiles
+  // múltiples lo que fijan). Si sobran pilones quedan vacíos; si faltan, racks de dos o tres.
+  std::array<std::array<uint32_t, 3>, 4> points;
 };
 constexpr uint32_t kStrikeEagleModel = 378, kFalconModel = 346;
 // Harrier: UGB, XMA4, RCL y XAGM (14-15/12/2026). Pilones de harrier.py (PILONES, colgando 0,15 m y adelantados 0,40).
@@ -150,8 +157,9 @@ constexpr Loadout kHarrierLoadout = {
     {0x18FC8, 0x19184, 0x19340, 0x194C0}, {36, 48, 57, 43}, {43, 31, 33, 55},
     {{{kStrikeEagleModel, 1}, {kStrikeEagleModel, 0}, {kFalconModel, 2}, {kStrikeEagleModel, 3}}}, kStrikeEagleModel,
     {3.19f, -0.51f, 2.03f}, {2.55f, -0.32f, 2.64f}, {1.88f, -0.29f, 2.38f}, {3.94f, 0.0f, 1.54f},
-    53.0f, 7.3136f, 1.5f, 9.32f, {kStoreBomb, kStoreMissile, kStorePod, kStoreMissile},
-    "los cuatro pilones del medio", "los dos pilones interiores"};
+    53.0f, 7.3136f, 1.5f, 9.32f, {kStoreBomb, kStoreAam, kStorePod, kStoreAgm},
+    "los cuatro pilones del medio", "los dos pilones interiores",
+    {{{4, 2, 6}, {4, 2, 4}, {4, 2, 6}, {6, 2, 6}}}};
 // F-15 S/MTD (pedido del usuario, 15-16/12/2026): QAAM, XMA6, FAEB y GPB (PLAN-F15MTD.md), con las cuentas propuestas.
 // Celdas del guion: QAAM del Su-33 (casilla 0), XMA6 del F-15E (0), FAEB del A-10A (1) y GPB del Mirage (2); los mismos
 // aviones dan las armas del suelo (modelos 374, 378, 354 y 350). Iconos: cuadro 8 (F-15E) de wp_icon_0..3. Pilones de
@@ -163,8 +171,9 @@ constexpr Loadout kSmtdLoadout = {
     {0x19004, 0x191C0, 0x1937C, 0x194D4}, {31, 43, 60, 55}, {38, 31, 45, 54},
     {{{374, 0}, {kStrikeEagleModel, 0}, {354, 1}, {350, 2}}}, kStrikeEagleModel,
     {4.05f, -0.23f, 1.70f}, {3.25f, -0.23f, 1.40f}, {2.45f, -0.23f, 1.95f}, {4.85f, -0.23f, 1.30f},
-    52.0f, 105.0f / 19.4f, 0.0f, 14.2f, {kStoreMissile, kStoreMissile, kStoreBomb, kStoreBomb},
-    "los cuatro pilones del medio", "los dos pilones interiores"};
+    52.0f, 105.0f / 19.4f, 0.0f, 14.2f, {kStoreAam, kStoreAam, kStoreBomb, kStoreBomb},
+    "los cuatro pilones del medio", "los dos pilones interiores",
+    {{{2, 2, 2}, {6, 2, 6}, {4, 2, 6}, {4, 2, 6}}}};
 
 std::mutex g_mutex;
 
@@ -1454,15 +1463,41 @@ uint32_t FhmChild(uint8_t* base, uint32_t f, uint32_t end, uint32_t i, uint32_t&
 
 // Posiciones de una casilla: kSlotMid (4 del medio), kSlotInner (2 interiores) o kSlotAll (6).
 enum Place { kSlotMid, kSlotInner, kSlotAll };
-std::vector<Vec3> Places(Place p) {
+// Un punto de lanzamiento: el pilón (ala izquierda, x positiva), el lado (+1 izquierda, -1 derecha), el carril del
+// rack (-1, 0 o +1; 0 = en el centro del pilón) y su posición.
+struct Hardpoint {
+  Vec3 pylon;
+  float side;
+  int lane;
+  Vec3 at;
+};
+// Reparte count puntos en los pilones de p por parejas, izquierda y derecha (las salvas salen iguales de las dos
+// alas): primero uno por pilón, del medio hacia fuera y luego el interior (si sobran pilones, quedan vacíos), y si no
+// alcanzan, racks de dos (carriles -1 y +1) o de tres (0, -1 y +1).
+// Puntos de una especial: como primera (con segunda), como segunda o sola (Loadout::points).
+uint32_t PointsOf(uint32_t slot, uint32_t second, bool is_second = false) {
+  return L().points[slot & 3][is_second ? 1 : second < kNoSlot ? 0 : 2];
+}
+std::vector<Hardpoint> Places(Place p, uint32_t count) {
   std::vector<Vec3> left;
   if (p != kSlotInner) left = {L().mid1, L().mid2};
   if (p != kSlotMid) left.push_back(L().inner);
-  std::vector<Vec3> out;
-  for (const Vec3& v : left) {  // por parejas, izquierda y derecha: las salvas salen iguales de las dos alas
-    out.push_back(v);
-    out.push_back({-v.x, v.y, v.z});
-  }
+  const uint32_t pylons = uint32_t(left.size());
+  const uint32_t per_side = std::min(3 * pylons, std::max(1u, (count + 1) / 2));
+  // Preferencia: mid2 (el del medio), mid1 y el interior; con un solo pilón, ese.
+  const std::array<uint32_t, 3> pref = pylons == 3 ? std::array<uint32_t, 3>{1, 0, 2} : std::array<uint32_t, 3>{1, 0, 0};
+  std::vector<uint32_t> on(pylons, 0);
+  for (uint32_t k = 0; k < per_side; ++k) ++on[pylons == 1 ? 0 : pref[k % pylons]];
+  constexpr float kRack = 0.16f, kRackUp = 0.05f;  // separación de los carriles y cuánto suben los de los lados
+  std::vector<Hardpoint> out;
+  for (uint32_t j = 0; j < 3; ++j)
+    for (uint32_t i = 0; i < pylons; ++i) {
+      if (j >= on[i]) continue;
+      const int lane = on[i] == 1 ? 0 : on[i] == 2 ? (j == 0 ? -1 : 1) : (j == 0 ? 0 : j == 1 ? -1 : 1);
+      const Vec3& v = left[i];
+      for (float side : {1.0f, -1.0f})
+        out.push_back({v, side, lane, {side * (v.x + lane * kRack), v.y + (lane ? kRackUp : 0.0f), v.z}});
+    }
   return out;
 }
 
@@ -1498,7 +1533,8 @@ bool ArrangeSkeleton(uint8_t* base, uint32_t blk, uint32_t len, uint32_t first, 
   for (uint32_t s = 0; s < 4; ++s)
     if (s != first && s != second) order.push_back(s);
   if (order.size() != 4) return false;
-  const std::vector<Vec3> place_first = Places(second < kNoSlot ? kSlotMid : kSlotAll), place_second = Places(kSlotInner);
+  const std::vector<Hardpoint> place_first = Places(second < kNoSlot ? kSlotMid : kSlotAll, PointsOf(first, second));
+  const std::vector<Hardpoint> place_second = Places(kSlotInner, second < kNoSlot ? PointsOf(second, kNoSlot, true) : 0);
   std::array<std::vector<uint32_t>, 4> take;
   std::vector<bool> used(pool.size(), false);
   // Los grupos a la vista toman puntos con índice mayor que el suyo (el padre antes que el hijo, por si el juego
@@ -1521,7 +1557,7 @@ bool ArrangeSkeleton(uint8_t* base, uint32_t blk, uint32_t len, uint32_t first, 
     PPC_STORE_U32(node(g) + 8, uint32_t(kids.size()));
     PPC_STORE_U32(node(g) + 12, kids.empty() ? 0 : at);
     PPC_STORE_U32(node(g) + 32, ((kGroupId + slot) << 16) | (u32(node(g) + 32) & 0xFFFF));
-    const std::vector<Vec3>* place = gi == 0 ? &place_first : gi == 1 && second < kNoSlot ? &place_second : nullptr;
+    const std::vector<Hardpoint>* place = gi == 0 ? &place_first : gi == 1 && second < kNoSlot ? &place_second : nullptr;
     for (uint32_t k = 0; k < kids.size(); ++k) {
       const uint32_t c = kids[k];
       PPC_STORE_U32(blk + at + 4 * k, c);
@@ -1529,7 +1565,7 @@ bool ArrangeSkeleton(uint8_t* base, uint32_t blk, uint32_t len, uint32_t first, 
       PPC_STORE_U32(node(c) + 20, k + 1 < kids.size() ? kids[k + 1] : 0xFFFFFFFFu);
       PPC_STORE_U32(node(c) + 32, ((kPointId + kPointsPerSlot * slot + k) << 16) | (u32(node(c) + 32) & 0xFFFF));
       if (place && k < place->size()) {
-        const Vec3 v = (*place)[k];
+        const Vec3 v = (*place)[k].at;
         PPC_STORE_U32(tr + 48 * c + 32, std::bit_cast<uint32_t>(v.x));
         PPC_STORE_U32(tr + 48 * c + 36, std::bit_cast<uint32_t>(v.y));
         PPC_STORE_U32(tr + 48 * c + 40, std::bit_cast<uint32_t>(v.z));
@@ -1587,10 +1623,15 @@ void DrawStores(uint8_t* base, uint32_t entry, uint32_t size, uint32_t first, ui
         for (int k = 0; k < 8; ++k) plot(x, y0 + k, a);
         plot(x - 1, y0 + 7, a), plot(x + 1, y0 + 7, a);
         break;
-      case kStoreMissile:  // más largo, con canards y aletas
+      case kStoreAam:  // aire-aire: largo y fino, con canards y aletas
         for (int k = 0; k < 10; ++k) plot(x, y0 - 1 + k, a);
         plot(x - 1, y0 + 2, a), plot(x + 1, y0 + 2, a);
         plot(x - 1, y0 + 8, a), plot(x + 1, y0 + 8, a);
+        break;
+      case kStoreAgm:  // aire-tierra: cuerpo grueso de morro romo, alas en el medio y cola
+        for (int k = 1; k < 9; ++k) plot(x, y0 + k, a), plot(x + 1, y0 + k, a);
+        plot(x - 1, y0 + 4, a), plot(x + 2, y0 + 4, a);
+        plot(x - 1, y0 + 8, a), plot(x + 2, y0 + 8, a);
         break;
       case kStoreBomb:  // gruesa y redondeada, con cola en cruz
         for (int k = 0; k < 8; ++k)
@@ -1605,15 +1646,37 @@ void DrawStores(uint8_t* base, uint32_t entry, uint32_t size, uint32_t first, ui
         break;
     }
   };
-  auto both = [&](Store s, const Vec3& v) {
-    draw(s, L().sil_center - v.x * L().sil_scale, v.z);
-    draw(s, L().sil_center + v.x * L().sil_scale, v.z);
+  draw(kStoreMsl, L().sil_center - L().msl.x * L().sil_scale, L().msl.z);
+  draw(kStoreMsl, L().sil_center + L().msl.x * L().sil_scale, L().msl.z);
+  // Las especiales, una por punto de lanzamiento (las mismas que lleva el avión y las que fija a la vez). A la escala
+  // de la silueta los pilones están a ~5 píxeles: los racks se pisarían, así que en cada ala se reparten todas a lo
+  // ancho del tramo de los pilones, de dentro afuera (la segunda en los interiores), en zigzag para que no se toquen.
+  struct Item {
+    Store s;
+    float x, z;
   };
-  both(kStoreMsl, L().msl);
-  const Store sf = StoreOf(first);
-  both(sf, L().mid1);
-  both(sf, L().mid2);
-  both(second < kNoSlot ? StoreOf(second) : sf, L().inner);
+  bool racks = false;
+  std::vector<Item> per_side;
+  auto add = [&](Store s, const std::vector<Hardpoint>& ms) {
+    std::vector<const Hardpoint*> left;
+    for (const Hardpoint& m : ms)
+      if (m.side > 0) left.push_back(&m);
+    std::stable_sort(left.begin(), left.end(), [](const Hardpoint* a, const Hardpoint* b) {
+      return a->pylon.x + 0.01f * a->lane < b->pylon.x + 0.01f * b->lane;
+    });
+    for (const Hardpoint* m : left) per_side.push_back({s, m->pylon.x, m->pylon.z}), racks |= m->lane != 0;
+  };
+  if (second < kNoSlot) add(StoreOf(second), Places(kSlotInner, PointsOf(second, kNoSlot, true)));
+  add(StoreOf(first), Places(second < kNoSlot ? kSlotMid : kSlotAll, PointsOf(first, second)));
+  const float lo = L().inner.x * L().sil_scale - 2.5f, hi = L().mid1.x * L().sil_scale + 2.5f;
+  const size_t n = per_side.size();
+  for (size_t i = 0; i < n; ++i) {
+    // Sin racks, cada una en su pilón; con racks, repartidas a lo ancho del tramo.
+    const float off = !racks ? per_side[i].x * L().sil_scale : lo + (hi - lo) * float(i) / float(n - 1);
+    const float dz = racks && n > 3 && (i & 1) ? -4.0f / L().sil_scale : 0.0f;  // zigzag: 4 px más atrás
+    draw(per_side[i].s, L().sil_center - off, per_side[i].z + dz);
+    draw(per_side[i].s, L().sil_center + off, per_side[i].z + dz);
+  }
 }
 
 // Reparte los puntos de todos los esqueletos del modelo. second = kNoSlot: una sola especial.
