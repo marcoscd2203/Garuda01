@@ -3,6 +3,11 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 16/12/2026, 05:55 — Indicador de armas del HUD con lo que se dispara
+
+Junto a la silueta, los aviones del mod muestran un ícono por misil que sale en cada disparo: QAAM 1+1, XMA4 2+2,
+XAGM y XMA6 3+3 y la segunda especial 1+1 (el juego traía 2+2 para todas). Solo se cambia mientras se dibuja su HUD.
+
 ## 16/12/2026, 05:15 — Toberas del S/MTD: bug arreglado y alabeo diferencial
 
 El resplandor de las rejillas ya no asoma como placas naranjas ni rayas rojas (cuelga de la caja, escondido detrás

@@ -43,8 +43,7 @@ capturas antes y después de cada cambio (guion con pasos `!`, que son los que v
 
 ## 1d. Pendiente de lo anterior (visto en `prueba-20261216-035546`, cambio de arma con BACK)
 
-- El indicador del juego junto a la silueta no sale de los puntos (XAGM 2+2 con 6 puntos; XMA4 de 2.ª 2+2 con 2):
-  buscar de dónde saca la cantidad y que muestre lo que se dispara.
+- HECHO (16/12, 05:55): el indicador junto a la silueta muestra lo que se dispara (`IndicatorDraw`; ver PENDIENTES).
 - Las especiales cambian en los pilones al pasar de una a otra: el juego muestra solo el modelo del arma elegida.
   Deben quedar las dos a la vista siempre.
   Camino elegido: copias de adorno. La tabla de huesos no se relee en vuelo (comprobado): hace falta agregar huesos

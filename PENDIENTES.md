@@ -44,9 +44,13 @@ Plan de trabajo completo: `documentos/PLAN-SMTD-PULIDO.md` (se hace un punto por
   repintada. 6 pinturas. Vista en vuelo (`prueba-20261216-034109`). Paquete `7732E66A8BFA`.
 - Pruebas: `prueba-20261216-033614` (XAGM + XMA4), `034457` (S/MTD GPB + XMA6), `035546` (cambio de arma en vuelo).
   En los guiones, los pasos `!` usan tiempo absoluto y solo valen en vuelo; el cambio de arma es **BACK**.
-- [ ] **El indicador del juego junto a la silueta NO sale de los puntos:** MSL 1+1, XAGM 2+2 (con 6 puntos), XMA4 de
-  segunda 2+2 (con 2). Buscar de dónde saca la cantidad y hacer que muestre lo que se dispara (QAAM 1+1, XMA4 2+2,
-  XAGM/XMA6 3+3).
+- [x] **Indicador del juego junto a la silueta (16/12, 05:55):** 82238948 dibuja un ícono por lanzador: MSL con los
+  sprites 198+52·X (+0, +1); la especial, 6 íconos desde 202+52·X+12·S (X = 82090438, S = 82144B28) y detrás sus 6
+  rellenos de recarga. Registro del sprite (8224E600, +20): x, y, u, v, ancho, alto (píxeles de 1280x720). El juego
+  trae 2+2 para todas las especiales y los dos últimos vacíos. `IndicatorDraw` arma esos 12 registros mientras se
+  dibuja (y los deja como estaban) con los puntos del arma puesta / 2 por lado: QAAM 1+1, XMA4 2+2, XAGM y XMA6 3+3,
+  segunda 1+1. Visto en `prueba-20261216-055151` (Harrier: MSL 1+1, XAGM 3+3, XMA4 de segunda 1+1). Instalado
+  `0B11B00E49FA`.
 - [ ] **Las especiales cambian en los pilones al pasar de una a otra con BACK** (el juego muestra solo el modelo del
   arma elegida). Deben quedar fijas: las dos especiales a la vista siempre.
   - Plan elegido por el usuario (16/12): copias de adorno de cada arma en el modelo. **Comprobado
