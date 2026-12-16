@@ -940,10 +940,13 @@ void PatchName(uint8_t* base, uint32_t fhm, uint32_t size) {
         codes[c] = uint16_t(newline);
         continue;
       }
+      // La de la misma fuente que ref (registro de 8 bytes: letra, fuente...); si no hay, la más cercana. Por
+      // cercanía sola, la «S» y la «T» de «F-15 S/MTD» salían de la fuente de al lado (prueba-20261215-211912).
+      const uint16_t font = ref < n ? PPC_LOAD_U16(map + ref * 8 + 2) : 0xFFFF;
       uint32_t best = ~0u;
       for (uint32_t i = 0; i < n; ++i) {
         if (PPC_LOAD_U16(map + i * 8) != uint16_t(s[c])) continue;
-        const uint32_t dist = i > ref ? i - ref : ref - i;
+        const uint32_t dist = (i > ref ? i - ref : ref - i) + (PPC_LOAD_U16(map + i * 8 + 2) == font ? 0 : 0x100000);
         if (dist < best) {
           best = dist;
           codes[c] = uint16_t(i);
