@@ -4,7 +4,15 @@ Estado al **15/12/2026, 21:35**. Documento para seguir el trabajo desde otra cue
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (16/12/2026, 01:00): F-15 S/MTD casi terminado
+## 0. ÚLTIMO (16/12/2026, 04:10): pulido de armas y del S/MTD en curso
+
+- Plan de trabajo: `documentos/PLAN-SMTD-PULIDO.md` (pedidos del usuario del 16/12, un punto por vez). Estado
+  detallado en `PENDIENTES.md` (entrada 16/12 04:10).
+- Hecho: regla de carga por papel (`Loadout::points`), silueta por tipo, NASA ACTIVE del DLC (`dlc.py`).
+- Siguiente: indicador del juego junto a la silueta, especiales fijas al cambiar con BACK, HUD nítido, estudio del
+  S/MTD de AC7 (solo referencia), toberas, canards y maniobrabilidad.
+
+## 0b. Anterior (16/12/2026, 01:00): F-15 S/MTD casi terminado
 
 `struct Loadout` por invitado en `src/ac6_aircraft16.cpp`, con dos cosas más:
 - contadores propios (ranura + 1252, gancho 822CC520, líneas «e» de `avion17.txt`);

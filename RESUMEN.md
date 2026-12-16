@@ -3,6 +3,15 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 16/12/2026, 04:10 — Armas de los aviones del mod y NASA ACTIVE del S/MTD
+
+- Cada especial lleva los puntos que dispara según su papel (1.ª, 2.ª o sola): QAAM 2, XMA4 4, XAGM y XMA6 6 (en
+  racks si no caben), la 2.ª siempre de a 2. Arreglado «la XAGM fija 6 y dispara 4».
+- Silueta del HUD con una carga por punto y un dibujo por tipo (aire-aire, aire-tierra, bomba, cohetes).
+- S/MTD: sin NASA 837; NASA ACTIVE es la «ACTIVE STRIPES» del DLC del F-15E del usuario (`dlc.py`).
+- Plan grande de pulido en `documentos/PLAN-SMTD-PULIDO.md`. Instalado `DB06C011A1E9`, paquete `7732E66A8BFA`.
+- Pendiente: el indicador del juego (íconos junto a la silueta) y que las especiales no cambien en los pilones con BACK.
+
 ## 16/12/2026, 01:00 — F-15 S/MTD: armas propias, contadores, toberas vectoriales, canards móviles y pinturas nuevas
 
 El S/MTD lleva sus especiales (QAAM, XMA6, FAEB, GPB), que se eligen de a dos como en el Harrier. Tiene además:

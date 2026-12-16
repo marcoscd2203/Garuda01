@@ -4,6 +4,53 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 16/12/2026 (04:10): armas de los aviones del mod y NASA ACTIVE del S/MTD; instalado `DB06C011A1E9`
+
+Plan de trabajo completo: `documentos/PLAN-SMTD-PULIDO.md` (se hace un punto por vez).
+
+- [x] **Regla de carga por papel** (`Loadout::points` {1.ª, 2.ª, sola}, `PointsOf`, `Places`): el juego dispara uno
+  por punto, así que cada arma lleva los que dispara. QAAM 2 siempre; XMA4 4/2/4; XAGM y XMA6 6/2/6 (racks); bombas y
+  cohetes 4/2/6. Si sobran pilones quedan vacíos; si faltan, racks de 2 o 3. Arregla «XAGM fija 6 y dispara 4».
+- [x] **Silueta del HUD** (`DrawStores`): una carga por punto, en su pilón (o repartidas a lo ancho si hay racks), con
+  dibujo por tipo: MSL, aire-aire, aire-tierra (`kStoreAgm`, nuevo), bomba y cohetes.
+- [x] **S/MTD:** quitada NASA 837; NASA ACTIVE = la «ACTIVE STRIPES <PACK01>» del F-15E tal cual, leída del DLC del
+  usuario (`aviones-adicionales/dlc.py`, `construir.py --dlc`, `generar.py` pasa `juego/dlc`); sin el DLC, la
+  repintada. 6 pinturas. Vista en vuelo (`prueba-20261216-034109`). Paquete `7732E66A8BFA`.
+- Pruebas: `prueba-20261216-033614` (XAGM + XMA4), `034457` (S/MTD GPB + XMA6), `035546` (cambio de arma en vuelo).
+  En los guiones, los pasos `!` usan tiempo absoluto y solo valen en vuelo; el cambio de arma es **BACK**.
+- [ ] **El indicador del juego junto a la silueta NO sale de los puntos:** MSL 1+1, XAGM 2+2 (con 6 puntos), XMA4 de
+  segunda 2+2 (con 2). Buscar de dónde saca la cantidad y hacer que muestre lo que se dispara (QAAM 1+1, XMA4 2+2,
+  XAGM/XMA6 3+3).
+- [ ] **Las especiales cambian en los pilones al pasar de una a otra con BACK** (el juego muestra solo el modelo del
+  arma elegida). Deben quedar fijas: las dos especiales a la vista siempre.
+- [ ] HUD más nítido (silueta y textos).
+
+### Siguiente (pedido del usuario, 16/12/2026 03:50): S/MTD más maniobrable y mejores animaciones
+
+**Plan completo y ordenado en `documentos/PLAN-SMTD-PULIDO.md`** (se hace un punto por vez; incluye el estudio del
+S/MTD de Ace Combat 7 como referencia, sin copiar archivos).
+
+- [ ] **Maniobrabilidad:** el S/MTD debe girar mucho más cerrado (más G y alabeo/cabeceo más rápidos que el F-15E):
+  subir giro, cabeceo y alabeo en sus parámetros (`AJUSTE_SMTD` de `f15mtd.py`, campos 544-1295) y probar en vuelo
+  con giros de alta G (LB+RB y stick atrás).
+- [ ] **Toberas al acelerar y frenar:** abrir del todo al acelerar (RB / postquemador) y cerrar más al desacelerar
+  (LB), con la transición suave (`Vectoring` en `ac6_harrier_fx.cpp`, canales 7/8, 11/12).
+- [ ] **Toberas vectoriales como las del F-22** (video del usuario de hoy): se mueven con los mandos, al cabecear y al
+  girar a los costados (alabeo: diferencial izquierda/derecha). Imitar ese movimiento.
+- [ ] **Bug gráfico de las toberas:** al subir el morro y acelerar a la vez se ve un cuadradito rojo sobre las
+  rejillas de las toberas (capturas del usuario). Sospecha: el parche de color fuego de la difusa (`FUEGO_PARCHE`,
+  `pintura_con_fuego` en `f15mtd.py`) que usan las rejillas iluminadas. Revisar a fondo cómo funcionan las toberas
+  y pulir su diseño para que se vean lo mejor posible. Capturas del usuario (16/12): con la tobera cerrada y el
+  morro arriba, los pétalos se ven como placas naranjas planas con un aro encima (cubren toda la boca); con
+  postquemador, rayitas rojas sobre el borde de arriba de cada tobera. Revisar qué caras usan el parche y el brillo
+  de las rejillas (canales 11/12) y la forma de los pétalos.
+- [ ] **Interior de las toberas en ralentí:** que se vea el motor funcionando (fondo de turbina con brillo tenue que
+  late) y el calor que sale (distorsión o resplandor suave). En ralentí, toberas más cerradas; al acelerar se abren y
+  la llama del postquemador toma la forma rectangular de las toberas 2D.
+- [ ] **Canards:** mejor animación (recorrido, rapidez y seguimiento del cabeceo).
+- [ ] Herramienta: GIMP instalado por el usuario para diseño gráfico y animaciones de los aviones (texturas,
+  láminas de comprobación).
+
 ## 16/12/2026 (01:00): F-15 S/MTD terminado salvo cinemática
 
 Sin subir a GitHub. Código en `src/ac6_aircraft16.cpp` y `src/ac6_harrier_fx.cpp`; modelo en

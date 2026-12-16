@@ -429,7 +429,9 @@ def generar_aviones(forzar: bool):
             return
     PAK_AV.parent.mkdir(parents=True, exist_ok=True)
     r = subprocess.run([sys.executable, "-u", "-X", "utf8", str(HERR / "aviones-adicionales" / "construir.py"),
-                        "--disco", str(DISCO), "--salida", str(PAK_AV)] + (["--iso", ISO] if ISO else []), cwd=RAIZ)
+                        "--disco", str(DISCO), "--salida", str(PAK_AV)] + (["--iso", ISO] if ISO else [])
+                       + (["--dlc", str(INSTALADO / "dlc")] if INSTALADO and (INSTALADO / "dlc").is_dir() else []),
+                       cwd=RAIZ)
     if r.returncode or not PAK_AV.exists():
         PAK_AV.unlink(missing_ok=True)
         print("aviso: no se pudieron crear los aviones adicionales; el resto del juego no cambia")

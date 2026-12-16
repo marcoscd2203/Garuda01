@@ -391,6 +391,7 @@ def main():
     ap.add_argument('--vista', type=Path, help='carpeta para un .obj y la pintura de comprobación')
     ap.add_argument('--prueba-en-hueco', action='store_true',
                     help='solo pruebas locales: escribe el avión sobre su plantilla (p. ej. el F-2A); nunca se instala')
+    ap.add_argument('--dlc', type=Path, help='carpeta dlc del juego (pinturas DLC que usan los aviones; opcional)')
     ap.add_argument('recetas', nargs='*', type=Path)
     a = ap.parse_args()
     recetas = [(r, json.loads(r.read_text(encoding='utf-8')))
@@ -402,7 +403,7 @@ def main():
         print(f'{r.name}:')
         if receta.get('constructor') == 'f15mtd':          # diseño sobre un avión de AC6 (f15mtd.py)
             import f15mtd
-            nuevas = f15mtd.entradas(d, receta)
+            nuevas = f15mtd.entradas(d, receta, a.dlc)
         else:
             nuevas = construir(receta, d, a.vista)
         entradas += nuevas

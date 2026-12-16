@@ -890,10 +890,14 @@ def modelo_smtd(d: Disco) -> bytes:
     return modelo
 
 
-def entradas(d: Disco, receta: dict) -> list:
+def entradas(d: Disco, receta: dict, carpeta_dlc=None) -> list:
     """Avión 17 del mod (construir.py, recetas/f15mtd.json): el modelo y una entrada por pintura, todas las de
-    pinturas_smtd (las del disco y las de más), con su ficha. [(fila de la plantilla, datos)]."""
+    pinturas_smtd (las del disco y las de más), con su ficha. [(fila de la plantilla, datos)].
+    NASA ACTIVE: si el usuario tiene el DLC «ACTIVE STRIPES <PACK01>» del F-15E en carpeta_dlc, su difusa tal cual
+    (pedido del usuario, 16/12/2026: es el NF-15B ACTIVE, el mismo avión); si no, la repintada de esquema_active."""
+    import dlc
     import ficha
+    import ntxr
     import pinturas_smtd as ps
     modelo = modelo_smtd(d)
     objetos, gris = f15e(d)
@@ -903,9 +907,17 @@ def entradas(d: Disco, receta: dict) -> list:
     if len(nombres) != len(esquemas):
         raise SystemExit(f'f15mtd.json: {len(nombres)} nombres de pintura para {len(esquemas)} esquemas')
     out = [(F15E, modelo)]
+    activa = dlc.pintura(carpeta_dlc, 8, 'ACTIVE STRIPES', d.entry(PINTURAS[0]))
+    if activa is not None:
+        t = fhm_get(activa, (0, 3))
+        activa = ntxr.decodificar(t, ntxr.listar(t)[0])
+        if activa.shape != gris.shape:
+            activa = np.asarray(Image.fromarray(activa).resize(gris.shape[1::-1], Image.LANCZOS))
+    print(f"  NASA ACTIVE: {'la ACTIVE STRIPES del DLC del F-15E' if activa is not None else 'repintada (sin el DLC)'}")
     for k, esq in enumerate(esquemas):
         e = PINTURAS[min(k, len(PINTURAS) - 1)]     # las de más repiten la última plantilla
-        p = pintura_con_fuego(d, e, ps.repintar(gris, mapa, esq))
+        dif = activa.copy() if esq is ps.esquema_active and activa is not None else ps.repintar(gris, mapa, esq)
+        p = pintura_con_fuego(d, e, dif)
         out.append((e, ficha.poner(p, d, nombres[k], receta['ficha']['descripcion'])))
         print(f'  pintura {k + 1}: {nombres[k]} (plantilla {e})')
     return out
