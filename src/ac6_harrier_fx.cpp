@@ -446,9 +446,9 @@ PPC_FUNC_IMPL(rex_sub_822B9FD0) {
 // grados (negativo = cerrando), ±kFlapMax en los extremos del canal: cerrado kFlapClosed al ralentí, recto a toda
 // potencia, y los dos de cada tobera desviados como el estabilizador de su lado (canales 0 y 1: cabeceo y alabeo;
 // tirando, el borde de salida sube), como las del F-22. Suavizado para que no salte. También los canards (canal 9).
-constexpr float kFlapMax = 40.0f, kFlapClosed = 20.0f, kVector = 18.0f, kCanard = 15.0f;
+constexpr float kFlapMax = 40.0f, kFlapClosed = 20.0f, kVector = 18.0f, kCanard = 22.0f, kCanardRange = 30.0f;
 struct Nozzle2D {
-  float open = 0.0f, vec_l = 0.0f, vec_r = 0.0f, canard = 0.0f;
+  float open = 0.0f, vec_l = 0.0f, vec_r = 0.0f, canard_l = 0.0f, canard_r = 0.0f;
 };
 Nozzle2D g_nozzle;
 
@@ -468,11 +468,14 @@ void Vectoring(uint8_t* base, uint32_t values) {
   const auto chan01 = [&](float deg) { return 0.5f * (chan(deg) + 1.0f); };
   Sf(base, values + 4 * 11, chan01(closed + g_nozzle.vec_r));  // derecho, arriba
   Sf(base, values + 4 * 12, chan01(closed - g_nozzle.vec_r));  // derecho, abajo
-  // Canards (canal 9, cndn20 en el paquete; ±25° en los extremos, positivo = borde de ataque abajo): tirando, el borde
-  // de ataque sube, hasta kCanard grados.
-  const float pitch = 0.5f * (stab_l + stab_r);
-  g_nozzle.canard += 0.15f * (-pitch * kCanard - g_nozzle.canard);
-  Sf(base, values + 4 * 9, std::clamp(g_nozzle.canard / 25.0f, -1.0f, 1.0f));
+  // Canards (16/12, 05:30): izquierdo en el canal 9 (cndn20) y derecho en el 10 (cndr01), ±kCanardRange grados en
+  // los extremos (positivo = borde de ataque abajo). Cada uno sigue al estabilizador de su lado, así que también se
+  // mueven con el alabeo, como los del S/MTD real; tirando, el borde de ataque sube hasta kCanard grados. Más rápidos
+  // que las toberas: son superficies de control.
+  g_nozzle.canard_l += 0.25f * (-stab_l * kCanard - g_nozzle.canard_l);
+  g_nozzle.canard_r += 0.25f * (-stab_r * kCanard - g_nozzle.canard_r);
+  Sf(base, values + 4 * 9, std::clamp(g_nozzle.canard_l / kCanardRange, -1.0f, 1.0f));
+  Sf(base, values + 4 * 10, std::clamp(g_nozzle.canard_r / kCanardRange, -1.0f, 1.0f));
 }
 
 PPC_FUNC_IMPL(rex_sub_8229D868) {
