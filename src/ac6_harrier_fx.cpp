@@ -119,6 +119,35 @@ constexpr float kCoreTint[5] = {0.30f, 0.45f, 1.00f, 0.90f, 0.60f};
 std::vector<uint32_t> g_plume;  // nodos de las llamas del penacho del S/MTD
 uint32_t g_plume_def[2] = {0, 0};
 
+// Llama con la forma de la tobera 2D (16/12/2026, pedido del usuario; el S/MTD de AC7 usa dos puntos de llama por motor
+// a lo ancho, documentos/ESTUDIO-AC7-SMTD.md): el penacho redondo del juego se ensancha en x y se aplana en y (filas 0 y
+// 1 de la matriz local del nodo). Se guarda la matriz del juego para no acumular la escala cuadro a cuadro: si el nodo
+// sigue con lo que se escribió, se parte de la guardada; si el juego la cambió, la nueva pasa a ser la guardada. El
+// núcleo copia la matriz de la llama original, así que hereda la forma.
+constexpr float kPlumeWide = 1.45f, kPlumeFlat = 0.55f;
+struct PlumeShape {
+  uint32_t node = 0;
+  std::array<float, 8> game{}, written{};
+};
+std::vector<PlumeShape> g_shapes;
+
+void ShapePlume(uint8_t* base, uint32_t node) {
+  auto it = std::find_if(g_shapes.begin(), g_shapes.end(), [&](const PlumeShape& p) { return p.node == node; });
+  if (it == g_shapes.end()) {
+    if (g_shapes.size() > 16) g_shapes.erase(g_shapes.begin());
+    g_shapes.push_back({node});
+    it = g_shapes.end() - 1;
+    for (int i = 0; i < 8; ++i) it->written[i] = std::nanf("");
+  }
+  std::array<float, 8> now;
+  for (int i = 0; i < 8; ++i) now[i] = Lf(base, node + kNodeLocal + 4 * i);
+  if (now != it->written) it->game = now;
+  for (int i = 0; i < 8; ++i) {
+    it->written[i] = it->game[i] * (i < 4 ? kPlumeWide : kPlumeFlat);
+    Sf(base, node + kNodeLocal + 4 * i, it->written[i]);
+  }
+}
+
 uint32_t PlumeDef(uint8_t* base, bool core) {
   uint32_t& own = g_plume_def[core ? 1 : 0];
   if (own) return own;
@@ -399,10 +428,9 @@ PPC_FUNC_IMPL(rex_sub_822B9FD0) {
   }
   if (Lw(base, gen + kGenType) == 9 && std::find(g_plume.begin(), g_plume.end(), node) != g_plume.end()) {
     const uint32_t def = Lw(base, gen + 52);
-    if (def == kPlumeDef) {
-      const bool core = std::any_of(g_cores.begin(), g_cores.end(), [&](const Core& c) { return c.core.node == node; });
-      Sw(base, gen + 52, PlumeDef(base, core));
-    }
+    const bool core = std::any_of(g_cores.begin(), g_cores.end(), [&](const Core& c) { return c.core.node == node; });
+    if (def == kPlumeDef) Sw(base, gen + 52, PlumeDef(base, core));
+    if (!core) ShapePlume(base, node);
   }
   if (REXCVAR_GET(ac6_postquemador_nucleo) && Lw(base, gen + kGenType) == 9) {
     // Titileo de todas las llamas: cada generador con su fase (de su dirección).
