@@ -23,6 +23,12 @@ struct Row {
   uint32_t index, group, pos, csize, dsize;
 };
 std::vector<Row> NewRows(uint32_t count);
+// Aviones del paquete, en el orden del hangar: plantilla (id del avión de AC6 cuyo comportamiento usa) y sus filas nuevas
+// (la primera es el modelo; las demás, las pinturas). AC6AV001 = un solo avión, el Harrier (plantilla 5), con todas.
+struct Aircraft {
+  uint32_t host, first, rows;
+};
+const std::vector<Aircraft>& Aircrafts();
 // Entradas que sustituyen a una del disco (solo paquetes de prueba hechos con --prueba-en-hueco).
 void PatchTbl(std::vector<uint8_t>& tbl);
 // Zona virtual de DATA01.PAC que sirve el mod: [Base(), Base() + Size()).

@@ -1,8 +1,10 @@
 // Mod «Aviones adicionales» (trabajo propio): sirve las entradas de DATA de los aviones del mod.
 //
 // Formato del paquete (little endian), lo escribe herramientas/aviones-adicionales/construir.py:
-//   "AC6AV001", u32 entradas, u32 reservado, 32 bytes SHA-256 de la DATA.TBL del disco,
+//   "AC6AV002", u32 entradas, u32 aviones, 32 bytes SHA-256 de la DATA.TBL del disco,
+//   aviones × {u32 plantilla, u32 primera fila, u32 filas, u32 0},
 //   entradas × {u32 índice, u32 grupo, u32 tam_comprimido, u32 tam_real, u64 posición},
+// (AC6AV001: lo mismo con «u32 reservado» y sin la lista de aviones: un solo avión, el Harrier.)
 //   relleno a 0x1000, datos (cada entrada comprimida como en el PAC, con su índice).
 // Las entradas se sirven en DATA01.PAC a partir de kBase, lejos del final real del disco y de la
 // zona de la traducción, así que las dos capas pueden ir juntas.
@@ -43,6 +45,7 @@ struct State {
   bool enabled = false;
   std::string sha;
   std::vector<Entry> entries;
+  std::vector<Aircraft> aircrafts;
   std::vector<uint8_t> data;
 };
 
@@ -88,7 +91,8 @@ bool Init() {
     return false;
   }
   std::vector<uint8_t> file((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (file.size() < 48 || std::memcmp(file.data(), "AC6AV001", 8) != 0) {
+  const bool v2 = file.size() >= 48 && std::memcmp(file.data(), "AC6AV002", 8) == 0;
+  if (file.size() < 48 || (!v2 && std::memcmp(file.data(), "AC6AV001", 8) != 0)) {
     REXLOG_ERROR("AC6 aviones adicionales: paquete no válido: {}", p.string());
     return false;
   }
@@ -98,14 +102,24 @@ bool Init() {
     s.sha.push_back(d[file[16 + i] >> 4]);
     s.sha.push_back(d[file[16 + i] & 15]);
   }
-  const size_t table_end = 48 + size_t(n) * 24;
+  const uint32_t planes = v2 ? Le<uint32_t>(file.data() + 12) : 0;
+  if (planes > 16 || 48 + size_t(planes) * 16 > file.size()) {
+    REXLOG_ERROR("AC6 aviones adicionales: paquete no válido: {}", p.string());
+    return false;
+  }
+  for (uint32_t i = 0; i < planes; ++i) {
+    const uint8_t* a = file.data() + 48 + i * 16;
+    s.aircrafts.push_back({Le<uint32_t>(a), Le<uint32_t>(a + 4), Le<uint32_t>(a + 8)});
+  }
+  const size_t list_end = 48 + size_t(planes) * 16;
+  const size_t table_end = list_end + size_t(n) * 24;
   const size_t data_off = (table_end + 0xFFF) & ~size_t(0xFFF);
   if (data_off > file.size()) {
     REXLOG_ERROR("AC6 aviones adicionales: paquete incompleto: {}", p.string());
     return false;
   }
   for (uint32_t i = 0; i < n; ++i) {
-    const uint8_t* e = file.data() + 48 + i * 24;
+    const uint8_t* e = file.data() + list_end + i * 24;
     Entry en{Le<uint32_t>(e), Le<uint32_t>(e + 4), Le<uint32_t>(e + 8), Le<uint32_t>(e + 12), Le<uint64_t>(e + 16)};
     if (data_off + en.pos + en.csize > file.size()) {
       REXLOG_ERROR("AC6 aviones adicionales: entrada {} fuera del paquete", en.index);
@@ -121,6 +135,7 @@ bool Init() {
 
 bool Enabled() { return S().enabled; }
 const std::string& DiscTblSha() { return S().sha; }
+const std::vector<Aircraft>& Aircrafts() { return S().aircrafts; }
 uint64_t Base() { return kBase; }
 uint64_t Size() { return S().data.size(); }
 void Reject() { S().enabled = false; }
@@ -135,6 +150,9 @@ std::vector<Row> NewRows(uint32_t count) {
   // Tienen que ir seguidas: una fila suelta no se podría leer.
   for (size_t i = 0; i < out.size(); ++i)
     if (out[i].index != count + i) return {};
+  // AC6AV001: todas las filas nuevas son del Harrier.
+  State& w = S();
+  if (w.aircrafts.empty() && !out.empty()) w.aircrafts.push_back({5, count, uint32_t(out.size())});
   return out;
 }
 
