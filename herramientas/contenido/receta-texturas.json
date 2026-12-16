@@ -457,6 +457,14 @@
    "endian": 1,
    "mips_rel": null
   },
+  "c211851EE1E2B8E55_256x128_m1_f20": {
+   "entrada": 9,
+   "pos": 32780288,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
   "c2283567F80F0F821_64x64_m1_f18": {
    "entrada": 540,
    "pos": 13729792,
@@ -999,6 +1007,14 @@
    "tileada": true,
    "mips_empaquetados": false,
    "endian": 1,
+   "mips_rel": null
+  },
+  "c4802D9DC8DD3D338_512x512_m1_f6": {
+   "entrada": 1,
+   "pos": 20451328,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 2,
    "mips_rel": null
   },
   "c495E2FF6B3F34CDB_128x128_m1_f20": {
@@ -1697,6 +1713,14 @@
    "endian": 1,
    "mips_rel": null
   },
+  "c774967EE64AFFA0F_256x256_m1_f20": {
+   "entrada": 9,
+   "pos": 33480704,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 1,
+   "mips_rel": null
+  },
   "c77663FD3A7B277E9_256x256_m1_f18": {
    "entrada": 540,
    "pos": 11747328,
@@ -1983,6 +2007,14 @@
    "tileada": true,
    "mips_empaquetados": false,
    "endian": 1,
+   "mips_rel": null
+  },
+  "c93FC4C683E4720DD_512x512_m1_f6": {
+   "entrada": 1,
+   "pos": 18345984,
+   "tileada": true,
+   "mips_empaquetados": false,
+   "endian": 2,
    "mips_rel": null
   },
   "c9432421B3957D843_32x32_m1_f18": {
