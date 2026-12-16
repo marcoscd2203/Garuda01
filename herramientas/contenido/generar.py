@@ -16,6 +16,9 @@ Pasos (en este orden; cada uno se salta si su resultado ya está, salvo con --fo
               que calcula el juego) -> extraido/vk-shaders.blobs; la precarga del compilador los traduce y crea
               los pipelines sin arrancar el juego. Se salta si el juego instalado ya los tradujo con esta
               versión del traductor (cache/vk-shaders/desde-disco-v<N>.txt)
+  videos      la apertura remasterizada (herramientas/remaster/video.py): el Garuda.exe instalado la reproduce y
+              vuelca sus cuadros, Real-ESRGAN los agranda x2 y queda en remaster/videos/<posición>.mp4. Necesita
+              --instalado (o el Garuda.exe compilado en Source) y la ISO; si falla, el juego usa el video original
   aviones     mod «Aviones adicionales» (herramientas/aviones-adicionales): todos los aviones de recetas/ (por
               ahora el Harrier), con modelos y texturas propios y los datos de la ISO, en un solo paquete
               -> extraido/aviones-adicionales/aviones.pak. Si falla, el juego funciona igual, sin ellos
@@ -69,7 +72,7 @@ ISO: str | None = None  # --iso: texturas, pack y shaders leen sus entradas de a
 def abrir_disco(pak=None):
     from recetas import Disco
     return Disco(DISCO, pak, ISO)
-PASOS = ("disco", "traduccion", "texturas", "remaster", "pack", "shaders", "aviones")
+PASOS = ("disco", "traduccion", "texturas", "remaster", "pack", "shaders", "videos", "aviones")
 PAK_AV = RAIZ / "extraido" / "aviones-adicionales" / "aviones.pak"
 MARCA_AV = "aviones.huella"
 SHADERS_VK = RAIZ / "extraido" / "vk-shaders.blobs"
@@ -406,6 +409,30 @@ def generar_shaders_vk(forzar: bool):
           f"terminar de compilar)")
 
 
+# ------------------------------------------------------------------------------------------ videos
+
+VIDEOS = RAIZ / "remaster" / "videos"
+VIDEOS_HD = ("09D07800",)  # posición en moviepack.bin: la apertura (herramientas/remaster/video.py)
+
+
+def generar_videos(forzar: bool):
+    """La apertura a 2560x1440. Nunca detiene la instalación: si algo falla, el juego muestra el video original."""
+    pend = [v for v in VIDEOS_HD if forzar or not existe(VIDEOS / f"{v}.mp4", "remaster", "videos", f"{v}.mp4")]
+    if not pend:
+        print("ya está")
+        return
+    exe = INSTALADO / "Garuda.exe" if INSTALADO else None
+    if exe is None or not exe.exists():
+        exe = RAIZ / "Source" / "out" / "build" / "win-amd64-relwithdebinfo" / "Garuda.exe"
+    if not exe.exists() or not ISO:
+        print("aviso: sin Garuda.exe o sin la ISO: la apertura remasterizada se hace en la próxima compilación")
+        return
+    r = subprocess.run([sys.executable, "-u", "-X", "utf8", str(HERR / "remaster" / "video.py"), "--exe", str(exe),
+                        "--iso", ISO, "--salida", str(VIDEOS.parent)] + (["--forzar"] if forzar else []), cwd=RAIZ)
+    if r.returncode:
+        print("aviso: no se pudo remasterizar la apertura; el juego usa el video original")
+
+
 # ------------------------------------------------------------------------------- aviones adicionales
 
 def huella_aviones() -> str:
@@ -480,6 +507,9 @@ def main():
     if "shaders" in pasos:
         paso("Shaders del motor Vulkan")
         generar_shaders_vk(a.forzar)
+    if "videos" in pasos:
+        paso("Videos remasterizados")
+        generar_videos(a.forzar)
     if "aviones" in pasos:
         paso("Aviones adicionales")
         generar_aviones(a.forzar)

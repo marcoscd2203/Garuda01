@@ -108,3 +108,14 @@ capturas antes y después de cada cambio (guion con pasos `!`, que son los que v
 
 - Cinemáticas de campaña con Garuda 2 en el avión del mod (diferido por el usuario). Setup y zip. Optimización del
   motor gráfico.
+
+## 11. Pedidos del 16/12 por la tarde
+
+- **HUD HD en el pack que arma la primera compilación desde la ISO** — HECHO: el atlas, los íconos y las fuentes
+  ya estaban en la receta (comprobado byte a byte); falta subirlo a GitHub con permiso del usuario.
+- **Siluetas del HUD de todos los aviones en HD** — HECHO para los 15 del juego (receta); faltan las del DLC.
+- **Apertura remasterizada** — HECHO (2560x1440, `ac6_movie_hd`, paso `videos` del compilador). Los otros 3 videos
+  del disco quedan para después.
+- **VTOL del Harrier como helicóptero** — HECHO: stick izquierdo adelante, atrás y a los lados (medido); atrás 25 y
+  lados 30 m/s.
+- **Armas especiales fijas en los pilones al cambiar con BACK** (1d) — SIGUIENTE.

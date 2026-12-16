@@ -3,6 +3,15 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 16/12/2026, 14:15 — Apertura remasterizada, siluetas HD de todos los aviones y VTOL tipo helicóptero
+
+- La apertura del juego se ve a 2560x1440: el compilador la saca del propio juego, la agranda con Real-ESRGAN y la
+  codifica en H.264; el port pinta el cuadro HD del mismo número en lugar del original.
+- Las siluetas del HUD de los 15 aviones del juego y las texturas del HUD de esta mañana están en la receta del pack
+  remasterizado que se arma desde la ISO en la primera compilación.
+- VTOL del Harrier: el stick izquierdo lo mueve como un helicóptero (comprobado); atrás y a los lados, más rápido.
+- Instalado `F4E25EC86E2C`. Falta: armas fijas en los pilones, siluetas del DLC, subir a GitHub (con permiso).
+
 ## 16/12/2026, 06:40 — HUD nítido (silueta HD y letras remasterizadas)
 
 - La silueta de los aviones del mod tiene una versión de 512 en el paquete; el port dibuja encima las cargas y el

@@ -4,7 +4,15 @@ Estado al **15/12/2026, 21:35**. Documento para seguir el trabajo desde otra cue
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (16/12/2026, 06:40): HUD nítido
+## 0. ÚLTIMO (16/12/2026, 14:15): apertura remasterizada y siluetas HD
+
+- Apertura HD: `src/ac6_movie_hd.cpp` (volcado, codificación y reproducción), `herramientas/remaster/video.py`, paso
+  `videos` de `generar.py`. MP4 en `remaster/videos/<posición en moviepack.bin>.mp4` (apertura `09D07800`).
+- Siluetas del HUD de los 15 aviones del juego en `receta-texturas.json` (entradas 346-402, hijo 5).
+- VTOL: atrás 25 m/s y lados 30 m/s. Guion de `vuelo-vtol.ps1` con los mandos actuales.
+- Siguiente: armas fijas en los pilones. Nada subido a GitHub.
+
+## 0y. (16/12/2026, 06:40): HUD nítido
 
 - Silueta HD de los aviones del mod: imagen dinámica por contenido (`remaster::SetDynamic` / `FindDynamic`,
   `DrawStores`, `silueta_hud.con_hd`). Letras e indicadores del HUD en el remaster (`receta-texturas.json`).

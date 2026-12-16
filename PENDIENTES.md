@@ -4,6 +4,46 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 16/12/2026 (14:15): apertura remasterizada, siluetas HD de todos los aviones y VTOL tipo helicóptero; instalado `F4E25EC86E2C`
+
+- [x] **HUD HD en el pack del compilador:** las 4 texturas del HUD de esta mañana (atlas de letras e indicadores,
+  íconos de armas, 2 fuentes de mensajes) salen idénticas de la ISO con `receta-texturas.json` (comprobado byte a
+  byte): la primera compilación de una PC nueva las saca y las remasteriza. **Falta subir a GitHub** (`proyecto` va
+  26 commits por delante y `vulkan-propio` 14): la PC nueva clona de ahí. No se subió nada (hace falta el permiso del
+  usuario).
+- [x] **Siluetas del HUD de los 15 aviones del juego en HD:** hijo (5,) de las entradas 346-402 (de 4 en 4), NTXR
+  128x128 formato 0x13 = clave `_128x128_m1_f6`, endian 2, como el atlas. Van en la receta (411 -> 416 texturas
+  con las de esta mañana) y se remasterizan x3 (384). Probado en vuelo con el F-15E a 1080p (`prueba-20261216-140524`).
+  **Faltan los aviones del DLC** (sus siluetas están en los paquetes del DLC, no en DATA00).
+- [x] **Apertura remasterizada** (`src/ac6_movie_hd.cpp`, `herramientas/remaster/video.py`):
+  - `moviepack.bin` = 4 videos ASF/WMV con la cabecera retocada por Namco («BNK» en el tamaño); no se leen aparte.
+    La apertura es el de la posición `0x9D07800`: 1280x720, 29,97 cuadros/s, 3177 cuadros (106 s). El reproductor
+    del juego guarda esa posición en `player+8` y el último cuadro decodificado en `decodificador+16`.
+  - La marca `(posición << 32) | cuadro` viaja del gancho `rex_sub_821D9140` (`ConsumeDiscMovieDraw`) por la orden
+    Swap (`Cmd::movie`), `present::Copy`, `FsrShared`/`TemporalPlan::movie_tag` hasta la composición y la captura
+    (`ac6_tap::Frame::movie_tag`).
+  - Volcado (`ac6_movie_dump`): el juego reproduce la apertura y guarda cada cuadro (JPEG 4:4:4 calidad 0,97, la
+    última imagen vista con cada número). **Solo funciona con la ventana visible o fuera de la pantalla**
+    (`--ac6_test_offscreen`): oculta o minimizada no hay composición. 3176 cuadros en 143 s, sin huecos.
+  - Real-ESRGAN `realesr-animevideov3` x2 (modelo ya en `realesrgan/models`, ~9 cuadros/s) por tandas de 120, y
+    `Garuda.exe --ac6_movie_encode=carpeta|salida.mp4` (Media Foundation, H.264 High 2560x1440, ~17 Mb/s) los
+    codifica mientras llegan y los borra. Total ~7,5 min; `remaster/videos/09D07800.mp4` de 225 MB.
+  - Reproducción (`ac6_movie_hd`, activado): Media Foundation decodifica el MP4 en un hilo (6 cuadros por delante,
+    salta si se adelanta o retrocede) y la composición sube el cuadro del mismo número a una textura RGBA en lugar
+    de la del juego (sin el remaster por shader ni el reescalado). Sonido, tiempos y subtítulos, los del juego.
+    Primero salió con rojo y azul cambiados en las capturas (textura BGRA): ahora el hilo pasa a RGBA.
+  - Pruebas: `prueba-20261216-135905` (colores cambiados), `140324` (bien, capturas a 2560x1440).
+  - Compilador: paso `videos` de `generar.py` (con el `Garuda.exe` instalado y la ISO; si falla, el juego usa el
+    original), `Builder.cs` lo pide y copia `remaster/videos`, `instalar.ps1` copia los MP4 (y el `/MIR` del
+    remaster excluye `videos`). **El setup no se rehízo.**
+  - Los otros 3 videos del paquete (posición 0, `0x13A0C000` y `0x1E917800`) no se tocaron: basta añadirlos a
+    `VIDEOS` de `video.py` y `VIDEOS_HD` de `generar.py`.
+- [x] **VTOL como helicóptero** (pedido de hoy): el stick izquierdo ya movía adelante, atrás y a los lados; medido
+  en `prueba-20261216-140805` (guion nuevo de `vuelo-vtol.ps1` con los mandos actuales): adelante 45 m/s con el morro
+  17° abajo, atrás 16 m/s, lados 20 m/s con 24° de alabeo, RB sube 35 m/s, LB baja, al soltar se queda quieto. Atrás
+  y lados más rápidos: **25 y 30 m/s** (sin volver a probar en vuelo; es solo la constante).
+- [ ] **Siguiente:** armas especiales fijas en los pilones al cambiar con BACK (lo último del plan; detalle abajo).
+
 ## 16/12/2026 (05:15): toberas del S/MTD sin el bug y con alabeo diferencial; instalado `06FB5E71403A`
 
 - [x] **Bug de las toberas** (capturas del usuario: placas naranjas en la boca, rayitas rojas arriba): era la losa del

@@ -95,8 +95,18 @@ $rem = Join-Path $raiz 'remaster\texturas'
 if (Test-Path $rem) {
     $drem = Join-Path $Destino 'remaster'
     New-Item -ItemType Directory -Force $drem | Out-Null
-    robocopy $rem $drem *.dds /MIR /NJH /NJS /NDL /NFL /NP | Out-Null
+    robocopy $rem $drem *.dds /MIR /XD videos /NJH /NJS /NDL /NFL /NP | Out-Null   # videos: abajo
     if ($LASTEXITCODE -ge 8) { throw "Falló la copia de la remasterización (robocopy $LASTEXITCODE)" }
+    $global:LASTEXITCODE = 0
+}
+
+# La apertura remasterizada (herramientas\remaster\video.py, paso «videos» de generar.py): remaster\videos\*.mp4.
+$vid = Join-Path $raiz 'remaster\videos'
+if (Test-Path $vid) {
+    $dvid = Join-Path $Destino 'remaster\videos'
+    New-Item -ItemType Directory -Force $dvid | Out-Null
+    robocopy $vid $dvid *.mp4 /MIR /NJH /NJS /NDL /NFL /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Falló la copia de los videos remasterizados (robocopy $LASTEXITCODE)" }
     $global:LASTEXITCODE = 0
 }
 
