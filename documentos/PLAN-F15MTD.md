@@ -90,20 +90,11 @@ la nocturna espera filas propias. Toberas rehechas con las fotos del usuario (me
 - **Vectorización** (opcional, fase 6): en AC6 no existe. Se podría parecer a ella con más giro en LB+RB o con la
   tobera animada (los flaps siguiendo al timón de profundidad).
 
-### Fase 4 — Avión 17 en el código (2-3 sesiones; el trabajo grande)
+### Fase 4 — Avión 17 en el código (HECHA el 15/12/2026, 21:35; ver PENDIENTES)
 
-**Hallazgo (15/12, 21:05):** la lista del hangar es la película «acSelect» (recurso 227) con 15 renglones; el renglón
-16 del Harrier usa los nombres de pieza `txt_A_0..15`, que la película ya trae (`AddMenuRow`). Para un renglón 17 haría
-falta `txt_A_16`, que no existe, y el juego busca los nombres en tablas ordenadas donde no se puede añadir al final.
-Dos caminos:
-- **A. Renglón 17:** reordenar la tabla de nombres de la película (o reutilizar otro nombre libre) y repetir todo
-  `ac6_aircraft16.cpp` para un segundo invitado (descriptor `Guest`, nodos, registro, misión, WEAPON SELECT). Varias
-  sesiones y riesgo en el menú.
-- **B. Variante del F-15E:** el S/MTD sale en el mismo renglón del F-15E, como pinturas propias detrás de las tres de
-  serie (pinturas 4-7: Garuda, S/MTD, NASA ACTIVE, nocturna); con una de ellas elegida, el modelo, el nombre
-  («F-15 S/MTD»), las estadísticas y las especiales pasan a ser las del S/MTD. Reutiliza el mecanismo de pinturas de
-  más (923 + 32·8 + n) y el cambio de recursos por número; no toca la película. Mucho menos código.
-Pendiente de decisión del usuario.
+**Decidido (15/12, 21:10, usuario): renglón 17 propio.** La película del hangar («acSelect», recurso 227) trae los
+nombres de pieza `txt_A_0..23` (volcado de sus 144 nombres): el renglón 17 usa `txt_A_16` sin tocar la tabla de
+nombres. `AddMenuRow` pasa a añadir N renglones (uno por invitado).
 
 Hoy `ac6_aircraft16.cpp` (2081 líneas) es de un solo avión. Tiene 15 usos de `kHost` y 31 de las constantes del
 renglón (menú 15, filas 926.., números 3000/3100, `avion16.txt`).
@@ -136,7 +127,7 @@ renglón (menú 15, filas 926.., números 3000/3100, `avion16.txt`).
    - el compañero con cada uno;
    - cambiar de avión en el hangar varias veces (memoria del hangar).
 
-### Fase 5 — Construcción y paquete (½ sesión)
+### Fase 5 — Construcción y paquete (HECHA el 15/12/2026, 21:35: AC6AV002 y recetas/f15mtd.json)
 
 - `recetas/f15mtd.json`:
   - hueco F-15E (378, 379-381);

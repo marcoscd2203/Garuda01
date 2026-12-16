@@ -1,10 +1,18 @@
 # Traspaso del proyecto AC6Recomp (port Vulkan de Ace Combat 6)
 
-Estado al **15/12/2026, 17:50**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
+Estado al **15/12/2026, 21:35**. Documento para seguir el trabajo desde otra cuenta u otra sesión de Claude sin
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (15/12/2026, 21:00): destellos y postquemador
+## 0. ÚLTIMO (15/12/2026, 21:35): F-15 S/MTD como avión 17
+
+`src/ac6_aircraft16.cpp` admite varios aviones invitados (`struct Guest`, `kKinds[]`, `Use`): Harrier = menú 15
+(anfitrión F-2A), S/MTD = menú 16 (anfitrión F-15E). Paquete AC6AV002 con la lista de aviones (`construir.py` +
+`recetas/f15mtd.json`). Prueba: `vuelo-avion.ps1 -Pasos 8` (S/MTD), `-Pasos 7` (Harrier). Instalado `8FABD18B…` con el
+paquete de dos aviones. Falta: especiales propias, contadores propios, animaciones, postquemador en la boca, setup.
+Detalle en `PENDIENTES.md` (21:35).
+
+## 0. Anterior (15/12/2026, 21:00): destellos y postquemador
 
 `ac6_destellos_luces` (×2 sobre def+12/+16 de los generadores tipo 5) y `ac6_postquemador_nucleo` (copia interior de
 cada llama + titileo) en `src/ac6_harrier_fx.cpp`; `--ac6_fx_log` registra los generadores. Instalado `046F974A…`.

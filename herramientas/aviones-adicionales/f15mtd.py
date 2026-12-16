@@ -668,10 +668,9 @@ def pintura_con_fuego(d: Disco, entrada: int, difusa=None) -> bytes:
     return fhm_replace(ent, (3,), par)
 
 
-def paquete_prueba(d: Disco, salida: Path):
-    """Solo pruebas locales: el S/MTD escrito encima del F-15E (fila 378), en un paquete AC6AV001."""
+def modelo_smtd(d: Disco) -> bytes:
+    """La entrada del modelo: la del F-15E con exterior, cabina por fuera, sombra, silueta y animaciones propios."""
     from ac6_formatos import fhm_replace
-    import construir
     modelo = fhm_replace(d.entry(F15E), (0, EXTERIOR), exterior_juego(d))
     modelo = fhm_replace(modelo, (0, CABINA_FUERA), exterior_juego(d, CABINA_FUERA, 'p_f15e_c2'))
     modelo = fhm_replace(modelo, (0, SOMBRA), sombra_juego(d))
@@ -680,6 +679,34 @@ def paquete_prueba(d: Disco, salida: Path):
         modelo = fhm_replace(modelo, (0, 1, f), animacion_flap(fhm_get(d.entry(F15E), (0, 1, f))))
     for f in set(ANIM_BRILLO.values()):
         modelo = fhm_replace(modelo, (0, 1, f), animacion_brillo(fhm_get(d.entry(F15E), (0, 1, f))))
+    return modelo
+
+
+def entradas(d: Disco, receta: dict) -> list:
+    """Avión 17 del mod (construir.py, recetas/f15mtd.json): el modelo y una entrada por pintura, todas las de
+    pinturas_smtd (las del disco y las de más), con su ficha. [(fila de la plantilla, datos)]."""
+    import ficha
+    import pinturas_smtd as ps
+    modelo = modelo_smtd(d)
+    objetos, gris = f15e(d)
+    mapa = ps.mapa_texeles(objetos, gris.shape[0])
+    nombres = receta['ficha']['pinturas']
+    esquemas = ps.ESQUEMAS + ps.ESQUEMAS_EXTRA
+    if len(nombres) != len(esquemas):
+        raise SystemExit(f'f15mtd.json: {len(nombres)} nombres de pintura para {len(esquemas)} esquemas')
+    out = [(F15E, modelo)]
+    for k, esq in enumerate(esquemas):
+        e = PINTURAS[min(k, len(PINTURAS) - 1)]     # las de más repiten la última plantilla
+        p = pintura_con_fuego(d, e, ps.repintar(gris, mapa, esq))
+        out.append((e, ficha.poner(p, d, nombres[k], receta['ficha']['descripcion'])))
+        print(f'  pintura {k + 1}: {nombres[k]} (plantilla {e})')
+    return out
+
+
+def paquete_prueba(d: Disco, salida: Path):
+    """Solo pruebas locales: el S/MTD escrito encima del F-15E (fila 378), en un paquete AC6AV001."""
+    import construir
+    modelo = modelo_smtd(d)
     # Pinturas propias (fase 2, pinturas_smtd): repintadas sobre la gris del F-15E, una por hueco de pintura.
     import pinturas_smtd as ps
     objetos, gris = f15e(d)

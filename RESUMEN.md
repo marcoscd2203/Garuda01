@@ -3,6 +3,12 @@
 Entradas con fecha, la más nueva arriba. El estado detallado está en `PENDIENTES.md`. Hasta el 09/12/2026 este
 archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
 
+## 15/12/2026, 21:35 — F-15 S/MTD jugable como avión 17
+
+El S/MTD sale en el hangar como avión 17 («F-15 S/MTD»), detrás del Harrier, con su ficha, cuatro pinturas (Garuda,
+S/MTD, NASA ACTIVE, nocturna), las estadísticas propias y las armas del F-15E; se vuela en las misiones. El código del
+avión 16 pasó a admitir varios aviones invitados y el paquete del mod lleva la lista de aviones. Instalado.
+
 ## 15/12/2026, 21:00 — Destellos de luces y postquemador mejorados en todos los aviones
 
 Luces de navegación con destellos más grandes (×2) en todos los aviones; postquemador con un núcleo brillante interior

@@ -22,7 +22,7 @@ El avión va en filas nuevas de la tabla de datos, detrás de las 926 del disco 
 pinturas): es el 16.º de la lista del hangar (Source/src/ac6_aircraft16.cpp) y el avión plantilla queda
 intacto. --prueba-en-hueco lo escribe encima de la plantilla, solo para pruebas locales.
 
-Salida: un paquete AC6AV001 que el port sirve sin tocar el disco (Source/src/ac6_aircraft_mods.cpp). Lleva
+Salida: un paquete AC6AV002 (con la lista de aviones: plantilla y filas de cada uno) que el port sirve sin tocar el disco (Source/src/ac6_aircraft_mods.cpp). Lleva
 datos del disco de AC6 del usuario: se genera en su equipo y nunca va al repositorio ni al instalador.
 
     python construir.py [--iso AC6.iso | --disco CARPETA] --salida RUTA [--vista CARPETA]
@@ -353,9 +353,10 @@ def a_tam(im, lado=2048):
     return np.array(Image.fromarray(im).resize((lado, im.shape[0] * lado // im.shape[1]), Image.BOX))
 
 
-def empaquetar(entradas: list, d: Disco, salida: Path, en_hueco=False):
-    """entradas: [(fila de la plantilla, datos)], el modelo y detrás sus pinturas. Cada una va en una fila nueva tras
-    las del disco, en orden."""
+def empaquetar(entradas: list, d: Disco, salida: Path, en_hueco=False, aviones=None):
+    """entradas: [(fila de la plantilla, datos)], de cada avión el modelo y detrás sus pinturas. Cada una va en una fila
+    nueva tras las del disco, en orden. aviones: [(plantilla, número de entradas)] en ese mismo orden (AC6AV002); sin
+    ella, un paquete AC6AV001 de un solo avión."""
     filas, blob = [], bytearray()
     if en_hueco:
         entradas = list({p: (p, x) for p, x in reversed(entradas)}.values())[::-1]   # la primera de cada fila
@@ -368,7 +369,14 @@ def empaquetar(entradas: list, d: Disco, salida: Path, en_hueco=False):
         filas.append(struct.pack('<4IQ', i, grupo, len(c), len(datos), len(blob)))
         blob += c
         blob += b'\0' * ((-len(blob)) % 0x800)
-    cab = b'AC6AV001' + struct.pack('<II', len(filas), 0) + hashlib.sha256(d.tbl_raw).digest() + b''.join(filas)
+    lista = b''
+    if aviones and not en_hueco:
+        primera = len(d.entries)
+        for plantilla, n in aviones:
+            lista += struct.pack('<4I', plantilla, primera, n, 0)
+            primera += n
+    magia, extra = (b'AC6AV002', len(aviones)) if lista else (b'AC6AV001', 0)
+    cab = magia + struct.pack('<II', len(filas), extra) + hashlib.sha256(d.tbl_raw).digest() + lista + b''.join(filas)
     cab += b'\0' * ((-len(cab)) % 0x1000)
     salida.parent.mkdir(parents=True, exist_ok=True)
     salida.write_bytes(cab + bytes(blob))
@@ -385,15 +393,21 @@ def main():
                     help='solo pruebas locales: escribe el avión sobre su plantilla (p. ej. el F-2A); nunca se instala')
     ap.add_argument('recetas', nargs='*', type=Path)
     a = ap.parse_args()
-    recetas = a.recetas or sorted((AQUI / 'recetas').glob('*.json'))
+    recetas = [(r, json.loads(r.read_text(encoding='utf-8')))
+               for r in (a.recetas or sorted((AQUI / 'recetas').glob('*.json')))]
+    recetas.sort(key=lambda x: x[1].get('orden', 99))     # orden del hangar: Harrier 16.º, S/MTD 17.º
     d = Disco(a.disco, a.iso)
-    entradas = []
-    for r in recetas:
-        receta = json.loads(r.read_text(encoding='utf-8'))
+    entradas, aviones = [], []
+    for r, receta in recetas:
         print(f'{r.name}:')
-        nuevas = construir(receta, d, a.vista)
+        if receta.get('constructor') == 'f15mtd':          # diseño sobre un avión de AC6 (f15mtd.py)
+            import f15mtd
+            nuevas = f15mtd.entradas(d, receta)
+        else:
+            nuevas = construir(receta, d, a.vista)
         entradas += nuevas
-    empaquetar(entradas, d, a.salida, a.prueba_en_hueco)
+        aviones.append((receta.get('plantilla', 5), len(nuevas)))
+    empaquetar(entradas, d, a.salida, a.prueba_en_hueco, aviones)
 
 
 if __name__ == '__main__':

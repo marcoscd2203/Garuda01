@@ -4,6 +4,36 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 15/12/2026 (21:35): F-15 S/MTD jugable como avión 17 (fase 4 y 5 hechas); instalado
+
+Instalado (Garuda.exe SHA-256 8FABD18BFB3F…) con el paquete nuevo de dos aviones en `juego/mods/aviones-adicionales`
+(y en `E:/AC6/mods-locales/aviones-adicionales`, `extraido/aviones-adicionales`). Sin subir a GitHub.
+- **Código** (`src/ac6_aircraft16.cpp`, commit «Aviones invitados…»): el estado y las constantes del avión 16 pasan a
+  `struct Guest` (anfitrión, número de menú, filas, recursos del hangar `virt`/`virt_host`, registro propio, nodo, fila,
+  textos); `kKinds[]` describe cada uno: Harrier (anfitrión 5, menú 15, recursos 3000/3100, `avion16.txt`, textos
+  993/2252) y S/MTD (anfitrión 8 = F-15E, menú 16, recursos 3200/3300, `avion17.txt`, textos 2268/2284). `Use` fija el
+  invitado en curso (`t_g`); cada gancho elige el suyo (por número de recurso, por nodo de la lista, por elegido).
+  Lo propio del Harrier (repertorio de especiales, dos especiales, pilones, luces, HUD) solo corre con el Harrier.
+- **Lista del hangar:** `AddMenuRow` añade un renglón por invitado (nombres `txt_A_15`, `txt_A_16`; la película trae
+  hasta `txt_A_23`), bucles hasta 14 + n, profundidades de 5 en 5 y de 1 en 1; `what 214` = 15 + n. Tabla de filas
+  compartida (`g_rows_table`) con la fila de cada invitado en su número de menú; nodo del 2.º detrás del 1.º.
+- **Textos:** registros libres comprobados como «----»; H50000_1xx/3xx de cada invitado redirigidos. Las letras se
+  toman de la fuente del texto de referencia (antes, por cercanía, la «S» y la «T» salían de otra fuente:
+  «F-15 C/MDD», `prueba-20261215-211912`). La ficha y los nombres de pintura van en cada entrada (`ficha.poner`).
+- **Paquete AC6AV002** (`ac6_aircraft_mods.cpp`, `construir.py`): lista de aviones {plantilla, primera fila, filas}
+  detrás de la cabecera; AC6AV001 sigue valiendo (= solo el Harrier). `construir.py` ordena las recetas por `orden` y
+  construye `recetas/f15mtd.json` (`"constructor": "f15mtd"`, `f15mtd.entradas`): modelo + 4 pinturas (GARUDA, S/MTD,
+  NASA ACTIVE, NIGHT; la 4.ª con la plantilla 381), estadísticas `AJUSTE_SMTD` y ficha propia. Filas: Harrier 926-934,
+  S/MTD 935-939 (18,8 MB).
+- **Pruebas:** Harrier con el paquete viejo (`prueba-20261215-211013`) y con el nuevo (`prueba-20261215-212637`):
+  hangar, nombre, pilones y vuelo iguales. S/MTD (`vuelo-avion.ps1 -Pasos 8`): renglón 17 «F-15 S/MTD», ficha «F-15
+  S/MTD Agile Eagle» y descripción, especiales del F-15E, misión volada con la pintura GARUDA
+  (`prueba-20261215-211912`) y con la nocturna, 4.ª pintura (`prueba-20261215-212335`).
+- **Falta (fase 3 y 6):** SORTIE/USAGE/DESTROYED del S/MTD muestran los del F-15E (comparten anfitrión); repertorio
+  propio de especiales (QAAM/XMA6/FAEB/GPB del plan) sin hacer: lleva las del F-15E; animación de toberas y canards,
+  postquemador en la boca rectangular (puestos 2-3 a z ≈ -410), cinemáticas, setup y zip. Después del avión: la
+  optimización del motor desde su código (pedido del usuario).
+
 ## 15/12/2026 (21:00): destellos de las luces y postquemador con más detalle, en todos los aviones; instalado
 
 Instalado (Garuda.exe SHA-256 046F974ADE49…). Sin subir a GitHub. Código en `src/ac6_harrier_fx.cpp`.
@@ -22,10 +52,7 @@ Instalado (Garuda.exe SHA-256 046F974ADE49…). Sin subir a GitHub. Código en `
   tiene sus cuatro toberas) se le crea una copia en el mismo nodo, ×0,62 de ancho, ×0,55 de largo y ×1,35 de brillo:
   núcleo amarillo-blanco dentro del penacho. Todas las llamas de todos los aviones titilan ±5 % de largo. Visto en el
   F-15E (`prueba-20261215-204207`), 60 FPS. Lámina `documentos/destellos-postquemador-20261215.png`.
-- Siguiente: fase 4 del S/MTD (avión 17 en el código).
-- **Fase 4, decisión pendiente** (ver `documentos/PLAN-F15MTD.md`, «Hallazgo»): la película del hangar solo trae 16
-  nombres de renglón (`txt_A_0..15`): renglón 17 propio (A, mucho trabajo) o el S/MTD como variante del F-15E por
-  pinturas (B). Después del avión, el usuario pidió seguir con la optimización del motor desde su código.
+- Fase 4 del S/MTD: hecha a las 21:35 (entrada de arriba).
 
 ## 15/12/2026 (20:45): F-15 S/MTD, pintura Garuda, toberas como el avión real y piloto de crucero; instalado
 

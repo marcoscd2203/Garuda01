@@ -1,0 +1,17 @@
+{
+  "nombre": "F-15 S/MTD",
+  "orden": 17,
+  "plantilla": 8,
+  "constructor": "f15mtd",
+  "origen": "diseño propio sobre el F-15E del disco (f15mtd.py): canards, toberas bidimensionales y pinturas propias (pinturas_smtd.py)",
+  "nota": "plantilla 8 = F-15E: vuela con su comportamiento y sus especiales; estadísticas = las del F-15E por AJUSTE_SMTD (f15mtd.py)",
+  "ficha": {
+    "pinturas": [
+      "GARUDA",
+      "S/MTD",
+      "NASA ACTIVE",
+      "NIGHT"
+    ],
+    "descripcion": "The F-15 S/MTD is an experimental Eagle built to test short\ntakeoff and landing and maneuvering technologies. Its\ncanards and two-dimensional thrust vectoring nozzles with\nthrust reversers let it turn harder at low speed and stop\non very short runways. The same airframe later flew as the\nNASA ACTIVE. It keeps the payload of the strike Eagle, so it\nis an agile fighter that can also attack ground targets."
+  }
+}

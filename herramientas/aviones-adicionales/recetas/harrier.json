@@ -1,5 +1,7 @@
 {
   "nombre": "AV-8 Harrier",
+  "orden": 16,
+  "plantilla": 5,
   "origen": "modelo propio (modelo_propio.py, medidas públicas del AV-8B) y texturas propias (textura_propia.py) con ocho pinturas; las dos últimas, inspiradas en las del Harrier de Project Wingman",
   "pinturas": ["garuda", "usmc", "noche", "carneros", "picas", "desierto", "pw", "blanco"],
   "ficha": {
