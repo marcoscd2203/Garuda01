@@ -41,8 +41,14 @@ Sin subir a GitHub. Código en `src/ac6_aircraft16.cpp` y `src/ac6_harrier_fx.cp
   juego, como «[STATISTIQC]»). Las pruebas cambian de pantalla rápido y las capturas caen en mitad de la animación.
   Descartado con datos: con un aviso en la caché de texturas (cambio de textura sin cambio de la muestra de 3 KB)
   no hubo ni uno en una corrida con «letras cambiadas». El aviso se quitó.
-- **Falta**: cinemática de la campaña con el S/MTD (la ruta `mision1_cine` con `--ac6_pad_hangar_wingman=2` no llegó a
-  elegir compañero, `prueba-20261216-004528`); contadores del Harrier en blanco en el hangar; ver el traspaso de
+- **Aviones del mod en la campaña (01:15)**: el usuario pide que el avión elegido (S/MTD o Harrier) salga en las
+  cinemáticas de las misiones y en el juego, para el jugador y para Garuda 2. Comprobado con la campaña FILE 01 de la
+  partida «misiones» (misión 2): jugador S/MTD y Garuda 2 Harrier en STANDBY; el juego pide los modelos del F-15E
+  (378/379) y del F-2A (366/367) y el port los cambia por los del S/MTD (935/936) y del Harrier (926/927)
+  (`prueba-20261216-011222`). La misión 1 no deja elegir avión ni compañero, y la 2 empieza en la pista sin
+  cinemática: **falta ver una cinemática del motor con los Garuda** en otra misión (preguntar al usuario cuál). Ruta:
+  `probar.ps1 -Partida misiones -Guion '^6s-13s/2s:START; ^10s-13.5s/1.5s:A; ^9.6s-13.5s/1.5s:LEFT*0.2s; ^30s:A;
+  ^34s-600s/1.5s:A'` con `--ac6_pad_hangar=8 --ac6_pad_hangar_wingman=15` (S/MTD y Harrier). contadores del Harrier en blanco en el hangar; ver el traspaso de
   contadores al acabar una misión.
 
 ## 15/12/2026 (21:35): F-15 S/MTD jugable como avión 17 (fase 4 y 5 hechas); instalado
