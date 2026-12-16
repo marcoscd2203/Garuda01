@@ -10,7 +10,8 @@ perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estad
   sin montar con su modelo del actor (`actor+6480+288·casilla`) en sus pilones. Harrier y S/MTD comprobados con BACK.
   Falta comprobar en vuelo que se esconden las disparadas de la casilla sin montar.
 - VTOL medido con atrás 25 y lados 30 m/s. El DLC no trae aviones nuevos: las 15 siluetas HD cubren todos.
-- Nada subido a GitHub; setup y zip sin rehacer.
+- Subido a GitHub (autorizado por el usuario, 16/12 20:30): `proyecto` `f781e5a0`, `vulkan-propio` `e748fe03`.
+  Setup y zip rehechos (16/12 20:40): `Ace Combat 6 Port Setup.exe` y `Garuda01-20261216-portable-sin-datos.zip`.
 
 ## 0x. (16/12/2026, 14:15): apertura remasterizada y siluetas HD
 

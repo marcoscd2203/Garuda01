@@ -9,7 +9,7 @@ archivo era `AC6Recomp-desarrollo/PENDIENTES.md`.
   colgaba la montada). Con BACK ya nada aparece ni desaparece. Visto en vuelo en los dos aviones.
 - VTOL medido con las velocidades nuevas: atrás 25 m/s y a los lados 30 m/s.
 - El DLC del usuario solo trae pinturas y misiones: las siluetas HD de los 15 aviones cubren todos.
-- Instalado `0E9FEF03E4E9`. Nada subido a GitHub.
+- Instalado `0E9FEF03E4E9`. Subido a GitHub y setup y zip rehechos (20:40).
 
 ## 16/12/2026, 14:15 — Apertura remasterizada, siluetas HD de todos los aviones y VTOL tipo helicóptero
 

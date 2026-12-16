@@ -23,6 +23,9 @@ Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 - [x] **VTOL con atrás 25 y lados 30 m/s medido** (`prueba-20261216-200029`): adelante 45 (morro -17°), atrás 25
   (morro +14°), lados 30 (alabeo 24°), RB sube 35, LB baja 30, al soltar se queda quieto.
 - [x] **Siluetas del DLC:** no hacen falta (ver abajo, 14:15).
+- [x] **Subido a GitHub y setup rehecho (20:40, pedido del usuario):** `proyecto` hasta `f781e5a0`, `vulkan-propio`
+  hasta `e748fe03`; en `E:\AC6\instaladores` solo `Ace Combat 6 Port Setup.exe` y
+  `Garuda01-20261216-portable-sin-datos.zip`. Una PC nueva ya recibe el HUD HD y la apertura remasterizada.
 
 ## 16/12/2026 (14:15): apertura remasterizada, siluetas HD de todos los aviones y VTOL tipo helicóptero; instalado `F4E25EC86E2C`
 
