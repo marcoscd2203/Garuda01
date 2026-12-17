@@ -10,8 +10,11 @@
 - [Limpieza del proyecto](ac6-limpieza.md) — «limpia la carpeta» = limpiar.ps1 (ver y -Borrar); lo grande que no es basura solo con permiso
 - [Launcher con llvm-mingw](launcher-llvm-mingw.md) — el launcher/setup compila con llvm-mingw, no MSVC: nada de internos de la STL de Microsoft; cómo probar --compilar
 - [Datos de aviones](ac6-datos-aviones.md) — parámetros en DATA00.PAC 347-405; velocidad = vector [1312..1320]; mod de estabilidad reforzado (k F-2A 0,10, CFA-44 0,04)
-- [Aviones adicionales](ac6-aviones-adicionales.md) — Harrier TERMINADO 14/12 (8 pinturas, VTOL, tren L3); datos para el próximo avión; el usuario traerá ideas
+- [Aviones adicionales](ac6-aviones-adicionales.md) — Harrier (16) y S/MTD (17): huesos por nombre (0x82671418); la otra especial se dibuja desde el código (ganchos 8209E180/822247F0); BACK = cambio de arma, pasos ! en tiempo absoluto
 
+- [Videos del disco](ac6-videos-disco.md) — moviepack.bin, apertura 0x9D07800, volcado/ESRGAN/H.264 y reproducción HD (ac6_movie_hd)
 - Chat siempre en español
 - [Saltar intro en pruebas](pruebas-saltar-intro.md) — probar.ps1 pone ac6_skip_intro=true: directo a «Pulsa Start»
 - [Traspaso](traspaso.md) — documentos/TRASPASO.md: estado completo del port para seguir desde otra cuenta
+- [Acelerador = RB](ac6-mandos-acelerador.md) — RB acelera, LB frena, LT/RT son timón; guiones con RT no aceleran
+- [Piloto de crucero](pruebas-crucero.md) — vuelo-avion.ps1 vuela con ac6_autotest_crucero (no se estrella); -Pintura N; -Maniobras = ciclo viejo

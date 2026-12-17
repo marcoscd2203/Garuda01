@@ -15,3 +15,5 @@ Las pruebas se lanzan en segundo plano con `--hidden` (lo pone `probar.ps1` salv
 **How to apply:** en guiones propios de vuelo, usar los tirones del stick, no LB+RB. Las capturas (`ac6_screenshot_dir`) salen vacías con `--hidden`: para ver imágenes del vuelo hace falta `-FueraDePantalla`, que solo se usa si el usuario lo pide (regla del 09/12/2026: pruebas siempre sin mostrar ventana ni sonido). Ver [[pruebas-minimas]] y [[pruebas-mando-propio]].
 
 Aclaración del usuario (13/12/2026): en el juego, LB+RB mantenidos + stick hacia atrás es el **giro de alta G** (no un autopiloto). Para medir pérdida en giros cerrados, el guion usa `LB+RB+LY=-100*5s` (ver `herramientas/vuelo-avion.ps1`).
+
+Pasos con `!` (14/12): el tiempo es el TOTAL de la prueba, no el de vuelo; solo se ejecutan si en ese momento se está en vuelo. En `vuelo-avion.ps1` el despegue llega hacia los 90 s y el giro de alta G de los 110 s estrella al Harrier hacia los 128 s: disparos y SELECT entre 93 y 109 s.
