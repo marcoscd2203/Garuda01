@@ -40,6 +40,9 @@ Rendimiento del menú F4, en misiones y sesiones largas (microtirones y latencia
 - [x] **Cifras del menú Rendimiento en las pruebas:** con `-Rendimiento` (`ac6_perf_sysmon`), cada 5 s «AC6 menú
   rendimiento:» con FPS, media, 1 % más lento y peor cuadro de cada imagen mostrada, GPU por cuadro y cargas;
   `probar.ps1` las deja en `menu-rendimiento.csv` y las resume. Solo con ventana que se presente (fuera de pantalla).
+- [x] **Subido a GitHub y setup rehecho (02:45, pedido del usuario):** `proyecto` hasta `9092d3d8`, `vulkan-propio`
+  hasta `add5831b`; en `E:\AC6\instaladores` solo `Ace Combat 6 Port Setup.exe` y
+  `Garuda01-20261217-portable-sin-datos.zip` (zip comprobado íntegro; el setup no se probó con `--prueba`).
 - [x] **Perfilador:** `perfilar.ps1 -Niveles 3` (tres llamadores en las muestras de DLL) y número de los hilos sin nombre.
 - [x] **Sesión larga medida con el menú Rendimiento** (`prueba-20261217-020112`, misión 1, 10 min con el piloto de
   crucero, tus ajustes, fuera de la pantalla): 59,9 FPS de media; en vuelo 60 FPS fijos con el 1 % más lento entre 17,0
