@@ -1,5 +1,5 @@
 - [probar.ps1 -Extra pitfall](probar-extra-args.md) — use & probar.ps1 with an -Extra array, no spaces inside values, plus -FueraDePantalla for composition tests
-- [PENDIENTES al terminar](pendientes-al-terminar.md) — SIEMPRE, sin que lo pida, tras CADA trabajo: actualizar PENDIENTES y RESUMEN (en AC6Recomp-vulkan), commitearlos y respaldar
+- [PENDIENTES al terminar](pendientes-al-terminar.md) — SIEMPRE, sin que lo pida, tras CADA trabajo y CADA TANTO en los largos: docs, commits de las dos ramas, memoria + copia en documentos/memoria-claude, respaldar
 - [Sin basura y sin cheats](ac6-sin-basura-y-sin-cheats.md) — el compilador limpia todo al terminar; sin cheats; setup sin datos como AC5
 - [Pruebas mínimas](pruebas-minimas.md) — DESDE 13/12: ventana minimizada (-Minimizada), sin sonido, pocas pruebas en vuelo
 - [Comprobar conexiones](comprobar-conexiones.md) — al empezar CADA sesión: local, GitHub (gh, ramas) y nube (Remote Control) e informar
