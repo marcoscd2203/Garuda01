@@ -1981,3 +1981,4 @@ egistros/prueba-20261121-204636.
 - 13/12/2026 (entorno Vulkan): Harrier: estudiados el tren (PW no trae tren principal; se usará el del F-2A) y los anclajes de armas (puntas de ala y pilones especiales del F-2A frente a los 4 pilones por ala del Harrier); el escritor de modelos puede conservar objetos originales.
 - 13/12/2026 (entorno Vulkan): F-2A devuelto a su estado original (el Harrier ya no se construye sobre su hueco salvo en prueba local); plan por fases para el Harrier como 16.º avión con su propio tren.
 - 15/12/2026 (entorno Vulkan): subidos a GitHub los commits pendientes de `proyecto` (`cee054e4`) y `vulkan-propio` (`3072db10`): quinta vuelta del Harrier.
+- 17/12/2026 (entorno Vulkan): revisión del estado: hay trabajo sin commit ni verificar (presentación acompasada con el monitor, VTOL tipo helicóptero, puntos de lanzamiento por id de arma); anotado. Detalle en E:\AC6\AC6Recomp-vulkan\PENDIENTES.md.

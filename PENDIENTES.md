@@ -4,6 +4,22 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
+## 17/12/2026 (revisión del estado): trabajo de la noche del 16 al 17 sin commit, sin verificar y sin instalar
+
+Encontrado en `Source` (7 archivos, ~23:56-23:59 del 16/12), sin anotar aquí. Compilado (`Garuda.exe` de 23:59 en
+`out/build/win-amd64-relwithdebinfo`), **no instalado** (el instalado es de las 21:41) y **sin verificar**: la única
+prueba, `prueba-20261217-000054`, no dibujó nada (0 draws, `rendimiento.csv` vacío).
+- [ ] **Presentación acompasada con el monitor** (`ac6_vblank.h` nuevo, `ac6_vk_swapchain.cpp`, `graphics_system.cpp`,
+  cvar `ac6_present_phase_lock`, activada): mide el refresco real y corrige el paso del limitador (±0,4 ms) para
+  presentar siempre al 40 % del refresco; quita los refrescos repetidos/saltados por el deslizamiento 60,000 frente a
+  60,0012 Hz. `rendimiento.csv` gana `refrescos_repetidos`, `cuadros_saltados` y `desfase_ms`.
+- [ ] **VTOL como helicóptero de verdad** (`ac6_vtol.cpp/.h`): el stick inclina el avión y la inclinación lo acelera;
+  con avance, a un lado vira.
+- [ ] **Puntos de lanzamiento por id de arma para todos los aviones del mod** (`ac6_aircraft16.cpp`): los multiblanco
+  llevan tantos como fijan (también de segunda), QAAM uno por ala, resto 4/2/6; el indicador junto a la silueta usa el
+  arma montada (antes, la elegida en el hangar: XMA4 y XAGM salían iguales y 1+1).
+- Falta: probar en vuelo con la ventana minimizada, mirar las columnas nuevas, instalar y hacer commit.
+
 ## 16/12/2026 (20:05): las dos especiales siempre a la vista en los pilones; VTOL medido; instalado `0E9FEF03E4E9`
 
 - [x] **Armas fijas en los pilones con dos especiales (pedido del usuario, «hacé esto también» / «sí, con todo»).**
