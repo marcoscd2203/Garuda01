@@ -18,3 +18,5 @@
 - [Traspaso](traspaso.md) — documentos/TRASPASO.md: estado completo del port para seguir desde otra cuenta
 - [Acelerador = RB](ac6-mandos-acelerador.md) — RB acelera, LB frena, LT/RT son timón; guiones con RT no aceleran
 - [Piloto de crucero](pruebas-crucero.md) — vuelo-avion.ps1 vuela con ac6_autotest_crucero (no se estrella); -Pintura N; -Maniobras = ciclo viejo
+- [Cifras del menú en pruebas](pruebas-cifras-menu.md) — medir SIEMPRE con la página Rendimiento del F4: -Rendimiento -FueraDePantalla -> menu-rendimiento.csv
+- [Guion por pantallas](pruebas-guion-pantallas.md) — guion-menus.ps1, @pantalla / @>pantalla / !+t desde el despegue; 104 -> 62 s al vuelo

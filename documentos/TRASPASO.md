@@ -4,7 +4,17 @@ Estado al **16/12/2026, 20:05**. Documento para seguir el trabajo desde otra cue
 perder nada. Léelo entero antes de tocar algo; después, `PENDIENTES.md` (estado detallado y plan) y
 `RESUMEN.md` (historia con fechas, la más nueva arriba).
 
-## 0. ÚLTIMO (16/12/2026, 20:05): las dos especiales a la vista en los pilones
+## 0. ÚLTIMO (17/12/2026, madrugada): VTOL helicóptero, íconos por arma, acompasado y motor más liviano
+
+Instalado `68112B76FB52` (`vulkan-propio` `add5831b`, `proyecto` `80d5a122`; sin subir a GitHub). Verificados en vuelo
+el VTOL tipo helicóptero, los íconos del indicador por arma (todos los aviones del mod) y la presentación acompasada
+con el monitor (0 refrescos repetidos). Esperas del kernel sin memoria dinámica. Modo rendimiento (sin tocar la imagen,
+decisión del usuario): en disco mecánico arranca sin esperar la lectura del disco (2,2 s hasta «Pulsa Start») y el
+comprobador en segundo plano repasa menos lo que no cambia. Pruebas: guion por pantallas del menú
+(`herramientas/guion-menus.ps1`, autotest `@pantalla`/`!+t`) y, con `-Rendimiento`, las cifras de la página Rendimiento
+del F4 en `menu-rendimiento.csv` (el usuario pide medir siempre con ellas). Detalle en PENDIENTES.md (17/12).
+
+## 0. Anterior (16/12/2026, 20:05): las dos especiales a la vista en los pilones
 
 - `src/ac6_aircraft16.cpp`, «La otra especial a la vista»: ganchos de `8209E180` y `822247F0` que dibujan la especial
   sin montar con su modelo del actor (`actor+6480+288·casilla`) en sus pilones. Harrier y S/MTD comprobados con BACK.
