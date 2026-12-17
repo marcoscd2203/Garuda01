@@ -4,21 +4,57 @@ Solo el estado actual y lo que falta. Lo ya hecho está en git (`Source`, rama `
 `proyecto`) y el historial completo de este archivo hasta el 28/11/2026 en `respaldos\PENDIENTES-historial-20261128.md`.
 Plan del motor: `documentos/PLAN-VULKAN.md` (E1-E5 terminadas).
 
-## 17/12/2026 (revisión del estado): trabajo de la noche del 16 al 17 sin commit, sin verificar y sin instalar
+## 17/12/2026 (madrugada): VTOL helicóptero, íconos por arma y acompasado verificados; motor, arranque y pruebas más livianos; instalado `68112B76FB52`
 
-Encontrado en `Source` (7 archivos, ~23:56-23:59 del 16/12), sin anotar aquí. Compilado (`Garuda.exe` de 23:59 en
-`out/build/win-amd64-relwithdebinfo`), **no instalado** (el instalado es de las 21:41) y **sin verificar**: la única
-prueba, `prueba-20261217-000054`, no dibujó nada (0 draws, `rendimiento.csv` vacío).
-- [ ] **Presentación acompasada con el monitor** (`ac6_vblank.h` nuevo, `ac6_vk_swapchain.cpp`, `graphics_system.cpp`,
-  cvar `ac6_present_phase_lock`, activada): mide el refresco real y corrige el paso del limitador (±0,4 ms) para
-  presentar siempre al 40 % del refresco; quita los refrescos repetidos/saltados por el deslizamiento 60,000 frente a
-  60,0012 Hz. `rendimiento.csv` gana `refrescos_repetidos`, `cuadros_saltados` y `desfase_ms`.
-- [ ] **VTOL como helicóptero de verdad** (`ac6_vtol.cpp/.h`): el stick inclina el avión y la inclinación lo acelera;
-  con avance, a un lado vira.
-- [ ] **Puntos de lanzamiento por id de arma para todos los aviones del mod** (`ac6_aircraft16.cpp`): los multiblanco
-  llevan tantos como fijan (también de segunda), QAAM uno por ala, resto 4/2/6; el indicador junto a la silueta usa el
-  arma montada (antes, la elegida en el hangar: XMA4 y XAGM salían iguales y 1+1).
-- Falta: probar en vuelo con la ventana minimizada, mirar las columnas nuevas, instalar y hacer commit.
+Pedidos del usuario: seguir el plan (íconos automáticos por arma, VTOL como helicóptero, acompasar con el monitor,
+motor más liviano y modo rendimiento que se note **sin tocar la imagen** (elegido por el usuario), arranque más
+rápido, menos trabajo en segundo plano), guion de pruebas más rápido por los menús y medir con las cifras de la página
+Rendimiento del menú F4, en misiones y sesiones largas (microtirones y latencia que suben con el tiempo).
+
+- [x] **VTOL como helicóptero** (`ac6_vtol.cpp`): verificado en vuelo (`prueba-20261217-013415`): al entrar volando
+  frena ~11 m/s²; stick adelante: morro -24° y acelera (34 m/s en 6 s, máx. 60); atrás y lados 25 m/s en 5 s con
+  alabeo 32°; al soltar se para y queda quieto; RB sube 35 y LB baja 32 m/s. Sin probar: el viraje con avance.
+- [x] **Íconos del indicador por arma** (`ac6_aircraft16.cpp`, `DonorOf`): el dibujo sale del avión del juego que lleva
+  esa arma (tabla `822275C0`), para todos los aviones del mod. Harrier XMA4 + XAGM (`prueba-20261217-013757`, con
+  `ac6_aircraft16_log`): XMA4 con el dibujo del avión 2 casilla 2, XAGM con el del avión 0 casilla 0; 4 puntos cada
+  una; cambia con BACK.
+- [x] **Presentación acompasada con el monitor** (`ac6_vblank.h`, `ac6_present_phase_lock`): misión 1 con tus
+  ajustes, ventana fuera de la pantalla (`prueba-20261217-014117`): 0 refrescos repetidos y 0 cuadros saltados en
+  2 min de vuelo, desfase ±0,5 ms; p99 17,5-18,3 ms.
+- [x] **Medición base del motor** (misma prueba, perfil `perfil-20261217-014340`): GPU 3,7 ms y grabación 4,1 ms por
+  cuadro (estado 0,22, texturas 0,31, constantes 0,38, vértices 0,75, grabación 1,42, resto 1,0); ~900 draws, 87
+  resolves y 23 copias por cuadro. Proceso ~1,3 núcleos: el juego (hilo principal 0,24, render 0,24, 3FCC 0,15) y el
+  hilo de grabación 0,29.
+- [x] **Esperas del kernel sin memoria dinámica** (`threading_win.cpp`, `xobject.cpp`, `xboxkrnl_threading.cpp`):
+  `KeWaitForMultipleObjects`/`NtWaitForMultipleObjectsEx` creaban 3 vectores por llamada; en el hilo principal del
+  juego era el 1,4 % de todas las muestras (~13 % de su CPU). Ahora arreglos en la pila (máx. 64, como el kernel).
+- [x] **Modo rendimiento sin tocar la imagen:**
+  - Arranque: en disco mecánico ya no espera la lectura del disco (~1,7 GB, 16-18 s antes de lanzar el juego) si nada
+    cambió; la precarga sigue en segundo plano (cede a cada lectura del juego y se para en vuelo). La primera vez,
+    con un exe nuevo o con otra tarjeta/controlador sigue la pantalla de preparación completa (pipelines + disco).
+  - Comprobador en segundo plano: texturas sin cambios desde hace 1 min, comprobación entera 1 de cada 64 cuadros (antes
+    16) y búferes de vértices estables 1 de cada 16 (antes 4). La muestra rápida de cada cuadro no cambia.
+- [x] **Pruebas más rápidas:** pasos por pantalla del menú en el autotest (`@pantalla+t:acción`, `@>pantalla`) y desde
+  el despegue (`!+t:acción`); secuencia común en `herramientas/guion-menus.ps1` (probar, vuelo-avion, vuelo-vtol). Del
+  arranque al vuelo: 84 → 68 s (`prueba-20261217-015709`), sin contar el arranque rápido.
+- [x] **Cifras del menú Rendimiento en las pruebas:** con `-Rendimiento` (`ac6_perf_sysmon`), cada 5 s «AC6 menú
+  rendimiento:» con FPS, media, 1 % más lento y peor cuadro de cada imagen mostrada, GPU por cuadro y cargas;
+  `probar.ps1` las deja en `menu-rendimiento.csv` y las resume. Solo con ventana que se presente (fuera de pantalla).
+- [x] **Perfilador:** `perfilar.ps1 -Niveles 3` (tres llamadores en las muestras de DLL) y número de los hilos sin nombre.
+- [x] **Sesión larga medida con el menú Rendimiento** (`prueba-20261217-020112`, misión 1, 10 min con el piloto de
+  crucero, tus ajustes, fuera de la pantalla): 59,9 FPS de media; en vuelo 60 FPS fijos con el 1 % más lento entre 17,0
+  y 18,5 ms durante los 10 min, sin empeorar con el tiempo; RAM del juego 4,64-4,65 GB y vídeo 2,78 GB planas; GPU
+  3,5-3,8 ms por cuadro; núcleo más cargado 20-45 %. Picos solo al empezar la misión (50,9 ms) y dos sueltos de 20-21 ms.
+  **No se reprodujeron los microtirones que crecen con el tiempo** en 10 min; la causa conocida (el desfase entre
+  60,000 FPS y el refresco real del monitor, que da tramos de minutos con refrescos repetidos) es la que arregla el
+  acompasado. Si vuelven: abrir F4 > Rendimiento en ese momento y probar con `ac6_present_phase_lock=false` para
+  comparar; una sesión de 30-60 min sigue pendiente.
+- [x] **Arranque rápido medido** (`prueba-20261217-021148`, segundo inicio con el mismo exe): de abrir el juego a «Pulsa
+  Start» 2,2 s (antes ~22 s con la lectura del disco delante); del arranque al vuelo ~62 s (antes ~104 s en las
+  pruebas). 0 lecturas lentas y 0 tirones del disco en vuelo, pero Windows ya tenía la ISO en caché por la prueba
+  anterior: tras reiniciar el PC, la primera misión puede leer más del disco.
+- [ ] Sin tocar (medido, poco margen sin cambiar la imagen): subida de constantes (0,38 ms, ya solo lo que cambia),
+  grabación de Vulkan (1,4 ms, driver), resolves y copias (87 + 23 por cuadro, ~1 ms).
 
 ## 16/12/2026 (20:05): las dos especiales siempre a la vista en los pilones; VTOL medido; instalado `0E9FEF03E4E9`
 

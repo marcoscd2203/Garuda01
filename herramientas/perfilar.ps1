@@ -6,7 +6,8 @@
     hilos.csv      CPU por hilo (núcleos) y muestras
     funciones.csv  funciones más vistas por hilo (símbolos del .pdb vía llvm-symbolizer)
 #>
-param([int]$Proceso = 0, [double]$Segundos = 30, [int]$Hz = 250, [int]$Top = 40)
+param([int]$Proceso = 0, [double]$Segundos = 30, [int]$Hz = 250, [int]$Top = 40,
+      [int]$Niveles = 1)  # con más de 1: también quién llamó a quien llamó a la DLL (pila aproximada)
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot -Parent
 $src = Join-Path $PSScriptRoot 'perfil\Perfil.cs'
@@ -26,14 +27,14 @@ $game = $proc.Path
 $dir = Join-Path $raiz ('registros\perfil-{0:yyyyMMdd-HHmmss}' -f (Get-Date))
 New-Item -ItemType Directory -Force $dir | Out-Null
 $csv = Join-Path $dir 'muestras.csv'
-& $exeP $Proceso ([string]$Segundos) $csv $Hz
+& $exeP $Proceso ([string]$Segundos) $csv $Hz $Niveles
 if ($LASTEXITCODE) { throw 'Perfil.exe falló' }
 Move-Item (Join-Path $dir 'muestras-hilos.csv') (Join-Path $dir 'hilos.csv') -Force
 
 # Símbolos: llvm-symbolizer con el .pdb junto al exe.
 $sym = 'C:\Program Files\LLVM\bin\llvm-symbolizer.exe'
 $rows = Import-Csv $csv
-$rvas = $rows | ForEach-Object { if ($_.rva -like 'fuera*') { if ($_.rva -match '<-(0x[0-9A-F]+)$') { $Matches[1] } } else { $_.rva } } | Sort-Object -Unique
+$rvas = $rows | ForEach-Object { if ($_.rva -like 'fuera*') { [regex]::Matches($_.rva, '<-(0x[0-9A-F]+)') | ForEach-Object { $_.Groups[1].Value } } else { $_.rva } } | Sort-Object -Unique
 $nombre = @{}
 if ((Test-Path $sym) -and $rvas) {
     $in = Join-Path $dir 'rvas.txt'
@@ -55,8 +56,8 @@ if ((Test-Path $sym) -and $rvas) {
     Remove-Item $in
 }
 $func = $rows | ForEach-Object {
-    $f = if ($_.rva -like 'fuera*') { $m = ($_.rva -split ':', 2)[1]; if ($m -match '^(.*)<-(0x[0-9A-F]+)$') { $q = $nombre[$Matches[2]]; "($($Matches[1])) <- $(if ($q) { $q } else { $Matches[2] })" } elseif ($m) { "($m)" } else { '(DLL del sistema o del driver)' } } elseif ($nombre[$_.rva]) { $nombre[$_.rva] } else { $_.rva }
-    [pscustomobject]@{ hilo = $_.nombre; funcion = $f; muestras = [int]$_.muestras }
+    $f = if ($_.rva -like 'fuera*') { $m = ($_.rva -split ':', 2)[1]; if ($m -match '^([^<]*)((<-0x[0-9A-F]+)+)$') { $dll = $Matches[1]; $cad = ([regex]::Matches($Matches[2], '0x[0-9A-F]+') | ForEach-Object { $q = $nombre[$_.Value]; if ($q) { $q } else { $_.Value } }) -join ' <- '; "($dll) <- $cad" } elseif ($m) { "($m)" } else { '(DLL del sistema o del driver)' } } elseif ($nombre[$_.rva]) { $nombre[$_.rva] } else { $_.rva }
+    [pscustomobject]@{ hilo = $(if ($_.nombre) { $_.nombre } else { 'hilo ' + $_.hilo }); funcion = $f; muestras = [int]$_.muestras }  # sin nombre: su número (17/12)
 } | Group-Object hilo, funcion | ForEach-Object {
     [pscustomobject]@{ hilo = $_.Group[0].hilo; funcion = $_.Group[0].funcion; muestras = ($_.Group | Measure-Object muestras -Sum).Sum }
 }

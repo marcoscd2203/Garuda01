@@ -16,9 +16,8 @@ $ErrorActionPreference = 'Stop'
 if ($Paquete -and (Test-Path $Paquete)) { $Extra = @("--ac6_aviones_adicionales_file=$Paquete") + $Extra }
 # Tiempos para el arranque sin intro (probar.ps1 pone ac6_skip_intro, 14/12): «Pulsa Start» y la carga de la
 # partida enseguida; antes, con la intro, el menú llegaba 24 s más tarde.
-$g = @('^6s-13s/2s:START', '^10s-13.5s/1.5s:A', '^9.6s-13.5s/1.5s:LEFT*0.2s', '^30s:A',
-       '^34s:DOWN*0.15s', '^35s:DOWN*0.15s', '^36s:DOWN*0.15s', '^38s:A', '^43s:A',
-       '^50s-600s/1.2s:A')
+. (Join-Path $PSScriptRoot 'guion-menus.ps1')   # por pantallas del menú (17/12), misión 1 en EASY
+$g = @(Get-PasosMenus)
 # Ciclo de 25 s desde el segundo 102: 8 s con el acelerador a fondo para ganar velocidad, giro de alta G de 5 s
 # (LB+RB+stick atrás) y, tras soltar 0,5 s, piloto automático del juego (LB+RB sin stick) 4 s para sacar el avión
 # de la pérdida y nivelarlo antes del giro siguiente. Antes, solo los tirones suaves que lo mantienen en el aire.
@@ -26,7 +25,6 @@ $g = @('^6s-13s/2s:START', '^10s-13.5s/1.5s:A', '^9.6s-13.5s/1.5s:LEFT*0.2s', '^
 # con un viraje de 60° tirando del stick (vuelve si se aleja 6 km) y acelerador (RB) a fondo 20 s de cada 40; con los tirones y los giros de abajo el avión acababa
 # en picado y los más rápidos (S/MTD) chocaban hacia los 105 s. -Maniobras vuelve al ciclo de antes (medir giros);
 # ojo: ahí 'RT' es el timón, no el acelerador.
-$g += '^75s-600s/4s:START'
 if ($Maniobras) {
     $Crucero = 0
     $g += '!0s-100s/12s:LY=-40*1s', '!102s-3600s/25s:RT=100*8s', '!110s-3600s/25s:LB+RB+LY=-100*5s', '!115.5s-3600s/25s:LB+RB*4s'

@@ -37,11 +37,13 @@ static class Perfil {
         return s;
     }
 
+    static int Niveles = 1;  // retornos de Garuda.exe que se apuntan para las muestras en una DLL
     static int Main(string[] args) {
         if (args.Length < 3) { Console.Error.WriteLine("Perfil.exe <pid> <segundos> <salida.csv> [hz]"); return 2; }
         int pid = int.Parse(args[0]);
         double secs = double.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture);
         int hz = args.Length > 3 ? int.Parse(args[3]) : 1000;
+        Niveles = args.Length > 4 ? int.Parse(args[4]) : 1;
         var proc = Process.GetProcessById(pid);
         ulong modBase = (ulong)proc.MainModule.BaseAddress.ToInt64();
         ulong modEnd = modBase + (ulong)proc.MainModule.ModuleMemorySize;
@@ -91,14 +93,16 @@ static class Perfil {
                     // Primer retorno dentro de Garuda.exe en la pila: quién llamó a la DLL.
                     ulong rsp = (ulong)Marshal.ReadInt64(ctx, CTX_RSP);
                     IntPtr got;
-                    long caller = -1;
+                    // Hasta 3 retornos (17/12/2026): el primero solo dice «operator new», no quién pidió la memoria.
+                    // Es un recorrido aproximado de la pila: puede colarse un retorno viejo.
+                    string key = mname;
                     if (ReadProcessMemory(proc.Handle, new IntPtr((long)rsp), stackBuf, new IntPtr(stackBuf.Length), out got)) {
-                        for (int k = 0; k + 8 <= got.ToInt64(); k += 8) {
+                        int found = 0;
+                        for (int k = 0; k + 8 <= got.ToInt64() && found < Niveles; k += 8) {
                             ulong v = BitConverter.ToUInt64(stackBuf, k);
-                            if (v >= modBase && v < modEnd) { caller = (long)(v - modBase); break; }
+                            if (v >= modBase && v < modEnd) { key += "<-0x" + (v - modBase).ToString("X"); ++found; }
                         }
                     }
-                    string key = caller >= 0 ? mname + "<-0x" + caller.ToString("X") : mname;
                     rva = -2 - (long)(uint)key.GetHashCode();
                     modIndex[rva] = key;
                 }

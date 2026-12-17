@@ -134,14 +134,9 @@ if ($Mision -gt 0) {
     # Tiempos sin la intro (ac6_skip_intro, 14/12), los mismos que vuelo-avion.ps1: con los de antes (24 s más
     # tarde) los pasos caían en otras pantallas y TODAS las misiones acababan en la misma pista con el avión parado
     # (recorrido del 15/12 por la mañana, sin validez; corregido el 15/12 a las 12:40).
-    $pasos = @('^6s-13s/2s:START', '^10s-13.5s/1.5s:A', '^9.6s-13.5s/1.5s:LEFT*0.2s', '^30s:A',
-               '^34s:DOWN*0.15s', '^35s:DOWN*0.15s', '^36s:DOWN*0.15s', '^38s:A')
-    $inv = [Globalization.CultureInfo]::InvariantCulture   # decimales con punto en el guion
-    for ($i = 0; $i -lt $nivel; $i++) { $pasos += [string]::Format($inv, '^{0}s:DOWN*0.15s', 40 + 0.5 * $i) }
-    $pasos += '^43s:A'
-    for ($i = 0; $i -lt $Mision - 1; $i++) { $pasos += [string]::Format($inv, '^{0}s:RIGHT*0.15s', 47 + 0.8 * $i) }
-    $a = [math]::Ceiling(47 + 0.8 * ($Mision - 1) + 3)
-    $pasos += "^${a}s-600s/1.2s:A", ("^{0}s-600s/4s:START" -f ($a + 2))
+    # Desde el 17/12: por pantallas del menú (guion-menus.ps1), sin esperas fijas.
+    . (Join-Path $PSScriptRoot 'guion-menus.ps1')
+    $pasos = @(Get-PasosMenus -Mision $Mision -Nivel $nivel)
     if ($Crucero -le 0) { $pasos += $Autopiloto }
     if ($guionExtra) { $pasos += $guionExtra }
     $Guion = $pasos -join '; '
@@ -222,7 +217,9 @@ if ($ComoUsuario) {
 }
 if ($PerfilGpu) { $conf += "ac6_gpu_profile_file = `"$(($tmp -replace '\\','/'))/gpu-pases.csv`"" }
 if ($Guion) { $conf += "ac6_pad_script = `"$Guion`"" }
-if ($Rendimiento) { $conf += 'ac6_perf_log = true' }
+# Con -Rendimiento también la página Rendimiento del menú F4 (17/12): sus cifras salen cada 5 s en el registro y en
+# menu-rendimiento.csv (solo con una ventana que se presente: -FueraDePantalla o -Visible; minimizada no hay imágenes).
+if ($Rendimiento) { $conf += 'ac6_perf_log = true'; $conf += 'ac6_perf_sysmon = true' }
 if ($Crucero -gt 0) { $conf += "ac6_autotest_crucero = $Crucero" }
 $conf | Set-Content "$bin\ac6recomp.toml" -Encoding utf8
 
@@ -372,6 +369,23 @@ if ($perf) {
                 $grupo.N, $f.Average, $f.Minimum, $f.Maximum, $w, $s.Count
         }
     }
+}
+
+# Cifras de la página Rendimiento del menú F4 (las que ve el jugador): tabla y resumen.
+$menuLineas = @(Get-ChildItem $destDir -Filter ac6recomp.log -ErrorAction SilentlyContinue | Select-String 'AC6 menú rendimiento: (.*)$')
+if ($menuLineas.Count) {
+    $filas = foreach ($m in $menuLineas) {
+        $o = [ordered]@{ hora = ($m.Line -replace '^\[\S+ (\S+)\].*', '$1') }
+        foreach ($kv in [regex]::Matches($m.Matches[0].Groups[1].Value, '(\w+)=([-0-9.]+)')) { $o[$kv.Groups[1].Value] = $kv.Groups[2].Value }
+        [pscustomobject]$o
+    }
+    $filas | Export-Csv (Join-Path $destDir 'menu-rendimiento.csv') -NoTypeInformation -Encoding utf8
+    $fps = $filas | ForEach-Object { [double]$_.fps } | Measure-Object -Average -Minimum
+    $lento = $filas | ForEach-Object { [double]$_.lento1_ms } | Measure-Object -Average -Maximum
+    $peor = ($filas | ForEach-Object { [double]$_.peor_ms } | Measure-Object -Maximum).Maximum
+    $malas = @($filas | Where-Object { [double]$_.peor_ms -gt 25 }).Count
+    "Menú Rendimiento ({0} muestras de 5 s): {1:n1} FPS de media (mín {2:n1}); 1 % más lento {3:n1} ms de media (máx {4:n1}); peor {5:n1} ms; {6} muestras con algún cuadro > 25 ms" -f `
+        $filas.Count, $fps.Average, $fps.Minimum, $lento.Average, $lento.Maximum, $peor, $malas
 }
 
 # Registro de problemas de esta prueba
