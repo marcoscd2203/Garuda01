@@ -3,6 +3,8 @@
 
 #include <plume_vulkan.h>
 
+REXCVAR_DECLARE(bool, ac6_performance_mode);
+
 namespace ac6::vk::detail {
 
 // Paso 14: graba el draw (tras los pasos 11-13). Primero lo más sencillo: RT0 y profundidad.
@@ -930,7 +932,9 @@ VertexSlice GetVertexBuffer(Renderer& r, uint32_t address, uint32_t size, uint32
   if (region > (32u << 10)) {
     sample = SampleHash(guest, region);
     if (vb.buffer && !grew && !vb.recheck && vb.sample == sample && r.frame_number - vb.changed_frame > 120) {
-      if (((key ^ (key >> 12) ^ r.frame_number) & 3) == 0)
+      // Con el modo rendimiento, 1 de cada 16 tras un minuto sin cambios (17/12/2026).
+      const uint64_t every = r.frame_number - vb.changed_frame > 3600 && REXCVAR_GET(ac6_performance_mode) ? 15 : 3;
+      if (((key ^ (key >> 12) ^ r.frame_number) & every) == 0)
         r.checker.Push({key, guest, nullptr, region, 0, vb.hash, true});
       vb.checked_frame = r.frame_number;
       return {vb.buffer.get(), offset, size};

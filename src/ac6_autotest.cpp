@@ -16,6 +16,10 @@
 //   detiene el vuelo). Al terminar la carga hay un falso vuelo de ~0,5 s y aún
 //   falta pulsar A para despegar: ese no cuenta.
 //   Ejemplo: "?8s-120s/1.5s:A; 45s:START; !0s-600s/1s:RT=100*0.5s"
+//   Pasos por pantalla del menú (17/12/2026, para llegar antes a la misión): "@82064E4C+3s:A" cuenta desde que
+//   entró esa pantalla y solo actúa mientras sigue en ella; "@>82063C0C+0.5s-600s/1.2s:A" cuenta desde la primera
+//   vez que apareció, esté donde esté. Sin "+tiempo", desde el momento de entrar. Tiempos en segundos.
+//   "!+20s:RB*5s" cuenta desde el despegue (el primer vuelo de verdad, 3 s seguidos), no desde el arranque.
 //
 // ac6_perf_log: escribe cada ac6_perf_log_seconds una línea
 //   "AC6 perf: fps=.. frames=.. worst_ms=.. flight=.." (nivel error, para
@@ -48,6 +52,7 @@
 #include <filesystem>
 
 #include <algorithm>
+#include <unordered_map>
 #include <cwchar>
 #include <map>
 #include <atomic>
@@ -168,6 +173,9 @@ struct Step {
   bool repeat = false;
   bool has_duration = false;
   int when_flying = -1;  // -1 siempre, 0 solo fuera del vuelo, 1 solo en vuelo, 2 antes del primer vuelo
+  uint32_t screen = 0;     // '@': pantalla del menú de la que cuentan los tiempos
+  bool since_first = false;  // '@>': desde su primera aparición, no solo mientras está
+  bool from_flight = false;  // '+': desde el despegue
   Action action;
 };
 
@@ -275,6 +283,21 @@ void ParseScript() {
     if (ok) {
       std::string when = item.substr(0, colon);
       std::string what = item.substr(colon + 1);
+      if (!when.empty() && when[0] == '+') {
+        st.from_flight = true;
+        when = Trim(when.substr(1));
+        ok = when.find('s') != std::string::npos;
+      }
+      if (!when.empty() && when[0] == '@') {
+        size_t at = 1;
+        if (at < when.size() && when[at] == '>') st.since_first = true, ++at;
+        const size_t plus = when.find('+', at);
+        const std::string id = Trim(when.substr(at, plus == std::string::npos ? std::string::npos : plus - at));
+        char* end = nullptr;
+        st.screen = uint32_t(std::strtoul(id.c_str(), &end, 16));
+        ok = !id.empty() && end && *end == '\0' && st.screen != 0;
+        when = plus == std::string::npos ? std::string("0s") : Trim(when.substr(plus + 1));
+      }
       size_t star = what.find('*');
       if (star != std::string::npos) {
         st.has_duration = ParseTime(what.substr(star + 1), st.duration);
@@ -282,6 +305,7 @@ void ParseScript() {
         what = what.substr(0, star);
       }
       size_t dash = when.find('-');
+      if (ok && st.screen && when.find('s') == std::string::npos) ok = false;  // por pantalla: en segundos
       if (ok && dash != std::string::npos) {
         size_t slash = when.find('/', dash);
         if (slash != std::string::npos) {
@@ -736,13 +760,38 @@ void ApplyPadScript(uint8_t* base, uint32_t state_ptr, uint32_t& ret) {
   int axis[4] = {0, 0, 0, 0};
   bool axis_set[4] = {false, false, false, false};
   const int flying = g_flying.load(std::memory_order_relaxed) ? 1 : 0;
+  // Pantalla actual del menú y cuándo entró (pasos '@').
+  static uint32_t s_screen = 0;
+  static double s_screen_since = 0;
+  static std::unordered_map<uint32_t, double> s_screen_first;
+  if (const uint32_t now_screen = ac6::CurrentScreenId(); now_screen != s_screen) {
+    s_screen = now_screen;
+    s_screen_since = secs;
+    s_screen_first.emplace(now_screen, secs);
+  }
+  static double s_flown_at = -1;  // segundo del despegue (pasos '+')
+  if (s_flown_at < 0 && g_has_flown.load(std::memory_order_relaxed)) s_flown_at = std::max(0.0, secs - 3.0);
   for (const Step& st : g_steps) {
     if (st.when_flying == 2) {
       if (flying || g_has_flown.load(std::memory_order_relaxed)) continue;
     } else if (st.when_flying >= 0 && st.when_flying != flying) {
       continue;
     }
-    if (!StepHeld(st, frames, secs)) continue;
+    double at = secs;
+    if (st.from_flight) {
+      if (s_flown_at < 0) continue;
+      at = secs - s_flown_at;
+    } else if (st.screen) {
+      if (st.since_first) {
+        const auto it = s_screen_first.find(st.screen);
+        if (it == s_screen_first.end()) continue;
+        at = secs - it->second;
+      } else {
+        if (s_screen != st.screen) continue;
+        at = secs - s_screen_since;
+      }
+    }
+    if (!StepHeld(st, frames, at)) continue;
     buttons |= st.action.buttons;
     if (st.action.lt) lt = std::max(lt, int(st.action.lt));
     if (st.action.rt) rt = std::max(rt, int(st.action.rt));

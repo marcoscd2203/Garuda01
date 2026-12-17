@@ -41,6 +41,7 @@ REXCVAR_DEFINE_INT32(ac6_startup_prep, 1, "AC6/Rendimiento",
 REXCVAR_DECLARE(bool, hidden);
 REXCVAR_DECLARE(bool, ac6_precache_only);
 REXCVAR_DECLARE(bool, ac6_vk_pipelines_only);
+REXCVAR_DECLARE(bool, ac6_performance_mode);
 
 namespace ac6::first_run {
 namespace {
@@ -150,7 +151,10 @@ void PrepDialog::Start(std::function<void()> launch, std::function<void(std::fun
   s.rotating = OnRotatingDisk(rex::filesystem::DiscPreloadImagePath()) ||
                OnRotatingDisk(rex::filesystem::GetExecutableFolder());
   s.need_pipes = changed && ::ac6::vk::Replaces();
-  s.need_disc = changed || s.rotating;
+  // En un disco mecánico se leía en cada inicio (~1,7 GB, 18 s antes de lanzar el juego). Con el modo rendimiento
+  // (17/12/2026), si no cambió nada, el juego arranca ya y la precarga sigue en segundo plano: cede el disco a cada
+  // lectura del juego y se para en vuelo (disc_preload.cpp).
+  s.need_disc = changed || (s.rotating && !REXCVAR_GET(ac6_performance_mode));
   if (!s.need_pipes && !s.need_disc) {
     launch();
     return;

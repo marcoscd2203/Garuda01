@@ -32,26 +32,32 @@ std::atomic<int64_t> g_harrier_ms{-1000000};  // último paso del Harrier del ju
 std::atomic<float> g_fwd{0}, g_lat{0}, g_vert{0}, g_yaw{0};
 std::atomic<float> g_ahead{0};  // velocidad hacia adelante (m/s) en el modo
 
-// Vuelo estacionario con inercia: el stick inclina el avión y la inclinación es la que lo lleva; al soltarlo se nivela,
-// levanta un poco el morro y se va frenando solo. Velocidades máximas (m/s).
-// Como el AV-8B real en estacionario: el acelerador da el empuje vertical (más empuje sube, menos baja, con la inercia del
-// motor), el stick inclina el avión con las toberas de control de la actitud y la inclinación lo desplaza, y los pedales
-// (aquí los gatillos) lo giran. Mandos del modo (pedido del usuario, 15/12): el stick izquierdo lo mueve adelante, atrás y
-// a los lados, RB sube y LB baja, y LT y RT lo giran. Subida y bajada más rápidas que antes.
-// Como un helicóptero (pedido del usuario, 16/12): atrás y a los lados responde casi como adelante (antes 16 y 20 m/s).
-constexpr float kFwd = 45.0f, kBack = 25.0f, kLat = 30.0f, kVert = 35.0f;
+// Control de helicóptero (pedido del usuario, 17/12/2026; hasta el 16/12 el stick pedía una velocidad y el avión la tomaba):
+//   - stick izquierdo = cíclico: pide una inclinación. La inclinación que el avión tiene de verdad es la que acelera
+//     (g·tan), y la resistencia del aire pone la velocidad máxima. Más stick, más inclinación y más aceleración.
+//   - con velocidad hacia adelante, el stick a un lado alabea y vira (viraje coordinado): el avión sigue a su morro.
+//     Parado o despacio, el mismo stick lo desliza de lado.
+//   - RB y LB = colectivo (sube y baja); LT y RT = pedales: giran el morro sin cambiar la trayectoria.
+//   - al soltar el stick se inclina en contra de la marcha, frena y queda quieto en el aire (estabilizador, 14/12).
+// Velocidades máximas (m/s) con el stick a fondo.
+constexpr float kFwd = 60.0f, kBack = 25.0f, kLat = 30.0f, kVert = 35.0f;
 constexpr float kDown = 32.0f, kDownGear = 10.0f;  // bajada; más suave con el tren fuera (aterrizaje)
-// Actitud (radianes): morro abajo para avanzar, arriba para retroceder o frenar, y alabeo hacia donde se desliza.
-constexpr float kNoseDown = 0.30f, kNoseUp = 0.24f, kBank = 0.42f;
+// Inclinación (radianes) con el stick a fondo: morro abajo, morro arriba y alabeo; y el alabeo máximo en viraje.
+constexpr float kNoseDown = 0.42f, kNoseUp = 0.34f, kBank = 0.56f, kBankMax = 0.78f;
 constexpr float kTiltGear = 0.5f;  // con el tren fuera se inclina la mitad
 // Muelle de la actitud: frecuencia (rad/s) y amortiguación (cerca de 1: llega sin pasarse ni rebotar).
-constexpr float kPitchW = 2.4f, kRollW = 2.8f, kDamp = 0.9f;
-// Constante de tiempo (s) y aceleración máxima (m/s²) en horizontal y en vertical (subida y bajada).
-constexpr float kTauH = 0.8f, kAccH = 16.0f, kAccBrake = 22.0f, kTauV = 0.3f, kAccUp = 26.0f, kAccDown = 28.0f;
+constexpr float kPitchW = 3.0f, kRollW = 3.4f, kDamp = 0.9f;
+// Empuje horizontal por inclinación: g·tan(ángulo) por esta ganancia (un helicóptero real tarda demasiado en un juego).
+constexpr float kGravity = 9.8f, kTiltGain = 2.2f;
+// Viraje coordinado: empieza y se completa a estas velocidades de avance (m/s); giro con el stick a fondo (rad/s).
+constexpr float kTurnFrom = 10.0f, kTurnFull = 30.0f, kTurnRate = 0.5f;
+// Constantes de tiempo (s) y aceleraciones máximas (m/s²): frenada al soltar el stick (hasta kAccMax si se entra en el
+// modo con velocidad de vuelo), y subida y bajada.
+constexpr float kTauBrake = 1.1f, kAccBrake = 11.0f, kAccMax = 22.0f, kTauV = 0.3f, kAccUp = 26.0f, kAccDown = 28.0f;
 // Estabilizador: sin mando, la velocidad que queda se anula con al menos esta deceleración (m/s²), así que el avión
 // se queda quieto del todo en vez de ir arrastrándose cada vez más despacio.
-constexpr float kAccHold = 5.0f;
-constexpr float kYawRate = 0.9f, kTauYaw = 0.5f;  // rad/s con los gatillos a fondo, y lo que tarda en coger el giro
+constexpr float kAccHold = 2.5f;
+constexpr float kYawRate = 1.1f, kTauYaw = 0.35f;  // rad/s con los gatillos a fondo, y lo que tarda en coger el giro
 // Salida en el aire: las toberas vuelven atrás y el avión acelera recto hasta esta velocidad (km/h) antes de
 // devolver el control al modelo de vuelo.
 constexpr float kExitSpeed = 280.0f, kExitAcc = 30.0f;
@@ -349,32 +355,43 @@ void AfterStep(uint8_t* base, uint32_t fm, uint32_t actor) {
   if (!s.active || s.fm != fm || actor == 0) return;
   const float dt = StepDt();
   s.t += dt;
-  // Rumbo actual, girado con LB/RB (con inercia).
+  const float f = s.leaving ? 0.0f : g_fwd.load(std::memory_order_relaxed);
+  const float l = s.leaving ? 0.0f : g_lat.load(std::memory_order_relaxed);
+  const bool gear = GearOut(base, actor);
+  // Rumbo actual: lo giran los pedales (LT y RT) y, con velocidad de avance, el alabeo (viraje coordinado).
   float fx = -Ld(base, actor + 64), fz = -Ld(base, actor + 72);
   float fl = std::sqrt(fx * fx + fz * fz);
   if (fl < 1e-3f) fx = 1, fz = 0, fl = 1;
   fx /= fl, fz /= fl;
-  const float want_yaw = s.leaving ? 0.0f : g_yaw.load(std::memory_order_relaxed) * kYawRate;
+  float turn = std::clamp((s.vel[0] * fx + s.vel[2] * fz - kTurnFrom) / (kTurnFull - kTurnFrom), 0.0f, 1.0f);
+  turn = s.leaving ? 0.0f : turn * turn * (3.0f - 2.0f * turn);
+  // Más deprisa que la velocidad máxima del modo (al entrar volando), el viraje se abre.
+  const float speed = std::hypot(s.vel[0], s.vel[2]);
+  if (speed > kFwd) turn *= kFwd / speed;
+  const float want_yaw =
+      s.leaving ? 0.0f : g_yaw.load(std::memory_order_relaxed) * kYawRate + l * turn * kTurnRate;
   s.yaw_rate += (want_yaw - s.yaw_rate) * (1.0f - std::exp(-dt / kTauYaw));
   {
-    const float ya = s.yaw_rate * dt, c = std::cos(ya), sn = std::sin(ya);
-    const float nx = fx * c - fz * sn, nz = fx * sn + fz * c;  // a la derecha con ya > 0
-    fx = nx, fz = nz;
+    const auto rotate = [](float& x, float& z, float by) {  // a la derecha con by > 0
+      const float c = std::cos(by), sn = std::sin(by), nx = x * c - z * sn;
+      z = x * sn + z * c;
+      x = nx;
+    };
+    rotate(fx, fz, s.yaw_rate * dt);
+    // En viraje la trayectoria acompaña al morro; parado, los pedales giran el avión sobre sí mismo.
+    if (turn > 0.0f) rotate(s.vel[0], s.vel[2], s.yaw_rate * dt * turn);
   }
   const float rx = -fz, rz = fx;  // derecha = adelante × arriba (fila 0; comprobado en el volcado)
   const float ahead = s.vel[0] * fx + s.vel[2] * fz, side = s.vel[0] * rx + s.vel[2] * rz;
   g_ahead.store(ahead, std::memory_order_relaxed);
-  const float f = s.leaving ? 0.0f : g_fwd.load(std::memory_order_relaxed);
-  const float l = s.leaving ? 0.0f : g_lat.load(std::memory_order_relaxed);
-  const bool gear = GearOut(base, actor);
-  // Actitud pedida. Sin stick, se opone a la velocidad que queda (levanta el morro para frenar); girando con velocidad,
-  // se inclina hacia el giro. Siempre se mueve un poco, más cuanto más parado está.
+  // Actitud pedida. Con el eje suelto se inclina en contra de la velocidad que queda (levanta el morro para frenar) y se
+  // nivela al pararse. Siempre se mueve un poco, más cuanto más parado está.
   float want_pitch = f > 0.0f ? -f * kNoseDown : -f * kNoseUp;
   float want_roll = l * kBank;
   if (!s.leaving) {
-    want_pitch += (1.0f - std::fabs(f)) * std::clamp(ahead / kFwd, -0.5f, 1.0f) * 0.17f;
-    want_roll -= (1.0f - std::fabs(l)) * std::clamp(side / kLat, -1.0f, 1.0f) * 0.14f;
-    want_roll += std::clamp(s.yaw_rate * ahead / 9.8f, -0.35f, 0.35f);
+    if (f == 0.0f) want_pitch = ahead > 0.0f ? std::min(ahead / 22.0f, 1.0f) * kNoseUp : std::max(ahead / 18.0f, -1.0f) * 0.25f;
+    if (l == 0.0f) want_roll = -std::clamp(side / 18.0f, -1.0f, 1.0f) * 0.30f;
+    want_roll = std::clamp(want_roll + std::clamp(s.yaw_rate * ahead / 60.0f, -0.35f, 0.35f), -kBankMax, kBankMax);
     if (gear) want_pitch *= kTiltGear, want_roll *= kTiltGear;
     const float still = (s.grounded || s.on_terrain ? 0.0f : 1.0f) * (1.0f - 0.6f * std::min(1.0f, std::hypot(ahead, side) / 20.0f));
     const float t = float(std::fmod(s.t, 4000.0));
@@ -410,26 +427,24 @@ void AfterStep(uint8_t* base, uint32_t fm, uint32_t actor) {
     s.vel[2] = fz * v + rz * side * k;
     s.vel[1] *= k;
   } else {
-    // Manda a medias el stick (orientación de las toberas) y la inclinación que el avión tiene de verdad, así que el empuje
-    // llega con el retraso con que el avión se inclina.
-    const float tilt = gear ? kTiltGear : 1.0f;
-    const float by_pitch = std::clamp(-s.pitch / ((s.pitch < 0.0f ? kNoseDown : kNoseUp) * tilt), -1.0f, 1.0f);
-    const float by_roll = std::clamp(s.roll / (kBank * tilt), -1.0f, 1.0f);
-    // Sin mando, nada empuja: antes el balanceo del estacionario y el morro levantado para frenar seguían empujando y el
-    // avión se arrastraba (pedido del usuario, 14/12).
-    const float push_f = f != 0.0f ? std::clamp(0.5f * f + 0.5f * by_pitch, -1.0f, 1.0f) : 0.0f;
-    const float push_l = l != 0.0f ? std::clamp(0.5f * l + 0.5f * by_roll, -1.0f, 1.0f) : 0.0f;
-    const float wf = push_f * (push_f > 0.0f ? kFwd : kBack), wl = push_l * kLat;
-    const float k = 1.0f - std::exp(-dt / kTauH);
-    const auto approach = [&](float now, float want) {
-      const float limit = (std::fabs(want) < std::fabs(now) || want * now < 0.0f ? kAccBrake : kAccH) * dt;
-      const float d = want - now;
-      float step = std::clamp(d * k, -limit, limit);
-      const float least = std::min(std::fabs(d), kAccHold * dt);  // estabilizador: el final sin cola
-      if (std::fabs(step) < least) step = std::copysign(least, d);
-      return now + step;
+    // Con el eje en uso, acelera lo que el avión está inclinado de verdad (llega con el retraso con que se inclina) y lo
+    // limita la resistencia del aire, que iguala al empuje a la velocidad máxima. Con el eje suelto, frena hasta pararse.
+    const auto drive = [&](float now, float stick, float tilt, float tilt_max, float top) {
+      if (stick == 0.0f) {
+        const float d = -now, limit = std::clamp(0.2f * std::fabs(now), kAccBrake, kAccMax) * dt;
+        float step = std::clamp(d * (1.0f - std::exp(-dt / kTauBrake)), -limit, limit);
+        const float least = std::min(std::fabs(d), kAccHold * dt);  // el final, sin cola
+        if (std::fabs(step) < least) step = std::copysign(least, d);
+        return now + step;
+      }
+      const float push = kGravity * kTiltGain * std::tan(tilt);
+      const float drag = kGravity * kTiltGain * std::tan(tilt_max) / top;
+      return now + std::clamp(push - drag * now, -kAccMax, kAccMax) * dt;
     };
-    const float nf = approach(ahead, wf), nl = approach(side, wl);
+    const float pitch_now = std::clamp(-s.pitch, -kNoseUp, kNoseDown), roll_now = std::clamp(s.roll, -kBank, kBank);
+    const float nf = drive(ahead, f, pitch_now, f > 0.0f ? kNoseDown : kNoseUp, f > 0.0f ? kFwd : kBack);
+    // En viraje el alabeo se gasta en girar, no en deslizar de lado.
+    const float nl = drive(side, turn > 0.98f || ahead > kFwd ? 0.0f : l, roll_now * (1.0f - turn), kBank, kLat);
     s.vel[0] = fx * nf + rx * nl;
     s.vel[2] = fz * nf + rz * nl;
     const float v = g_vert.load(std::memory_order_relaxed);

@@ -4,8 +4,8 @@
 // Se activa y desactiva con un toque de L3 (desde el 15/12; del 14 al 15/12, la cruceta derecha) o con la tecla de la
 // acción «vtol» del teclado (H por defecto). No entra solo: en vuelo normal el Harrier entra en pérdida como los demás
 // (pedido del usuario, 15/12). Con el modo activo:
-//   - El stick izquierdo lo mueve adelante, atrás y a los lados; RB sube y LB baja; LT y RT lo giran (desde el 15/12).
-//     Sin mando, el estabilizador lo deja quieto.
+//   - Se lleva como un helicóptero (17/12): el stick izquierdo inclina el avión y la inclinación lo acelera; con
+//     velocidad de avance, a un lado vira. RB sube y LB baja; LT y RT giran el morro. Sin mando, frena y queda quieto.
 //   - El juego recibe el stick, los gatillos y LB/RB en reposo, sea cual sea su tipo de control.
 //   - El paso de fuerzas del jugador fija la posición (actor+80) y la velocidad ([1312..1320]) a las del vuelo
 //     estacionario, con inercia, y anula la velocidad mínima ([1280]) y el aviso de pérdida.

@@ -4,6 +4,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <mutex>
 #include <thread>
 #include <string>
@@ -12,6 +14,7 @@
 
 REXCVAR_DECLARE(bool, ac6_hdr);
 #include <rex/graphics/ac6_reflex.h>
+#include <rex/graphics/ac6_vblank.h>
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -160,6 +163,148 @@ struct Ac6VkSwapchain::Impl {
 };
 
 namespace {
+// --- Refresco del monitor (ac6_vblank.h) ---------------------------------------------------------------------------
+int64_t SteadyNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Hilo que espera cada refresco de la pantalla de la ventana (D3DKMTWaitForVerticalBlankEvent: sin gasto de CPU) y
+// publica su hora y su periodo, filtrados (el hilo se despierta con unas décimas de retraso variable).
+class VblankClock {
+ public:
+  void Watch(HWND hwnd) {
+    hwnd_.store(hwnd);
+    reopen_.store(true);
+    if (!thread_.joinable()) thread_ = std::jthread([this](std::stop_token stop) { Run(stop); });
+  }
+
+ private:
+  struct OpenAdapter {
+    HDC dc;
+    UINT adapter;
+    LUID luid;
+    UINT source;
+  };
+  struct WaitVblank {
+    UINT adapter, device, source;
+  };
+  struct CloseAdapter {
+    UINT adapter;
+  };
+
+  void Run(std::stop_token stop) {
+    namespace vb = rex::graphics::vblank;
+    const HMODULE gdi = LoadLibraryW(L"gdi32.dll");
+    if (!gdi) return;
+    const auto open = reinterpret_cast<LONG(WINAPI*)(OpenAdapter*)>(GetProcAddress(gdi, "D3DKMTOpenAdapterFromHdc"));
+    const auto wait = reinterpret_cast<LONG(WINAPI*)(const WaitVblank*)>(GetProcAddress(gdi, "D3DKMTWaitForVerticalBlankEvent"));
+    const auto close = reinterpret_cast<LONG(WINAPI*)(const CloseAdapter*)>(GetProcAddress(gdi, "D3DKMTCloseAdapter"));
+    if (!open || !wait || !close) return;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    WaitVblank w{};
+    bool opened = false;
+    double last = 0, period = 0;
+    int64_t first = 0;
+    int count = 0;
+    while (!stop.stop_requested()) {
+      if (reopen_.exchange(false) || !opened) {
+        if (opened) {
+          const CloseAdapter c{w.adapter};
+          close(&c);
+          opened = false;
+        }
+        vb::period_ns.store(0);
+        count = 0;
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof(info);
+        if (GetMonitorInfoW(MonitorFromWindow(hwnd_.load(), MONITOR_DEFAULTTOPRIMARY), &info)) {
+          OpenAdapter o{};
+          o.dc = CreateDCW(info.szDevice, nullptr, nullptr, nullptr);
+          if (o.dc) {
+            opened = open(&o) == 0;
+            DeleteDC(o.dc);
+            w = {o.adapter, 0, o.source};
+          }
+        }
+        if (!opened) {
+          std::this_thread::sleep_for(std::chrono::seconds(1));
+          continue;
+        }
+      }
+      if (wait(&w) != 0) {  // pantalla apagada o adaptador perdido
+        vb::period_ns.store(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        reopen_.store(true);
+        continue;
+      }
+      const int64_t now = SteadyNs();
+      if (count == 0) first = now;
+      ++count;
+      if (count <= 60) {  // primera medida: la media de un segundo
+        if (count == 60) {
+          period = double(now - first) / 59.0;
+          last = double(now);
+          if (period < 2.0e6 || period > 60.0e6) count = 0;
+        }
+        continue;
+      }
+      const double steps = std::max(1.0, std::round((double(now) - last) / period));
+      const double expected = last + steps * period, error = double(now) - expected;
+      if (steps > 30.0 || std::fabs(error) > 0.3 * period) {  // cambió el modo de la pantalla o hubo una pausa
+        vb::period_ns.store(0);
+        count = 0;
+        continue;
+      }
+      const double limited = std::clamp(error, -3.0e5, 3.0e5);
+      last = expected + 0.05 * limited;
+      period += 0.0005 * limited / steps;
+      vb::last_ns.store(int64_t(last), std::memory_order_relaxed);
+      vb::period_ns.store(int64_t(period), std::memory_order_relaxed);
+    }
+    if (opened) {
+      const CloseAdapter c{w.adapter};
+      close(&c);
+    }
+  }
+
+  std::atomic<HWND> hwnd_{nullptr};
+  std::atomic<bool> reopen_{false};
+  std::jthread thread_;
+};
+VblankClock g_vblank_clock;
+
+// Después de presentar un cuadro nuevo del juego: su fase respecto del refresco y los refrescos repetidos o saltados.
+void NotePresentPhase(bool synced) {
+  namespace vb = rex::graphics::vblank;
+  static int64_t s_last_index = INT64_MIN;
+  vb::synced.store(synced, std::memory_order_relaxed);
+  const int64_t period = vb::period_ns.load(std::memory_order_relaxed), last = vb::last_ns.load(std::memory_order_relaxed);
+  if (!synced || period <= 0) {
+    s_last_index = INT64_MIN;
+    return;
+  }
+  const double at = double(SteadyNs() - last) / double(period);
+  const double phase = at - std::floor(at);
+  double error = phase - vb::kTargetPhase;
+  error -= std::round(error);
+  vb::phase_error_ns.store(int64_t(error * double(period)), std::memory_order_relaxed);
+  vb::phase_samples.fetch_add(1, std::memory_order_release);
+  // Índice del refresco en que se verá, contado desde una referencia fija que avanza con el reloj del monitor.
+  static double s_ref = 0;
+  static int64_t s_ref_index = 0;
+  if (s_last_index == INT64_MIN) s_ref = double(last), s_ref_index = 0;
+  const int64_t steps = std::llround((double(last) - s_ref) / double(period));
+  s_ref_index += steps;
+  s_ref = double(last);
+  const int64_t index = s_ref_index + int64_t(std::floor(at));
+  if (s_last_index != INT64_MIN) {
+    const int64_t gap = index - s_last_index;
+    if (gap <= 0) vb::skipped.fetch_add(1, std::memory_order_relaxed);
+    else if (gap > 1) vb::repeated.fetch_add(uint32_t(std::min<int64_t>(gap - 1, 1000)), std::memory_order_relaxed);
+  }
+  s_last_index = index;
+}
+
 // Protege el swapchain y los marcadores entre el hilo del juego y el que presenta.
 std::mutex g_reflex_mutex;
 Ac6VkSwapchain::Impl* g_reflex = nullptr;
@@ -638,6 +783,7 @@ std::unique_ptr<Ac6VkSwapchain> Ac6VkSwapchain::Create(HWND hwnd) {
   std::lock_guard lock(g_shared_mutex);
   if (g_shared_dead) return nullptr;
   g_shared = out->impl_.get();
+  g_vblank_clock.Watch(hwnd);
   ac6::vk::compose::SetBeforeDeviceDestroyed(&ReleaseSharedBeforeDevice);
   REXLOG_ERROR("AC6 presentación: swapchain en el dispositivo Vulkan del juego");
   return out;
@@ -834,6 +980,13 @@ bool Ac6VkSwapchain::Present(const std::string& sync,
   }
   const bool presented = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
   if (presented) {
+    // Solo los cuadros nuevos del juego: los repintados de la interfaz conservan el número.
+    static uint64_t s_frame = 0;
+    const uint64_t frame = ar::present_id.load();
+    if (frame != s_frame) {
+      s_frame = frame;
+      NotePresentPhase(r.mode != VK_PRESENT_MODE_IMMEDIATE_KHR);
+    }
     r.present_id = id;
     if (r.ids.size() >= 64) r.ids.erase(r.ids.begin(), r.ids.begin() + 32);
     r.ids.push_back(id);

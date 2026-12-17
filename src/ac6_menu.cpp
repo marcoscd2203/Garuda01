@@ -1251,6 +1251,42 @@ void RecordFrame(float dt) {
   g_ms_count = std::min(g_ms_count + 1, kHistory);
 }
 
+// Las cifras de la tarjeta «Cuadros» de la página Rendimiento: media, 1 % más lento y peor de los últimos cuadros.
+struct FrameFigures {
+  float avg = 0, p99 = 0, worst = 0;
+};
+FrameFigures Figures(const float* ms, int count) {
+  FrameFigures f;
+  if (count <= 0) return f;
+  std::vector<float> v(ms, ms + count);
+  for (float x : v) f.avg += x, f.worst = std::max(f.worst, x);
+  f.avg /= float(count);
+  std::sort(v.begin(), v.end());
+  f.p99 = v[std::min(v.size() - 1, size_t(v.size() * 0.99f))];
+  return f;
+}
+
+// Pruebas (ac6_perf_log + ac6_perf_sysmon, 17/12/2026): la página Rendimiento medida sin abrir el menú. Cada 5 s
+// escribe en el registro lo mismo que enseñaría (FPS, media, 1 % más lento y peor cuadro de cada imagen mostrada,
+// GPU por cuadro y cargas), para medir las misiones y las sesiones largas con los mismos números que ve el jugador.
+void RecordTestFigures(float dt) {
+  static std::vector<float> s_window;
+  static double s_elapsed = 0;
+  if (dt <= 0 || dt > 5.0f) return;
+  s_window.push_back(dt * 1000.0f);
+  s_elapsed += dt;
+  if (s_elapsed < 5.0) return;
+  const FrameFigures f = Figures(s_window.data(), int(s_window.size()));
+  const ac6::sysmon::Snapshot m = ac6::sysmon::Latest();
+  REXLOG_ERROR("AC6 menú rendimiento: fps={:.1f} media_ms={:.2f} lento1_ms={:.1f} peor_ms={:.1f} gpu_ms={:.2f} "
+               "cpu_juego={:.0f}% nucleo_max={:.0f}% gpu={:.0f}% vram_juego={:.2f}GB ram_juego={:.2f}GB cuadros={}",
+               f.avg > 0 ? 1000.0f / f.avg : 0.0f, f.avg, f.p99, f.worst, m.valid ? m.gpu_frame_ms : -1.0f,
+               m.valid ? m.cpu_load_game : -1.0f, m.valid ? m.cpu_core_max : -1.0f, m.valid ? m.gpu_load : -1.0f,
+               m.valid ? m.vram_game_gb : -1.0, m.valid ? m.ram_game_gb : -1.0, s_window.size());
+  s_window.clear();
+  s_elapsed = 0;
+}
+
 const ImVec4 kGood(0.36f, 0.86f, 0.55f, 1.0f);
 const ImVec4 kBad(1.00f, 0.42f, 0.38f, 1.0f);
 const ImVec4 kViolet(0.72f, 0.55f, 1.00f, 1.0f);
@@ -2036,6 +2072,7 @@ void SettingsMenu::OnDraw(ImGuiIO& io) {
       g_page = REXCVAR_GET(ac6_menu_test_page);
   }
   ac6::sysmon::SetActive((g_visible.load() && g_page == kRendimiento) || ac6::autotest::PerfSysmonActive());
+  if (ac6::autotest::PerfSysmonActive()) RecordTestFigures(io.DeltaTime);
   if (!g_visible.load()) {
     g_quit_confirm = false;
     io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);

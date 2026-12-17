@@ -216,16 +216,21 @@ WaitResult SignalAndWait(WaitHandle* wait_handle_to_signal, WaitHandle* wait_han
 std::pair<WaitResult, size_t> WaitMultiple(WaitHandle* wait_handles[], size_t wait_handle_count,
                                            bool wait_all, bool is_alertable,
                                            std::chrono::milliseconds timeout) {
-  std::vector<HANDLE> handles(wait_handle_count);
+  // AC6Recomp (17/12/2026): en la pila. El hilo principal del juego espera varios objetos muchas veces por cuadro y
+  // pedir memoria en cada espera se llevaba ~13 % de su CPU. Windows no acepta más de MAXIMUM_WAIT_OBJECTS.
+  if (wait_handle_count == 0 || wait_handle_count > MAXIMUM_WAIT_OBJECTS) {
+    return std::pair<WaitResult, size_t>(WaitResult::kFailed, 0);
+  }
+  HANDLE handles[MAXIMUM_WAIT_OBJECTS];
   for (size_t i = 0; i < wait_handle_count; ++i) {
     handles[i] = wait_handles[i]->native_handle();
   }
   DWORD result =
-      WaitForMultipleObjectsEx(DWORD(handles.size()), handles.data(), wait_all ? TRUE : FALSE,
+      WaitForMultipleObjectsEx(DWORD(wait_handle_count), handles, wait_all ? TRUE : FALSE,
                                DWORD(timeout.count()), is_alertable ? TRUE : FALSE);
-  if (result >= WAIT_OBJECT_0 && result < WAIT_OBJECT_0 + handles.size()) {
+  if (result >= WAIT_OBJECT_0 && result < WAIT_OBJECT_0 + wait_handle_count) {
     return std::pair<WaitResult, size_t>(WaitResult::kSuccess, result - WAIT_OBJECT_0);
-  } else if (result >= WAIT_ABANDONED_0 && result < WAIT_ABANDONED_0 + handles.size()) {
+  } else if (result >= WAIT_ABANDONED_0 && result < WAIT_ABANDONED_0 + wait_handle_count) {
     return std::pair<WaitResult, size_t>(WaitResult::kAbandoned, result - WAIT_ABANDONED_0);
   }
   switch (result) {

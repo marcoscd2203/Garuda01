@@ -1031,20 +1031,20 @@ ppc_u32_result_t KeWaitForMultipleObjects_entry(ppc_u32_t count, ppc_pu32_t obje
   assert_true(wait_type <= 1);
   const bool is_ac6_movie_worker_wait = IsAc6MovieWorkerWait(count, objects_ptr);
 
-  std::vector<object_ref<XObject>> objects;
+  // AC6Recomp (17/12/2026): referencias en la pila, sin pedir memoria en cada espera.
+  if (count == 0 || count > 64) return X_STATUS_INVALID_PARAMETER;
+  object_ref<XObject> objects[64];
   for (uint32_t n = 0; n < count; n++) {
     auto object_ptr = REX_KERNEL_MEMORY()->TranslateVirtual(objects_ptr[n]);
-    auto object_ref = XObject::GetNativeObject<XObject>(REX_KERNEL_STATE(), object_ptr);
-    if (!object_ref) {
+    objects[n] = XObject::GetNativeObject<XObject>(REX_KERNEL_STATE(), object_ptr);
+    if (!objects[n]) {
       return X_STATUS_INVALID_PARAMETER;
     }
-
-    objects.push_back(std::move(object_ref));
   }
 
   uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
   X_STATUS result = XObject::WaitMultiple(
-      uint32_t(objects.size()), reinterpret_cast<XObject**>(objects.data()), wait_type, wait_reason,
+      count, reinterpret_cast<XObject**>(objects), wait_type, wait_reason,
       processor_mode, alertable, timeout_ptr ? &timeout : nullptr);
   if (is_ac6_movie_worker_wait) {
     const uint32_t object0 = static_cast<uint32_t>(objects_ptr[0]);
@@ -1067,17 +1067,16 @@ uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, rex::be<uint32_t>* handles
                                       uint64_t* timeout_ptr) {
   assert_true(wait_type <= 1);
 
-  std::vector<object_ref<XObject>> objects;
+  if (count == 0 || count > 64) return X_STATUS_INVALID_PARAMETER;
+  object_ref<XObject> objects[64];  // AC6Recomp (17/12/2026): en la pila
   for (uint32_t n = 0; n < count; n++) {
-    uint32_t object_handle = handles[n];
-    auto object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(object_handle);
-    if (!object) {
+    objects[n] = REX_KERNEL_OBJECTS()->LookupObject<XObject>(uint32_t(handles[n]));
+    if (!objects[n]) {
       return X_STATUS_INVALID_PARAMETER;
     }
-    objects.push_back(std::move(object));
   }
 
-  auto result = XObject::WaitMultiple(count, reinterpret_cast<XObject**>(objects.data()), wait_type,
+  auto result = XObject::WaitMultiple(count, reinterpret_cast<XObject**>(objects), wait_type,
                                       6, wait_mode, alertable, timeout_ptr);
   if (alertable && result == X_STATUS_USER_APC) {
     XThread::GetCurrentThread()->DeliverAPCs();

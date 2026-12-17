@@ -12,7 +12,10 @@
 #include <rex/graphics/graphics_system.h>
 #include <rex/graphics/stall_stats.h>
 #include <rex/graphics/gpu_progress.h>
+#include <rex/graphics/ac6_reflex.h>
+#include <rex/graphics/ac6_vblank.h>
 #include <chrono>
+#include <cmath>
 REXCVAR_DECLARE(int32_t, ac6_wait_log_ms);
 
 #include <algorithm>
@@ -40,6 +43,9 @@ REXCVAR_DECLARE(int32_t, ac6_wait_log_ms);
 
 REXCVAR_DEFINE_STRING(trace_gpu_prefix, "", "GPU", "GPU trace file prefix");
 
+REXCVAR_DEFINE_BOOL(ac6_present_phase_lock, true, "AC6/Performance",
+                    "Keeps every frame at the same point of the monitor refresh when the FPS target matches it, "
+                    "so no refresh repeats or skips a frame");
 REXCVAR_DEFINE_BOOL(trace_gpu_stream, false, "GPU", "Enable GPU trace streaming");
 REXCVAR_DEFINE_BOOL(guest_vblank_sync_to_refresh, false, "GPU",
                     "Keep guest VBlank cadence tied to the guest refresh rate even when host "
@@ -135,6 +141,35 @@ std::condition_variable g_present_pacing_cv;
 // Guarded by g_present_pacing_mutex.
 std::chrono::steady_clock::time_point g_present_pacing_deadline{};
 uint64_t g_present_delivery_at_last_timeout = UINT64_MAX;
+
+// AC6Recomp: intervalo (s) del próximo cuadro, acompasado con el monitor (ac6_vblank.h). Solo si el objetivo es el
+// refresco o un divisor suyo (a menos del 0,5 %): entonces el paso es el periodo real del monitor más una corrección
+// pequeña que lleva la presentación a su punto del refresco. La corrección no pasa de 0,4 ms por cuadro, así que la
+// simulación sigue con su paso fijo (ac6_dt_snap acepta hasta 1 ms).
+double VblankLockedInterval(double wanted) {
+  static double s_error = 0.0;
+  static uint32_t s_samples = 0;
+  const double period = double(vblank::period_ns.load(std::memory_order_relaxed)) * 1e-9;
+  if (!REXCVAR_GET(ac6_present_phase_lock) || period <= 0.0 || !vblank::synced.load(std::memory_order_relaxed) ||
+      ac6reflex::frame_generation.load(std::memory_order_relaxed)) {
+    s_error = 0.0;
+    return wanted;
+  }
+  const double n = std::round(wanted / period);
+  if (n < 1.0 || std::fabs(n * period - wanted) > 0.005 * wanted) {
+    s_error = 0.0;
+    return wanted;
+  }
+  const uint32_t samples = vblank::phase_samples.load(std::memory_order_acquire);
+  if (samples == s_samples) return n * period;  // sin cuadro presentado (ventana minimizada)
+  s_samples = samples;
+  double error = double(vblank::phase_error_ns.load(std::memory_order_relaxed)) * 1e-9;
+  // Filtro en la vuelta más cercana: cerca de media vuelta el signo salta de un lado a otro.
+  error -= period * std::round((error - s_error) / period);
+  s_error += 0.15 * (error - s_error);
+  if (std::fabs(s_error) > 0.5 * period) s_error -= std::copysign(period, s_error);
+  return n * period - std::clamp(0.05 * s_error, -4.0e-4, 4.0e-4);
+}
 }  // namespace
 
 GraphicsSystem::GraphicsSystem() : vsync_worker_running_(false) {}
@@ -550,7 +585,7 @@ void GraphicsSystem::PaceGuestPresent() {
   // re-anchor to now when it does not, so a slow stretch accrues no catch-up
   // debt that would burst frames afterwards.
   const auto interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-      std::chrono::duration<double>(1.0 / target_hz));
+      std::chrono::duration<double>(VblankLockedInterval(1.0 / target_hz)));
   auto now = std::chrono::steady_clock::now();
   std::chrono::steady_clock::time_point wake;
   {

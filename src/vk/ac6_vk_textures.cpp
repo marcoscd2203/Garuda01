@@ -9,6 +9,8 @@
 #include <mutex>
 #include <thread>
 
+REXCVAR_DECLARE(bool, ac6_performance_mode);
+
 REXCVAR_DEFINE_INT32(ac6_vk_prepare_min_jobs, 2, "AC6/Vulkan",
                      "Texturas nuevas en un lote a partir de las que se preparan en paralelo.");
 REXCVAR_DEFINE_INT32(ac6_vk_texture_reserve_mb, -1, "AC6/Vulkan",
@@ -547,7 +549,11 @@ uint32_t GetTexture(Renderer& r, const rex::graphics::xenos::xe_gpu_texture_fetc
   if (mip_size) sample ^= SampleHash(guest_mips, mip_size) * 0x9E3779B97F4A7C15ull;
   const bool stable = t.texture && r.frame_number - t.changed_frame > 60;
   if (stable && sample == t.sample && !t.recheck) {
-    if (((key ^ r.frame_number) & (r.frame_number - t.changed_frame > 600 ? 15 : 7)) == 0)
+    // Comprobación entera: 1 de cada 8 cuadros, 1 de 16 tras 10 s sin cambios y, con el modo rendimiento (17/12/2026),
+    // 1 de 64 tras un minuto: el hilo del comprobador hacía el hash de ~15 MB por cuadro (4 % de las muestras).
+    const uint64_t calm = r.frame_number - t.changed_frame;
+    const uint64_t every = calm > 3600 && REXCVAR_GET(ac6_performance_mode) ? 63 : calm > 600 ? 15 : 7;
+    if (((key ^ r.frame_number) & every) == 0)
       r.checker.Push({key, guest, guest_mips, base_size, mip_size, t.hash, false});
     ++r.tex_sampled;
     return t.descriptor;

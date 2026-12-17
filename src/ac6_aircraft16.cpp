@@ -147,12 +147,21 @@ struct Loadout {
   std::array<Store, 4> stores;                    // dibujo de cada casilla en la silueta
   const char* first_where;                        // dónde va cada una (aviso del hangar)
   const char* second_where;
-  // Puntos de lanzamiento de cada casilla según su papel {primera, segunda, sola}: el juego dispara uno por punto y su
-  // indicador junto a la silueta dibuja uno por punto del arma elegida, así que avión, silueta e indicador muestran lo
-  // que se dispara (PLAN-SMTD-PULIDO.md, regla final: la 2.ª siempre de a 2, la QAAM uno por ala, los misiles
-  // múltiples lo que fijan). Si sobran pilones quedan vacíos; si faltan, racks de dos o tres.
-  std::array<std::array<uint32_t, 3>, 4> points;
 };
+// Puntos de lanzamiento de un arma según su papel (primera, segunda o sola). El juego dispara uno por punto y su
+// indicador enseña uno por punto, así que avión, silueta e indicador muestran lo que se dispara. Sale del id del arma,
+// para todos los aviones del mod, presentes y futuros (pedido del usuario, 17/12/2026): los misiles que fijan varios
+// blancos llevan siempre tantos como fijan (también de segunda: la XAGM fijaba 4 y disparaba 2); la QAAM, uno por ala; lo
+// demás, 4 de primera, 2 de segunda y 6 solo. Si sobran pilones quedan vacíos; si faltan, racks de dos o tres.
+// Blancos por id de arma: copia de la tabla del juego (822151C0).
+constexpr std::array<uint8_t, 17> kWeaponTargets = {4, 2, 4, 6, 4, 2, 2, 2, 2, 1, 2, 4, 1, 1, 1, 2, 1};
+enum class Role { kFirst, kSecond, kAlone };
+constexpr uint32_t WeaponPoints(uint32_t id, Role role) {
+  constexpr uint32_t kXma6 = 3, kXma4 = 4, kQaam = 6, kXagm = 11;
+  if (id == kXma6 || id == kXma4 || id == kXagm) return kWeaponTargets[id];
+  if (id == kQaam) return 2;
+  return role == Role::kFirst ? 4 : role == Role::kSecond ? 2 : 6;
+}
 constexpr uint32_t kStrikeEagleModel = 378, kFalconModel = 346;
 // Harrier: UGB, XMA4, RCL y XAGM (14-15/12/2026). Pilones de harrier.py (PILONES, colgando 0,15 m y adelantados 0,40).
 // En el suelo: UGB, XMA4 y XAGM del F-15E (casillas 1, 0 y 3) y los cohetes del F-16C (casilla 2).
@@ -163,8 +172,7 @@ constexpr Loadout kHarrierLoadout = {
     {{{kStrikeEagleModel, 1}, {kStrikeEagleModel, 0}, {kFalconModel, 2}, {kStrikeEagleModel, 3}}}, kStrikeEagleModel,
     {3.19f, -0.51f, 2.03f}, {2.55f, -0.32f, 2.64f}, {1.88f, -0.29f, 2.38f}, {3.94f, 0.0f, 1.54f},
     53.0f, 7.3136f, 1.5f, 9.32f, {kStoreBomb, kStoreAam, kStorePod, kStoreAgm},
-    "los cuatro pilones del medio", "los dos pilones interiores",
-    {{{4, 2, 6}, {4, 2, 4}, {4, 2, 6}, {6, 2, 6}}}};
+    "los cuatro pilones del medio", "los dos pilones interiores"};
 // F-15 S/MTD (pedido del usuario, 15-16/12/2026): QAAM, XMA6, FAEB y GPB (PLAN-F15MTD.md), con las cuentas propuestas.
 // Celdas del guion: QAAM del Su-33 (casilla 0), XMA6 del F-15E (0), FAEB del A-10A (1) y GPB del Mirage (2); los mismos
 // aviones dan las armas del suelo (modelos 374, 378, 354 y 350). Iconos: cuadro 8 (F-15E) de wp_icon_0..3. Pilones de
@@ -177,8 +185,7 @@ constexpr Loadout kSmtdLoadout = {
     {{{374, 0}, {kStrikeEagleModel, 0}, {354, 1}, {350, 2}}}, kStrikeEagleModel,
     {4.05f, -0.23f, 1.70f}, {3.25f, -0.23f, 1.40f}, {2.45f, -0.23f, 1.95f}, {4.85f, -0.23f, 1.30f},
     52.0f, 105.0f / 19.4f, 0.0f, 14.2f, {kStoreAam, kStoreAam, kStoreBomb, kStoreBomb},
-    "los cuatro pilones del medio", "los dos pilones interiores",
-    {{{2, 2, 2}, {6, 2, 6}, {4, 2, 6}, {4, 2, 6}}}};
+    "los cuatro pilones del medio", "los dos pilones interiores"};
 
 std::mutex g_mutex;
 
@@ -1488,9 +1495,9 @@ struct Hardpoint {
 // Reparte count puntos en los pilones de p por parejas, izquierda y derecha (las salvas salen iguales de las dos
 // alas): primero uno por pilón, del medio hacia fuera y luego el interior (si sobran pilones, quedan vacíos), y si no
 // alcanzan, racks de dos (carriles -1 y +1) o de tres (0, -1 y +1).
-// Puntos de una especial: como primera (con segunda), como segunda o sola (Loadout::points).
+// Puntos de una especial: como primera (con segunda), como segunda o sola (WeaponPoints).
 uint32_t PointsOf(uint32_t slot, uint32_t second, bool is_second = false) {
-  return L().points[slot & 3][is_second ? 1 : second < kNoSlot ? 0 : 2];
+  return WeaponPoints(L().ids[slot & 3], is_second ? Role::kSecond : second < kNoSlot ? Role::kFirst : Role::kAlone);
 }
 std::vector<Hardpoint> Places(Place p, uint32_t count) {
   std::vector<Vec3> left;
@@ -2821,16 +2828,17 @@ PPC_FUNC_IMPL(rex_sub_82222D80) {
 }
 
 // --- Indicador de armas junto a la silueta ------------------------------------------------------------------------
-// 82238948 dibuja a los lados de la silueta un ícono por lanzador del arma puesta (prueba-20261216-054635): los misiles
-// de serie con los sprites 198 + 52·X (+0 y +1) y la especial con 6 íconos desde r14 = 202 + 52·X + 12·S (X =
-// 82090438, S = 82144B28; detrás, sus 6 rellenos de recarga). El registro de cada sprite (8224E600, +20) empieza por x,
-// y, u, v, ancho y alto en píxeles de 1280x720. El juego trae 2+2 para todas las especiales (dentro x 245/357 y 219,
-// fuera 221/381 y 229) y los dos últimos vacíos. Para los aviones del mod el indicador muestra lo que dispara el arma
-// puesta (pedido del usuario, 16/12): QAAM 1+1, XMA4 2+2, XAGM y XMA6 3+3, la segunda especial 1+1 (sus puntos / 2
-// por lado). Los registros son de todos los aviones: se cambian solo mientras se dibuja y se dejan como estaban.
+// 82238948 dibuja a los lados de la silueta un ícono por punto de lanzamiento del arma puesta: los misiles de serie con
+// los sprites 198 + 52·X (+0 y +1) y la especial con 6 íconos desde 202 + 52·X + 12·S y detrás sus 6 rellenos (X =
+// 82090438, el avión; S = 82144B28, la especial ELEGIDA EN EL HANGAR, no la montada). El ícono k enseña la recarga del
+// punto k (82226748). El registro de cada sprite (8224E600, +20) empieza por x, y, u, v, ancho y alto en píxeles de
+// 1280x720. En los aviones del mod eso daba los dibujos del anfitrión y siempre los de la primera especial (17/12/2026:
+// XMA4 y XAGM con el mismo misil y 1+1). Aquí se arman los 12 registros para el arma montada: tantos íconos como puntos
+// tiene, cada uno en el lado de su punto, con el dibujo de un avión del juego que lleva esa arma (se busca solo por el id
+// del arma, así que sirve para cualquier avión que se agregue). Los registros son de todos los aviones: se cambian solo mientras se dibuja y se dejan como estaban.
 namespace ac6::aircraft16 {
 namespace {
-constexpr uint32_t kSpriteWords = 13;
+constexpr uint32_t kSpriteWords = 13, kIcons = 6;
 using SpriteData = std::array<uint32_t, kSpriteWords>;
 
 uint32_t SpriteDataAt(PPCContext& ctx, uint8_t* base, uint32_t sprites, uint32_t id) {
@@ -2841,12 +2849,56 @@ uint32_t SpriteDataAt(PPCContext& ctx, uint8_t* base, uint32_t sprites, uint32_t
   return c.r3.u32 ? Ld(base, c.r3.u32 + 20) : 0;
 }
 
-uint32_t IndicatorPerSide(uint8_t* base) {
-  if (NowMs() - g_armed_ms.load(std::memory_order_relaxed) > 500 || !g_mission.guest || !g_mission.actor) return 0;
+SpriteData ReadSprite(uint8_t* base, uint32_t ea) {
+  SpriteData d{};
+  for (uint32_t w = 0; w < kSpriteWords; ++w) d[w] = Ld(base, ea + 4 * w);
+  return d;
+}
+float SpriteF(const SpriteData& d, uint32_t w) { return std::bit_cast<float>(d[w]); }
+bool SpriteVisible(const SpriteData& d) { return SpriteF(d, 4) > 1.0f && SpriteF(d, 5) > 1.0f; }
+
+constexpr uint32_t IconId(uint32_t aircraft, uint32_t slot) { return 202 + 52 * aircraft + 12 * slot; }
+
+// Arma montada del invitado que vuela: sus puntos y el avión y casilla de donde sale su dibujo.
+struct IndicatorWeapon {
+  uint32_t points = 0, donor = 0, donor_slot = 0, slot = 0;
+};
+// Avión del juego (0..14) y casilla que llevan un arma, según la tabla del juego (822275C0: avión, casilla -> id).
+bool DonorOf(PPCContext& ctx, uint8_t* base, uint32_t id, uint32_t& aircraft, uint32_t& slot) {
+  static std::array<int, 32> s_cache = [] {
+    std::array<int, 32> a;
+    a.fill(-1);
+    return a;
+  }();
+  if (id >= s_cache.size()) return false;
+  if (s_cache[id] < 0) {
+    s_cache[id] = 0xFFFF;
+    for (uint32_t a = 0; a < 15 && s_cache[id] == 0xFFFF; ++a)
+      for (uint32_t s = 0; s < 4; ++s) {
+        PPCContext c = ctx;
+        c.r3.u64 = a;
+        c.r4.u64 = s;
+        __imp__rex_sub_822275C0(c, base);
+        if (c.r3.u32 == id) {
+          s_cache[id] = int(a * 4 + s);
+          break;
+        }
+      }
+    if (s_cache[id] == 0xFFFF) REXLOG_ERROR("AC6 indicador: ningún avión del juego lleva el arma {}", id);
+  }
+  aircraft = uint32_t(s_cache[id]) / 4, slot = uint32_t(s_cache[id]) & 3;
+  return s_cache[id] != 0xFFFF;
+}
+IndicatorWeapon MountedForIndicator(PPCContext& ctx, uint8_t* base) {
+  if (NowMs() - g_armed_ms.load(std::memory_order_relaxed) > 500 || !g_mission.guest || !g_mission.actor) return {};
   Use use(*static_cast<Guest*>(g_mission.guest));
   const uint32_t mounted = Ld(base, g_mission.actor + kActorSlot) & 3;
   const bool second = g_mission.second < kNoSlot && mounted == g_mission.second;
-  return std::clamp<uint32_t>(PointsOf(mounted, g_mission.second, second) / 2, 1, 3);
+  IndicatorWeapon w;
+  if (!DonorOf(ctx, base, L().ids[mounted], w.donor, w.donor_slot)) return {};
+  w.slot = mounted;
+  w.points = std::clamp<uint32_t>(PointsOf(mounted, g_mission.second, second), 1, kIcons);
+  return w;
 }
 }  // namespace
 }  // namespace ac6::aircraft16
@@ -2854,8 +2906,9 @@ uint32_t IndicatorPerSide(uint8_t* base) {
 void IndicatorDraw(PPCContext& ctx, uint8_t* base) {
   using namespace ac6::aircraft16;
   const uint32_t hud = ctx.r3.u32, global = Global(base);
-  const uint32_t per_side = hud && global ? IndicatorPerSide(base) : 0;
-  if (per_side == 0 || per_side == 2) {
+  const uint32_t sprites = hud ? Ld(base, hud + 8) : 0;
+  const IndicatorWeapon weapon = sprites && global ? MountedForIndicator(ctx, base) : IndicatorWeapon{};
+  if (!weapon.points) {
     __imp__rex_sub_82238948(ctx, base);
     return;
   }
@@ -2868,34 +2921,64 @@ void IndicatorDraw(PPCContext& ctx, uint8_t* base) {
   c.r3.u64 = global + 112;
   c.r4.u64 = 0;
   rex_sub_82144B28(c, base);
-  const uint32_t first_id = 202 + 52 * x + 12 * c.r3.u32, sprites = Ld(base, hud + 8);
-  std::array<uint32_t, 12> at{};
-  std::array<SpriteData, 12> saved{};
-  for (uint32_t k = 0; k < 12; ++k) {
-    at[k] = sprites ? SpriteDataAt(ctx, base, sprites, first_id + k) : 0;
-    if (!at[k]) {
+  const uint32_t first_id = IconId(x, c.r3.u32), donor_id = IconId(weapon.donor, weapon.donor_slot);
+  std::array<uint32_t, 2 * kIcons> at{};
+  std::array<SpriteData, 2 * kIcons> saved{}, art{};
+  for (uint32_t k = 0; k < 2 * kIcons; ++k) {
+    at[k] = SpriteDataAt(ctx, base, sprites, first_id + k);
+    const uint32_t from = SpriteDataAt(ctx, base, sprites, donor_id + k);
+    if (!at[k] || !from) {
       __imp__rex_sub_82238948(ctx, base);
       return;
     }
-    for (uint32_t w = 0; w < kSpriteWords; ++w) saved[k][w] = Ld(base, at[k] + 4 * w);
+    saved[k] = ReadSprite(base, at[k]);
+    art[k] = ReadSprite(base, from);
   }
-  // Íconos 0..3 = fuera izq., dentro izq., dentro der., fuera der.; 4 y 5 vacíos (lo mismo los rellenos, +6).
-  for (uint32_t g = 0; g < 12; g += 6) {
-    const auto put = [&](uint32_t k, const SpriteData& from, float dx, float dy) {
-      for (uint32_t w = 0; w < kSpriteWords; ++w) St(base, at[g + k] + 4 * w, from[w]);
-      StF(base, at[g + k], std::bit_cast<float>(from[0]) + dx);
-      StF(base, at[g + k] + 4, std::bit_cast<float>(from[1]) + dy);
-    };
-    if (per_side == 1) {
-      put(0, saved[g + 4], 0, 0);  // los de fuera, vacíos
-      put(3, saved[g + 5], 0, 0);
-    } else {  // 3 por lado: uno más afuera de cada lado, con el mismo paso (24 px a lo ancho, 10 hacia abajo)
-      put(4, saved[g + 0], -24.0f, 10.0f);
-      put(5, saved[g + 3], 24.0f, 10.0f);
+  if (REXCVAR_GET(ac6_aircraft16_log)) {  // DIAGNÓSTICO: dibujos de cada arma montada
+    static std::atomic<uint32_t> s_logged{0};
+    const uint32_t bit = 1u << (weapon.slot + (x & 7) * 4);
+    if (!(s_logged.fetch_or(bit) & bit))
+      for (uint32_t k = 0; k < 2 * kIcons; ++k)
+        REXLOG_WARN("AC6 indicador: casilla {} ({} puntos) ícono {}: anfitrión x {:.0f} y {:.0f} uv {:.0f},{:.0f} {:.0f}x{:.0f}; "
+                    "dibujo del avión {} casilla {}: x {:.0f} y {:.0f} uv {:.0f},{:.0f} {:.0f}x{:.0f}",
+                    weapon.slot, weapon.points, k, SpriteF(saved[k], 0), SpriteF(saved[k], 1), SpriteF(saved[k], 2),
+                    SpriteF(saved[k], 3), SpriteF(saved[k], 4), SpriteF(saved[k], 5), weapon.donor, weapon.donor_slot,
+                    SpriteF(art[k], 0), SpriteF(art[k], 1), SpriteF(art[k], 2), SpriteF(art[k], 3), SpriteF(art[k], 4),
+                    SpriteF(art[k], 5));
+  }
+  // Dibujo y relleno del arma: el más interior que el avión de origen enseña a cada lado de la silueta.
+  constexpr float kCenter = 301.0f;  // eje de la silueta, medido en la esquina izquierda de los íconos del juego
+  std::array<int, 2> pick = {-1, -1};        // izquierda, derecha
+  for (uint32_t k = 0; k < kIcons; ++k) {
+    if (!SpriteVisible(art[k])) continue;
+    const float mid = SpriteF(art[k], 0) - kCenter;
+    int& best = pick[mid > 0.0f];
+    if (best < 0 || std::fabs(mid) < std::fabs(SpriteF(art[best], 0) - kCenter)) best = int(k);
+  }
+  if (pick[0] < 0) pick[0] = pick[1];
+  if (pick[1] < 0) pick[1] = pick[0];
+  if (pick[0] < 0) {  // el avión de origen no enseña ninguno: lo del juego
+    __imp__rex_sub_82238948(ctx, base);
+    return;
+  }
+  // Punto k: pares a la izquierda e impares a la derecha (Places), de dentro afuera con el paso del juego (24 px a lo
+  // ancho y 10 hacia abajo); la pareja interior, centrada a 56 px del eje.
+  constexpr float kFirst = 56.0f, kStepX = 24.0f, kTop = 219.0f, kStepY = 10.0f;
+  for (uint32_t k = 0; k < kIcons; ++k) {
+    const bool right = k & 1;
+    for (uint32_t g = 0; g < 2 * kIcons; g += kIcons) {
+      SpriteData d = art[g + pick[right]];
+      const float col = float(k / 2);
+      const float mid = kCenter + (right ? 1.0f : -1.0f) * (kFirst + kStepX * col);
+      // El relleno conserva su separación respecto del contorno.
+      const float dx = SpriteF(d, 0) - SpriteF(art[pick[right]], 0), dy = SpriteF(d, 1) - SpriteF(art[pick[right]], 1);
+      d[0] = std::bit_cast<uint32_t>(mid + dx);
+      d[1] = std::bit_cast<uint32_t>(kTop + kStepY * col + dy);
+      if (k >= weapon.points) d[4] = d[5] = 0;  // sin punto, sin ícono
+      for (uint32_t i = 0; i < kSpriteWords; ++i) St(base, at[g + k] + 4 * i, d[i]);
     }
   }
   __imp__rex_sub_82238948(ctx, base);
-  for (uint32_t k = 0; k < 12; ++k)
+  for (uint32_t k = 0; k < 2 * kIcons; ++k)
     for (uint32_t w = 0; w < kSpriteWords; ++w) St(base, at[k] + 4 * w, saved[k][w]);
 }
-

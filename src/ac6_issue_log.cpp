@@ -4,6 +4,7 @@
 #include "render_hooks.h"
 
 #include <rex/cvar.h>
+#include <rex/graphics/ac6_vblank.h>
 #include <rex/graphics/stall_stats.h>
 #include <rex/logging.h>
 
@@ -268,7 +269,8 @@ void Init() {
   std::filesystem::create_directories(g_dir, ec);
   g_perf = OpenCsv("rendimiento.csv",
                    "t_s,fps,cuadros,media_ms,p99_ms,peor_ms,tirones,vuelo,presentes,"
-                   "peor_presente_ms,presentes_lentos,texturas_cargadas");
+                   "peor_presente_ms,presentes_lentos,texturas_cargadas,refrescos_repetidos,cuadros_saltados,"
+                   "desfase_ms");
   g_hitch = OpenCsv("tirones.csv",
                     "t_s,cuadro_ms,vuelo,espera_gpu_ms,shaders,pipelines_sync,pipelines_fondo,"
                     "texturas");
@@ -346,10 +348,13 @@ void OnFrameBoundary(double t, bool flying) {
     const uint32_t gap_us = ss::host_present_max_gap_us.exchange(0, std::memory_order_relaxed);
     const uint32_t slow = ss::host_present_slow.exchange(0, std::memory_order_relaxed);
     static uint64_t s_last_textures = now_c.textures;
-    Post(g_perf, Format("%.1f,%.2f,%zu,%.2f,%.2f,%.1f,%u,%d,%llu,%.1f,%u,%llu\n", t, n / secs, n,
+    namespace vb = rex::graphics::vblank;  // ritmo con el monitor (ac6_vblank.h)
+    Post(g_perf, Format("%.1f,%.2f,%zu,%.2f,%.2f,%.1f,%u,%d,%llu,%.1f,%u,%llu,%u,%u,%.2f\n", t, n / secs, n,
                  avg, p99, worst, s_hitches, flying ? 1 : 0,
                  static_cast<unsigned long long>(presents - s_last_presents), gap_us / 1000.0,
-                 slow, static_cast<unsigned long long>(now_c.textures - s_last_textures)));
+                 slow, static_cast<unsigned long long>(now_c.textures - s_last_textures),
+                 vb::repeated.exchange(0, std::memory_order_relaxed), vb::skipped.exchange(0, std::memory_order_relaxed),
+                 double(vb::phase_error_ns.load(std::memory_order_relaxed)) * 1e-6));
     s_last_presents = presents;
     s_last_textures = now_c.textures;
   }
